@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Ellis authors
 """The daily-check streak: a signed record of every daily check, with checks on the PC's clock.
 
 A daily check counts towards the streak only when all of these hold:

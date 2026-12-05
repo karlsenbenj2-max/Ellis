@@ -1,0 +1,65 @@
+# How Ellis rates files, and how to dispute a rating
+
+Ellis rates files with published, behaviour-based rules. It never rates a file because of who made it. This page explains how ratings work. It also explains what to do if you think a rating is wrong, whether you're a user or the publisher of the software.
+
+## How a rating is made
+
+1. Ellis looks for **reasons**: things a file *is* or *does*. Examples:
+   - a program disguised as a document (`invoice.pdf.exe`)
+   - a script that downloads and runs code from the internet
+   - a shortcut that runs a hidden command
+   - a Minecraft mod that carries a Windows program
+2. Each reason has points. Some reasons lower the score, for example a valid signature from a known publisher. Every reason and its points are shown to the user next to the file.
+3. The total gives the level: **Low** (under 20), **Medium** (20 to 44), **High** (45 to 74) or **Critical** (75 and over).
+4. The label shown with the level ("Suspicious", "High risk", "Very high risk") is **Ellis's automated opinion, based on the reasons shown**. It is not a statement of fact about the file, its author or its publisher. The app tells users so, and lets them Allow any file they trust.
+5. **"Listed as known malware"** appears only when an outside source or a documented malware family identifies the exact file:
+   - its fingerprint is on the abuse.ch MalwareBazaar list, or on a threat list the user added themselves
+   - Microsoft Defender identifies it
+   - five or more VirusTotal engines detect it (only with the user's own VirusTotal key)
+   - it contains the published indicators of a documented malware family, such as the Fractureiser Minecraft malware
+
+   The reason names the source. A Team Cymru match is shown as a reason, never as "known malware" on its own.
+
+The rules are in the source code (`engine.py`, `syscheck.py` and `yara_rules/`), so anyone can see exactly why a file got its rating.
+
+## What Ellis does with a rating
+
+- Ellis only **acts without asking** when a file is Critical *and* listed as known malware: it moves the file to quarantine. Users can turn this off, and can restore any quarantined file.
+- Everything else is the **user's decision**: quarantine, Allow, or leave the file alone.
+- Ellis **never deletes a scanned file on its own**. Files are only deleted when the user asks, for example when emptying the quarantine.
+- Ellis doesn't block programs from starting, and only stops a running program when the user asks it to.
+
+## Rules Ellis follows
+
+- **No paid listings.** Nobody can pay to get software rated lower, or to get a competitor rated higher. Ellis is free and has no paid edition.
+- **No labels by name.** Ellis has no lists of companies or products marked "bad". Reasons describe behaviour. Some checks recognise well-known file-sharing sites or remote-access tools, and those reasons are worded neutrally. Remote-access tools, for example, are described as legitimate.
+- **No hidden rules.** Every rule that affects a rating is in the public source code.
+- **Same rules for everyone.** A rating changes only when a rule changes, and that rule change applies to every file it matches.
+
+## Think a rating is wrong?
+
+### If you're a user
+
+Click **Allow** on the file in Ellis. Ellis then trusts that exact file (by its SHA-256) on your PC, and stops flagging it.
+
+Please also report it, so the rule can be fixed for everyone. Open an issue with the **Wrong detection** form, and give the file's **SHA-256**, the reasons Ellis showed, and where the file came from. **Don't upload the file**, especially if it holds personal data.
+
+### If you publish the software
+
+Open an issue with the **Wrong detection** form. If you'd rather not post publicly, use the private channel in [SECURITY.md](SECURITY.md). Please include:
+- the file name, version and SHA-256
+- the reasons Ellis showed
+- where users download it (official URL)
+- if it's signed, the signer name
+
+We'll look at it as soon as we can. This is a volunteer project, so there's no guaranteed response time; see [SUPPORT.md](SUPPORT.md). If a rule was wrong, it is fixed in the next release, and the fix is listed in the [changelog](CHANGELOG.md).
+
+Things that often lower a rating are a valid code signature, product and company information in the file, and not using packers or obfuscation that hide code.
+
+### If you disagree with our answer
+
+Reply on the issue with more information. The rules and the discussion are public, so anyone can check the reasoning.
+
+## Other antivirus products
+
+Ellis's ratings are its own. It doesn't share them with antivirus vendors or threat lists, and doesn't upload files anywhere. Disputes with Microsoft Defender, VirusTotal engines, abuse.ch or Team Cymru go to those services directly.

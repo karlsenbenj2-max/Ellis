@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Ellis authors
 """Ellis scanning engine.
 
 Judges files by reading them. It never runs, opens with an app, or extracts anything to disk.
@@ -544,13 +546,13 @@ def finalize(r):
         lvl, s = 'critical', max(s, 90)
     r['score'], r['level'] = s, lvl
     if r['known_malware']:
-        v = 'Known malware'
+        v = 'Listed as known malware'
     elif r['bomb']:
         v = 'Zip bomb - do not extract'
     elif lvl == 'critical':
-        v = 'Very likely malicious'
+        v = 'Very high risk'
     elif lvl == 'high':
-        v = 'Likely malicious'
+        v = 'High risk'
     elif lvl == 'medium':
         v = 'Suspicious'
     elif r['error'] or r.get('incomplete'):
@@ -810,10 +812,10 @@ def ioc_checks(r, path):
     for h in ('sha256', 'sha1', 'md5'):
         if r[h] and r[h] in IOCS[h]:
             r['known_malware'] = True
-            add(r, 95, 'matches a known malware sample on your list', True)
+            add(r, 95, 'matches a malware sample on your threat list', True)
     if r['sha256'] and r['sha256'] in INTEL_HASHES:
         r['known_malware'] = True
-        add(r, 95, 'is a known malware sample (MalwareBazaar list)', True)
+        add(r, 95, 'is on the MalwareBazaar list of malware samples', True)
     if user_writable(pl):
         if r['name'].lower() in IOCS['names']:
             add(r, 45, f'has the same name as known malware ({r["name"]})', True)
@@ -846,7 +848,7 @@ def judge_url(r, url, what='downloaded from', exec_like=True):
         add(r, 40, f'{what} a site that has recently served malware ({hn}, URLhaus)', True)
     if hn in IOCS['domains'] or any(hn.endswith('.' + d) for d in IOCS['domains']):
         r['known_malware'] = True
-        add(r, 70, f'{what} a known malicious site ({hn})', True)
+        add(r, 70, f'{what} a site on your threat list ({hn})', True)
     if re.fullmatch(r'[\d.]+', hn) or ':' in hn:
         add(r, 15, f'{what} a bare IP address ({hn}) instead of a named website')
     elif tld in BAD_TLDS and exec_like:
@@ -857,7 +859,7 @@ def judge_url(r, url, what='downloaded from', exec_like=True):
                 add(r, 25, f'{what} "{hn}", which imitates the brand "{b}" on a throw-away domain', True)
                 break
     if exec_like and any(a in hn for a in ABUSED_HOSTS):
-        add(r, 8, f'{what} a file-sharing host often used to spread malware ({hn})')
+        add(r, 8, f'{what} a file-sharing site where anyone can upload programs ({hn})')
 
 
 def motw_checks(r, path):
@@ -1375,7 +1377,7 @@ def analyze_chm(r, data):
 
 # ----------------------------------------------------------------------------- archives and bombs
 JAR_RULES = [
-    (35, 'Java/Minecraft mod contains a Discord webhook or Telegram bot (account/token stealer)',
+    (35, 'Java/Minecraft mod contains a Discord webhook or Telegram bot address (stealers use these to send out stolen logins)',
      [b'discord.com/api/webhooks', b'discordapp.com/api/webhooks', b'api.telegram.org/bot'], 1, False),
     (60, 'matches the Fractureiser Minecraft malware', [b'85.217.144.130', b'files.skyrage.de', b'107.189.3.101',
                                                         b'dev/neko/nekoclient', b'dev/neko/nekoinjector'], 1, True),

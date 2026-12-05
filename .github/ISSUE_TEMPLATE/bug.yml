@@ -1,0 +1,34 @@
+name: Bug report
+description: Something in Ellis, its installer or its uninstaller doesn't work.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        - **Security problem?** Don't post it here. Use private reporting from the Security tab (see SECURITY.md).
+        - **Wrong rating?** Use the "Wrong detection" form instead.
+        - Ellis is a volunteer project with no guaranteed response time (see SUPPORT.md).
+        - Remove your Windows user name and personal folder names from anything you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen again
+  - type: input
+    id: version
+    attributes:
+      label: Ellis version, and Windows version
+      placeholder: "Ellis 1.1.0, Windows 11 24H2"
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log (optional)
+      description: In Ellis, Settings > Data > Show recent log. Paste only the relevant lines, with personal paths removed.
+      render: text

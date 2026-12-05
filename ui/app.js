@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+   Copyright (C) 2026 The Ellis authors */
 /* Ellis front-end. Vanilla JS, no dependencies, no network.
    Talks to the Python backend through window.pywebview.api (see SPEC.md).
    Every string that comes from the backend (file names, paths, reasons) is
@@ -1028,7 +1030,8 @@ function scanDetail(sel, cur) {
       h('button', { type: 'button', class: 'btn', disabled: !sha, onclick: () => lookupHash(sha) }, 'Look up hash')),
   );
   const reasons = Array.isArray(r.reasons) ? r.reasons : [];
-  if (reasons.length) pane.append(h('section', { class: 'd-sec' }, h('h3', null, 'Why'), reasonList(reasons)));
+  if (reasons.length) pane.append(h('section', { class: 'd-sec' }, h('h3', null, 'Why'), reasonList(reasons),
+    rank(r.level) >= 2 && !r.allowed ? h('p', { class: 'd-note' }, 'This rating is Ellis’s automated opinion, based on the reasons above. It is not proof that the file or its maker is malicious, and it can be wrong. If you trust this file, choose Allow.') : null));
   if (r.error) pane.append(h('section', { class: 'd-sec' }, h('h3', null, 'Could not fully scan'), h('p', { class: 'd-text' }, r.error)));
   const facts = h('dl', { class: 'facts' });
   const fact = (k, v, cls) => { if (v !== '' && v != null) facts.append(h('dt', null, k), h('dd', { class: cls || null }, v)); };
@@ -1036,7 +1039,7 @@ function scanDetail(sel, cur) {
   fact('Type', kindLabel(r.kind));
   fact('Signed by', r.signer ? r.signer + (r.signed_valid ? '' : ' (signature not valid)') : 'Not signed');
   fact('From internet', r.downloaded ? 'Yes, marked as downloaded' : 'No mark');
-  if (r.known_malware) fact('Known malware', 'Yes');
+  if (r.known_malware) fact('Known malware', 'Yes, on a threat list or flagged by Microsoft Defender');
   if (r.allowed) fact('Allowed', 'Yes, by you' + (r.allowed_level ? ' (was rated ' + r.allowed_level + ')' : ''));
   if (r.bomb) fact('Archive', 'Zip bomb. Do not extract.');
   fact('SHA-256', sha || 'Not computed', 'mono');
@@ -1648,8 +1651,9 @@ function setupHarden() {
     if (!n) { notice('info', 'Nothing is ticked.'); return; }
     const ok = await confirmSheet({
       title: 'Apply ' + plural(n, 'change') + '?',
-      body: [h('p', null, 'Windows will ask for administrator permission, then a PowerShell window shows each change as it is made. Your current settings are saved first, in a place only administrators can change, so you can undo.'),
-        h('p', null, 'Restart the PC afterwards to finish.')],
+      body: [(S.hardenStatus || {}).managed ? h('p', null, h('b', null, 'This PC is managed by an organisation. '), 'Its IT staff may set these settings themselves, and changing them could break something they rely on. Ask them before you continue.') : null,
+        h('p', null, 'Windows will ask for administrator permission, then a PowerShell window shows each change as it is made. Your current settings are saved first, in a place only administrators can change, so you can undo.'),
+        h('p', null, 'Restart the PC afterwards to finish.')].filter(Boolean),
       ok: 'Continue',
     });
     if (!ok) return;
@@ -3156,7 +3160,11 @@ async function wFinish(skipped) {
   wClose();
   await refreshState();
   if (typeof renderSettings === 'function') renderSettings();
-  if (hd) {
+  const hs = hd ? await call('harden_status') : null;
+  if (hd && hs && hs.managed) {
+    notice('high', 'This PC is managed by an organisation, so Windows hardening was not started. Ask its IT staff first; you can apply it later from Harden Windows.');
+    go('harden');
+  } else if (hd) {
     notice('info', 'Approve the Windows prompt to harden Windows.');
     const hr = await call('harden_apply', hd);
     if (isOk(hr)) notice('info', 'Hardening is running in the PowerShell window. Restart the PC when it says Done.');
@@ -3364,27 +3372,27 @@ function makeDemoApi(mode) {
       reasons, quarantined: false }, extra || {});
   };
   const THREATS = [
-    [0.08, () => mk(DL + '\\IMG_20261129_184512.jpg.scr', 'critical', 96, 'Very likely malicious', 'pe', 1482752, [
+    [0.08, () => mk(DL + '\\IMG_20261129_184512.jpg.scr', 'critical', 96, 'Very high risk', 'pe', 1482752, [
       [45, 'Program disguised as a picture: the name ends in ".jpg" but it is a screen-saver program (.scr)', true],
-      [18, 'packed/encrypted with UPX to hide its code', false], [15, 'downloaded from the internet (cdn.discordapp.com attachment)', false],
+      [18, 'packed/encrypted with UPX to hide its code', false], [15, 'downloaded from the internet (a chat-app file link)', false],
       [12, 'its code is compressed or encrypted (high entropy in UPX1, .rsrc)', false], [4, 'has no product or company information', false]])],
-    [0.21, () => mk(DL + '\\Adobe_Photoshop_2026_Portable.zip', 'high', 60, 'Zip bomb - do not extract', 'zip', 4823040, [
+    [0.21, () => mk(DL + '\\Photo_Editor_Pro_2026_Cracked.zip', 'high', 60, 'Zip bomb - do not extract', 'zip', 4823040, [
       [50, 'Archive is a zip bomb (ratio 1:21,000): 4.6 MB unpacks to 96.4 GB', true],
       [10, 'name suggests cracked software and it came from the internet', false]], { bomb: true })],
-    [0.33, () => mk(U + '\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\' + 'Programs\\Startup\\svchost.exe', 'critical', 88, 'Very likely malicious', 'pe', 2301952, [
+    [0.33, () => mk(U + '\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\' + 'Programs\\Startup\\svchost.exe', 'critical', 88, 'Very high risk', 'pe', 2301952, [
       [45, 'uses the name of a Windows system program (svchost.exe) but lives outside Windows', true],
       [15, 'is in a Startup folder, so it runs every time you sign in', false], [18, 'packed/encrypted with Themida to hide its code', false],
       [4, 'has no product or company information', false], [6, 'build date is in the future (faked or reproducible build)', false]], { downloaded: false })],
-    [0.41, () => mk(DL + '\\Delivery_Notice_88120457.pdf.lnk', 'high', 57, 'Likely malicious', 'lnk', 421888, [
+    [0.41, () => mk(DL + '\\Delivery_Notice_88120457.pdf.lnk', 'high', 57, 'High risk', 'lnk', 421888, [
       [35, 'shortcut that runs a command line instead of opening a file', true],
       [12, 'unusually large shortcut (412 KB) - may carry a hidden payload', false], [10, 'name pretends to be a PDF document', false]])],
-    [0.52, () => mk(U + '\\AppData\\Roaming\\.minecraft\\mods\\OptiFine_HD_U_J3_1.21.4.jar', 'high', 55, 'Likely malicious', 'zip', 7340032, [
+    [0.52, () => mk(U + '\\AppData\\Roaming\\.minecraft\\mods\\FPS_Boost_HD_1.21.4.jar', 'high', 55, 'High risk', 'zip', 7340032, [
       [25, 'Java/Minecraft archive carries a Windows program/script (natives/update.exe)', true],
-      [15, 'mod handles your Minecraft session token and sends web requests', false], [15, 'is not the official OptiFine build (different size and fingerprint)', false]], { downloaded: true })],
+      [15, 'mod handles your Minecraft session token and sends web requests', false], [15, 'does not match the mod’s official release (different size and fingerprint)', false]], { downloaded: true })],
     [0.6, () => mk(DL + '\\payslip_november.xlsm', 'medium', 43, 'Suspicious', 'zip', 58368, [
       [18, 'Office document with macros', false],
       [25, 'macro runs by itself when opened and can launch programs or download (AutoOpen, Shell, URLDownloadToFile)', false]])],
-    [0.68, () => mk(U + '\\Desktop\\Discord_Nitro_Generator_v3.exe', 'medium', 34, 'Suspicious', 'pe', 9175040, [
+    [0.68, () => mk(U + '\\Desktop\\Free_Gift_Card_Generator_v3.exe', 'medium', 34, 'Suspicious', 'pe', 9175040, [
       [18, 'packed/encrypted with UPX to hide its code', false], [12, 'its code is compressed or encrypted (high entropy in UPX1)', false],
       [4, 'has no product or company information', false]], { downloaded: true })],
     [0.74, () => mk(DL + '\\invoice_4471.pdf', 'medium', 32, 'Suspicious', 'pdf', 188416, [
@@ -3394,7 +3402,7 @@ function makeDemoApi(mode) {
       [5, 'was renamed (built as "loader.exe")', false], [4, 'has no product or company information', false]], { downloaded: false })],
     [0.86, () => mk(DL + '\\vm-disk-backup.vhdx', 'low', 0, 'Could not fully scan', 'disk', 21474836480, [], { error: 'the file is open in another program (Hyper-V)', downloaded: false })],
     [0.92, () => mk(DL + '\\AnyDesk.exe', 'low', 8, 'Trusted (signed)', 'pe', 5767168, [
-      [20, 'remote-access tool: legitimate, but often used by phone scammers', false], [-12, 'signed by a known publisher', true]], { signer: 'AnyDesk Software GmbH', signed_valid: true })],
+      [20, 'remote-access tool: legitimate software, but scammers sometimes ask people to install tools like this', false], [-12, 'signed by a known publisher', true]], { signer: 'AnyDesk Software GmbH', signed_valid: true })],
   ];
   const CLEAN_DIRS = [DL, U + '\\Desktop', U + '\\Documents', U + '\\Documents\\Taxes 2025', DL + '\\Telegram Desktop', U + '\\AppData\\Roaming\\.minecraft\\mods', U + '\\Pictures\\Screenshots', U + '\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\' + 'Programs\\Startup'];
   const CLEAN = [['VSCodeUserSetup-x64-1.96.2.exe', 'pe', 'Microsoft Corporation'], ['ChromeSetup.exe', 'pe', 'Google LLC'], ['SteamSetup.exe', 'pe', 'Valve Corp.'],
@@ -3410,8 +3418,8 @@ function makeDemoApi(mode) {
   const qmeta = (name, orig, level, score, verdict, reasons, ago, zone) => ({ id: iso(now - ago).replace(/[-:]/g, '').replace('T', '-') + '-' + sha(name).slice(0, 6), original_path: orig + '\\' + name, name,
     size: 1048576 + (name.length * 7919) % 900000, sha256: sha(name), quarantined_at: iso(now - ago), level, score, verdict, reasons, zone });
   const quarantine = first ? [] : [
-    qmeta('Invoice_Nov_2026.pdf.exe', DL, 'critical', 92, 'Very likely malicious', ['Program disguised as a document: the name ends in ".pdf" but it is a Windows program (.exe)', 'packed/encrypted with UPX to hide its code', 'downloaded from the internet', 'has no product or company information'], 2 * 86400e3 + 4 * 3600e3, '[ZoneTransfer]\nZoneId=3\nHostUrl=https://files.catbox.moe/q7x2mk.exe\n'),
-    qmeta('chrome_proxy_update.ps1', U + '\\AppData\\Roaming\\Microsoft\\Crypto', 'high', 61, 'Likely malicious', ['script downloads and runs code from the internet', 'sets a system web proxy', 'hidden in a folder Windows uses for certificates'], 9 * 86400e3, ''),
+    qmeta('Invoice_Nov_2026.pdf.exe', DL, 'critical', 92, 'Very high risk', ['Program disguised as a document: the name ends in ".pdf" but it is a Windows program (.exe)', 'packed/encrypted with UPX to hide its code', 'downloaded from the internet', 'has no product or company information'], 2 * 86400e3 + 4 * 3600e3, '[ZoneTransfer]\nZoneId=3\nHostUrl=https://files.example.net/q7x2mk.exe\n'),
+    qmeta('browser_proxy_update.ps1', U + '\\AppData\\Roaming\\Microsoft\\Crypto', 'high', 61, 'High risk', ['script downloads and runs code from the internet', 'sets a system web proxy', 'hidden in a folder Windows uses for certificates'], 9 * 86400e3, ''),
   ];
   st.quarantine_count = quarantine.length;
 

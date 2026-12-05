@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Ellis authors
 """Draws the Ellis icons from the smooth shield logo (logo.py).
 
     python assets/make_icon.py

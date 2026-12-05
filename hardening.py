@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Ellis authors
 """Windows hardening: the settings Ellis can tighten, the script that applies them, and the undo script.
 
 Both scripts run as administrator from memory (see elevate.py). Before changing anything, the hardening script saves the
@@ -305,6 +307,31 @@ def harden_backup_exists(folder):
     except OSError:
         pass
     return legacy_backup(folder) is not None
+
+
+def managed_pc():
+    """'domain' or 'entra' if an organisation manages this PC (joined to a Windows domain or to Microsoft Entra ID),
+    else ''. Its IT staff may set these settings themselves, so Ellis warns before changing them."""
+    import ctypes
+    from ctypes import wintypes
+    try:
+        net = ctypes.WinDLL('netapi32')
+        name, status = wintypes.LPWSTR(), ctypes.c_int(0)
+        if net.NetGetJoinInformation(None, ctypes.byref(name), ctypes.byref(status)) == 0:
+            net.NetApiBufferFree(name)
+            if status.value == 3:                       # NetSetupDomainName
+                return 'domain'
+    except (OSError, AttributeError):
+        pass
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r'SYSTEM\CurrentControlSet\Control\CloudDomainJoin\JoinInfo', 0,
+                            winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as k:
+            if winreg.QueryInfoKey(k)[0]:
+                return 'entra'
+    except OSError:
+        pass
+    return ''
 
 
 def run_harden_script(script):

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+   Copyright (C) 2026 The Ellis authors */
 /* Ellis uninstaller window. Talks to installer/uninstall.py through window.pywebview.api.
    Opened directly in a browser it uses a demo API: uninstall.html?page=done&theme=dark&hardening=1&running=1 */
 (() => {

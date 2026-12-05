@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Ellis authors
 """Ellis protection: settings, quarantine, real-time monitor, ransomware tripwire, Windows hardening script."""
 import os, re, json, time, ctypes, shutil, hashlib, threading, subprocess, datetime
 from ctypes import wintypes
@@ -891,7 +893,8 @@ class Monitor(threading.Thread):
 
 # ----------------------------------------------------------------------------- hardening (hardening.py)
 from hardening import (ASR_RECOMMENDED, HARDEN_ITEMS, HARDEN_BACKUP, HARDEN_KEY, build_harden_script, build_undo_script,
-                        write_reading_copy, harden_backup_exists, run_harden_script, legacy_backup)  # noqa: E402,F401
+                        write_reading_copy, harden_backup_exists, run_harden_script, legacy_backup,
+                        managed_pc)  # noqa: E402,F401
 
 
 RUN_VALUE, OLD_RUN_VALUES = 'Ellis', ('Port' + 'cullis', 'Guardian')

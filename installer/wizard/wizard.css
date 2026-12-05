@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+   Copyright (C) 2026 The Ellis authors */
 /* Ellis Setup / Uninstall. Same design language as the app: paper, ink, hairlines, one rust accent. */
 :root {
   --paper: #f6f4ef; --surface: #fbfaf7; --ink: #1d1d1b; --ink2: #5c5a55; --ink3: #736f68;
@@ -173,6 +175,13 @@ button:disabled, button:disabled:hover { opacity: .45; cursor: default; border-c
 button.primary:disabled { background: var(--rust); border-color: var(--rust); color: var(--on-rust); }
 button[hidden] { display: none; }
 u.k { text-decoration: underline; text-underline-offset: 2px; }
+
+/* terms of use */
+.terms { height: 214px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+  border: 1px solid var(--line); background: var(--field); color: var(--ink); padding: 10px 12px;
+  font-size: 12px; line-height: 1.45; margin: 4px 0 10px; max-width: 640px; }
+.terms:focus-visible { outline: 2px solid var(--rust); outline-offset: 2px; }
+.opt.accept { max-width: 640px; }
 
 /* spacing tweaks (these were style= attributes; last in the file so they win, as those did) */
 .tuck { margin-top: -8px; }

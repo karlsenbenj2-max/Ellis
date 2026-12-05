@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Ellis authors
 """Ellis - file-risk scanner, system checker and real-time watchdog for Windows 10/11.
 
 Desktop shell: a pywebview window (ui/index.html) plus a pystray tray icon, on top of engine.py, syscheck.py
@@ -1750,7 +1752,8 @@ ConvertTo-Json -Compress -InputObject $o
     @staticmethod
     def harden_status():
         return {'backup_exists': P.harden_backup_exists(HARD_DIR), 'undo_exists': True,
-                'script_exists': os.path.isfile(os.path.join(HARD_DIR, 'harden.ps1')), 'folder': HARD_DIR}
+                'script_exists': os.path.isfile(os.path.join(HARD_DIR, 'harden.ps1')), 'folder': HARD_DIR,
+                'managed': P.managed_pc()}
 
     # ------------------------------------------------------------------ helpers
     @staticmethod
@@ -2088,7 +2091,7 @@ class Api:
 
     def open_settings(self, page):
         return self._guard(self._c.tools.open_settings, page)
-
+
     def security_picks(self):
         return self._guard(self._c.tools.security_picks)
 

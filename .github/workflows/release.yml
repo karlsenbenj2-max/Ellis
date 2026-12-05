@@ -1,0 +1,133 @@
+# Builds the Ellis installer on GitHub's own Windows machines from the code in this repository, tests it, and attaches
+# it to the release, so every release has a ready-to-run download that anyone can trace back to the public code.
+#
+# To release: Releases > Draft a new release > choose a tag "v<version>" matching VERSION in app.py (for example
+# v1.1.0) > Publish. About 10 minutes later the release has Ellis-Setup.exe, Ellis-Setup-<version>.exe and SHA256.txt.
+# To rebuild an existing release: Actions > Build release > Run workflow, and give its tag.
+name: Build release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and attach to (for example v1.1.0)'
+        required: true
+
+permissions:
+  contents: write          # to attach files to the release
+  id-token: write          # to sign the build-provenance attestation
+  attestations: write      # to store it
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Get the code at the release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Set up Python 3.13
+        id: py
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Check the tag matches the app version
+        run: |
+          $m = Select-String -Path app.py -Pattern "^VERSION = '([\d.]+)'" | Select-Object -First 1
+          if (-not $m) { throw 'VERSION not found in app.py' }
+          $version = $m.Matches[0].Groups[1].Value
+          if ($env:TAG -ne "v$version") { throw "The tag $env:TAG does not match VERSION $version in app.py. Use the tag v$version." }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Building Ellis $version"
+
+      - name: Install the build tools
+        run: |
+          & '${{ steps.py.outputs.python-path }}' -m pip install --disable-pip-version-check --require-hashes -r requirements-build.txt
+          if ($LASTEXITCODE -ne 0) { throw 'pip install failed' }
+
+      - name: Build the app and the installer
+        run: |
+          $env:ELLIS_PYTHON = '${{ steps.py.outputs.python-path }}'
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'build.ps1 failed' }
+          if (-not (Test-Path "dist\Ellis-Setup-$env:VERSION.exe")) { throw 'The installer was not produced' }
+
+      - name: Self-test the built app
+        run: |
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'ellis-selftest'
+          New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null
+          $p = Start-Process -FilePath 'dist\Ellis\Ellis.exe' -ArgumentList '--selftest' -Wait -PassThru
+          $report = Join-Path $env:LOCALAPPDATA 'Ellis\selftest.txt'
+          if (Test-Path $report) { Get-Content $report }
+          if ($p.ExitCode -ne 0) { throw "The self-test failed (exit code $($p.ExitCode))" }
+
+      - name: Name the downloads and write SHA256.txt
+        run: |
+          Copy-Item "dist\Ellis-Setup-$env:VERSION.exe" 'dist\Ellis-Setup.exe'
+          $lines = foreach ($f in "Ellis-Setup-$env:VERSION.exe", 'Ellis-Setup.exe') {
+            '{0}  {1}' -f (Get-FileHash "dist\$f" -Algorithm SHA256).Hash.ToLowerInvariant(), $f
+          }
+          [IO.File]::WriteAllText("$PWD\dist\SHA256.txt", ($lines -join "`r`n") + "`r`n")
+          Get-Content dist\SHA256.txt
+
+      - name: Record signed build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/Ellis-Setup.exe
+            dist/Ellis-Setup-${{ env.VERSION }}.exe
+
+      - name: Attach the files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload $env:TAG "dist\Ellis-Setup.exe" "dist\Ellis-Setup-$env:VERSION.exe" "dist\SHA256.txt" --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Could not attach the files to the release' }
+
+      - name: Add download steps to the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $hash = (Get-FileHash 'dist\Ellis-Setup.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          $url = '${{ github.server_url }}/${{ github.repository }}'
+          $repo = '${{ github.repository }}'
+          $commit = (git rev-parse HEAD).Trim()
+          $body = (gh release view $env:TAG --json body --jq .body) -join "`n"
+          $marker = '<!-- ellis-download -->'
+          if ($body -match [regex]::Escape($marker)) { $body = ($body -split [regex]::Escape($marker))[0].TrimEnd() }
+          $notes = @"
+          $body
+
+          $marker
+          ## Download
+
+          **[Download Ellis-Setup.exe]($url/releases/download/$env:TAG/Ellis-Setup.exe)** for Windows 10 and 11, then double-click it.
+
+          1. Windows SmartScreen may say "Windows protected your PC", because Ellis isn't code-signed yet. Click **More info**, then **Run anyway**.
+          2. Setup installs Ellis for your account only and doesn't need administrator rights. It opens when it's done.
+
+          SHA-256 of Ellis-Setup.exe: ``$hash``
+          (check it with ``Get-FileHash .\Ellis-Setup.exe`` in PowerShell).
+
+          This installer was built and tested by GitHub Actions from the code at tag ``$env:TAG`` (commit [``$commit``]($url/commit/$commit)), and carries a signed build-provenance attestation. To check it, with the GitHub CLI: ``gh attestation verify Ellis-Setup.exe --repo $repo``.
+
+          **By downloading, installing or using Ellis you accept the [terms of use and disclaimer]($url/blob/$env:TAG/TERMS.md).** Ellis is free, comes with no warranty, and you use it at your own risk. It is a second opinion, not a replacement for your antivirus. Its ratings are automated opinions ([how they work]($url/blob/$env:TAG/DETECTIONS.md)). Only download Ellis from this project's releases page.
+          "@
+          $file = Join-Path $env:RUNNER_TEMP 'notes.md'
+          [IO.File]::WriteAllText($file, (($notes -split "`n" | ForEach-Object { $_ -replace '^          ', '' }) -join "`n").Trim() + "`n")
+          gh release edit $env:TAG --notes-file $file
+          if ($LASTEXITCODE -ne 0) { throw 'Could not update the release notes' }

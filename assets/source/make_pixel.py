@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Ellis authors
 """Draws buddy-frames.png: Pixel the gatekeeper, Ellis's original sidebar buddy.
 
 Pixel is a small castle tower: battlements on top, a pennant, two eyes, and a

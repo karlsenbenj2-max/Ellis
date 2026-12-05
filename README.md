@@ -4,7 +4,22 @@ A free, open-source security scanner for Windows 10 and 11. It scans files, chec
 
 *designed by Claude Code*
 
-> **Ellis is a second opinion, not a replacement for your antivirus.** Keep Microsoft Defender (or the antivirus you already use) switched on. Ellis can miss threats and can flag safe files. It is provided **without any warranty**: see [Licence](#licence).
+## Download
+
+### [⬇ Download Ellis for Windows](../../releases/latest/download/Ellis-Setup.exe)
+
+For Windows 10 and 11, 64-bit. Download it, double-click it, and follow the steps.
+
+The green **Code** button on this page downloads the source code, not the app. To get the app, use the link above or the [Releases](../../releases/latest) page.
+
+> **By downloading, installing or using Ellis you accept the [terms of use and disclaimer](TERMS.md).** In short:
+> - Ellis is free, comes with **no warranty**, and you use it **at your own risk**.
+> - The authors are not liable for any damage or loss, to the extent the law allows.
+> - It's a second opinion, not a replacement for your antivirus: keep Microsoft Defender switched on.
+> - Its ratings are automated opinions and can be wrong ([how ratings work](DETECTIONS.md)).
+> - Use it only on computers you own or are allowed to manage.
+>
+> Setup asks you to accept these terms before it installs anything.
 
 Ellis is an independent project and is not made or endorsed by Anthropic.
 
@@ -22,14 +37,19 @@ Ellis is an independent project and is not made or endorsed by Anthropic.
 
 ## Installing
 
-1. Download `Ellis-Setup-<version>.exe` and `SHA256.txt` from [Releases](../../releases).
-2. **Check the download.** Open PowerShell in the download folder and run:
+1. Download **[Ellis-Setup.exe](../../releases/latest/download/Ellis-Setup.exe)** from the latest release. Each release also has the same installer with its version in the name, and a `SHA256.txt`. All three are built and tested by GitHub Actions from the code at that release's tag.
+2. **Check the download (recommended).** Open PowerShell in the download folder and run:
    ```powershell
-   Get-FileHash .\Ellis-Setup-<version>.exe
+   Get-FileHash .\Ellis-Setup.exe
    ```
-   The hash must match the one in `SHA256.txt` and on the release page exactly. If it doesn't, delete the file.
-3. Run the installer. Ellis isn't code-signed yet, so Windows SmartScreen will probably say "Windows protected your PC". Click **More info**, check the file name, then **Run anyway**. Some antivirus products distrust any unsigned program packaged with PyInstaller, and may warn about it.
-4. Setup installs Ellis for your Windows account only, in `%LOCALAPPDATA%\Programs\Ellis`. It doesn't need administrator rights.
+   The hash must exactly match the one in `SHA256.txt` and on the release page. If it doesn't, delete the file and don't run it.
+
+   With the [GitHub CLI](https://cli.github.com/) you can also check that GitHub Actions built it from this repository:
+   `gh attestation verify .\Ellis-Setup.exe --repo <owner>/<repo>` (use this page's owner and name).
+3. Double-click the installer. Ellis isn't code-signed yet, so Windows SmartScreen will probably say "Windows protected your PC". If you choose to continue, click **More info**, then **Run anyway**. Continuing is your decision; see the [terms of use](TERMS.md). Some antivirus products distrust any unsigned program packaged with PyInstaller, and may warn about it.
+4. Setup shows the terms of use and installs only after you accept them. It installs Ellis for your Windows account only, in `%LOCALAPPDATA%\Programs\Ellis`, and doesn't need administrator rights. Ellis opens when it's done.
+
+For scripted installs: `Ellis-Setup.exe --silent --accept-terms`. The `--accept-terms` flag states that whoever runs it has read and accepted the terms of use; without it, a silent install does nothing.
 
 To uninstall, go to **Settings > Apps > Installed apps > Ellis > Uninstall**. You choose whether to keep your settings and quarantine, and whether to undo any Windows hardening.
 
@@ -52,11 +72,16 @@ Because the free tiers above are for non-commercial use, Ellis is free software 
 
 ## Building from source
 
-You need Windows 10 or 11 and Python 3.13 with `pyinstaller`, `pywebview`, `pystray`, `pillow`, `pythonnet` and (optionally) `yara-python`. Then run:
+You need Windows 10 or 11 and Python 3.13. Install the exact build tools, then build:
 
+```powershell
+py -3.13 -m pip install --require-hashes -r requirements-build.txt
+```
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
+
+`requirements-build.txt` pins every build tool and dependency by version and SHA-256. Releases are built the same way by [`.github/workflows/release.yml`](.github/workflows/release.yml) whenever a release is published.
 
 The build uses `py -3.13`. To use a different Python, set `ELLIS_PYTHON` to its full path. The installer, the app folder and the SHA-256 end up in `dist\`.
 
@@ -66,6 +91,27 @@ The build uses `py -3.13`. To use a different Python, set `ELLIS_PYTHON` to its 
 ## Reporting a security problem
 
 Please don't open a public issue for a vulnerability. See [SECURITY.md](SECURITY.md).
+
+## Wrong rating?
+
+In Ellis, choose **Allow** on a file you trust. To get a rule fixed for everyone, use the **Wrong detection** issue form. Software publishers are welcome to report too. [DETECTIONS.md](DETECTIONS.md) explains how ratings are made and how disputes are handled.
+
+## Project policies
+
+| | |
+|---|---|
+| [TERMS.md](TERMS.md) | terms of use and disclaimer |
+| [PRIVACY.md](PRIVACY.md) | what Ellis keeps and sends |
+| [DETECTIONS.md](DETECTIONS.md) | how files are rated, and how to dispute a rating |
+| [SECURITY.md](SECURITY.md) | reporting vulnerabilities |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | how to contribute (commits must be signed off) |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | how to behave in project spaces |
+| [SUPPORT.md](SUPPORT.md) | what help to expect (best effort, no guarantees) |
+| [GOVERNANCE.md](GOVERNANCE.md) | who runs Ellis, how releases are made, funding |
+| [TRADEMARKS.md](TRADEMARKS.md) | using the Ellis name and logo |
+| [CHANGELOG.md](CHANGELOG.md) | what changed in each version |
+
+**Not a commercial product.** Ellis is free and open source, supplied outside any commercial activity. It has no price, no paid edition, no paid support, no advertising and no telemetry. See [GOVERNANCE.md](GOVERNANCE.md).
 
 ## Licence
 
@@ -79,7 +125,8 @@ It comes with **no warranty**: see sections 15 and 16 of the licence. The entire
 
 Ellis includes third-party software under its own licences: Python, pywebview, pystray, Pillow, pythonnet, YARA and others. They're listed in [LICENSES.txt](LICENSES.txt), with full texts in [licenses/](licenses/).
 
-- **Name, logo and mascot:** the Ellis name, the shield logo and Pixel the gatekeeper are original to this project. The licence covers the code, not the right to present a modified version as the official Ellis.
+- **Name, logo and mascot:** the Ellis name, the shield logo and Pixel the gatekeeper are original to this project. The licence covers the code, not the right to use them as the name or brand of a modified version. See [TRADEMARKS.md](TRADEMARKS.md).
 - **Trademarks:** Microsoft, Windows and Microsoft Defender are trademarks of the Microsoft group of companies. Other names belong to their owners and are used only to identify their products.
+- **AI assistance:** Ellis was designed and written with the help of an AI coding assistant, Claude Code. Copyright is claimed only as far as the law allows. Ellis is not made or endorsed by Anthropic.
 
 Ellis is named after James Ellis, the British engineer who worked out public-key encryption in secret in 1970. The project has no connection to him or his family.

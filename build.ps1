@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Ellis authors
 <#
   Ellis build: app (onedir) -> uninstall.exe -> payload.zip -> Ellis-Setup-1.1.0.exe -> SHA-256.
 
@@ -47,6 +49,7 @@ $Buddy     = Join-Path $Root 'assets\buddy.png'
 $Yara      = Join-Path $Root 'yara_rules\ellis.yar'
 $Licenses  = Join-Path $Root 'LICENSES.txt'
 $LicDir    = Join-Path $Root 'licenses'
+$Terms     = Join-Path $Root 'TERMS.md'
 $Wizard    = Join-Path $Root 'installer\wizard'
 $Hooks     = Join-Path $Root 'installer\hooks'
 $SetupName = "Ellis-Setup-$Version"
@@ -73,7 +76,7 @@ Step 'Checking inputs'
 if (-not (Test-Path -LiteralPath $Py))                         { Fail "Python not found at $Py (set ELLIS_PYTHON to override)." }
 if (-not (Test-Path -LiteralPath $Entry))                      { Fail "The app entry point is missing: $Entry. The backend (app.py) has to exist before the app can be built." }
 if (-not (Test-Path -LiteralPath (Join-Path $UiDir 'index.html'))) { Fail "The app UI is missing: $(Join-Path $UiDir 'index.html'). The ui\ folder has to exist before the app can be built." }
-foreach ($f in @($Ico, $Png, $Buddy, $Licenses, (Join-Path $LicDir 'GPL-3.0.txt'), (Join-Path $Root 'assets\version-app.txt'), (Join-Path $Root 'assets\version-setup.txt'),
+foreach ($f in @($Ico, $Png, $Buddy, $Licenses, $Terms, (Join-Path $LicDir 'GPL-3.0.txt'), (Join-Path $Root 'assets\version-app.txt'), (Join-Path $Root 'assets\version-setup.txt'),
                  (Join-Path $Root 'assets\version-uninstall.txt'), (Join-Path $Root 'installer\setup.py'),
                  (Join-Path $Root 'installer\uninstall.py'), (Join-Path $Wizard 'setup.html'))) {
     if (-not (Test-Path -LiteralPath $f)) { Fail "Missing build input: $f" }
@@ -138,6 +141,11 @@ $AppDir = Join-Path $Dist 'Ellis'
 # Licence files where people look for them: next to Ellis.exe, not only inside _internal\.
 Copy-Item -LiteralPath $Licenses -Destination $AppDir -Force
 Copy-Item -LiteralPath $LicDir -Destination $AppDir -Recurse -Force
+Copy-Item -LiteralPath $Terms -Destination (Join-Path $AppDir 'TERMS.txt') -Force
+# The policies TERMS.txt refers to, as plain text next to it.
+foreach ($doc in 'PRIVACY', 'DETECTIONS', 'TRADEMARKS', 'SUPPORT') {
+    Copy-Item -LiteralPath (Join-Path $Root "$doc.md") -Destination (Join-Path $AppDir "$doc.txt") -Force
+}
 # The scan-view design demo is for development only: every page in ui\ would get the Python API, so it is not shipped.
 $demo = Join-Path $AppDir '_internal\ui\scanview-demo.html'
 if (Test-Path -LiteralPath $demo) { Remove-Item -LiteralPath $demo -Force }
@@ -162,6 +170,7 @@ $setupArgs = $common + $slim + @('--onefile', '--name', $SetupName, '--icon', $I
     '--version-file', (Join-Path $Root 'assets\version-setup.txt'),
     '--distpath', $Dist, '--paths', (Join-Path $Root 'installer'),
     '--add-data', "$Payload;.",
+    '--add-data', "$Terms;.",
     '--add-data', "$Wizard;wizard",
     (Join-Path $Root 'installer\setup.py'))
 Run-PyInstaller $setupArgs 'the installer'

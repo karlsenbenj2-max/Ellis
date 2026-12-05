@@ -1,22 +1,21 @@
 /*
-    ellis_rules.yar  -  file-based detection rules (blue-team lab)
+    SPDX-License-Identifier: GPL-3.0-or-later
+    Copyright (C) 2026 The Ellis authors
 
-    Reusable, tool-agnostic signatures for the behaviours Ellis's scanner cares
-    about. Every rule is exercised by ../run_tests.py against harmless fixture
-    files in ../samples (true positives) and deliberate near-misses (no false
-    positives).
+    ellis.yar  -  Ellis's file-based detection rules
+
+    Signatures for the behaviours Ellis's scanner looks for. Each rule describes
+    what a file does or contains, never who made it (see DETECTIONS.md).
 
     Design notes:
       * `filesize` guards keep the text/script rules off large binaries and cap
-        scan cost - the same discipline a production ruleset uses.
-      * Each rule carries severity + MITRE ATT&CK ids so a consumer (Ellis, or a
-        SIEM/EDR) can map a hit straight to a score and a technique.
-      * All test fixtures are INERT TEXT (and one 2-byte 'MZ' stub). No EICAR,
-        nothing executable - running the lab never trips a real antivirus.
+        scan cost.
+      * Each rule carries a severity and MITRE ATT&CK ids, so a hit maps straight
+        to a score and a technique.
+      * The rules are tested only against harmless text fixtures. No live
+        malware is used or kept in this project.
 
-    Author:  Ellis detection lab
     Version: 1.1 (2026-12-06)
-    License: MIT
 */
 
 private rule TextLike {

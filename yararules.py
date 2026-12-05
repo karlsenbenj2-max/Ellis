@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Ellis authors
 """yararules.py - optional YARA detection layer for Ellis.
 
 Loads a curated, bundled rule set (yara/ellis.yar) once, and scans file data

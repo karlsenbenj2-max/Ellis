@@ -1,0 +1,59 @@
+name: Wrong detection
+description: Ellis rated a safe file as risky, or missed a risky one.
+title: "Wrong detection: "
+labels: ["detection"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks. [DETECTIONS.md](../blob/main/DETECTIONS.md) explains how ratings work.
+
+        - **Don't attach or link the file itself**, and don't post live malware. The SHA-256 is enough.
+        - Remove your Windows user name and any personal folder names from paths before posting.
+        - If you publish the software and would rather not post publicly, use private reporting from the Security tab instead.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What went wrong?
+      options:
+        - A safe file was rated too high (false positive)
+        - A harmful file was rated too low (missed)
+    validations:
+      required: true
+  - type: input
+    id: sha256
+    attributes:
+      label: SHA-256 of the file
+      description: In Ellis, select the file and click "Copy SHA-256".
+    validations:
+      required: true
+  - type: input
+    id: name
+    attributes:
+      label: File name, product and version
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Where it came from
+      description: The official download page, if there is one.
+  - type: textarea
+    id: reasons
+    attributes:
+      label: The rating and reasons Ellis showed
+      description: Copy them from the file's "Why" section.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Ellis version
+      placeholder: "1.1.0"
+  - type: checkboxes
+    id: ack
+    attributes:
+      label: Before you post
+      options:
+        - label: I haven't attached the file or a link to it, and I've removed personal details from paths.
+          required: true

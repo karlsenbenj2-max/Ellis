@@ -1,10 +1,12 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+   Copyright (C) 2026 The Ellis authors */
 /* Ellis Setup wizard. Talks to installer/setup.py through window.pywebview.api.
    Opened directly in a browser (no pywebview) it runs against a demo API so the pages can be
    reviewed: setup.html?page=location&theme=dark&existing=1&running=1&error=1 */
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const PAGES = ['welcome', 'about', 'location', 'options', 'install', 'finish'];
+  const PAGES = ['welcome', 'about', 'terms', 'location', 'options', 'install', 'finish'];
   const q = new URLSearchParams(location.search);
   let api = null, info = null, check = null, page = 'welcome', checkSeq = 0, polling = null, finished = false;
 
@@ -22,6 +24,8 @@
       { key: 'lnk', label: 'Create shortcuts', state: prog.f < 1 ? 'wait' : 'ok' },
       { key: 'run', label: 'Start with Windows', state: prog.f < 1 ? 'wait' : 'skip' }];
     return {
+      terms: async () => 'ELLIS - TERMS OF USE AND DISCLAIMER\n\n(demo preview: Setup shows the full TERMS.md here)\n\n'
+        + '1. FREE SOFTWARE, PROVIDED "AS IS"\n\nEllis is free software ...\n'.repeat(12),
       info: async () => ({ version: '1.1.0', dir: 'C:\\Users\\you\\AppData\\Local\\Programs\\Ellis',
         need: '62 MB', data_dir: 'C:\\Users\\you\\AppData\\Local\\Ellis', existing,
         start_menu: true, desktop: false, autostart: false, log: 'C:\\Users\\you\\AppData\\Local\\Temp\\Ellis-setup.log' }),
@@ -77,7 +81,7 @@
     const idx = PAGES.indexOf(name);
     document.querySelectorAll('#steps li').forEach((li, i) => {
       li.classList.toggle('now', i === idx || (name === 'error' && li.dataset.step === 'install'));
-      li.classList.toggle('done', idx >= 0 ? i < idx : i < 4);
+      li.classList.toggle('done', idx >= 0 ? i < idx : i < PAGES.indexOf('install'));
       li.toggleAttribute('aria-current', i === idx);
     });
     closeAsk();
@@ -85,7 +89,7 @@
     back.hidden = name === 'finish' || name === 'error';
     back.disabled = name === 'welcome' || name === 'install';
     next.hidden = name === 'error';
-    next.disabled = name === 'install';
+    next.disabled = name === 'install' || (name === 'terms' && !accepted());
     cancel.hidden = name === 'finish';
     cancel.disabled = name === 'install';
     cancel.textContent = name === 'error' ? 'Close' : 'Cancel';
@@ -102,6 +106,7 @@
   }
 
   function status(t) { $('status').textContent = t || ''; }
+  function accepted() { return $('o-accept').checked; }
 
   const hopped = {};
   function hopOnce(id) {            // one hop the first time a page with a buddy appears
@@ -160,6 +165,7 @@
 
   // ---------------------------------------------------------------- install
   async function startInstall() {
+    if (!accepted()) { show('terms'); return; }       // never install without the user's acceptance
     const r0 = await validate(true);
     if (!r0 || !r0.ok) { show('location'); return; }
     if (r0.running) {
@@ -172,7 +178,7 @@
     $('h-install').textContent = { install: 'Installing', upgrade: 'Upgrading', repair: 'Repairing' }[mode()];
     setText('dir', check.path);
     const r = await api.install({ dir: check.path, start_menu: $('o-start').checked, desktop: $('o-desktop').checked,
-      autostart: $('o-auto').checked });
+      autostart: $('o-auto').checked, accepted: accepted() });
     if (!r.ok) { fail(r.error, info.log); return; }
     polling = setInterval(poll, 120);
   }
@@ -242,6 +248,7 @@
       if (!r || !r.ok) { $('dir').focus(); return; }
       $('dir').value = r.path;
     }
+    if (page === 'terms' && !accepted()) { $('o-accept').focus(); return; }
     if (page === 'options') { startInstall(); return; }
     if (page === 'finish') { finished = true; api.finish($('o-launch').checked); return; }
     show(PAGES[i + 1]);
@@ -258,6 +265,8 @@
     api = a;
     if (window.Buddy) { Buddy.mount(); Buddy.start(); }
     info = await api.info();
+    try { $('terms-text').textContent = (api.terms && await api.terms()) || ''; } catch (e) { /* shown below */ }
+    if (!$('terms-text').textContent) $('terms-text').textContent = 'The terms of use could not be loaded. They are in TERMS.md with Ellis on GitHub.';
     setText('version', info.version);
     setText('need', info.need);
     setText('dir', info.dir);
@@ -272,6 +281,7 @@
     $('ask-yes').onclick = () => { const f = askYes; closeAsk(); if (f) f(); };
     $('browse').onclick = async () => { const p = await api.browse($('dir').value); if (p) { $('dir').value = p; validate(true); } };
     $('dir').addEventListener('input', () => validate(false));
+    $('o-accept').addEventListener('change', () => { if (page === 'terms') $('next').disabled = !accepted(); });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { e.preventDefault(); if ($('bar').classList.contains('asking')) closeAsk(); else cancel(); return; }
       if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement) && !(e.target instanceof HTMLInputElement && e.target.type === 'checkbox')) {

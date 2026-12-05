@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+   Copyright (C) 2026 The Ellis authors */
 /* scanview.js: Ellis "Threat scan in progress" screen (SPEC v1.2).
  *
  * Standalone, no dependencies, no network. Exposes a global `ScanView`:

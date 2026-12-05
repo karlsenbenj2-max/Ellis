@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+   Copyright (C) 2026 The Ellis authors */
 /* Ellis UI. Plain CSS, no web fonts, no external requests. */
 
 :root {
@@ -256,6 +258,7 @@ input:focus-visible { outline-offset: 0; border-color: var(--rust); }
 .d-sec { margin-top: 16px; }
 .d-sec > h3 { font: 600 var(--t12)/1.2 var(--f-text); text-transform: uppercase; letter-spacing: .06em; color: var(--ink-2); margin-bottom: 6px; }
 .d-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+.d-note { color: var(--ink-2); font-size: var(--t12); margin-top: 8px; max-width: 60ch; }
 .d-fix { border-left: 2px solid var(--rust); padding: 2px 0 2px 10px; overflow-wrap: anywhere; white-space: pre-wrap; }
 
 .facts { display: grid; grid-template-columns: 96px 1fr; gap: 3px 12px; margin: 0; }

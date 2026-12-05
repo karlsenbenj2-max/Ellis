@@ -31,6 +31,13 @@ Two things are not in scope:
 - **Malware that Ellis doesn't detect (false negatives) and safe files that it flags (false positives).** Please report these as normal issues, and **never attach live malware**: give its SHA-256 instead.
 - **Bugs in third-party components** (Python, pywebview, pystray, YARA, WebView2). Please report those upstream as well.
 
+## Other private reports
+
+The same private channel (**Security > Report a vulnerability**) is also for:
+- **Fake or tampered copies of Ellis**, such as a download site or installer that pretends to be Ellis. Include the link and the file's SHA-256.
+- **Rating disputes from software publishers** who would rather not post publicly (see [DETECTIONS.md](DETECTIONS.md)).
+- **Legal notices about the project's content.** Copyright notices can also go through [GitHub's DMCA process](https://docs.github.com/site-policy/content-removal-policies/dmca-takedown-policy).
+
 ## Safe harbour
 
 Good-faith research on your own PC, following this policy, is welcome. Please don't test against other people's computers or data, and give a reasonable time for a fix before you publish details.

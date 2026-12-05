@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Ellis authors
 """Runs a PowerShell script as administrator without putting it in a file first.
 
 A script saved under %LOCALAPPDATA% and then run as admin can be swapped by any program the user runs, between the

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Ellis authors
 """Ellis uninstaller (uninstall.exe, lives in the install folder).
 
     uninstall.exe                         window: confirm, remove, done

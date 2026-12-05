@@ -1,0 +1,125 @@
+ELLIS - TERMS OF USE AND DISCLAIMER
+===================================
+
+Please read these terms before you download, install or use Ellis.
+
+By downloading, installing, running or using Ellis, you confirm that you have read these terms, understand them and accept them. If you do not accept them, do not download, install or use Ellis.
+
+"Ellis" means the Ellis software, its installer, its uninstaller and its documentation. "The authors" means The Ellis authors and everyone who has contributed to Ellis.
+
+The documents these terms refer to (PRIVACY, DETECTIONS, TRADEMARKS and SUPPORT) are in the source code as .md files, and in the install folder as .txt files.
+
+
+1. FREE SOFTWARE, PROVIDED "AS IS"
+
+Ellis is free software under the GNU General Public License, version 3 or later (the "GPL"). It is given away free of charge and is provided "AS IS", without warranty of any kind, express or implied. This includes, but is not limited to:
+- any warranty of merchantability
+- any warranty of fitness for a particular purpose
+- any warranty of non-infringement
+- any warranty that Ellis will be accurate, reliable, error-free, uninterrupted or free of defects
+
+How these terms relate to the GPL:
+- These terms are additional terms under section 7 of the GPL. Sections 1 to 4 and 9 add a warranty disclaimer and a limitation of liability (section 7(a)). Section 6 covers modified versions and names (sections 7(b) to 7(f)).
+- The rest of these terms are information and notices, not conditions of the licence.
+- Accepting these terms in Setup means you acknowledge them. It is not a condition of your rights under the GPL, and nothing here takes away any right the GPL gives you.
+- If these terms and the GPL ever conflict, the GPL prevails.
+
+
+2. YOU USE ELLIS AT YOUR OWN RISK
+
+You decide to download, install and use Ellis. You accept all risk that comes from that decision, including:
+- Downloading and running a program from the internet.
+- Overriding warnings. Ellis is not code-signed, so Windows SmartScreen, your browser or your antivirus may warn about it or block it. If you choose "More info" and "Run anyway", "Keep" or any similar option, that is your own decision, and you accept the risk of it.
+- Checking the download. Check that the installer's SHA-256 matches the one published on the official release page. If it doesn't, do not run it.
+- Every action you take in Ellis, including:
+  - moving files to quarantine or deleting them
+  - stopping programs
+  - removing start-up entries
+  - changing Windows security settings ("Harden Windows") and undoing them
+  - creating restore points
+  - restarting into the Microsoft Defender Offline scan
+  - installing updates through winget
+  - uninstalling Ellis
+
+  Ellis asks before it changes anything important, but the decision is yours. If your computer is managed by an employer, school or other organisation, ask its IT staff before changing security settings.
+
+Keep backups of anything that matters to you before you use Ellis.
+
+
+3. NO GUARANTEE OF SECURITY, AND RATINGS ARE OPINIONS
+
+Ellis is a second opinion, not a complete security product:
+- It can miss threats.
+- It can flag safe files as risky (false positives). Acting on a false positive, for example quarantining a file a program needs, can stop that program from working.
+- It does not replace Microsoft Defender or any other antivirus. Keep yours switched on.
+- It has not been certified or tested by any antivirus testing lab.
+
+Ellis's ratings and labels (such as "Suspicious" or "High risk") are automated opinions, made by published rules from the reasons Ellis shows. They are not statements of fact about any file, program, company or person. "Listed as known malware" reports what a third-party threat list or Microsoft Defender says about the file's fingerprint. How ratings work, and how to dispute one, is explained in DETECTIONS.md.
+
+Nothing Ellis shows you is professional security, legal or technical advice.
+
+
+4. LIMITATION OF LIABILITY
+
+To the maximum extent permitted by applicable law, the authors are not liable to you or anyone else for any damages or losses. This applies however they are caused and under any theory of liability (contract, tort, negligence or otherwise). It covers:
+- direct, indirect, incidental, special, consequential or punitive damages
+- loss or corruption of data
+- damage to your computer, its operating system or its programs
+- infection by malware
+- lost time, profits or business
+
+It covers damages or losses that arise from downloading, installing, running, using, being unable to use, or uninstalling Ellis. It applies even if the authors were told such damage was possible.
+
+
+5. ONLINE SERVICES
+
+Ellis can use third-party services if you switch them on: CIRCL, Team Cymru, VirusTotal and abuse.ch. Those services are run by others, under their own terms and privacy policies:
+- You are responsible for following those terms, including any "non-commercial use only" limits that come with your own API keys. Businesses may need a paid licence from those services.
+- The authors do not control those services, and are not responsible for their availability, their results or how they handle what they receive.
+
+
+6. MODIFIED VERSIONS, THE ELLIS NAME, AND OFFICIAL COPIES
+
+These are additional terms under section 7 of the GPL. They apply to anyone who conveys Ellis or a modified version of it:
+- (b) Keep these notices. Keep the copyright notice, LICENSES.txt, these terms and the "no warranty" notices in every copy you convey.
+- (c) Mark modified versions. A modified version must be clearly marked as changed, and must not be presented as an official release of Ellis. This includes its program name, installer name, window titles and download page.
+- (d) Don't use the authors for publicity. Do not use the names of the authors or contributors to promote a modified version.
+- (e) No trademark rights. The GPL does not grant any right to use the name "Ellis", the shield logo or the Pixel mascot as the name or brand of a modified version. You may still say truthfully that your version is based on Ellis. See TRADEMARKS.md.
+- (f) Indemnify the authors for promises you make. If you convey Ellis or a modified version and take on contractual liability to the recipients (for example a warranty or a support contract), you must indemnify the authors against any liability that those promises put directly on them.
+
+Official copies of Ellis come only from the official GitHub releases of this project. The authors are not responsible for copies obtained anywhere else, or for modified versions.
+
+
+7. YOUR RESPONSIBILITY TO USE IT LAWFULLY
+
+You are responsible for using Ellis lawfully where you are, and only on computers you own or are authorised to manage. Ellis only examines the computer it runs on.
+
+
+8. NO SUPPORT OR UPDATES PROMISED
+
+Ellis is a volunteer project. The authors have no obligation to provide support, answer questions, fix problems, release updates, or keep Ellis or its download available. See SUPPORT.md.
+
+
+9. YOUR LOCAL LAWS
+
+Some countries and states do not allow some warranties to be excluded, or some liability to be limited. Consumer-protection laws are an example. Where that is the case:
+- These terms apply to the fullest extent the law allows.
+- Nothing in them limits any liability that cannot lawfully be limited.
+
+If any part of these terms cannot be enforced, the rest still applies.
+
+
+10. NOT A COMMERCIAL PRODUCT
+
+Ellis is free and open-source software, developed and supplied outside the course of any commercial activity:
+- The authors do not sell it, charge for it, sell support for it or advertise in it.
+- They do not collect personal data through it.
+- They have no paid edition.
+
+
+11. CHANGES
+
+New versions of Ellis may come with updated terms. The terms that apply to a copy of Ellis are the ones included with that copy, as TERMS.txt in the install folder.
+
+
+Copyright (C) 2026 The Ellis authors. Ellis is an independent project and is not made or endorsed by Anthropic.

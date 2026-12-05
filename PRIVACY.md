@@ -16,7 +16,13 @@ Everything Ellis keeps is in `%LOCALAPPDATA%\Ellis`, inside your own Windows use
 
 Your VirusTotal and abuse.ch keys are encrypted with Windows (DPAPI) for your account, and are never shown to the app's page. If Windows can't encrypt a key, Ellis doesn't save it.
 
-When you uninstall, you choose whether to delete this folder.
+You can delete any of it at any time: close Ellis (including from the tray), then delete the folder. When you uninstall, you choose whether to delete it.
+
+## Downloading Ellis
+
+Ellis is downloaded from GitHub, which logs downloads and visits under the [GitHub privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement). The Ellis authors don't get those logs, apart from GitHub's anonymous download counts.
+
+If you post a log or a screenshot in an issue, remove your Windows user name and personal folder names first. Issues are public.
 
 ## What leaves your PC, and only if you turn it on
 
@@ -31,7 +37,13 @@ When you uninstall, you choose whether to delete this folder.
 
 **Threat-list updates are off until you add an abuse.ch Auth-Key.** With a key, Ellis downloads the recent MalwareBazaar and URLhaus lists about every 6 hours and checks against them on your PC. Nothing about your files is sent. Your key travels in the download address, as abuse.ch requires.
 
-Each of these services has its own privacy policy. The services see your IP address, as with any internet connection.
+Each of these services is run by its own operator, under its own privacy policy:
+- [CIRCL](https://www.circl.lu/services/hashlookup/)
+- [Team Cymru](https://team-cymru.com/privacy)
+- [VirusTotal (Google)](https://docs.virustotal.com/docs/privacy-policy)
+- [abuse.ch](https://abuse.ch/privacy-policy/)
+
+As with any internet connection, the services see your IP address, and your network sees which services you contact. The Ellis authors never receive any of this.
 
 ### Other connections, only when you ask
 

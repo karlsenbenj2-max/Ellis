@@ -31,9 +31,24 @@ certified or tested by any antivirus testing lab.
 Ellis is an independent project and is not made or endorsed by Anthropic.
 The little buddy in the app's sidebar, on the scan screen and in the opening
 animation is Pixel the gatekeeper, an original character made for Ellis.
-The Ellis name and shield logo are original to this project. The GPL covers
-the code; it gives no right to present a modified version as the official
-Ellis (see section 7 of the GPL).
+The Ellis name, the shield logo and Pixel are original to this project. The
+GPL covers the code. It gives no right to use them as the name or brand of a
+modified version (see TRADEMARKS.md).
+
+ADDITIONAL TERMS UNDER SECTION 7 OF THE GPL. Ellis's terms of use and
+disclaimer are in TERMS.txt next to this file (TERMS.md in the source code).
+Under section 7 of the GPL, they add:
+  - a further warranty disclaimer and limitation of liability (7(a))
+  - the requirement to keep legal notices (7(b))
+  - the requirement to mark modified versions as different (7(c))
+  - a limit on using the authors' names for publicity (7(d))
+  - declining trademark rights in the Ellis name and logo (7(e))
+  - indemnity from redistributors who take on liability (7(f))
+They take away no right the GPL gives you. Where they conflict with the GPL,
+the GPL prevails.
+
+Ellis's detection rules (yara_rules/ellis.yar) are part of Ellis, under the
+same GPL-3.0-or-later licence.
 
 The source code is published with each release, together with the build
 script (build.ps1) used to make the installer.
@@ -237,15 +252,6 @@ and a link to the full text is given.
    POSSIBILITY OF SUCH DAMAGE.
 
 
-ONLINE SERVICES (OPTIONAL, OFF BY DEFAULT)
------------------------------------------
-If you turn on online lookups, Ellis sends a file's SHA-256 fingerprint
-(never the file) to VirusTotal and/or MalwareBazaar. Those services have their
-own terms of use and privacy policies:
-   https://www.virustotal.com/gui/terms-of-service
-   https://bazaar.abuse.ch/faq/
-
-
 ONLINE SERVICES (all optional, and OFF until you turn them on)
 --------------------------------------------------------------
 When online look-ups or threat-list updates are switched on, Ellis contacts
@@ -256,6 +262,8 @@ affiliated with, sponsored by or endorsed by any of them.
 
   - CIRCL hashlookup (Computer Incident Response Center Luxembourg), to
     recognise known-good files. https://www.circl.lu/services/hashlookup/
+    Known-good results come from the CIRCL hashlookup database, (c) CIRCL,
+    available under the Creative Commons Attribution licence (CC BY).
   - Team Cymru Malware Hash Registry, queried over DNS with a file's MD5.
     Free for non-commercial use. https://www.team-cymru.com/mhr
   - VirusTotal (needs your own free API key). The free public API is for
@@ -270,6 +278,7 @@ TRADEMARKS
 ----------
 Microsoft, Windows, Microsoft Defender and Microsoft Edge are trademarks of
 the Microsoft group of companies. VirusTotal, abuse.ch, MalwareBazaar,
-URLhaus, CIRCL, Team Cymru and the other product and company names
-mentioned in Ellis are trademarks of their respective owners. They are used only to name those products and services,
-and their use does not imply any affiliation with or endorsement by them.
+URLhaus, CIRCL, Team Cymru, Claude, Claude Code, Anthropic and the other
+product and company names mentioned in Ellis belong to their respective
+owners. They are used only to name those products and services, and their use
+does not imply any affiliation with or endorsement by them.

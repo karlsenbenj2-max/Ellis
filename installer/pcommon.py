@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Ellis authors
 """Shared helpers for Ellis Setup and the uninstaller (Windows only, standard library only).
 
 Everything here is per-user: HKCU registry, %LOCALAPPDATA%, the user's Start menu. Nothing needs

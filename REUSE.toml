@@ -1,0 +1,10 @@
+# Licence and copyright for Ellis's own files that can't carry a header comment (format: https://reuse.software).
+# Source files carry their own SPDX header. The licence texts in LICENSE and licenses/ are the unchanged texts
+# published by their authors, and third-party components are listed in LICENSES.txt.
+version = 1
+
+[[annotations]]
+path = ["assets/**", "ui/*.png", "ui/*.svg", "*.md", "requirements-build.txt", "LICENSES.txt", ".github/**", ".gitignore", ".gitattributes", "yara_rules/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 The Ellis authors"
+SPDX-License-Identifier = "GPL-3.0-or-later"

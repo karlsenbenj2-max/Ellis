@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Ellis authors
 """Ellis "Other" page: software updates (winget), device security, Wi-Fi check, temporary files, restore point
 and Windows Settings shortcuts. See SPEC.md, "v1.1 additions".
 

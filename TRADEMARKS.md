@@ -1,0 +1,25 @@
+# The Ellis name and logo
+
+The code is free under the GPL. The name and logo are kept separate. That way people can always tell an official Ellis release from someone else's copy, which matters a lot for security software, where a fake copy can do real harm.
+
+"Ellis" (as the name of this software), the shield logo and the Pixel mascot are used by The Ellis authors to identify official releases. They aren't registered trademarks. The GPL licence doesn't grant any right to use them as a brand, as section 7(e) of the GPL allows, and as section 6 of [TERMS.md](TERMS.md) states.
+
+## You may, without asking
+
+- Say truthfully that your project is "based on Ellis", "a fork of Ellis" or "compatible with Ellis".
+- Use the name to refer to Ellis in articles, reviews, tutorials, videos and talks.
+- Hand out **unmodified** official releases under the name Ellis, if you link to the official release page and don't charge for the software.
+
+## Please don't
+
+- Call a **modified** version "Ellis", or use the shield logo or Pixel as its icon or branding. Give it a different name and icon, and make clear it's not the official release.
+- Use the name or logo in a way that suggests the authors made, checked or endorse your product.
+- Use the name or logo for anything harmful, deceptive or unlawful, such as fake "Ellis" downloads, scareware or support scams.
+- Register domains, app-store listings or social accounts that could be mistaken for official Ellis ones.
+
+## Other names in Ellis
+
+- Microsoft, Windows, Microsoft Defender and Microsoft Edge are trademarks of the Microsoft group of companies.
+- VirusTotal, abuse.ch, MalwareBazaar, URLhaus, CIRCL, Team Cymru, Claude, Claude Code and Anthropic belong to their owners.
+
+Ellis uses these names only to identify those products and services. That doesn't mean any of them is affiliated with or endorses Ellis.

@@ -1,8 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Ellis authors
 """Ellis Setup: a per-user installer with a pywebview wizard.
 
     Ellis-Setup-1.1.0.exe                       wizard
-    Ellis-Setup-1.1.0.exe --silent [--dir PATH] [--no-shortcuts] [--no-register]
+    Ellis-Setup-1.1.0.exe --silent --accept-terms [--dir PATH] [--no-shortcuts] [--no-register]
                                [--desktop-shortcut] [--autostart] [--launch]
+
+The wizard installs only after the user ticks that they accept TERMS.md (terms of use and disclaimer). A silent install
+needs --accept-terms, which states that whoever runs it has read and accepts those terms.
 
 --silent installs with the defaults (Start-menu shortcut, no desktop shortcut, no start-up entry),
 closing a running Ellis from the target folder if needed. --no-register skips the registry
@@ -335,7 +340,14 @@ class Api:
         except Exception as e:  # noqa: BLE001
             return {'ok': False, 'error': str(e)}
 
+    @staticmethod
+    def terms():
+        return read_terms()
+
     def install(self, opts):
+        if opts.get('accepted') is not True:            # the page also checks; this is the gate that counts
+            return {'ok': False, 'error': 'Please read and accept the terms of use first.'}
+        C.log('terms of use accepted in the wizard')
         if self._thread and self._thread.is_alive():
             return {'ok': False, 'error': 'Setup is already running.'}
         self._thread = threading.Thread(target=self._inst.run, daemon=True, kwargs=dict(
@@ -391,6 +403,18 @@ def run_wizard(inst):
     return 0 if inst.p['state'] in ('done', 'idle') else 1
 
 
+def read_terms():
+    """TERMS.md: bundled next to the wizard when frozen, in the repository root when run from source."""
+    here = C.resource_dir()
+    for p in (os.path.join(here, 'TERMS.md'), os.path.join(os.path.dirname(here), 'TERMS.md')):
+        try:
+            with open(p, encoding='utf-8') as f:
+                return f.read()
+        except OSError:
+            continue
+    return ''
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog='Ellis-Setup', add_help=True)
     ap.add_argument('--silent', action='store_true')
@@ -401,6 +425,7 @@ def main(argv=None):
     ap.add_argument('--autostart', action='store_true')
     ap.add_argument('--launch', action='store_true')
     ap.add_argument('--payload')
+    ap.add_argument('--accept-terms', action='store_true')
     try:
         a = ap.parse_args(argv)
     except SystemExit:
@@ -421,6 +446,10 @@ def main(argv=None):
             C.message_box(f'Setup could not open its window:\n{e}\n\nA log is in {inst.p["log"]}.',
                           'Ellis Setup', C.MB_ICONERROR)
             return 1
+    if not a.accept_terms:
+        C.log('silent install refused: --accept-terms was not given (read TERMS.md first)')
+        return 2
+    C.log('terms of use accepted with --accept-terms')
     folder = a.dir or C.default_install_dir()
     if not a.dir:
         e = C.read_uninstall_entry() or {}
