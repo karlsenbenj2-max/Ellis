@@ -1,0 +1,1110 @@
+"""Ellis protection: settings, quarantine, real-time monitor, ransomware tripwire, Windows hardening script."""
+import os, re, json, time, ctypes, shutil, hashlib, threading, subprocess, datetime
+from ctypes import wintypes
+import engine as E
+import syscheck as S
+import elevate as V
+
+SETTINGS_FILE = os.path.join(E.APP_DIR, 'settings.json')
+LOG_FILE = os.path.join(E.APP_DIR, 'events.log')
+DEFAULTS = {'defender': True, 'online': False, 'vt_key': '', 'mb_key': '', 'auto_quarantine': True,
+            'rt_files': True, 'rt_processes': True, 'rt_network': True, 'rt_persistence': True, 'rt_clickfix': True,
+            'rt_defender': True, 'tripwire': False, 'notify': True, 'start_with_windows': False,
+            'realtime': False, 'show_clean': False,     # realtime: watch was on last time; show_clean: scan table toggle
+            'ui_theme': 'modern',                       # ui_theme: 'modern' (bunker) or 'legacy' (paper/ledger)
+            'daily_tasks': 'threat,check', 'rt_usb': True, 'explorer_menu': True,
+            'watch_folders': 'downloads,desktop',       # folders real-time protection watches (WATCH_CHOICES)
+            'auto_intel': True,                         # update the abuse.ch threat lists by themselves every 6 hours
+            'quiet_mode': True,                         # hold notifications while a full-screen game, video or slideshow runs
+            'check_reminders': True,                    # remind (in the app and by notification) to do the daily and weekly checks
+            'time_zone': ''}                            # the daily check's day: '' not chosen yet, 'auto' = Windows' zone, or a Windows zone key
+CHOICES = {'ui_theme': ('modern', 'legacy')}            # settings that only take one of a fixed set of values
+DAILY_TASKS = ('intel', 'threat', 'quick', 'check', 'updates')
+WEEKLY_TASKS = ('intel', 'restore', 'temp', 'full', 'check', 'updates')   # fixed order: lists first, restore point before clean-up
+WATCH_CHOICES = ('downloads', 'desktop', 'documents', 'onedrive')
+
+
+def valid_choice(key, value):
+    """True if key has no fixed set of values, or value is one of them."""
+    if key == 'daily_tasks':
+        parts = value.split(',') if isinstance(value, str) and value else []
+        return bool(parts) and all(p in DAILY_TASKS for p in parts) and len(set(parts)) == len(parts)
+    if key == 'time_zone':
+        import tzday
+        return isinstance(value, str) and tzday.valid(value)
+    if key == 'watch_folders':                     # may be empty: start-up folders are always watched
+        parts = value.split(',') if isinstance(value, str) and value else []
+        return all(p in WATCH_CHOICES for p in parts) and len(set(parts)) == len(parts)
+    return key not in CHOICES or value in CHOICES[key]
+
+
+# The API keys are stored encrypted by Windows for this user account (DPAPI), so the file alone (a backup, a copy, another
+# user on the PC) does not give them away. Programs running as you can still ask Windows to decrypt them: that is a
+# limit of every app that keeps a secret for you without asking for a password.
+SECRET_SETTINGS = ('vt_key', 'mb_key')
+SECRET_PREFIX = 'dpapi:'
+
+
+class _DataBlob(ctypes.Structure):
+    _fields_ = [('cbData', wintypes.DWORD), ('pbData', ctypes.POINTER(ctypes.c_char))]
+
+
+def _dpapi(data, encrypt):
+    crypt32, k32 = ctypes.WinDLL('crypt32'), ctypes.WinDLL('kernel32')
+    buf = ctypes.create_string_buffer(data, len(data))
+    ent_buf = ctypes.create_string_buffer(b'Ellis settings', 14)
+    blob_in = _DataBlob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    entropy = _DataBlob(14, ctypes.cast(ent_buf, ctypes.POINTER(ctypes.c_char)))
+    blob_out = _DataBlob()
+    fn = crypt32.CryptProtectData if encrypt else crypt32.CryptUnprotectData
+    if not fn(ctypes.byref(blob_in), None, ctypes.byref(entropy), None, None, 0x1, ctypes.byref(blob_out)):
+        raise OSError(ctypes.GetLastError(), 'DPAPI failed')
+    try:
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        k32.LocalFree(blob_out.pbData)
+
+
+def protect_secret(text):
+    import base64
+    return SECRET_PREFIX + base64.b64encode(_dpapi(text.encode('utf-8'), True)).decode('ascii') if text else ''
+
+
+def unprotect_secret(value):
+    """The key in plain text. '' when it was encrypted for another user or PC (it has to be entered again)."""
+    import base64
+    if not isinstance(value, str) or not value.startswith(SECRET_PREFIX):
+        return value if isinstance(value, str) else ''
+    try:
+        return _dpapi(base64.b64decode(value[len(SECRET_PREFIX):]), False).decode('utf-8')
+    except (OSError, ValueError):
+        return ''
+
+
+def load_settings():
+    s = dict(DEFAULTS)
+    try:
+        with open(SETTINGS_FILE, encoding='utf-8') as f:
+            s.update(json.load(f))
+    except (OSError, ValueError):
+        pass
+    plain = [k for k in SECRET_SETTINGS if isinstance(s.get(k), str) and s[k] and not s[k].startswith(SECRET_PREFIX)]
+    for k in SECRET_SETTINGS:
+        s[k] = unprotect_secret(s.get(k))
+    for k in list(CHOICES) + ['daily_tasks', 'time_zone']:
+        if not valid_choice(k, s.get(k)):
+            s[k] = DEFAULTS[k]
+    if plain:                                   # saved in plain text by an older version: encrypt them now
+        try:
+            save_settings(s)
+        except OSError:
+            pass
+    return s
+
+
+def save_settings(s):
+    out = dict(s)
+    for k in SECRET_SETTINGS:
+        if out.get(k):
+            try:
+                out[k] = protect_secret(out[k])
+            except OSError:                     # DPAPI unavailable: the key works until Ellis closes, but is not saved
+                out[k] = ''
+                log_event('warning', f'Windows could not encrypt the {"VirusTotal" if k == "vt_key" else "MalwareBazaar"} '
+                                     'key, so it was not saved. It works until Ellis closes; add it again after that.')
+    with open(SETTINGS_FILE, 'w', encoding='utf-8') as f:
+        json.dump(out, f, indent=1)
+
+
+LOG_MAX = 2 * 1024 * 1024                      # events.log is renamed to events.old.log past 2 MB, so it never grows forever
+
+
+def log_event(level, text):
+    line = f'{datetime.datetime.now():%Y-%m-%d %H:%M:%S}  {level.upper():8}  {text}'
+    try:
+        if os.path.getsize(LOG_FILE) > LOG_MAX:
+            os.replace(LOG_FILE, LOG_FILE[:-4] + '.old.log')
+    except OSError:
+        pass
+    try:
+        with open(LOG_FILE, 'a', encoding='utf-8') as f:
+            f.write(line + '\n')
+    except OSError:
+        pass
+    if level == 'action':
+        history_add('info', text[:1].upper() + text[1:], source='action')
+    return line
+
+
+# ----------------------------------------------------------------------------- protection history (30 days, on disk)
+HISTORY_FILE = os.path.join(E.APP_DIR, 'history.jsonl')
+HISTORY_DAYS, HISTORY_MAX = 30, 5000
+_hist_lock = threading.Lock()
+
+
+def history_add(level, title, detail='', path='', source=''):
+    e = {'time': datetime.datetime.now().isoformat(timespec='seconds'), 'level': level, 'title': str(title)[:400],
+         'detail': str(detail or '')[:3000], 'path': path or '', 'source': source}
+    with _hist_lock:
+        try:
+            with open(HISTORY_FILE, 'a', encoding='utf-8') as f:
+                f.write(json.dumps(e, ensure_ascii=False) + '\n')
+        except OSError:
+            pass
+
+
+def history_read(days=HISTORY_DAYS, before=None):
+    """Entries from the last `days` days, oldest first. before: ISO time; only entries older than it."""
+    cutoff = (datetime.datetime.now() - datetime.timedelta(days=days)).isoformat(timespec='seconds')
+    with _hist_lock:
+        try:
+            with open(HISTORY_FILE, encoding='utf-8') as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return []
+    out = []
+    for ln in lines:
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and str(e.get('time', '')) >= cutoff and (before is None or str(e.get('time', '')) < before):
+            out.append(e)
+    return out[-HISTORY_MAX:]
+
+
+def history_prune():
+    keep = history_read()
+    with _hist_lock:
+        tmp = HISTORY_FILE + '.tmp'
+        try:
+            with open(tmp, 'w', encoding='utf-8') as f:
+                f.writelines(json.dumps(e, ensure_ascii=False) + '\n' for e in keep)
+            os.replace(tmp, HISTORY_FILE)
+        except OSError:
+            pass
+
+
+# ----------------------------------------------------------------------------- staying out of the way
+_k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+_k32.GetCurrentThread.restype = wintypes.HANDLE
+_k32.SetThreadPriority.argtypes = [wintypes.HANDLE, ctypes.c_int]
+_k32.GetTickCount.restype = wintypes.DWORD
+_k32.CreateFileW.restype = wintypes.HANDLE
+_k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                             wintypes.DWORD, wintypes.HANDLE]
+_k32.ReadDirectoryChangesW.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD,
+                                       ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p, ctypes.c_void_p]
+_k32.CancelIoEx.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+_k32.CloseHandle.argtypes = [wintypes.HANDLE]
+INVALID_HANDLE = wintypes.HANDLE(-1).value
+
+
+def background_thread(on=True):
+    """Windows background mode for the calling thread: very low disk and memory priority as well as low CPU priority,
+    so a scan's reads wait behind whatever the user is doing (the thing lab performance tests measure)."""
+    try:
+        _k32.SetThreadPriority(_k32.GetCurrentThread(), 0x00010000 if on else 0x00020000)
+    except Exception:
+        pass
+
+
+class _LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [('cbSize', wintypes.UINT), ('dwTime', wintypes.DWORD)]
+
+
+def idle_seconds():
+    """Seconds since the last key press or mouse move."""
+    li = _LASTINPUTINFO(ctypes.sizeof(_LASTINPUTINFO), 0)
+    try:
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(li)):
+            return 999.0
+        return ((_k32.GetTickCount() - li.dwTime) & 0xFFFFFFFF) / 1000.0
+    except Exception:
+        return 999.0
+
+
+QUIET = {'enabled': True, 'at': 0.0, 'busy': False}
+
+
+def fullscreen_busy():
+    """True while a full-screen game or video, or a presentation, is running (Windows' own "busy" signal, the one
+    Focus assist uses). Asked at most every 5 seconds."""
+    now = time.time()
+    if now - QUIET['at'] < 5:
+        return QUIET['busy']
+    st = ctypes.c_int(0)
+    try:
+        ok = ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(st)) == 0
+    except Exception:
+        ok = False
+    QUIET['at'], QUIET['busy'] = now, bool(ok and st.value in (2, 3, 4))   # busy, Direct3D full screen, presentation
+    return QUIET['busy']
+
+
+def quiet_now():
+    return bool(QUIET['enabled']) and fullscreen_busy()
+
+
+class _SYSTEM_POWER_STATUS(ctypes.Structure):
+    _fields_ = [('ACLineStatus', ctypes.c_ubyte), ('BatteryFlag', ctypes.c_ubyte), ('BatteryLifePercent', ctypes.c_ubyte),
+                ('SystemStatusFlag', ctypes.c_ubyte), ('BatteryLifeTime', wintypes.DWORD), ('BatteryFullLifeTime', wintypes.DWORD)]
+
+
+def battery_saver_on():
+    s = _SYSTEM_POWER_STATUS()
+    try:
+        return bool(_k32.GetSystemPowerStatus(ctypes.byref(s))) and s.SystemStatusFlag == 1
+    except Exception:
+        return False
+
+
+METERED_PS = ('$p = [Windows.Networking.Connectivity.NetworkInformation, Windows.Networking.Connectivity, ContentType = WindowsRuntime]'
+              '::GetInternetConnectionProfile(); if ($p) { $c = $p.GetConnectionCost(); '
+              '"$($c.NetworkCostType)|$($c.Roaming)|$($c.OverDataLimit)" } else { "none" }')
+
+
+def connection_state():
+    """'offline', 'metered' (mobile data, roaming, or set as metered in Windows) or 'ok'."""
+    txt = E.run_ps_file(METERED_PS, timeout=30).strip()
+    if not txt or txt == 'none':
+        return 'offline'
+    parts = txt.split('|')
+    if len(parts) == 3 and (parts[0] in ('Fixed', 'Variable') or parts[1] == 'True' or parts[2] == 'True'):
+        return 'metered'
+    return 'ok'
+
+
+# ----------------------------------------------------------------------------- Windows notifications
+TOAST_APP_ID = 'Ellis.Protection'
+TOAST = {'aumid': '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe', 'held': []}
+
+
+def register_toast_app(icon_png=''):
+    """Registers Ellis as a notification sender for this Windows account (HKCU only), so notifications show
+    "Ellis" and its icon instead of "Windows PowerShell". The uninstaller removes the key."""
+    import winreg
+    try:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, 'Software\\Classes\\AppUserModelId\\' + TOAST_APP_ID) as k:
+            winreg.SetValueEx(k, 'DisplayName', 0, winreg.REG_SZ, 'Ellis')
+            if icon_png and os.path.isfile(icon_png):
+                winreg.SetValueEx(k, 'IconUri', 0, winreg.REG_SZ, icon_png)
+        TOAST['aumid'] = TOAST_APP_ID
+        return True
+    except OSError:
+        return False
+
+
+def flush_held_toasts():
+    """After a full-screen app closes: one notification summing up what was held back."""
+    held = TOAST['held']
+    if not held or quiet_now():
+        return
+    TOAST['held'] = []
+    n = len(held)
+    toast('Ellis: ' + ('1 thing' if n == 1 else f'{n} things') + ' to look at', held[-1] if n == 1 else
+          'While you were in a full-screen app. Open Ellis > Real-time protection to see them.', urgent=True)
+
+
+def toast(title, text, urgent=False):
+    if not urgent and quiet_now():
+        TOAST['held'].append(title + ': ' + text)
+        del TOAST['held'][:-50]
+        return
+    ps = ("[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null;"
+          "$t = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
+          "$x = $t.GetElementsByTagName('text'); $x.Item(0).AppendChild($t.CreateTextNode($env:G_T)) > $null;"
+          "$x.Item(1).AppendChild($t.CreateTextNode($env:G_M)) > $null;"
+          "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:G_A).Show([Windows.UI.Notifications.ToastNotification]::new($t))")
+    try:
+        subprocess.Popen([V.powershell_exe(), '-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps],
+                         env=dict(os.environ, G_T=title[:120], G_M=text[:240], G_A=TOAST['aumid']), creationflags=E.NOWIN)
+    except OSError:
+        pass
+
+
+# ----------------------------------------------------------------------------- quarantine
+XOR = bytes(b ^ 0x6B for b in range(256))      # stored scrambled so the file can never run or be opened by accident
+
+
+# Folders inside Windows that hold no part of Windows itself, where malware often drops files: those stay quarantinable.
+WINDOWS_DROP_DIRS = ('temp', 'tasks', 'tracing', os.path.join('system32', 'spool', 'drivers', 'color'))
+
+
+def windows_dir():
+    buf = ctypes.create_unicode_buffer(300)
+    n = ctypes.windll.kernel32.GetSystemWindowsDirectoryW(buf, 300)
+    return buf.value if 0 < n < 300 else os.environ.get('SystemRoot', r'C:\Windows')
+
+
+def quarantine_refused(path):
+    """Why Ellis must not move this file, or ''. Windows' own files (System32, drivers, userinit.exe...) are never
+    moved: Windows may not start without them. Junctions and short names are resolved first."""
+    win = os.path.normcase(os.path.normpath(windows_dir()))
+    for p in {os.path.normcase(os.path.normpath(path)), os.path.normcase(os.path.realpath(path))}:
+        if p.startswith(win + os.sep):
+            rest = p[len(win) + 1:]
+            if any(rest.startswith(d + os.sep) for d in WINDOWS_DROP_DIRS):
+                return ''
+            return ('it is part of Windows, and moving it could stop drivers loading or Windows starting. '
+                    'Run the Microsoft Defender Offline scan (Tools), which can repair or remove infected system files safely')
+    return ''
+
+
+def should_auto_quarantine(r, settings):
+    """The one rule for moving a file without asking, used by scans and real-time protection alike: Critical, matched
+    to known malware (a threat list, Defender or an online lookup), in a user folder, and not part of Windows."""
+    return (r.get('level') == 'critical' and bool(r.get('known_malware')) and bool(settings.get('auto_quarantine'))
+            and E.user_writable(r.get('path') or '') and not quarantine_refused(r.get('path') or ''))
+
+
+def quarantine(path, r=None):
+    """Moves a file into quarantine. Returns (ok, message)."""
+    if not os.path.isfile(path):
+        return False, 'file not found'
+    why = quarantine_refused(path)
+    if why:
+        log_event('info', f'did not quarantine {path}: part of Windows')
+        return False, why
+    st = os.stat(path)
+    h = hashlib.sha256()
+    qid = datetime.datetime.now().strftime('%Y%m%d-%H%M%S-') + os.urandom(3).hex()
+    d = os.path.join(E.QDIR, qid)
+    os.makedirs(d, exist_ok=True)
+    try:
+        with open(path, 'rb') as fi, open(os.path.join(d, 'payload.bin'), 'wb') as fo:
+            while True:
+                c = fi.read(4 * E.MB)
+                if not c:
+                    break
+                h.update(c)
+                fo.write(c.translate(XOR))
+        zone = ''
+        try:
+            with open(path + ':Zone.Identifier', encoding='utf-8', errors='replace') as f:
+                zone = f.read(4096)
+        except OSError:
+            pass
+        meta = {'id': qid, 'original_path': path, 'name': os.path.basename(path), 'size': st.st_size,
+                'sha256': h.hexdigest(), 'quarantined_at': datetime.datetime.now().isoformat(timespec='seconds'),
+                'level': (r or {}).get('level', '?'), 'score': (r or {}).get('score', 0), 'verdict': (r or {}).get('verdict', ''),
+                'reasons': [t for p, t, x in sorted((r or {}).get('reasons', []), key=lambda z: -z[0])[:8]], 'zone': zone}
+        with open(os.path.join(d, 'meta.json'), 'w', encoding='utf-8') as f:
+            json.dump(meta, f, indent=1)
+        if os.path.getsize(os.path.join(d, 'payload.bin')) != st.st_size:
+            raise OSError('copy incomplete')
+        os.chmod(path, 0o666)
+        os.remove(path)
+    except PermissionError:
+        shutil.rmtree(d, ignore_errors=True)
+        return False, ('the file is in use or protected. Close the program using it (or end it in Task Manager), '
+                       'then try again. If it keeps coming back, run the Microsoft Defender Offline scan (Tools).')
+    except OSError as e:
+        shutil.rmtree(d, ignore_errors=True)
+        return False, f'could not quarantine: {e}'
+    log_event('action', f'quarantined {path} -> {qid}')
+    return True, qid
+
+
+def quarantine_list():
+    items = []
+    try:
+        for qid in sorted(os.listdir(E.QDIR), reverse=True):
+            try:
+                with open(os.path.join(E.QDIR, qid, 'meta.json'), encoding='utf-8') as f:
+                    items.append(json.load(f))
+            except (OSError, ValueError):
+                pass
+    except OSError:
+        pass
+    return items
+
+
+QID_RX = re.compile(r'^\d{8}-\d{6}-[0-9a-f]{6}$')
+
+
+def _qdir(qid):
+    """The folder of one quarantined item. Refuses anything that is not a real quarantine id inside the quarantine
+    folder, so a crafted id can never point a delete or restore somewhere else."""
+    if not isinstance(qid, str) or not QID_RX.match(qid):
+        raise ValueError('not a quarantine id')
+    root = os.path.normcase(os.path.realpath(E.QDIR))
+    d = os.path.realpath(os.path.join(E.QDIR, qid))
+    if os.path.normcase(os.path.dirname(d)) != root or not os.path.isfile(os.path.join(d, 'meta.json')):
+        raise ValueError('no such quarantined item')
+    return d
+
+
+def _restore_target(meta):
+    """Where a restored file may go: the full path it came from, with the same file name. Never into Windows's own
+    folders; the ones ordinary programs write to (Windows\\Temp and the like) are allowed, as quarantine takes files from there."""
+    dest = meta.get('original_path')
+    if not isinstance(dest, str) or not re.match(r'^[A-Za-z]:\\', dest) or ':' in dest[2:] \
+            or '..' in dest.replace('/', '\\').split('\\'):
+        raise ValueError('the saved original location is not a normal file path')
+    if not meta.get('name') or dest.endswith(('\\', '/')) or os.path.basename(dest) != meta.get('name'):
+        raise ValueError('the saved original location does not match the file name')
+    if quarantine_refused(dest):
+        raise ValueError('the saved original location is inside Windows')
+    return dest
+
+
+def quarantine_restore(qid):
+    d = _qdir(qid)
+    with open(os.path.join(d, 'meta.json'), encoding='utf-8') as f:
+        meta = json.load(f)
+    dest = _restore_target(meta)
+    if os.path.exists(dest):
+        b, e = os.path.splitext(dest)
+        dest = f'{b} (restored){e}'
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(os.path.join(d, 'payload.bin'), 'rb') as fi, open(dest, 'wb') as fo:
+        while True:
+            c = fi.read(4 * E.MB)
+            if not c:
+                break
+            fo.write(c.translate(XOR))
+    if meta.get('zone'):
+        try:
+            with open(dest + ':Zone.Identifier', 'w', encoding='utf-8') as f:
+                f.write(meta['zone'])     # keep Windows' "downloaded from the internet" warning
+        except OSError:
+            pass
+    shutil.rmtree(d, ignore_errors=True)
+    log_event('action', f'restored {qid} -> {dest}')
+    return dest
+
+
+def quarantine_delete(qid):
+    shutil.rmtree(_qdir(qid))
+    log_event('action', f'permanently deleted quarantined item {qid}')
+
+
+# ----------------------------------------------------------------------------- ransomware tripwire
+TRIP_NAME = '!AAA Ellis tripwire - do not edit.docx'
+OLD_TRIP_NAMES = ('!AAA Port' + 'cullis tripwire - do not edit.docx', '!AAA Guardian tripwire - do not edit.docx')  # earlier names
+
+
+def tripwire_dirs():
+    home = E.HOME
+    dirs = [os.path.join(home, x) for x in ('Documents', 'Desktop', 'Pictures', 'Music', 'Videos')]
+    od = os.environ.get('OneDrive')
+    if od:
+        dirs += [os.path.join(od, 'Documents'), os.path.join(od, 'Desktop'), os.path.join(od, 'Pictures')]
+    return [d for d in dirs if os.path.isdir(d)]
+
+
+def tripwire_paths(name=TRIP_NAME):
+    return [os.path.join(d, name) for d in tripwire_dirs()]
+
+
+def remove_old_tripwires():
+    """Deletes bait files made under the earlier names (only those exact file names)."""
+    for p in [q for n in OLD_TRIP_NAMES for q in tripwire_paths(n)]:
+        try:
+            if os.path.isfile(p):
+                os.chmod(p, 0o666)
+                os.remove(p)
+        except OSError:
+            pass
+
+
+def tripwire_setup():
+    import ctypes
+    remove_old_tripwires()
+    made = []
+    for p in tripwire_paths():
+        if not os.path.exists(p):
+            body = b'PK\x03\x04' + b'Ellis ransomware tripwire. If this file changes, something is encrypting your files.\n' * 40
+            with open(p, 'wb') as f:
+                f.write(body)
+            ctypes.windll.kernel32.SetFileAttributesW(p, 0x2)     # hidden
+        made.append(p)
+    return made
+
+
+def tripwire_remove():
+    remove_old_tripwires()
+    for p in tripwire_paths():
+        try:
+            os.chmod(p, 0o666)
+            os.remove(p)
+        except OSError:
+            pass
+
+
+def file_sig(p):
+    try:
+        st = os.stat(p)
+        return (st.st_size, st.st_mtime_ns)
+    except OSError:
+        return None
+
+
+# ----------------------------------------------------------------------------- real-time monitor
+def watch_folders(chosen=None):
+    """(folder, depth) pairs to watch. chosen: the 'watch_folders' setting. Start-up folders are always watched.
+    Documents and OneDrive are watched at their top level only (depth 1), which keeps the 2-second poll cheap."""
+    h = E.HOME
+    sel = set((DEFAULTS['watch_folders'] if chosen is None else str(chosen)).split(','))
+    od = os.environ.get('OneDrive')
+    f = [(d, 1) for d in S.STARTUP_DIRS]
+    if 'downloads' in sel:
+        f.append((os.path.join(h, 'Downloads'), 2))
+    if 'desktop' in sel:
+        f.append((os.path.join(h, 'Desktop'), 1))
+        if od:
+            f.append((os.path.join(od, 'Desktop'), 1))
+    if 'documents' in sel:
+        f.append((os.path.join(h, 'Documents'), 1))
+        if od:
+            f.append((os.path.join(od, 'Documents'), 1))
+    if 'onedrive' in sel and od:
+        f.append((od, 1))
+    for mc in (os.path.join(os.environ.get('APPDATA', ''), '.minecraft', 'mods'),):
+        if os.path.isdir(mc):
+            f.append((mc, 1))
+    return [(p, d) for p, d in f if os.path.isdir(p)]
+
+
+class DirWatcher(threading.Thread):
+    """Waits in ReadDirectoryChangesW on one folder and sets `hit` when anything in it changes, so the monitor
+    re-reads folder listings only after a change instead of every 2 seconds."""
+
+    def __init__(self, root, subtree, hit):
+        super().__init__(daemon=True, name='folder-watch')
+        self.root, self.subtree, self.hit = root, subtree, hit
+        self.h = None
+        self.ready = threading.Event()
+        self.failed = self.stopped = False
+
+    def run(self):
+        h = _k32.CreateFileW(self.root, 0x0001, 0x7, None, 3, 0x02000000, None)   # list dir, share all, open, backup semantics
+        if not h or h == INVALID_HANDLE:
+            self.failed = True
+            self.ready.set()
+            return
+        self.h = h
+        self.ready.set()
+        buf = ctypes.create_string_buffer(32768)
+        n = wintypes.DWORD()
+        try:
+            while not self.stopped:
+                # file name, folder name, size and last-write changes; n == 0 means "too many to list": still a change
+                if not _k32.ReadDirectoryChangesW(h, buf, len(buf), self.subtree, 0x1 | 0x2 | 0x8 | 0x10, ctypes.byref(n), None, None):
+                    if not self.stopped:
+                        self.failed = True                  # folder removed or access lost: the monitor polls instead
+                    break
+                self.hit.set()
+        finally:
+            self.h = None
+            _k32.CloseHandle(h)
+
+    def stop(self):
+        self.stopped = True
+        h = self.h
+        if h:
+            try:
+                _k32.CancelIoEx(h, None)
+            except Exception:
+                pass
+
+
+class Monitor(threading.Thread):
+    """Cheap checks in one loop: watched folders when Windows reports a change (and every 30 s anyway), new processes
+    every 2 s, network every 10 s, start-up entries every minute, Defender status every 5 min. Calls emit(event_dict)
+    for anything notable."""
+
+    def __init__(self, settings, emit):
+        super().__init__(daemon=True)
+        self.settings, self.emit = settings, emit
+        self.stop_ev = threading.Event()
+        self.seen_files, self.pending = {}, {}
+        self.known_pids, self.checked_exes, self.net_seen = set(), {}, set()
+        self.auto, self.mru, self.trip = {}, {}, {}
+        self.recent_changes = []
+        self.drives_seen = None
+        self.watchers, self.dirty, self.last_listing = {}, threading.Event(), 0.0
+
+    def stop(self):
+        self.stop_ev.set()
+
+    def sync_watchers(self, roots):
+        want = dict(roots)
+        for r in list(self.watchers):
+            if r not in want or self.watchers[r].failed:
+                self.watchers.pop(r).stop()
+        for r, depth in want.items():
+            if r not in self.watchers:
+                w = DirWatcher(r, depth > 1, self.dirty)
+                w.start()
+                self.watchers[r] = w
+
+    def stop_watchers(self):
+        for w in self.watchers.values():
+            w.stop()
+        self.watchers = {}
+
+    def say(self, level, title, detail='', path='', result=None):
+        self.emit({'time': datetime.datetime.now().strftime('%H:%M:%S'), 'level': level, 'title': title,
+                   'detail': detail, 'path': path, 'result': result})
+        log_event(level, title + (f' [{path}]' if path else ''))
+        if level in ('medium', 'high', 'critical'):
+            history_add(level, title, detail, path, 'real-time')
+        if self.settings.get('notify') and level in ('medium', 'high', 'critical'):
+            toast(f'Ellis: {level.upper()} risk', title, urgent=level == 'critical')
+
+    def scan_one(self, path, why):
+        rs = list(E.scan_files([path], self.settings, total=1))
+        if not rs:
+            return None
+        r = rs[0]
+        if r.get('allowed'):
+            return r
+        if r['level'] == 'low':
+            self.emit({'time': datetime.datetime.now().strftime('%H:%M:%S'), 'level': 'low',
+                       'title': f'{why}: {r["name"]} - {r["verdict"]}', 'detail': '', 'path': path, 'result': r})
+            return r
+        msg = f'{why}: {r["name"]} - {r["verdict"]} ({r["score"]}/100)'
+        if should_auto_quarantine(r, self.settings):
+            ok, info = quarantine(path, r)
+            msg += ' - QUARANTINED automatically' if ok else f' - could not quarantine: {info}'
+        self.say(r['level'], msg, E.report(r), path, r)
+        return r
+
+    def snapshot_files(self, roots=None):
+        """Size and time of every watched file, read from the folder listings. No file is opened, so this stays
+        cheap (opening each file every 2 s also makes the antivirus look at it each time)."""
+        out = {}
+        for root, depth in roots if roots is not None else watch_folders(self.settings.get('watch_folders')):
+            out.update(listing_sigs(root, depth))
+        return out
+
+    def run(self):
+        s = self.settings
+        background_thread(True)
+        try:
+            self.seen_files = self.snapshot_files()
+            self.known_pids = set(S.list_processes(want_cmd=False, want_path=False))
+            self.auto = S.autostart_entries()
+            self.mru = S.reg_values(S.HKCU, r'Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU')
+            self.net_seen = {(c['pid'], c['remote']) for c in S.tcp_table()}
+            self.drives_seen = set(removable_drives())          # drives already plugged in are not re-checked
+            if s.get('tripwire'):
+                self.trip = {p: file_sig(p) for p in tripwire_setup()}
+        except Exception as e:
+            self.say('info', f'monitor start-up problem: {e}')
+        self.say('info', 'Real-time protection started')
+        tick = 0
+        while not self.stop_ev.wait(2.0):
+            tick += 1
+            for name, fn, every in (('files', self.poll_files, 1), ('processes', self.poll_processes, 1),
+                                    ('tripwire', self.poll_tripwire, 1), ('clickfix', self.poll_clickfix, 2),
+                                    ('network', self.poll_network, 5), ('persistence', self.poll_persistence, 30),
+                                    ('defender', self.poll_defender, 150), ('drives', self.poll_drives, 2)):
+                if tick % every:
+                    continue
+                key = {'files': 'rt_files', 'processes': 'rt_processes', 'tripwire': 'tripwire', 'clickfix': 'rt_clickfix',
+                       'network': 'rt_network', 'persistence': 'rt_persistence', 'defender': 'rt_defender', 'drives': 'rt_usb'}[name]
+                if not s.get(key, True):
+                    continue
+                try:
+                    fn()
+                except Exception as e:
+                    log_event('error', f'{name} monitor: {e.__class__.__name__}: {e}')
+            if tick % 5 == 0 and TOAST['held']:
+                flush_held_toasts()
+        self.stop_watchers()
+        self.say('info', 'Real-time protection stopped')
+
+    # --- USB sticks and other removable drives
+    def poll_drives(self):
+        now = set(removable_drives())
+        if self.drives_seen is None:
+            self.drives_seen = now
+            return
+        new, self.drives_seen = now - self.drives_seen, now
+        for d in sorted(new):
+            threading.Thread(target=self.check_drive, args=(d,), name='usb-check', daemon=True).start()
+
+    def check_drive(self, d):
+        time.sleep(1.5)                                     # let Windows finish mounting it
+        found, files = usb_quick_look(d)
+        if found is None:
+            return                                          # card reader with no card, or not readable
+        for level, title, detail, path in found:
+            self.say(level, title, detail, path)
+        risky = 0
+        for r in E.scan_files(files, self.settings, total=len(files)):
+            if r.get('allowed') or r['level'] not in ('medium', 'high', 'critical'):
+                continue
+            risky += 1
+            self.say(r['level'], f'USB drive {d[:2]}: {r["name"]} - {r["verdict"]} ({r["score"]}/100)', E.report(r), r['path'], r)
+        n = len(found) + risky
+        self.say('info', f'USB drive {d[:2]} plugged in: checked {len(files)} file{"s" if len(files) != 1 else ""} at the top of it, '
+                         + ('nothing risky' if not n else f'{n} thing{"s" if n != 1 else ""} to look at'),
+                 'Only the top of the drive and hidden folders there are checked, where USB malware hides. To check everything on it, '
+                 'right-click the drive in File Explorer and choose "Scan with Ellis" (under "Show more options" on Windows 11).')
+
+    # --- new or changed files in Downloads / Desktop / Startup / Minecraft mods
+    def poll_files(self):
+        roots = watch_folders(self.settings.get('watch_folders'))
+        self.sync_watchers(roots)
+        t = time.time()
+        events_ok = all(w.ready.is_set() and not w.failed for w in self.watchers.values())
+        if events_ok and not self.pending and not self.dirty.is_set() and t - self.last_listing < 30:
+            return                                  # Windows reported no change: skip the listing
+        self.dirty.clear()
+        self.last_listing = t
+        now = self.snapshot_files(roots)
+        changed = 0
+        for p, sig in now.items():
+            if p.lower().endswith(E.TEMP_DL) or os.path.basename(p).startswith('~$'):
+                continue
+            if self.seen_files.get(p) != sig or p in self.pending:
+                # the folder listing can lag while a file is still open for writing, so ask the file itself
+                real = file_sig(p)
+                if real is None:
+                    continue
+                changed += self.seen_files.get(p) != sig
+                if self.pending.get(p) == real:         # unchanged for one full poll: download finished
+                    self.pending.pop(p, None)
+                    self.seen_files[p] = sig
+                    where = 'Start-up folder' if '\\startup\\' in p.lower() else 'New file'
+                    self.scan_one(p, where)
+                else:
+                    self.pending[p] = real
+        for p in list(self.seen_files):
+            if p not in now:
+                del self.seen_files[p]
+        for p in list(self.pending):
+            if p not in now:
+                del self.pending[p]
+        # mass-change detection (ransomware renaming/encrypting many files at once)
+        t = time.time()
+        self.recent_changes = [x for x in self.recent_changes if t - x < 20] + [t] * changed
+        if len(self.recent_changes) > 150:
+            self.say('high', f'{len(self.recent_changes)} files changed in 20 seconds in your watched folders',
+                     'This can be a big download/unzip - or ransomware encrypting files. Check what is running.')
+            self.recent_changes = []
+
+    def poll_tripwire(self):
+        for p, sig in list(self.trip.items()):
+            now = file_sig(p)
+            if now != sig:
+                procs = S.list_processes(want_cmd=False)
+                sus = [f'{x["name"]} ({x["path"]})' for x in procs.values() if x['path'] and E.user_writable(x['path'])]
+                self.say('critical', 'RANSOMWARE TRIPWIRE: a hidden bait file was changed or deleted',
+                         f'{p}\n\nSomething modified a file that nothing should ever touch. If you did not do it, '
+                         f'unplug from the internet and shut down now.\n\nPrograms running from user folders:\n' + '\n'.join(sus[:40]), p)
+                self.trip[p] = now
+
+    # --- every new process
+    def poll_processes(self):
+        procs = S.list_processes(want_cmd=False, want_path=False)       # cheap: names and parents only
+        new = [p for pid, p in procs.items() if pid not in self.known_pids]
+        self.known_pids = set(procs)
+        full = None
+        for p in new:
+            name = p['name'].lower()
+            p['path'] = S.proc_path_cmd(p['pid'], want_cmd=False)[0]    # open only the new ones
+            if name in S.SCRIPT_HOSTS or name in S.SYS_HOME:
+                if full is None:
+                    full = S.list_processes(want_cmd=False)             # parent chain with paths, for these checks only
+                path, cmd = S.proc_path_cmd(p['pid'])
+                p['path'], p['cmd'] = path or p['path'], cmd
+                for f in S.check_process(p, full):
+                    self.say(f['level'], f['title'], f['detail'], f['path'])
+            path = p['path']
+            if path and E.user_writable(path) and path.lower() not in self.checked_exes:
+                self.checked_exes[path.lower()] = True
+                self.scan_one(path, f'Program started (PID {p["pid"]})')
+
+    # --- programs from user folders opening internet connections for the first time
+    def poll_network(self):
+        fresh = [c for c in S.tcp_table() if c['state'] == 'ESTABLISHED' and not S.is_private(c['remote'])
+                 and (c['pid'], c['remote']) not in self.net_seen]
+        if not fresh:
+            return
+        procs = S.list_processes(want_cmd=False)
+        for c in fresh:
+            key = (c['pid'], c['remote'])
+            if key in self.net_seen:
+                continue
+            self.net_seen.add(key)
+            p = procs.get(c['pid'], {})
+            if c['rport'] in S.BAD_PORTS:
+                self.say('high', f'{p.get("name", c["pid"])} connected to {c["remote"]}:{c["rport"]} ({S.BAD_PORTS[c["rport"]]})',
+                         p.get('path', ''), p.get('path', ''))
+            path = (p.get('path') or '').lower()
+            if path and E.user_writable(path) and ('net:' + path) not in self.checked_exes:
+                self.checked_exes['net:' + path] = True
+                rs = list(E.scan_files([p['path']], dict(self.settings, defender=False), total=1))
+                if rs and not rs[0]['signed_valid']:
+                    lvl = 'medium' if rs[0]['level'] == 'low' else rs[0]['level']
+                    self.say(lvl, f'unsigned program from a user folder went online: {p["name"]} -> {c["remote"]}:{c["rport"]}',
+                             E.report(rs[0]), p['path'], rs[0])
+
+    # --- new start-up entries, services, tasks, forced extensions
+    def poll_persistence(self):
+        now = S.autostart_entries()
+        for eid, (where, name, cmd) in now.items():
+            if eid in self.auto and self.auto[eid][2] == cmd:
+                continue
+            verb = 'changed' if eid in self.auto else 'added'
+            tp = cmd if where == 'Startup folder' else S.target_of(cmd)
+            r = None
+            if tp and os.path.isfile(tp):
+                rs = list(E.scan_files([tp], self.settings, total=1))
+                r = rs[0] if rs else None
+            lvl = r['level'] if r else 'medium'
+            if lvl == 'low':
+                lvl = 'medium' if (S.lolbin_cmd(cmd) or (r and not r['signed_valid'] and E.user_writable(tp))) else 'low'
+            if where.startswith(('Winlogon', 'Image File', 'Silent', 'AppInit')) or 'force-installed' in where:
+                lvl = 'high' if lvl in ('low', 'medium') else lvl
+            self.say(lvl if lvl != 'low' else 'info', f'Start-up entry {verb}: {where} "{name}"',
+                     f'Command: {cmd}' + ('\n\n' + E.report(r) if r else ''), tp, r)
+        self.auto = now
+
+    def poll_clickfix(self):
+        now = S.reg_values(S.HKCU, r'Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU')
+        for k, v in now.items():
+            if k != 'MRUList' and self.mru.get(k) != v:
+                cmd = str(v).rsplit('\\1', 1)[0]
+                risk = S.runbox_risk(cmd)
+                if risk:
+                    lvl, why = risk
+                    self.say(lvl, 'A command was just run from the Run box (Win+R)',
+                             cmd[:1000] + (f'\n\nWhy it was flagged: {why}' if why else '')
+                             + '\n\nFake "I am not a robot" pages trick people into doing this (ClickFix). '
+                             'If a website told you to press Win+R and paste, you were tricked: disconnect from the '
+                             'internet, run a full scan, and change passwords from your phone.')
+        self.mru = now
+
+    def poll_defender(self):
+        txt = E.run_ps_file('$s = Get-MpComputerStatus; "$($s.RealTimeProtectionEnabled)|$($s.AntivirusEnabled)|$($s.IsTamperProtected)|$($s.AMRunningMode)"', timeout=60)
+        parts = txt.strip().split('|')
+        if len(parts) == 4 and parts[0] == 'False' and 'passive' not in parts[3].lower():
+            self.say('critical', 'Microsoft Defender real-time protection has been switched OFF',
+                     'If you did not turn it off, malware may have done it. Turn it back on in Windows Security.')
+
+
+# ----------------------------------------------------------------------------- hardening (hardening.py)
+from hardening import (ASR_RECOMMENDED, HARDEN_ITEMS, HARDEN_BACKUP, HARDEN_KEY, build_harden_script, build_undo_script,
+                        write_reading_copy, harden_backup_exists, run_harden_script, legacy_backup)  # noqa: E402,F401
+
+
+RUN_VALUE, OLD_RUN_VALUES = 'Ellis', ('Port' + 'cullis', 'Guardian')
+
+
+def set_start_with_windows(on, launcher):
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\CurrentVersion\Run', 0, winreg.KEY_SET_VALUE) as k:
+        if on:
+            winreg.SetValueEx(k, RUN_VALUE, 0, winreg.REG_SZ, launcher)
+            for old in OLD_RUN_VALUES:                # the earlier names' start-up entries
+                try:
+                    winreg.DeleteValue(k, old)
+                except OSError:
+                    pass
+        else:
+            try:
+                winreg.DeleteValue(k, RUN_VALUE)
+            except OSError:
+                pass
+
+
+def start_with_windows_value():
+    """Returns the current HKCU Run command for Ellis, or None."""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\CurrentVersion\Run') as k:
+            return winreg.QueryValueEx(k, RUN_VALUE)[0]
+    except OSError:
+        return None
+
+
+# ============================================================================= USB drives
+USB_SKIP_DIRS = ('system volume information', '$recycle.bin', 'recycler', 'recycled', '.trashes', '.spotlight-v100', '.fseventsd')
+USB_BAD_TARGETS = ('cmd.exe', 'powershell', 'pwsh', 'wscript', 'cscript', 'mshta', 'rundll32', 'regsvr32', 'conhost')
+
+
+def listing_sigs(root, max_depth):
+    """{path: (size, mtime_ns)} for files under root, like E.iter_files but taking size and time from the folder
+    listing itself (no file is opened)."""
+    out = {}
+    if os.path.isfile(root):
+        s = file_sig(root)
+        return {root: s} if s else {}
+    stack, qdir = [(root, 1)], E.QDIR.lower()
+    while stack:
+        d, depth = stack.pop()
+        try:
+            it = os.scandir(d)
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                try:
+                    if e.is_symlink():
+                        continue
+                    st = e.stat(follow_symlinks=False)          # from the listing on Windows
+                    if e.is_dir(follow_symlinks=False):
+                        if getattr(st, 'st_file_attributes', 0) & 0x400:
+                            continue                            # junction: don't follow
+                        if depth < max_depth and e.name.lower() not in E.SKIP_DIRS and not e.path.lower().startswith(qdir):
+                            stack.append((e.path, depth + 1))
+                    else:
+                        out[e.path] = (st.st_size, st.st_mtime_ns)
+                except OSError:
+                    pass
+    return out
+
+
+def removable_drives():
+    """Drive roots Windows reports as removable (USB sticks, SD cards)."""
+    import ctypes
+    out = []
+    try:
+        k32 = ctypes.windll.kernel32
+        mask = k32.GetLogicalDrives()
+        for i in range(26):
+            if mask >> i & 1:
+                d = chr(65 + i) + ':\\'
+                if k32.GetDriveTypeW(ctypes.c_wchar_p(d)) == 2:
+                    out.append(d)
+    except Exception:
+        pass
+    return out
+
+
+def usb_quick_look(root, limit=300):
+    """Checks the top of a drive for the usual USB-malware tricks. Returns (findings, files to scan), or (None, [])."""
+    try:
+        entries = list(os.scandir(root))[:2000]
+    except OSError:
+        return None, []
+    found, files, hidden_dirs = [], [], {}
+    for e in entries:
+        try:
+            if e.is_dir(follow_symlinks=False):
+                if e.name.lower() in USB_SKIP_DIRS:
+                    continue
+                attrs = getattr(e.stat(follow_symlinks=False), 'st_file_attributes', 0)
+                if attrs & 0x2:                                          # hidden
+                    hidden_dirs[e.name.lower()] = e.path
+            elif e.is_file(follow_symlinks=False):
+                files.append(e.path)
+        except OSError:
+            continue
+    names = {os.path.basename(f).lower(): f for f in files}
+    if 'autorun.inf' in names:
+        try:
+            with open(names['autorun.inf'], encoding='utf-8', errors='replace') as f:
+                txt = f.read(8192)
+        except OSError:
+            txt = ''
+        starts = re.findall(r'^\s*(?:open|shellexecute|shell\\[^=\n]*\\command)\s*=\s*(.+)$', txt, re.I | re.M)
+        if starts:
+            found.append(('high', f'USB drive {root[:2]} has an autorun.inf that tries to start a program',
+                          'It asks Windows to run: ' + '; '.join(s.strip() for s in starts[:3]) + '\nWindows no longer runs this by '
+                          'itself from USB drives, but it is a typical sign of USB malware. Do not open files on this drive you do '
+                          'not recognise.', names['autorun.inf']))
+        else:
+            found.append(('low', f'USB drive {root[:2]} has an autorun.inf file', 'It does not start anything. Usually harmless '
+                          '(some drives set an icon or name this way).', names['autorun.inf']))
+    for nm, path in names.items():
+        if not nm.endswith('.lnk'):
+            continue
+        stem = nm[:-4]
+        try:
+            with open(path, 'rb') as f:
+                blob = f.read(64 * 1024).lower()
+        except OSError:
+            continue
+        text = blob.replace(b'\x00', b'')
+        bad = next((t for t in USB_BAD_TARGETS if t.encode() in text), '')
+        if stem in hidden_dirs:
+            found.append(('high', f'USB drive {root[:2]}: the shortcut "{os.path.basename(path)}" pretends to be a folder that was hidden',
+                          'This is the "USB shortcut worm" trick: your real folder was hidden and a shortcut with its name runs '
+                          'malware first. Do not open the shortcut. Your files are still in the hidden folder.', path))
+        elif bad:
+            found.append(('medium', f'USB drive {root[:2]}: the shortcut "{os.path.basename(path)}" runs {bad}',
+                          'A shortcut on a USB drive that starts a command tool is a common way USB malware spreads.', path))
+    for d in list(hidden_dirs.values())[:5]:                              # payloads often sit in a hidden folder
+        try:
+            for e in list(os.scandir(d))[:200]:
+                if e.is_file(follow_symlinks=False):
+                    files.append(e.path)
+        except OSError:
+            pass
+    return found, files[:limit]
+
+
+# ============================================================================= Explorer right-click "Scan with Ellis"
+MENU_KEYS = (r'Software\Classes\*\shell\EllisScan', r'Software\Classes\Directory\shell\EllisScan',
+             r'Software\Classes\Drive\shell\EllisScan')
+
+
+def set_explorer_menu(on, command, icon=''):
+    """Adds or removes "Scan with Ellis" on files, folders and drives (current user only, no admin needed)."""
+    import winreg
+    for k in MENU_KEYS:
+        if on:
+            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, k, 0, winreg.KEY_SET_VALUE) as h:
+                winreg.SetValueEx(h, '', 0, winreg.REG_SZ, 'Scan with Ellis')
+                if icon:
+                    winreg.SetValueEx(h, 'Icon', 0, winreg.REG_SZ, icon)
+            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, k + r'\command', 0, winreg.KEY_SET_VALUE) as h:
+                winreg.SetValueEx(h, '', 0, winreg.REG_SZ, f'{command} --scan "%1"')
+        else:
+            for sub in (k + r'\command', k):
+                try:
+                    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub)
+                except OSError:
+                    pass
+
+
+def explorer_menu_command():
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, MENU_KEYS[0] + r'\command') as h:
+            return winreg.QueryValueEx(h, '')[0]
+    except OSError:
+        return None
+
+
+# ============================================================================= stop a running program (for quarantine)
+def pids_running(path):
+    """[(pid, name)] of processes whose program file is exactly `path`."""
+    want = os.path.normcase(os.path.normpath(path))
+    return [(pid, p['name']) for pid, p in S.list_processes(want_cmd=False).items()
+            if p.get('path') and os.path.normcase(os.path.normpath(p['path'])) == want and pid != os.getpid()]
+
+
+def stop_refused(path):
+    """Why a program must not be stopped by Ellis, or ''."""
+    pl = os.path.normcase(os.path.normpath(path))
+    win = os.path.normcase(os.environ.get('SystemRoot', r'C:\Windows'))
+    if pl.startswith(win + os.sep):
+        return 'it is part of Windows'
+    import sys
+    if pl == os.path.normcase(os.path.normpath(sys.executable)):
+        return 'it is Ellis itself'
+    return ''
+
+
+def stop_pids(pids):
+    """Ends the given processes. Returns the PIDs that are gone afterwards."""
+    import ctypes
+    k32 = ctypes.windll.kernel32
+    for pid in pids:
+        h = k32.OpenProcess(0x0001 | 0x100000, False, int(pid))         # PROCESS_TERMINATE | SYNCHRONIZE
+        if h:
+            try:
+                k32.TerminateProcess(h, 1)
+                k32.WaitForSingleObject(h, 3000)
+            finally:
+                k32.CloseHandle(h)
+    alive = set(S.list_processes(want_cmd=False))
+    return [p for p in pids if p not in alive]

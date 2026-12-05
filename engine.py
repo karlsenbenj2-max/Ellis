@@ -1,0 +1,2474 @@
+"""Ellis scanning engine.
+
+Judges files by reading them. It never runs, opens with an app, or extracts anything to disk.
+Every analyser adds (points, reason) pairs; finalize() turns them into a 0-100 score and a
+Low / Medium / High / Critical level.
+"""
+import os, re, io, math, mmap, json, time, struct, bisect, hashlib, zipfile, gzip, bz2, lzma, tarfile
+import subprocess, datetime, tempfile, threading, urllib.request, urllib.parse
+import elevate as V
+try:
+    import wintrust as WT                    # in-process Authenticode checks (offline)
+except Exception:                           # pragma: no cover - non-Windows or broken ctypes: PowerShell fallback
+    WT = None
+
+NOWIN = 0x08000000          # CREATE_NO_WINDOW for helper processes
+KB, MB, GB = 1024, 1024 ** 2, 1024 ** 3
+HOME = os.path.expanduser('~')
+APP_NAME = 'Ellis'
+APP_DIR = os.path.join(os.environ.get('LOCALAPPDATA') or HOME, APP_NAME)
+OLD_APP_DIRS = [os.path.join(os.environ.get('LOCALAPPDATA') or HOME, n) for n in ('Port' + 'cullis', 'Guardian')]  # earlier names, newest first
+OLD_APP_DIR = next((d for d in OLD_APP_DIRS if os.path.isdir(d)), OLD_APP_DIRS[0])
+QDIR = os.path.join(APP_DIR, 'Quarantine')
+MIGRATED_MARK = os.path.join(APP_DIR, '.copied-from-earlier-name')
+
+
+def migrate_old_data():
+    """One-time COPY of the data folder from an earlier name (Ellis, or Guardian before it) (settings, quarantine, hardening backup, logs, IOCs).
+    Runs only when the new folder has no settings.json and has not been filled before. The old folder is never
+    moved or changed. Returns True if anything was copied."""
+    if os.path.isfile(os.path.join(APP_DIR, 'settings.json')) or os.path.exists(MIGRATED_MARK) or not os.path.isdir(OLD_APP_DIR):
+        return False
+    import shutil
+    os.makedirs(APP_DIR, exist_ok=True)
+    try:
+        shutil.copytree(OLD_APP_DIR, APP_DIR, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns('selftest', '__pycache__', 'crash.log', 'smoke.txt', 'webview'))
+    except (OSError, shutil.Error):
+        pass                        # copy what we can; a locked file must not stop the app starting
+    try:
+        with open(MIGRATED_MARK, 'w', encoding='utf-8') as f:
+            f.write(f'Copied from {OLD_APP_DIR} on {datetime.datetime.now():%Y-%m-%d %H:%M}. The old folder was left as it was.\n')
+    except OSError:
+        pass
+    return True
+
+
+MIGRATED = migrate_old_data()
+os.makedirs(APP_DIR, exist_ok=True)
+
+LEVELS = ['low', 'medium', 'high', 'critical']
+
+# ----------------------------------------------------------------------------- file-type groups
+EXEC = set('exe dll scr com pif cpl msi msp msix msixbundle appx appxbundle sys ocx drv efi xll'.split())
+SCRIPT = set('ps1 psm1 psd1 bat cmd vbs vbe js jse mjs wsf wsh hta py pyw reg jar scf inf sct chm '
+             'appinstaller search-ms library-ms searchconnector-ms settingcontent-ms'.split())
+SHORTCUT = set('lnk url website'.split())
+ARCHIVE = set('zip gz tgz bz2 xz txz tar 7z rar cab iso img vhd vhdx one'.split())
+WEB = set('html htm shtml xhtml svg mht mhtml'.split())
+OFFICE = set('doc docm docx dot dotm xls xlsm xlsx xlsb xlt xltm ppt pptm pptx potm rtf'.split())
+DANGEROUS = EXEC | SCRIPT | SHORTCUT
+INTERESTING_EXT = DANGEROUS | ARCHIVE | WEB | OFFICE | {'pdf'}
+LOOKS_HARMLESS = set('pdf doc docx xls xlsx ppt pptx txt rtf jpg jpeg png gif bmp webp mp3 mp4 mov avi mkv wav csv'.split())
+PE_OK_EXT = set('exe dll sys scr com cpl ocx drv efi xll node pyd mui bin dat tmp ax tlb winmd api asi pak '
+                'acm tsp ime flt mun rll'.split())
+TEMP_DL = ('.crdownload', '.part', '.partial', '.download', '.tmp', '.opdownload', '.!ut', '.aria2')
+
+BAD_TLDS = set('cfd top xyz zip mov click icu shop sbs lol rest monster cyou bond buzz quest cam su tk ml ga cf gq '
+               'pw kim country work fit beauty hair skin makeup boats autos lat best bar cfd online site website '
+               'space fun store pics'.split())
+ABUSED_HOSTS = ('cdn.discordapp.com', 'media.discordapp.net', 'mediafire.com', 'mega.nz', 'dropbox', 'gofile.io',
+                'transfer.sh', 'pixeldrain', 'drive.google.com', 'drive.usercontent.google.com', 'catbox.moe',
+                'qu.ax', 'tmpfiles.org', 'anonfiles', 'bitbucket.org', 'files.fm', 'sendspace', 'workupload',
+                'dosya.co', 'krakenfiles', 'telegra.ph', '4shared', 'zippyshare')
+BRANDS = ('gskill', 'g-skill', 'microsoft', 'windows', 'google', 'nvidia', 'steam', 'valve', 'discord', 'roblox',
+          'minecraft', 'mojang', 'epicgames', 'paypal', 'asus', 'corsair', 'razer', 'logitech', 'obsproject',
+          'adobe', 'chatgpt', 'openai', 'claude', 'anthropic', 'telegram', 'whatsapp', 'spotify', 'capcut',
+          'nzxt', 'msi', 'amd', 'intel', 'apple', 'binance', 'metamask', 'exodus', 'riot', 'valorant', 'fortnite')
+SIDELOAD_NAMES = set('version winmm dbghelp uxtheme cryptbase cryptsp dwmapi wtsapi32 userenv profapi dxgi d3d9 d3d11 '
+                     'winhttp wininet iphlpapi mpr netapi32 secur32 sspicli wldp amsi xinput1_3 xinput1_4 msimg32 '
+                     'propsys dpapi wsock32 libcurl sqlite3 vcruntime140 msvcp140'.split())
+SYSTEM_PROC_NAMES = ('svchost.exe', 'lsass.exe', 'csrss.exe', 'winlogon.exe', 'services.exe', 'smss.exe',
+                     'wininit.exe', 'explorer.exe', 'dllhost.exe', 'rundll32.exe', 'conhost.exe', 'taskhostw.exe',
+                     'spoolsv.exe', 'runtimebroker.exe', 'sihost.exe', 'ctfmon.exe', 'dwm.exe', 'searchhost.exe',
+                     'lsm.exe', 'wuauclt.exe', 'msedge.exe', 'chrome.exe', 'regsvr32.exe', 'cmd.exe',
+                     'powershell.exe', 'notepad.exe', 'taskmgr.exe', 'mshta.exe')
+# Browsers can be installed in the user folder (Chrome's per-user install, Edge Beta/Dev/Canary). There the name alone
+# proves nothing: a copy signed by the browser's maker is the real one, anything else is an impostor.
+BROWSER_SIGNERS = {'chrome.exe': ('google llc',), 'msedge.exe': ('microsoft corporation',)}
+BROWSER_IMPOSTER = 'uses the name of a web browser'
+# Big publishers, matched on the WHOLE certificate name (lower case, commas and dots dropped). A name that only
+# contains one of these words ("Intel(R) Smart Sound Technology", "Microsoft Helper Ltd") is not on the list:
+# anyone can buy a certificate with a familiar word in it.
+TRUSTED_SIGNERS = frozenset((
+    'microsoft corporation', 'microsoft windows', 'microsoft windows publisher',
+    'microsoft windows hardware compatibility publisher', 'microsoft 3rd party application component',
+    'microsoft windows third party application component',
+    'google llc', 'google inc', 'nvidia corporation', 'valve corp', 'valve corporation', 'intel corporation',
+    'apple inc', 'adobe inc', 'adobe systems incorporated', 'mozilla corporation', 'discord inc',
+    'advanced micro devices inc', 'logitech inc', 'razer usa ltd', 'corsair memory inc', 'asustek computer inc',
+    'epic games inc', 'riot games inc', 'roblox corporation', 'malwarebytes inc', 'malwarebytes corporation',
+    'anthropic pbc', 'openai opco llc', 'spotify ab', 'zoom video communications inc', 'oracle america inc',
+    'github inc', 'mojang ab', 'electronic arts inc', 'electronic arts'))
+
+
+def trusted_signer(cn):
+    return ' '.join((cn or '').lower().replace(',', ' ').replace('.', ' ').split()) in TRUSTED_SIGNERS
+
+DEFAULT_IOCS = {
+    '_note': 'Add your own known-bad hashes / names / domains here. Lower-case.',
+    'sha1': ['97c2d7409886ec46946dcea80a4777f44467d43d', '7a04822ba59d877320a7f9d8ac4619286b8d4423'],
+    'sha256': [], 'md5': [],
+    'names': ['picoor.exe', 'twake.exe', 'omegaregist.exe', 'telixregistry.lnk'],
+    'folders': ['uartcompiler', 'techmaxlitetechsoft', 'mtuedpsqngwomkzzsooewc'],
+    'domains': ['gskill.cfd', 'files.skyrage.de'],
+    'strings': ['cee79378', '035c4aa7', '85.217.144.130', '107.189.3.101', 'files.skyrage.de'],
+}
+
+
+def load_iocs():
+    p = os.path.join(APP_DIR, 'iocs.json')
+    if not os.path.exists(p):
+        with open(p, 'w', encoding='utf-8') as f:
+            json.dump(DEFAULT_IOCS, f, indent=1)
+    try:
+        with open(p, encoding='utf-8') as f:
+            d = json.load(f)
+    except Exception:
+        d = DEFAULT_IOCS
+    return {k: set(str(x).lower() for x in d.get(k, [])) for k in DEFAULT_IOCS if k != '_note'}
+
+
+IOCS = load_iocs()
+
+
+# ----------------------------------------------------------------------------- allow list (files and folders you trust)
+# A file is allowed by its SHA-256 (so a changed file is checked again) or, if it has no fingerprint, by its path.
+# A folder is allowed with everything under it. Allowed results are still analysed but reported as clean.
+ALLOW_FILE = os.path.join(APP_DIR, 'allowed.json')
+_allow = {'items': None}
+_allow_lock = threading.Lock()
+
+
+def allow_items():
+    with _allow_lock:
+        if _allow['items'] is None:
+            items = []
+            try:
+                with open(ALLOW_FILE, encoding='utf-8') as f:
+                    d = json.load(f)
+                items = [x for x in d if isinstance(x, dict) and x.get('kind') in ('file', 'folder')
+                         and isinstance(x.get('path'), str) and x['path']] if isinstance(d, list) else []
+            except (OSError, ValueError):
+                pass
+            _allow['items'] = items
+        return [dict(x) for x in _allow['items']]
+
+
+def _allow_save(items):
+    tmp = ALLOW_FILE + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(items, f, indent=1)
+    os.replace(tmp, ALLOW_FILE)
+    with _allow_lock:
+        _allow['items'] = [dict(x) for x in items]
+
+
+def allow_add(kind, path, sha256='', note=''):
+    """Returns the new entry, or the existing one if it is already allowed."""
+    if kind not in ('file', 'folder') or not isinstance(path, str) or not path.strip():
+        raise ValueError('kind must be file or folder, with a path')
+    path = os.path.normpath(path.strip())
+    sha256 = (sha256 or '').lower() if re.fullmatch(r'[0-9a-fA-F]{64}', sha256 or '') else ''
+    items = allow_items()
+    for x in items:
+        if x['kind'] == kind and x['path'].lower() == path.lower() and (kind == 'folder' or x.get('sha256', '') == sha256):
+            return x
+    x = {'id': os.urandom(4).hex(), 'kind': kind, 'path': path, 'sha256': sha256,
+         'added': datetime.datetime.now().isoformat(timespec='seconds'), 'note': str(note or '')[:200]}
+    _allow_save(items + [x])
+    return x
+
+
+def allow_remove(item_id):
+    items = allow_items()
+    keep = [x for x in items if x.get('id') != item_id]
+    if len(keep) == len(items):
+        return None
+    _allow_save(keep)
+    return next(x for x in items if x.get('id') == item_id)
+
+
+def allowed_entry(path, sha256=''):
+    pl = os.path.normpath(path).lower()
+    s = (sha256 or '').lower()
+    for x in allow_items():
+        xp = x['path'].lower()
+        if x['kind'] == 'file':
+            if x.get('sha256') and s and x['sha256'] == s:
+                return x
+            if not x.get('sha256') and xp == pl:
+                return x
+        elif pl.startswith(xp.rstrip('\\') + '\\'):
+            return x
+    return None
+
+
+def apply_allow(r):
+    if r['level'] == 'clean' or not allow_items():
+        return
+    x = allowed_entry(r['path'].split('!', 1)[0], r.get('sha256'))
+    if x:
+        r['allowed'] = True
+        r['allowed_level'] = r['level']
+        r['level'] = 'clean'
+        r['verdict'] = 'Allowed by you' + (' (whole folder)' if x['kind'] == 'folder' else '')
+
+
+# ----------------------------------------------------------------------------- threat lists from abuse.ch (optional)
+# MalwareBazaar (malware file fingerprints) and URLhaus (links that serve malware). Both need the user's free
+# abuse.ch Auth-Key. Only the lists are downloaded: nothing about this PC is sent.
+INTEL_FILE = os.path.join(APP_DIR, 'threat-lists.json')
+INTEL_FEEDS = (('sha256', 'https://mb-api.abuse.ch/v2/files/exports/{key}/recent.csv', 'MalwareBazaar'),
+               ('urls', 'https://urlhaus-api.abuse.ch/v2/files/exports/{key}/recent.csv', 'URLhaus'))
+INTEL_KEEP_DAYS = {'sha256': 180, 'urls': 45}
+INTEL_MAX = {'sha256': 300000, 'urls': 200000}
+INTEL_MIN_GAP = 10 * 60                  # abuse.ch regenerates the files every 5 minutes; never fetch more often
+INTEL_HASHES, INTEL_URLS, INTEL_HOSTS = set(), set(), set()
+_intel = {'meta': {}}
+_intel_lock = threading.Lock()
+BIG_PLATFORMS = ('github.com', 'githubusercontent.com', 'google.com', 'googleusercontent.com', 'dropbox.com',
+                 'dropboxusercontent.com', 'discord.com', 'discordapp.com', 'discordapp.net', 'microsoft.com',
+                 'onedrive.live.com', '1drv.ms', 'sharepoint.com', 'bitbucket.org', 'gitlab.com', 'mediafire.com',
+                 'amazonaws.com', 'cloudfront.net', 'cdn.discordapp.com', 'telegram.org', 't.me', 'pastebin.com')
+
+
+def _intel_read():
+    try:
+        with open(INTEL_FILE, encoding='utf-8') as f:
+            d = json.load(f)
+        if isinstance(d, dict):
+            return {'meta': d.get('meta') if isinstance(d.get('meta'), dict) else {},
+                    'sha256': d.get('sha256') if isinstance(d.get('sha256'), dict) else {},
+                    'urls': d.get('urls') if isinstance(d.get('urls'), dict) else {}}
+    except (OSError, ValueError):
+        pass
+    return {'meta': {}, 'sha256': {}, 'urls': {}}
+
+
+def _host_of(u):
+    try:
+        return (urllib.parse.urlsplit(u).hostname or '').lower()
+    except ValueError:
+        return ''
+
+
+def _intel_apply(d):
+    hashes = set(d['sha256'])
+    urls = set(d['urls'])
+    hosts = set()
+    for u in urls:
+        h = _host_of(u)
+        if h and not any(h == b or h.endswith('.' + b) for b in BIG_PLATFORMS):
+            hosts.add(h)
+    INTEL_HASHES.clear(); INTEL_HASHES.update(hashes)
+    INTEL_URLS.clear(); INTEL_URLS.update(urls)
+    INTEL_HOSTS.clear(); INTEL_HOSTS.update(hosts)
+    _intel['meta'] = dict(d['meta'])
+
+
+def intel_reload():
+    with _intel_lock:
+        _intel_apply(_intel_read())
+    return len(INTEL_HASHES) + len(INTEL_URLS)
+
+
+def intel_status():
+    m = _intel['meta']
+    return {'hashes': len(INTEL_HASHES), 'urls': len(INTEL_URLS), 'updated': m.get('updated') or None,
+            'checked': m.get('checked') or None, 'error': m.get('error') or ''}
+
+
+def _intel_rows(raw, kind):
+    if raw[:2] == b'PK':                                   # zipped export
+        import zipfile, io
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            names = [n for n in z.namelist() if not n.endswith('/')]
+            raw = z.read(names[0])[:200 * MB] if names else b''
+    head = raw.lstrip()[:1]
+    if head in (b'{', b'['):                               # an error message instead of a list
+        try:
+            msg = json.loads(raw.decode('utf-8', 'replace'))
+            msg = msg.get('query_status') or msg.get('message') or msg.get('error') or str(msg) if isinstance(msg, dict) else str(msg)
+        except ValueError:
+            msg = raw[:200].decode('utf-8', 'replace')
+        raise ValueError(str(msg)[:200])
+    out = set()
+    for line in raw.decode('utf-8', 'replace').splitlines():
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        if kind == 'sha256':
+            m = re.search(r'(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])', line.lower())
+            if m:
+                out.add(m.group(0))
+        else:
+            m = re.search(r'"(https?://[^"]+)"', line) or re.search(r'(https?://[^\s,"]+)', line)
+            if m and len(m.group(1)) < 2048:
+                out.add(m.group(1).strip().lower())
+    return out
+
+
+class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to https, and with same_host only to the same https host. Left to itself urllib sends
+    every header of the first request, an API key included, on to wherever a redirect points, even plain http."""
+    def __init__(self, same_host):
+        super().__init__()
+        self.same_host = same_host
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new, old = urllib.parse.urlsplit(newurl), urllib.parse.urlsplit(req.full_url)
+        if new.scheme != 'https' or (self.same_host and (new.hostname or '').lower() != (old.hostname or '').lower()):
+            return None                             # urllib then reports the redirect as an HTTP error
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_open_https = urllib.request.build_opener(_SafeRedirect(False)).open        # feed downloads: https only
+_open_same_host = urllib.request.build_opener(_SafeRedirect(True)).open     # requests carrying a key: same host only
+
+
+def _fetch(url, limit=120 * MB):
+    req = urllib.request.Request(url, headers={'User-Agent': 'Ellis-scanner', 'Accept': 'text/csv, */*'})
+    with _open_https(req, timeout=60) as resp:
+        data = resp.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError('download larger than expected')
+    return data
+
+
+def intel_update(key, force=False):
+    """Downloads the recent MalwareBazaar and URLhaus lists and merges them into the local threat list."""
+    key = (key or '').strip()
+    if not re.fullmatch(r'[A-Za-z0-9_-]{16,128}', key):
+        return dict(intel_status(), ok=False, error='Add your free abuse.ch Auth-Key in Settings first (the MalwareBazaar key).')
+    if not _intel_lock.acquire(blocking=False):
+        return dict(intel_status(), ok=False, error='An update is already running.')
+    try:
+        d = _intel_read()
+        if not force and time.time() - float(d['meta'].get('fetched_ts') or 0) < INTEL_MIN_GAP:
+            _intel_apply(d)
+            return dict(intel_status(), ok=True, skipped=True, added={})
+        today = datetime.date.today().isoformat()
+        added, errs = {}, []
+        for kind, url, name in INTEL_FEEDS:
+            try:
+                rows = _intel_rows(_fetch(url.format(key=urllib.parse.quote(key, safe=''))), kind)
+            except urllib.error.HTTPError as ex:
+                errs.append(f'{name}: ' + ('the key was not accepted' if ex.code in (401, 403) else f'server said {ex.code}'))
+                continue
+            except Exception as ex:
+                errs.append(f'{name}: {str(ex)[:120] or ex.__class__.__name__}')
+                continue
+            before = len(d[kind])
+            for x in rows:
+                d[kind].setdefault(x, today)
+            added[name] = len(d[kind]) - before
+        cutoff = {k: (datetime.date.today() - datetime.timedelta(days=n)).isoformat() for k, n in INTEL_KEEP_DAYS.items()}
+        for k in ('sha256', 'urls'):
+            keep = sorted(((v, x) for x, v in d[k].items() if str(v) >= cutoff[k]), reverse=True)[:INTEL_MAX[k]]
+            d[k] = {x: v for v, x in keep}
+        now = datetime.datetime.now().isoformat(timespec='seconds')
+        d['meta'].update(checked=now, error='; '.join(errs))
+        if added:
+            d['meta'].update(updated=now, fetched_ts=time.time())
+        tmp = INTEL_FILE + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(d, f, separators=(',', ':'))
+        os.replace(tmp, INTEL_FILE)
+        _intel_apply(d)
+        if not added:
+            return dict(intel_status(), ok=False, error='; '.join(errs) or 'nothing downloaded')
+        return dict(intel_status(), ok=True, skipped=False, added=added, warnings=errs)
+    finally:
+        _intel_lock.release()
+
+
+try:
+    intel_reload()
+except Exception:                                  # a damaged list file must never stop a scan
+    pass
+
+
+# ----------------------------------------------------------------------------- small helpers
+def human(n):
+    n = float(n or 0)
+    for u in ('B', 'KB', 'MB', 'GB', 'TB'):
+        if n < 1024 or u == 'TB':
+            return f'{n:.0f} {u}' if u == 'B' else f'{n:.1f} {u}'
+        n /= 1024
+
+
+def ext_of(name):
+    b = name.replace('\\', '/').rsplit('/', 1)[-1]
+    i = b.rfind('.')
+    return b[i + 1:].lower().strip() if i >= 0 else ''
+
+
+_UW_ROOTS = None
+
+
+def _uw_roots():
+    """Folders an ordinary user can write to: the profile, AppData, ProgramData, Public, Temp, and any personal
+    folder (Downloads, Documents...) moved to another drive. Read once."""
+    global _UW_ROOTS
+    if _UW_ROOTS is None:
+        sysd = (os.environ.get('SystemDrive') or 'C:')[:2].lower()
+        roots = {sysd + '\\users\\', sysd + '\\programdata\\', sysd + '\\windows\\temp\\'}
+        dirs = [os.environ.get(v) for v in ('USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'ProgramData', 'PUBLIC',
+                                            'TEMP', 'TMP', 'OneDrive')]
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r'Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders') as k:
+                i = 0
+                while True:
+                    try:
+                        v = winreg.EnumValue(k, i)[1]
+                    except OSError:
+                        break
+                    i += 1
+                    if isinstance(v, str):
+                        dirs.append(os.path.expandvars(v))
+        except OSError:
+            pass
+        for x in dirs:
+            if x and len(x) > 3 and x[1:3] == ':\\' and '%' not in x:
+                roots.add(os.path.normpath(x).lower().rstrip('\\') + '\\')
+        _UW_ROOTS = tuple(roots)
+    return _UW_ROOTS
+
+
+def user_writable(p):
+    pl = (p or '').lower().replace('/', '\\')
+    if pl.startswith('\\\\?\\'):
+        pl = pl[4:]
+    if pl.startswith(_uw_roots()):
+        return True
+    if len(pl) < 4 or pl[1:3] != ':\\':
+        return False
+    protected = pl[2:].startswith(('\\program files\\', '\\program files (x86)\\', '\\windows\\'))
+    # Other drives (D:\, E:\, USB sticks) have no Windows permissions protecting them unless it is a Program Files
+    # or Windows folder, so programs there are treated like ones in the user folder. On the Windows drive a Temp
+    # folder (C:\Temp, a program's own temp) counts too, but not one inside Program Files or Windows.
+    sysd = (os.environ.get('SystemDrive') or 'C:')[:2].lower()
+    if pl[:2] != sysd:
+        return not protected
+    return '\\temp\\' in pl and not protected
+
+
+def entropy(b):
+    n = len(b)
+    if not n:
+        return 0.0
+    e = 0.0
+    for i in range(256):
+        c = b.count(i)
+        if c:
+            p = c / n
+            e -= p * math.log2(p)
+    return e
+
+
+def sample(m, off, size, cap=1 * MB):
+    """Up to `cap` bytes spread over [off, off+size)."""
+    if size <= cap:
+        return bytes(m[off:off + size])
+    part = cap // 3
+    mid = off + size // 2
+    return bytes(m[off:off + part]) + bytes(m[mid:mid + part]) + bytes(m[off + size - part:off + size])
+
+
+def u16_variant(s):
+    return b''.join(bytes([c]) + b'\x00' for c in s)
+
+
+def contains_any(blob, needles):
+    """needles are lower-case bytes; blob already lower-cased. Checks ASCII and UTF-16 forms."""
+    hits = []
+    for n in needles:
+        if n in blob or u16_variant(n) in blob:
+            hits.append(n.decode('latin1'))
+    return hits
+
+
+def new_result(path, size=0):
+    return {'path': path, 'name': os.path.basename(path.replace('!', '\\')), 'size': size, 'kind': '?',
+            'reasons': [], 'details': {}, 'members': [], 'sha256': '', 'sha1': '', 'md5': '',
+            'bomb': False, 'known_malware': False, 'signed_valid': False, 'signer': '', 'sig_status': '',
+            'downloaded': False, 'error': '', 'score': 0, 'level': 'low', 'verdict': '', 'company': '',
+            'incomplete': False}
+
+
+def add(r, pts, text, hard=False):
+    for p, t, h in r['reasons']:
+        if t == text:
+            return
+    r['reasons'].append((int(round(pts)), text, bool(hard)))
+
+
+def incomplete(r, text):
+    """A limit stopped Ellis before it had checked everything inside. The result then never reads 'No threats found'
+    and is never remembered as clean, so a file cannot hide behind the limits."""
+    r['incomplete'] = True
+    add(r, 8, text)
+
+
+def bomb(r, text):
+    r['bomb'] = True
+    add(r, 50, 'ZIP BOMB: ' + text, True)
+
+
+def new_ctx(budget=1 * GB, seconds=90):
+    return {'budget': budget, 'deadline': time.time() + seconds, 'cancel': None}
+
+
+def ctx_expired(ctx):
+    return ctx['budget'] <= 0 or time.time() > ctx['deadline'] or (ctx.get('cancel') and ctx['cancel'].is_set())
+
+
+def level_of(score):
+    return 'critical' if score >= 75 else 'high' if score >= 45 else 'medium' if score >= 20 else 'low'
+
+
+def finalize(r):
+    hard = sum(p for p, t, h in r['reasons'] if h)
+    heur = sum(p for p, t, h in r['reasons'] if not h and p > 0)
+    neg = sum(p for p, t, h in r['reasons'] if p < 0)
+    if r['signed_valid']:          # signed: heuristics count less, most for the big known publishers
+        heur *= 0.4 if r.get('trusted_signer') else 0.6
+    s = int(max(0, min(100, round(hard + heur + neg))))
+    lvl = level_of(s)
+    if r['bomb'] and LEVELS.index(lvl) < 2:
+        lvl, s = 'high', max(s, 45)
+    if r['known_malware']:
+        lvl, s = 'critical', max(s, 90)
+    r['score'], r['level'] = s, lvl
+    if r['known_malware']:
+        v = 'Known malware'
+    elif r['bomb']:
+        v = 'Zip bomb - do not extract'
+    elif lvl == 'critical':
+        v = 'Very likely malicious'
+    elif lvl == 'high':
+        v = 'Likely malicious'
+    elif lvl == 'medium':
+        v = 'Suspicious'
+    elif r['error'] or r.get('incomplete'):
+        v = 'Could not fully scan'
+    elif r['signed_valid'] and r.get('trusted_signer'):
+        v = 'Trusted (signed)'
+    else:
+        v = 'No threats found'
+    r['verdict'] = v
+    return r
+
+
+def sniff(data, name=''):
+    h = bytes(data[:600])
+    ext = ext_of(name)
+    if h[:2] == b'MZ':
+        return 'pe'
+    if h[:4] in (b'PK\x03\x04', b'PK\x05\x06', b'PK\x07\x08'):
+        return 'zip'
+    if h[:2] == b'\x1f\x8b':
+        return 'gz'
+    if h[:3] == b'BZh':
+        return 'bz2'
+    if h[:6] == b'\xfd7zXZ\x00':
+        return 'xz'
+    if h[:6] == b'7z\xbc\xaf\x27\x1c':
+        return '7z'
+    if h[:6] in (b'Rar!\x1a\x07',):
+        return 'rar'
+    if h[:4] == b'MSCF':
+        return 'cab'
+    if h[:8] == b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1':
+        return 'ole'
+    if h[:5] == b'%PDF-' or b'%PDF-' in h[:1024]:
+        return 'pdf'
+    if h[:4] == b'L\x00\x00\x00' and h[4:8] == b'\x01\x14\x02\x00':
+        return 'lnk'
+    if h[:4] == b'ITSF':
+        return 'chm'
+    if h[:16] == b'\xe4\x52\x5c\x7b\x8c\xd8\xa7\x4d\xae\xb1\x53\x78\xd0\x29\x96\xd3':
+        return 'onenote'
+    if h[:8] in (b'conectix', b'vhdxfile'):
+        return 'disk'
+    if len(h) > 262 and h[257:262] == b'ustar':
+        return 'tar'
+    try:
+        if len(data) > 0x8006 and bytes(data[0x8001:0x8006]) in (b'CD001', b'BEA01'):
+            return 'iso'
+    except Exception:
+        pass
+    if h[:4] == b'\xca\xfe\xba\xbe':
+        return 'class'
+    if ext in WEB:
+        return 'web'
+    if ext in SCRIPT or ext in SHORTCUT:
+        return 'script' if ext not in ('url', 'website') else 'urlfile'
+    return 'other'
+
+
+def hash_all(r, m):
+    """SHA-256, SHA-1 and MD5 of the whole file. Big files hash on three threads at once (hashlib releases the GIL),
+    so a 1.4 GB installer costs one pass of the slowest hash instead of all three in a row."""
+    hs = [hashlib.sha256(), hashlib.sha1(), hashlib.md5()]
+
+    def run(h):
+        mv = memoryview(m)
+        try:
+            for i in range(0, len(m), 4 * MB):
+                h.update(mv[i:i + 4 * MB])
+        finally:
+            mv.release()
+    if len(m) > 16 * MB:
+        ts = [threading.Thread(target=run, args=(h,), daemon=True) for h in hs[1:]]
+        for t in ts:
+            t.start()
+        run(hs[0])
+        for t in ts:
+            t.join()
+    else:
+        for h in hs:
+            run(h)
+    r['sha256'], r['sha1'], r['md5'] = (h.hexdigest() for h in hs)
+
+
+# ----------------------------------------------------------------------------- per-file cache (hashes, signatures)
+# Keyed by path + size + modified time, so any change to a file throws its entry away. Only facts about the bytes are
+# kept (hashes, Authenticode result); every risk rule still runs on every scan, so new rules and threat lists apply.
+CACHE_FILE = os.path.join(APP_DIR, 'scan-cache.json')
+CACHE_MAX = 30000                           # about 8 MB at most
+SIG_CACHE_DAYS = 7                          # signatures are re-checked weekly, so a newly revoked certificate shows up
+_fc = {'data': None, 'dirty': 0}
+_fc_lock = threading.Lock()
+
+
+def _fcache():
+    if _fc['data'] is None:
+        d = None
+        try:
+            with open(CACHE_FILE, encoding='utf-8') as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            pass
+        _fc['data'] = d['f'] if isinstance(d, dict) and d.get('v') == 1 and isinstance(d.get('f'), dict) else {}
+    return _fc['data']
+
+
+def cache_get(path, st, part):
+    with _fc_lock:
+        e = _fcache().get(path.lower())
+        if e and e.get('k') == [st.st_size, st.st_mtime_ns]:
+            return e.get(part)
+    return None
+
+
+def cache_put(path, st, part, value):
+    key, k = path.lower(), [st.st_size, st.st_mtime_ns]
+    with _fc_lock:
+        f = _fcache()
+        e = f.pop(key, None)
+        if not e or e.get('k') != k:
+            e = {'k': k}
+        e[part] = value
+        f[key] = e                          # re-inserted last: the oldest entries are dropped first when trimming
+        _fc['dirty'] += 1
+
+
+def cache_save():
+    with _fc_lock:
+        if not _fc['dirty'] or _fc['data'] is None:
+            return
+        f = _fc['data']
+        for key in list(f)[:max(0, len(f) - CACHE_MAX)]:
+            del f[key]
+        snap = json.dumps({'v': 1, 'f': f}, separators=(',', ':'))
+        _fc['dirty'] = 0
+    tmp = CACHE_FILE + '.tmp'
+    try:
+        with open(tmp, 'w', encoding='utf-8') as fh:
+            fh.write(snap)
+        os.replace(tmp, CACHE_FILE)
+    except OSError:
+        pass
+
+
+# ----------------------------------------------------------------------------- reusing clean results of unchanged files
+# Like the "fingerprinting" big antivirus products do: a file that was clean last time, and has not changed since
+# (same path, size and modified time), is not read again while nothing that could change its result has changed:
+# the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
+# re-check weekly, including its signature).
+RULES_REV = '2026-12-05.1'          # bump whenever detection rules change
+
+
+def verdict_gen(settings):
+    try:
+        ioc = os.path.getmtime(os.path.join(APP_DIR, 'iocs.json'))
+    except OSError:
+        ioc = 0
+    y, w, _ = datetime.date.today().isocalendar()
+    parts = (RULES_REV, _intel['meta'].get('updated') or '', ioc, y, w,
+             bool(settings.get('online')), bool(settings.get('defender', True)))
+    return hashlib.sha1(repr(parts).encode()).hexdigest()[:12]
+
+
+def clean_result_cached(path, gen):
+    """(result or None, stat). The result is the earlier clean verdict when it may be reused."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None, None
+    v = cache_get(path, st, 'v')
+    if not isinstance(v, dict) or v.get('g') != gen:
+        return None, st
+    r = new_result(path, st.st_size)
+    for k in ('kind', 'score', 'level', 'verdict', 'sha256', 'sha1', 'md5', 'signed_valid', 'signer', 'sig_status',
+              'downloaded', 'company'):
+        if k in v:
+            r[k] = v[k]
+    r['reasons'] = [tuple(x) for x in v.get('reasons') or [] if isinstance(x, list) and len(x) == 3]
+    r['details'] = dict(v.get('details') or {})
+    r['details']['Last full check'] = f'{v.get("t", "earlier")} (unchanged since, so that result was reused)'
+    r['_cached'] = True
+    return r, st
+
+
+def remember_clean(r, st, gen):
+    if st is None or r.get('allowed') or r['error'] or r.get('incomplete') or r['level'] != 'low' or r['score'] >= 20 or r['known_malware'] \
+            or r['bomb'] or r['kind'] in ('cloud', '?'):
+        return
+    v = {k: r[k] for k in ('kind', 'score', 'level', 'verdict', 'sha256', 'sha1', 'md5', 'signed_valid', 'signer',
+                           'sig_status', 'downloaded', 'company') if r.get(k) not in (None, '', False, 0) or k in ('score', 'level')}
+    v['reasons'] = [list(x) for x in sorted(r['reasons'], key=lambda x: -abs(x[0]))[:4]]
+    v['details'] = {k: d for k, d in list(r['details'].items())[:4] if isinstance(d, str) and len(d) < 200}
+    v['g'], v['t'] = gen, datetime.date.today().isoformat()
+    cache_put(r['path'], st, 'v', v)
+
+
+def get_text(data, cap=4 * MB):
+    b = bytes(data[:cap])
+    if b[:2] in (b'\xff\xfe', b'\xfe\xff'):
+        t = b.decode('utf-16', 'replace')
+    elif b[:3] == b'\xef\xbb\xbf':
+        t = b[3:].decode('utf-8', 'replace')
+    elif b.count(b'\x00') > len(b) // 4:
+        t = b.decode('utf-16-le', 'replace')
+    else:
+        t = b.decode('utf-8', 'replace')
+    return t.lower()
+
+
+# ----------------------------------------------------------------------------- name / location / download checks
+def name_checks(r, name, prefix=''):
+    base = name.replace('\\', '/').rsplit('/', 1)[-1]
+    if '\u202e' in base or '\u202d' in base:
+        add(r, 40, prefix + 'name hides its real extension with an invisible right-to-left character', True)
+    if re.search(r'\.(pdf|docx?|xlsx?|pptx?|txt|rtf|jpe?g|png|gif|mp[34]|mov|avi|zip|rar|html?)[\s_.\-]*\.'
+                 r'(exe|scr|com|pif|bat|cmd|js|jse|vbs|vbe|wsf|hta|lnk|msi|ps1|cpl)$', base, re.I):
+        add(r, 35, prefix + f'double extension "{base}": looks like a document or picture but is a program')
+    if re.search(r'\s{6,}\S', base):
+        add(r, 15, prefix + 'long run of spaces in the name, used to push the real extension out of view')
+
+
+def location_checks(r, path):
+    pl = path.lower()
+    kind = r['kind']
+    prog = kind in ('pe', 'script', 'lnk', 'urlfile') or ext_of(path) in DANGEROUS
+    if '\\start menu\\programs\\startup\\' in pl and kind != 'other':
+        add(r, 15, 'is in a Startup folder, so it runs every time you sign in')
+    if not prog or not user_writable(pl):
+        return
+    for seg in path.split('\\')[3:-1]:
+        if re.fullmatch(r'[A-Z]{12,}', seg) or re.fullmatch(r'\d{9,}', seg) or \
+                (re.fullmatch(r'[A-Za-z0-9]{20,}', seg) and not re.search(r'[aeiouAEIOU]{1}[a-z]{2}', seg)):
+            add(r, 12, f'sits in a randomly named folder ("{seg}"), a common malware hiding place')
+            break
+    if kind == 'pe':
+        if '\\appdata\\local\\temp\\' in pl or pl.startswith('c:\\windows\\temp'):
+            add(r, 6, 'program in a Temp folder')
+        if re.match(r'^c:\\programdata\\[^\\]+$', pl) or re.match(r'^c:\\users\\[^\\]+\\appdata\\(roaming|local)\\[^\\]+$', pl):
+            add(r, 12, 'program placed loose in the top of ProgramData/AppData (unusual for real apps)')
+        if r['name'].lower() in BROWSER_SIGNERS:
+            add(r, 45, BROWSER_IMPOSTER + f' ({r["name"]}) but is not signed by its maker', True)
+        elif r['name'].lower() in SYSTEM_PROC_NAMES:
+            add(r, 45, f'uses the name of a Windows system program ({r["name"]}) but lives outside Windows', True)
+        base = os.path.splitext(r['name'].lower())[0]
+        if ext_of(path) == 'dll' and base in SIDELOAD_NAMES:
+            folder = os.path.dirname(path)
+            try:
+                if any(e.lower().endswith('.exe') for e in os.listdir(folder)):
+                    add(r, 18, f'"{r["name"]}" copies the name of a Windows library next to a program - '
+                               f'a trick (DLL side-loading) to make a trusted app load malware')
+            except OSError:
+                pass
+
+
+def ioc_checks(r, path):
+    pl = path.lower()
+    for h in ('sha256', 'sha1', 'md5'):
+        if r[h] and r[h] in IOCS[h]:
+            r['known_malware'] = True
+            add(r, 95, 'matches a known malware sample on your list', True)
+    if r['sha256'] and r['sha256'] in INTEL_HASHES:
+        r['known_malware'] = True
+        add(r, 95, 'is a known malware sample (MalwareBazaar list)', True)
+    if user_writable(pl):
+        if r['name'].lower() in IOCS['names']:
+            add(r, 45, f'has the same name as known malware ({r["name"]})', True)
+        for f in IOCS['folders']:
+            if f'\\{f}\\' in pl:
+                add(r, 45, f'is inside a folder used by known malware ("{f}")', True)
+
+
+def zone_info(path):
+    try:
+        with open(path + ':Zone.Identifier', encoding='utf-8', errors='replace') as f:
+            txt = f.read(4096)
+    except OSError:
+        return None
+    return dict(re.findall(r'^(\w+)=(.*?)\s*$', txt, re.M))
+
+
+def judge_url(r, url, what='downloaded from', exec_like=True):
+    try:
+        hn = (urllib.parse.urlsplit(url).hostname or '').lower()
+    except ValueError:
+        return
+    if not hn:
+        return
+    tld = hn.rsplit('.', 1)[-1]
+    if url.strip().lower() in INTEL_URLS:
+        r['known_malware'] = True
+        add(r, 85, f'{what} a link URLhaus lists as spreading malware', True)
+    elif hn in INTEL_HOSTS:
+        add(r, 40, f'{what} a site that has recently served malware ({hn}, URLhaus)', True)
+    if hn in IOCS['domains'] or any(hn.endswith('.' + d) for d in IOCS['domains']):
+        r['known_malware'] = True
+        add(r, 70, f'{what} a known malicious site ({hn})', True)
+    if re.fullmatch(r'[\d.]+', hn) or ':' in hn:
+        add(r, 15, f'{what} a bare IP address ({hn}) instead of a named website')
+    elif tld in BAD_TLDS and exec_like:
+        add(r, 15, f'{what} a ".{tld}" site - a domain ending heavily used for malware and scams')
+        flat = hn.replace('-', '').replace('.', '')
+        for b in BRANDS:
+            if b.replace('-', '') in flat:
+                add(r, 25, f'{what} "{hn}", which imitates the brand "{b}" on a throw-away domain', True)
+                break
+    if exec_like and any(a in hn for a in ABUSED_HOSTS):
+        add(r, 8, f'{what} a file-sharing host often used to spread malware ({hn})')
+
+
+def motw_checks(r, path):
+    z = zone_info(path)
+    if not z:
+        return
+    zid = z.get('ZoneId', '')
+    host, ref = z.get('HostUrl', ''), z.get('ReferrerUrl', '')
+    if zid in ('3', '4'):
+        r['downloaded'] = True
+        r['details']['downloaded from'] = host or '(source not recorded)'
+        if ref:
+            r['details']['download page'] = ref
+        exec_like = r['kind'] in ('pe', 'script', 'lnk', 'urlfile', 'zip', '7z', 'rar', 'iso', 'disk', 'ole', 'cab',
+                                  'onenote', 'chm', 'web') or ext_of(path) in DANGEROUS
+        for u, w in ((host, 'downloaded from'), (ref, 'download started on')):
+            if u and not u.startswith(('about:', 'blob:about')):
+                judge_url(r, u, w, exec_like)
+        if r['kind'] in ('iso', 'disk') or ext_of(path) in ('iso', 'img', 'vhd', 'vhdx'):
+            add(r, 15, 'disk image from the internet - often used to dodge Windows "downloaded file" warnings')
+
+
+# ----------------------------------------------------------------------------- programs (PE)
+PACKERS = {b'UPX0': 'UPX', b'UPX1': 'UPX', b'.vmp0': 'VMProtect', b'.vmp1': 'VMProtect', b'.vmp2': 'VMProtect',
+           b'.themida': 'Themida', b'.winlice': 'WinLicense', b'.aspack': 'ASPack', b'.adata': 'ASPack',
+           b'.MPRESS1': 'MPRESS', b'.MPRESS2': 'MPRESS', b'.enigma1': 'Enigma', b'.enigma2': 'Enigma',
+           b'.petite': 'Petite', b'.nsp0': 'NsPack', b'.nsp1': 'NsPack', b'.perplex': 'Perplex',
+           b'pebundle': 'PEBundle', b'.boom': 'Boom', b'.spack': 'SPack', b'.yP': 'Y0da', b'.ccg': 'CCG',
+           b'.packed': 'unknown packer', b'.RLPack': 'RLPack', b'.Upack': 'Upack', b'.taz': 'PESpin'}
+
+API_RULES = [
+    (20, 'can write code into other running programs (process injection)',
+     {'virtualallocex', 'writeprocessmemory', 'createremotethread', 'ntwritevirtualmemory', 'queueuserapc',
+      'setthreadcontext', 'ntunmapviewofsection', 'zwunmapviewofsection', 'rtlcreateuserthread',
+      'ntcreatethreadex', 'ntqueueapcthread', 'nwritevirtualmemory'}, 2),
+    (10, 'can record keystrokes', {'setwindowshookexa', 'setwindowshookexw', 'getasynckeystate',
+                                   'getkeyboardstate', 'registerrawinputdevices', 'getrawinputdata'}, 2),
+    (12, 'can decrypt passwords Windows has saved (DPAPI)', {'cryptunprotectdata'}, 1),
+    (6, 'checks whether it is being watched by analysis tools', {'isdebuggerpresent', 'checkremotedebuggerpresent',
+                                                                 'ntqueryinformationprocess', 'outputdebugstringa'}, 3),
+    (10, 'downloads files from the internet', {'urldownloadtofilea', 'urldownloadtofilew', 'internetopenurla',
+                                               'internetopenurlw', 'internetreadfile'}, 1),
+    (8, 'can take screenshots and read the clipboard', {'bitblt', 'getclipboarddata', 'createcompatiblebitmap',
+                                                       'getdesktopwindow'}, 4),
+    (8, 'can change its own privileges (debug / token tricks)', {'adjusttokenprivileges', 'lookupprivilegevaluea',
+                                                                 'openprocesstoken', 'duplicatetokenex',
+                                                                 'impersonateloggedonuser'}, 4),
+    (10, 'can encrypt files using Windows crypto in bulk (ransomware-style)', {'cryptencrypt', 'bcryptencrypt',
+                                                                             'findfirstfilew', 'findnextfilew',
+                                                                             'movefileexw'}, 5),
+]
+
+STR_RULES = [
+    (8, 'mentions browser password/cookie databases', [b'login data', b'\\local state', b'network\\cookies',
+                                                      b'logins.json', b'key4.db', b'cookies.sqlite', b'web data'], 3),
+    (10, 'mentions crypto-wallet files or wallet extensions',
+     [b'wallet.dat', b'\\exodus\\', b'electrum\\wallets', b'nkbihfbeogaeaoehlefnkodbefgpgknn',
+      b'bfnaelmomeimhlpmgjnjophhpkkoljpa', b'atomic\\local storage', b'\\ethereum\\keystore', b'ibnejdfjmmkpcnlpebklmnkoeoihofec'], 2),
+    (10, 'mentions Telegram/Discord/Steam login data', [b'telegram desktop\\tdata', b'discord\\local storage',
+                                                         b'\\steam\\config\\loginusers', b'ssfn', b'discordcanary'], 2),
+    (18, 'contains a Telegram bot or Discord webhook address (common way stolen data is sent)',
+     [b'api.telegram.org/bot', b'discord.com/api/webhooks', b'discordapp.com/api/webhooks'], 1),
+    (20, 'contains commands to switch off or blind antivirus', [b'add-mppreference', b'exclusionpath',
+                                                               b'disablerealtimemonitoring', b'amsiscanbuffer',
+                                                               b'amsiinitfailed', b'disableantispyware'], 1),
+    (30, 'contains commands that delete backups / restore points (ransomware)',
+     [b'vssadmin delete shadows', b'vssadmin.exe delete shadows', b'shadowcopy delete',
+      b'recoveryenabled no', b'wbadmin delete catalog'], 1),
+    (8, 'contains commands to start itself automatically', [b'currentversion\\run', b'schtasks /create',
+                                                           b'schtasks.exe /create', b'\\start menu\\programs\\startup'], 1),
+    (10, 'contains hidden / encoded PowerShell commands', [b'-encodedcommand', b'powershell -e ', b'powershell.exe -e ',
+                                                          b'-windowstyle hidden', b'frombase64string', b'downloadstring(',
+                                                          b'invoke-expression'], 2),
+    (8, 'checks whether it runs inside a virtual machine or sandbox (to hide from analysts)',
+     [b'vboxservice', b'vmtoolsd', b'sbiedll.dll', b'wine_get_unix_file_name', b'cuckoomon', b'vmware tools'], 2),
+    (12, 'mentions ransom-note wording', [b'your files have been encrypted', b'decrypt your files', b'bitcoin wallet',
+                                         b'.onion', b'tor browser'], 2),
+]
+
+
+def ver_string(m, key, lo, hi):
+    k = key.encode('utf-16-le') + b'\x00\x00'
+    try:
+        i = m.find(k, lo, hi)
+    except TypeError:
+        i = bytes(m[lo:hi]).find(k)
+        i = i + lo if i >= 0 else -1
+    if i < 0:
+        return ''
+    j = i + len(k)
+    while j < hi and bytes(m[j:j + 2]) == b'\x00\x00' and j < i + len(k) + 6:
+        j += 2
+    end = j
+    while end < min(hi, j + 400) and bytes(m[end:end + 2]) != b'\x00\x00':
+        end += 2
+    return bytes(m[j:end]).decode('utf-16-le', 'replace').strip()
+
+
+def analyze_pe(r, m, size, truncated=False):
+    d = r['details']
+    try:
+        e = struct.unpack_from('<I', m, 0x3c)[0]
+        if e <= 0 or e > len(m) - 248 or bytes(m[e:e + 4]) != b'PE\x00\x00':
+            add(r, 12, 'program header is damaged or deliberately malformed')
+            return
+        machine, nsec, ts = struct.unpack_from('<HHI', m, e + 4)
+        optsz, chars = struct.unpack_from('<HH', m, e + 20)
+        opt = e + 24
+        pe64 = struct.unpack_from('<H', m, opt)[0] == 0x20b
+        subsystem, dllch = struct.unpack_from('<HH', m, opt + 68)
+        nrva_off = opt + (108 if pe64 else 92)
+        nrva = min(struct.unpack_from('<I', m, nrva_off)[0], 16)
+        dirs = [struct.unpack_from('<II', m, nrva_off + 4 + 8 * i) for i in range(nrva)] + [(0, 0)] * (16 - nrva)
+        secs = []
+        so = opt + optsz
+        for i in range(min(nsec, 96)):
+            s = so + 40 * i
+            nm = bytes(m[s:s + 8]).rstrip(b'\x00')
+            vs, va, rs, rp = struct.unpack_from('<IIII', m, s + 8)
+            ch = struct.unpack_from('<I', m, s + 36)[0]
+            secs.append((nm, vs, va, rs, rp, ch))
+    except struct.error:
+        add(r, 12, 'program header is damaged or deliberately malformed')
+        return
+    is_dll, dotnet = bool(chars & 0x2000), dirs[14][1] > 0
+    driver = subsystem == 1
+    d['program'] = f"{'64' if pe64 else '32'}-bit {'driver' if driver else 'DLL' if is_dll else 'program'}" \
+                   f"{' (.NET)' if dotnet else ''}"
+    if ts:
+        try:
+            dt = datetime.datetime.fromtimestamp(ts, datetime.timezone.utc)
+            d['built'] = dt.strftime('%Y-%m-%d')
+            if dt > datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=2) and not dotnet:
+                add(r, 4, 'build date is in the future (faked or reproducible build)')
+        except (OverflowError, OSError, ValueError):
+            pass
+    if driver and user_writable(r['path']):
+        add(r, 25, 'kernel driver stored in a user folder (real drivers live in Windows\\System32\\drivers)')
+    # sections
+    packed, wx, hi = set(), [], []
+    end_img = 0
+    for nm, vs, va, rs, rp, ch in secs:
+        if nm in PACKERS:
+            packed.add(PACKERS[nm])
+        if rs and rp < len(m):
+            end_img = max(end_img, rp + rs)
+            ent = entropy(sample(m, rp, min(rs, len(m) - rp)))
+            if ch & 0x20000000 and ent > 7.2:
+                hi.append(nm.decode('latin1', 'replace') or '?')
+        if ch & 0x80000000 and ch & 0x20000000:
+            wx.append(nm.decode('latin1', 'replace') or '?')
+    if packed:
+        add(r, 18, f'packed/encrypted with {", ".join(sorted(packed))} to hide its code')
+    if wx:
+        add(r, 12, f'has code sections that can rewrite themselves ({", ".join(wx[:3])})')
+    if hi:
+        add(r, 12, f'its code is compressed or encrypted (high entropy in {", ".join(hi[:3])})')
+    # overlay (data glued after the program)
+    str_end = len(m)
+    if end_img and not truncated:
+        cert_off, cert_sz = dirs[4]
+        overlay = size - end_img
+        if cert_sz and cert_off >= end_img:
+            overlay -= cert_sz
+        if overlay > 1 * MB:
+            oe = entropy(sample(m, end_img, overlay, 512 * KB))
+            d['appended data'] = human(overlay)
+            if overlay > 50 * MB and oe < 1.0:
+                add(r, 30, f'inflated with {human(overlay)} of empty padding - a trick to exceed antivirus upload/scan size limits')
+            elif oe > 7.6:
+                add(r, 6, f'carries {human(overlay)} of compressed/encrypted data after the program (normal for installers)')
+                str_end = end_img                   # packed payload: no readable strings to find in it
+    elif truncated and size > 100 * MB:
+        tail = bytes(m[-min(len(m), 1 * MB):])
+        if tail.count(0) > len(tail) * 0.98:
+            add(r, 30, f'is {human(size)} but mostly empty padding - a trick to get past antivirus size limits')
+    # imports
+    def rva2off(rva):
+        for nm, vs, va, rs, rp, ch in secs:
+            if va <= rva < va + max(vs, rs):
+                return rp + rva - va
+        return rva if secs and rva < secs[0][4] else None
+
+    def cstr(off, mx=256):
+        if off is None or off >= len(m):
+            return b''
+        end = m.find(b'\x00', off, min(len(m), off + mx)) if hasattr(m, 'find') else -1
+        return bytes(m[off:end if end != -1 else off + mx])
+
+    funcs, dlls = set(), []
+    try:
+        off = rva2off(dirs[1][0]) if dirs[1][0] else None
+        step, flag = (8, 1 << 63) if pe64 else (4, 1 << 31)
+        for i in range(512):
+            if off is None:
+                break
+            oft, _, _, namerva, ft = struct.unpack_from('<IIIII', m, off + 20 * i)
+            if not (oft or namerva or ft):
+                break
+            dlls.append(cstr(rva2off(namerva)).decode('latin1').lower())
+            t = rva2off(oft or ft)
+            for j in range(4096):
+                if t is None:
+                    break
+                val = struct.unpack_from('<Q' if pe64 else '<I', m, t + step * j)[0]
+                if not val:
+                    break
+                if val & flag:
+                    continue
+                o = rva2off(val & 0x7FFFFFFF)
+                if o is not None:
+                    funcs.add(cstr(o + 2, 128).decode('latin1').lower())
+    except struct.error:
+        pass
+    d['imports'] = f'{len(dlls)} libraries, {len(funcs)} functions'
+    if not dotnet and not driver and len(funcs) < 8 and (hi or packed or wx):
+        add(r, 15, 'imports almost nothing and hides its real code - typical of packed malware')
+    for pts, text, names, need in API_RULES:
+        if len(funcs & names) >= need:
+            add(r, pts, text)
+    # strings
+    blob = bytes(m[:min(str_end, 48 * MB)]).lower()
+    for pts, text, needles, need in STR_RULES:
+        hits = contains_any(blob, needles)
+        if len(hits) >= need:
+            add(r, pts, f'{text} ({", ".join(hits[:3])})')
+    iocs = [s for s in IOCS['strings'] if s.encode() in blob]
+    if iocs:
+        add(r, 45, f'contains markers of known malware ({", ".join(iocs[:3])})', True)
+    # version info
+    rs_lo, rs_hi = 0, 0
+    for nm, vs, va, rs, rp, ch in secs:
+        if nm == b'.rsrc':
+            rs_lo, rs_hi = rp, min(len(m), rp + rs)
+    if rs_hi:
+        comp = ver_string(m, 'CompanyName', rs_lo, rs_hi)
+        prod = ver_string(m, 'ProductName', rs_lo, rs_hi)
+        orig = ver_string(m, 'OriginalFilename', rs_lo, rs_hi)
+        desc = ver_string(m, 'FileDescription', rs_lo, rs_hi)
+        if comp:
+            d['company'] = r['company'] = comp[:80]
+        if prod:
+            d['product'] = prod[:80]
+        if desc:
+            d['description'] = desc[:80]
+        if orig:
+            d['original name'] = orig[:80]
+            on, fn = orig.lower(), r['name'].lower()
+            if on.endswith(('.exe', '.dll')) and os.path.splitext(on)[0] not in fn and \
+                    os.path.splitext(on)[0].replace(' ', '') not in fn.replace(' ', '') and not fn.startswith('~'):
+                add(r, 5, f'was renamed (built as "{orig}")')
+                if on in SYSTEM_PROC_NAMES or on in ('psexec.exe', 'procdump.exe', 'nc.exe', 'rclone.exe', 'anydesk.exe'):
+                    add(r, 25, f'is a renamed copy of "{orig}" - attackers rename tools to avoid detection')
+        if not (comp or prod or desc) and not is_dll:
+            add(r, 4, 'has no product or company information')
+
+
+# ----------------------------------------------------------------------------- scripts, shortcuts, documents
+class Near:
+    r"""Pattern, then within `gap` characters another pattern, and so on: Near(a, (300, 'line'), b, (600, 'any'), c).
+
+    A regex like a[^\n]*b or a[\s\S]{0,600}?b retries the whole gap from every `a`, so a file that repeats `a`
+    a million times on one line takes minutes. Here each pattern is found once over the whole text and the gaps are
+    checked with a binary search, so the time grows only with the size of the text. Gap kinds: 'any' (anything),
+    'line' (no line break) and 'url' (no space or quote)."""
+    _BREAKS = {'line': re.compile(r'\n'), 'url': re.compile(r'[\s"\']'), 'any': None}
+
+    def __init__(self, *parts):
+        self.steps = [re.compile('(?=(' + x + '))') for x in parts[::2]]
+        self.gaps = list(parts[1::2])
+
+    def search(self, t):
+        cur = sorted({m.end(1) for m in self.steps[0].finditer(t)})
+        for (gap, kind), step in zip(self.gaps, self.steps[1:]):
+            if not cur:
+                return False
+            found = [(m.start(), m.end(1)) for m in step.finditer(t)]
+            starts = [a for a, _ in found]
+            brk, nxt = self._BREAKS[kind], set()
+            for e in cur:
+                i = bisect.bisect_left(starts, e)       # the nearest next match after e, if close enough
+                if i < len(starts) and starts[i] - e <= gap and not (brk and brk.search(t, e, starts[i])):
+                    nxt.add(found[i][1])
+            cur = sorted(nxt)
+        return bool(cur)
+
+
+def rule_hit(rx, t):
+    """Whether one SCRIPT_RULES pattern (a regex, a Near chain, or a tuple of either) is found in the text."""
+    if isinstance(rx, tuple):
+        return any(rule_hit(x, t) for x in rx)
+    return rx.search(t) if isinstance(rx, Near) else bool(re.search(rx, t))
+
+
+L, A = (300, 'line'), (600, 'any')
+_RUNS = (r'\biex\b|invoke-expression|start-process|\.run\b|shellexecute|rundll32|regsvr32|msiexec|\.exe\b|\bexec\s*\(|'
+         r'subprocess|os\.system|child_process|\|\s{0,20}(iex|sh|bash|cmd)')
+# Each rule is (points, reason, pattern); a pattern is a regex, or a tuple of regexes and Near chains (any one hits).
+SCRIPT_RULES = [
+    (25, 'downloads something from the internet and runs it', (
+        Near(r'downloadstring|downloadfile|downloaddata|invoke-webrequest|invoke-restmethod|\biwr\b|\birm\b|net\.webclient|'
+             r'start-bitstransfer|bitsadmin[^\n]{0,30}/transfer|certutil[^\n]{0,40}-urlcache|msxml2\.(server)?xmlhttp|'
+             r'winhttp\.winhttprequest|urllib\.request|requests\.get', A, _RUNS),
+        Near(r'curl(\.exe)?\s', L, r'https?:', A, _RUNS),
+        Near(r'wget\s', L, r'https?:', A, _RUNS))),
+    (15, 'runs hidden or encoded commands', (
+        r'-e(nc|ncodedcommand)?\s+[a-z0-9+/=]{40,}|-w(indowstyle)?\s+h(idden|id)?\b|frombase64string|'
+        r'\[convert\]::frombase64',
+        # decoding is everyday code in JavaScript and Python; it counts only when the decoded text is run
+        Near(r'\beval\s*\(|\bexec\s*\(|new\s+function\s*\(', (80, 'line'),
+             r'\batob\(|base64\.b64decode|buffer\.from\([^)]{0,200}base64'),
+        Near(r'\batob\(|base64\.b64decode|buffer\.from\([^)]{0,200}base64', (200, 'line'),
+             r'\beval\s*\(|\bexec\s*\(|new\s+function\s*\('))),
+    (25, 'tries to switch off or blind antivirus', (
+        r'amsiutils|amsiinitfailed|amsiscanbuffer|disableantispyware|disablerealtimemonitoring\s+(\$true|1)',
+        Near(r'add-mppreference|set-mppreference', L, r'-exclusion'),
+        Near(r'set-mppreference', L, r'-disable\w{0,40}\s{1,10}(\$true|1)\b'))),
+    (12, 'sets up automatic start (scheduled task, Run key, service or Startup folder)',
+     r'(schtasks(\.exe)?\s+/create|register-scheduledtask|new-scheduledtaskaction|currentversion[\\/]{1,2}run|'
+     r'start menu[\\/]{1,2}programs[\\/]{1,2}startup|new-service\s|sc(\.exe)?\s+create\s)'),
+    (35, 'deletes backups or restore points (ransomware behaviour)', (
+        r'vssadmin(\.exe)?\s+delete\s+shadows|shadowcopy\s+delete',
+        Near(r'bcdedit', L, r'recoveryenabled\s+no'),
+        Near(r'wbadmin', L, r'delete\s+catalog'))),
+    (15, 'abuses built-in Windows tools to run code', (
+        r'mshta(\.exe)?\s+["\']?(https?:|vbscript:|javascript:)',
+        Near(r'regsvr32', L, r'/i:\s{0,10}https?'),
+        Near(r'rundll32', L, r'javascript:|https?:|appdata'),
+        Near(r'msiexec', L, r'/q', L, r'https?:'),
+        Near(r'cmstp', L, r'/s'),
+        Near(r'installutil', L, r'/u'),
+        Near(r'forfiles', L, r'/c'),
+        Near(r'odbcconf', L, r'/a'),
+        Near(r'msbuild', L, r'\.(xml|csproj)'),
+        Near(r'wmic', L, r'process\s+call\s+create'))),
+    (20, 'reads browser passwords, cookies or crypto wallets',
+     r'(login data|cookies\.sqlite|logins\.json|key4\.db|wallet\.dat|local state|browser_cookie3|'
+     r'cryptunprotectdata|win32crypt)'),
+    (20, 'sends data to a Telegram bot or Discord webhook', r'(api\.telegram\.org/bot|discord(app)?\.com/api/webhooks)'),
+    (12, 'goes after Discord, Steam or Telegram sessions',
+     r'(discord[^\n]{0,40}(local storage|leveldb)|\\steam\\config\\loginusers|tdata[\\/]|ssfn\d)'),
+    (12, 'weakens Windows security settings', (
+        r'enablelua[^\n]{0,20}\b0\b|consentpromptbehavioradmin|set-executionpolicy\s+(bypass|unrestricted)',
+        Near(r'netsh\s+(adv)?firewall\s+set', L, r'off|disable'),
+        Near(r'set-netfirewallprofile', L, r'-enabled\s+(false|\$false)'),
+        Near(r'reg(\.exe)?\s+add', L, r'\\run\b|image file execution|winlogon'))),
+    (10, 'builds and runs code on the fly',
+     r'(\beval\s*\(|\bexec\s*\(\s*(compile|base64|zlib|marshal|__import__)|marshal\.loads|invoke-expression\s*\(|\biex\s*\(|'
+     r'\[scriptblock\]::create|activexobject\(["\']wscript\.shell|createobject\(["\']wscript\.shell["\']\)\.run)'),
+    (8, 'contacts a bare IP address or anonymous file/paste host', (
+        r'https?://\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}|pastebin\.com/raw|paste\.ee/r|transfer\.sh|gofile\.io|\.onion\b|'
+        r'ngrok(-free)?\.(io|app)|trycloudflare\.com',
+        Near(r'raw\.githubusercontent\.com', (300, 'url'), r'\.(exe|ps1|bat|dll)'))),
+    (35, 'ClickFix trick: tells you to paste a command into Win+R or a terminal', (
+        Near(r'win(dows)?\s{0,5}(key)?\s{0,5}\+\s{0,5}r|press\s{1,5}ctrl\s{0,5}\+\s{0,5}v', (400, 'any'),
+             r'verify|captcha|human|robot|fix|enter'),
+        Near(r'navigator\.clipboard\.writetext', (1500, 'any'), r'powershell|mshta|cmd\s{0,5}/c|curl|iwr|irm'))),
+    (15, 'adds a user or opens remote access', (
+        r'net\s+user\s+\S{1,64}\s+\S{1,128}\s+/add|net\s+localgroup\s+administrators\s+\S{1,64}\s+/add|'
+        r'fdenytsconnections[^\n]{0,20}\b0\b|enable-psremoting|screenconnect|ngrok\s+tcp',
+        Near(r'anydesk', L, r'--install'))),
+]
+CLICKFIX_RULE = SCRIPT_RULES[12][2]
+
+_B64_GAPS = re.compile(r'[^a-z0-9+/]+')
+
+
+def longest_b64_run(t):
+    """Length of the longest run of base64 letters in (lower-case) text, in one pass. A regex such as
+    [a-z0-9+/]{1500,} retries from every letter of every shorter run, which takes minutes on a crafted file."""
+    return max(map(len, _B64_GAPS.split(t)), default=0)
+
+
+def obfuscation_checks(r, t, prefix=''):
+    hits = []
+    if len(re.findall(r'\[char\]\s*\d+', t)) >= 15:
+        hits.append('character-code strings')
+    if len(re.findall(r'chrw?\(\s*\d+\s*\)', t)) >= 20:
+        hits.append('chr() strings')
+    if len(re.findall(r'%[a-z_0-9]+:~-?\d+,\d+%', t)) >= 15:
+        hits.append('batch substring tricks')
+    if len(re.findall(r'\w`\w', t)) >= 20 and \
+            ext_of(r.get('name') or r.get('path') or '') not in ('js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'html', 'htm', 'vue'):
+        hits.append('PowerShell backtick tricks')      # (backticks are ordinary string quotes in JavaScript)
+    if longest_b64_run(t) >= 1500:
+        hits.append('large hidden base64 block')
+    if len(re.findall(r'["\']\s*\+\s*["\']', t)) >= 60:
+        hits.append('strings chopped into pieces')
+    if hits:
+        add(r, 12 + 4 * (len(hits) - 1), prefix + 'heavily disguised code (' + ', '.join(hits) + ')')
+
+
+def analyze_script_text(r, t, prefix=''):
+    for pts, text, rx in SCRIPT_RULES:
+        if rule_hit(rx, t):
+            add(r, pts, prefix + text)
+    obfuscation_checks(r, t, prefix)
+    for s in IOCS['strings'] | IOCS['domains']:
+        if s in t:
+            add(r, 45, prefix + f'contains a known malware marker ({s})', True)
+
+
+def analyze_script(r, data, name):
+    t = get_text(data)
+    ext = ext_of(name)
+    analyze_script_text(r, t)
+    if ext in ('url', 'website', 'scf') or 'iconfile=' in t:
+        for u in re.findall(r'(?:url|iconfile)\s*=\s*(\S+)', t):
+            if u.startswith(('file:', '\\\\', '//')) or re.match(r'^\\\\', u):
+                add(r, 25, 'points to a network share - opening the folder can leak your Windows login hash')
+            elif u.startswith('http'):
+                judge_url(r, u, 'opens', True)
+    if ext in ('search-ms', 'library-ms', 'searchconnector-ms', 'settingcontent-ms'):
+        if re.search(r'(https?:|\\\\|webdav|@ssl)', t):
+            add(r, 30, f'.{ext} file that opens a remote folder - used to make malware look like a local folder')
+        if ext == 'settingcontent-ms' and 'deeplink' in t:
+            add(r, 30, 'settings shortcut that can launch a program')
+    if ext == 'appinstaller' and re.search(r'uri\s*=\s*["\']https?:', t):
+        add(r, 15, 'installs an app straight from a website (App Installer abuse)')
+    if ext == 'reg':
+        if re.search(r'(\\run\]|\\runonce\]|image file execution options|\\winlogon\]|\\windows defender|'
+                     r'\\policies\\microsoft\\windows defender|inprocserver32|appinit_dlls)', t):
+            add(r, 30, 'registry file that changes start-up, Winlogon, Defender or COM settings')
+    if ext == 'hta':
+        add(r, 15, 'HTML application (.hta) - runs with full access, rarely used by legitimate software')
+    if ext in ('vbs', 'vbe', 'js', 'jse', 'wsf') and r['kind'] == 'script':
+        add(r, 5, 'Windows script file (.{}) - a favourite malware format'.format(ext))
+    if ext == 'vbe' or ext == 'jse':
+        add(r, 10, 'encoded script (.' + ext + ') - hides its code on purpose')
+
+
+def analyze_lnk(r, data):
+    b = bytes(data[:2 * MB])
+    strs = [s.decode('utf-16-le', 'replace') for s in re.findall(rb'(?:[\x20-\x7e]\x00){4,}', b)]
+    strs += [s.decode('latin1') for s in re.findall(rb'[\x20-\x7e]{6,}', b)]
+    t = ' '.join(strs).lower()
+    r['details']['shortcut text'] = ' | '.join(s for s in strs if len(s) > 3)[:300]
+    if re.search(r'(powershell|pwsh|cmd(\.exe)?\s*/[ck]|mshta|wscript|cscript|rundll32|regsvr32|certutil|bitsadmin|'
+                 r'curl(\.exe)?|msiexec|forfiles|conhost)', t):
+        add(r, 35, 'shortcut that runs a command line instead of opening a file')
+    analyze_script_text(r, t, 'shortcut: ')
+    if len(data) > 64 * KB:
+        add(r, 12, f'unusually large shortcut ({human(len(data))}) - may carry a hidden payload')
+    if re.search(r'\\(appdata\\roaming|appdata\\local\\temp|temp|programdata)\\', t) and re.search(r'\.(exe|dll|vbs|js|bat|cmd|ps1)', t):
+        add(r, 10, 'shortcut target is a program in a hidden user folder')
+
+
+def analyze_web(r, data, name):
+    t = get_text(data, 16 * MB)
+    analyze_script_text(r, t)
+    if longest_b64_run(t) >= 50000 and re.search(r'(createobjecturl|mssaveoropenblob|\.download\s*=|\bdownload\s*=)', t):
+        add(r, 35, 'HTML smuggling: builds a file from hidden data and makes the browser save it')
+    if ext_of(name) == 'svg' and re.search(r'<script|onload\s*=|javascript:', t):
+        add(r, 20, 'picture (.svg) that contains script code')
+    if '<input' in t and re.search(r'type\s*=\s*["\']?password', t) and re.search(r'action\s*=\s*["\']https?:', t):
+        add(r, 20, 'local web page with a password form that sends to a website (phishing)')
+    for u in re.findall(r'(?:http-equiv=["\']refresh["\'][^>]*url=|window\.location(?:\.href)?\s*=\s*["\'])(https?://[^"\'>\s]+)', t)[:5]:
+        judge_url(r, u, 'redirects to', True)
+
+
+def analyze_pdf(r, data):
+    b = bytes(data[:16 * MB])
+    js = b.count(b'/JavaScript') + b.count(b'/JS ') + b.count(b'/JS(') + b.count(b'/JS<')
+    oa = b.count(b'/OpenAction') + b.count(b'/AA ')
+    if js and oa:
+        add(r, 20, 'PDF runs JavaScript automatically when opened')
+    elif js:
+        add(r, 8, 'PDF contains JavaScript')
+    if b'/Launch' in b:
+        add(r, 25, 'PDF can launch programs (/Launch)')
+    if b'/EmbeddedFile' in b and re.search(rb'\.(exe|scr|js|vbs|hta|bat|cmd|lnk|dll)\)', b, re.I):
+        add(r, 25, 'PDF has an embedded program or script file')
+    if b'/URI' in b and b'/OpenAction' in b and b'/URI' in b[:200000]:
+        add(r, 4, 'PDF opens a web link automatically')
+
+
+def analyze_ole(r, data, name):
+    b = bytes(data[:32 * MB])
+    ext = ext_of(name)
+    if ext in ('msi', 'msp'):
+        r['details']['type'] = 'Windows installer package'
+        if re.search(rb'(powershell|mshta|cmd\.exe /c|frombase64string)', b, re.I):
+            add(r, 15, 'installer contains script command lines')
+        return
+    vba = u16_variant(b'_VBA_PROJECT') in b or b'_VBA_PROJECT' in b or u16_variant(b'VBA') in b
+    if vba:
+        add(r, 18, 'Office document with macros')
+        low = b.lower()
+        auto = [x for x in (b'autoopen', b'auto_open', b'document_open', b'workbook_open', b'autoexec', b'auto_close')
+                if x in low]
+        act = [x for x in (b'shell', b'createobject', b'urldownloadtofile', b'powershell', b'wscript', b'xmlhttp',
+                           b'adodb.stream', b'callbyname', b'environ') if x in low]
+        if auto and act:
+            add(r, 25, f'macro runs by itself when opened and can launch programs or download ({", ".join(a.decode() for a in act[:3])})')
+    if b'Excel 4.0' in b or b'\x85\x00' in b[:4096] and b'Macro' in b:
+        add(r, 10, 'may contain old Excel 4.0 (XLM) macros')
+    if u16_variant(b'Ole10Native') in b and re.search(rb'\.(exe|scr|js|vbs|hta|bat|cmd|lnk)\x00', b, re.I):
+        add(r, 25, 'document has an embedded program or script')
+
+
+def analyze_onenote(r, data):
+    b = bytes(data[:64 * MB])
+    if b'This program cannot be run' in b or re.search(rb'\.(hta|bat|cmd|vbs|vbe|js|wsf|exe|ps1|lnk|scr)\x00', b, re.I) \
+            or re.search(u16_variant(b'.hta') + b'|' + u16_variant(b'.bat') + b'|' + u16_variant(b'.vbs') + b'|' +
+                         u16_variant(b'.exe') + b'|' + u16_variant(b'.lnk'), b):
+        add(r, 35, 'OneNote file with an embedded program/script hidden behind a fake "click to view" button')
+
+
+def analyze_chm(r, data):
+    add(r, 12, 'compiled help file (.chm) - can run scripts, rarely sent by legitimate sources')
+    low = bytes(data[:16 * MB]).lower()
+    if re.search(rb'(shortcut|adodb|wscript\.shell|powershell|mshta|cmd\.exe|x-oleobject)', low):
+        add(r, 25, 'help file contains commands that launch programs')
+
+
+# ----------------------------------------------------------------------------- archives and bombs
+JAR_RULES = [
+    (35, 'Java/Minecraft mod contains a Discord webhook or Telegram bot (account/token stealer)',
+     [b'discord.com/api/webhooks', b'discordapp.com/api/webhooks', b'api.telegram.org/bot'], 1, False),
+    (60, 'matches the Fractureiser Minecraft malware', [b'85.217.144.130', b'files.skyrage.de', b'107.189.3.101',
+                                                        b'dev/neko/nekoclient', b'dev/neko/nekoinjector'], 1, True),
+    (20, 'mod reads Minecraft / launcher / Discord / browser login data',
+     [b'launcher_accounts', b'microsoft_accounts', b'lunarclient', b'feather/accounts', b'.feather', b'login data',
+      b'leveldb', b'local storage', b'essential/microsoft_accounts.json', b'tlauncher_profiles', b'prismlauncher/accounts'], 2, False),
+    (15, 'mod downloads and loads extra code while running', [b'java/net/urlclassloader', b'defineclass'], 2, False),
+    (12, 'mod runs Windows commands', [b'java/lang/processbuilder', b'powershell', b'cmd.exe', b'reg add'], 2, False),
+]
+
+
+def check_jar_classes(r, zf, infos, ctx):
+    blob, n = [], 0
+    for zi in infos:
+        nm = zi.filename.lower()
+        if not (nm.endswith('.class') or nm.endswith('.json') or nm.endswith('.txt') or nm.endswith('.properties')):
+            continue
+        if zi.file_size > 4 * MB or zi.flag_bits & 1:
+            continue
+        n += 1
+        if n > 3000 or ctx_expired(ctx):
+            break
+        try:
+            with zf.open(zi) as fh:
+                c = fh.read(4 * MB)
+            ctx['budget'] -= len(c)
+            blob.append(c.lower())
+        except Exception:
+            continue
+    b = b'\n'.join(blob)
+    for pts, text, needles, need, hard in JAR_RULES:
+        hits = [x.decode() for x in needles if x in b]
+        if len(hits) >= need:
+            if hard:
+                r['known_malware'] = True
+            add(r, pts, f'{text} ({", ".join(hits[:3])})', hard)
+    if b'accesstoken' in b and (b'discord.com/api/webhooks' in b or b'http' in b and b'session' in b and b'post' in b):
+        add(r, 15, 'mod handles your Minecraft session token and sends web requests')
+    # nested jars (jar-in-jar is normal for Forge/Fabric, but executables are not)
+    for zi in infos:
+        if ext_of(zi.filename) in EXEC | {'ps1', 'bat', 'cmd', 'vbs'}:
+            add(r, 25, f'Java/Minecraft archive carries a Windows program/script ({zi.filename})')
+            break
+
+
+def zip_entry_count(src):
+    """(entries, central-directory bytes) from the end record, read before zipfile parses the whole directory."""
+    try:
+        src.seek(0, 2)
+        size = src.tell()
+        tail = min(size, 65536 + 22 + 20)
+        src.seek(size - tail)
+        buf = src.read(tail)
+        i = _eocd_at(buf)
+        if i < 0:
+            return 0, 0
+        n, cd = struct.unpack_from('<HI', buf, i + 10)
+        if (n == 0xFFFF or cd == 0xFFFFFFFF) and i >= 20 and buf[i - 20:i - 16] == b'PK\x06\x07':
+            off = struct.unpack_from('<Q', buf, i - 12)[0]
+            if off + 56 <= size:
+                src.seek(off)
+                z = src.read(56)
+                if z[:4] == b'PK\x06\x06':
+                    n, cd = struct.unpack_from('<QQ', z, 32)
+        return n, cd
+    except (OSError, struct.error):
+        return 0, 0
+    finally:
+        try:
+            src.seek(0)
+        except OSError:
+            pass
+
+
+def _eocd_at(buf):
+    """Offset of the real end-of-zip record in the last bytes of a file: the last one whose comment ends exactly
+    at the end of the file (a copy hidden inside the comment does not), else the last one seen, else -1."""
+    i, last = len(buf), -1
+    while True:
+        i = buf.rfind(b'PK\x05\x06', 0, i)
+        if i < 0:
+            return last
+        if len(buf) - i < 22:
+            continue
+        if last < 0:
+            last = i
+        if i + 22 + struct.unpack_from('<H', buf, i + 20)[0] == len(buf):
+            return i
+
+
+def zip_fake_end(src):
+    # True when a fake end-of-zip record sits after the real one (inside the comment). Python's zipfile and some
+    # scanners read the fake one and see an empty archive, while other tools open the real contents.
+    try:
+        src.seek(0, 2)
+        size = src.tell()
+        tail = min(size, 65536 + 22 + 20)
+        src.seek(size - tail)
+        buf = src.read(tail)
+        real, last = _eocd_at(buf), buf.rfind(b'PK\x05\x06')
+        return 0 <= real < last
+    except OSError:
+        return False
+    finally:
+        try:
+            src.seek(0)
+        except OSError:
+            pass
+
+
+def analyze_zip(r, src, name, ctx, depth):
+    if zip_fake_end(src):
+        add(r, 45, 'zip hides a second, fake "end of archive" marker so some scanners see it as empty', True)
+    n, cd = zip_entry_count(src)
+    if n > 20000 or cd > 16 * MB:
+        bomb(r, f'{n:,} entries (designed to exhaust programs that list or extract it)' if n > 20000 else
+             f'{human(cd)} file list (designed to exhaust programs that list or extract it)')
+        return
+    try:
+        zf = zipfile.ZipFile(src)
+        infos = zf.infolist()
+    except Exception as e:
+        add(r, 10, f'damaged or unusual archive ({e.__class__.__name__}) - antivirus may not see inside')
+        return
+    ext = ext_of(name)
+    n = len(infos)
+    tc = sum(i.compress_size for i in infos)
+    tu = sum(i.file_size for i in infos)
+    r['details']['archive'] = f'{n:,} entries, {human(tc)} packed -> {human(tu)} unpacked'
+    if n > 20000:
+        bomb(r, f'{n:,} entries (designed to exhaust programs that list or extract it)')
+    if tu > 2 * GB and tu > 200 * max(tc, 1):
+        bomb(r, f'claims to unpack to {human(tu)} from only {human(tc)} ({tu // max(tc, 1):,}x)')
+    # overlapping entries = non-recursive "Fifield" zip bomb
+    spans, bad = [], 0
+    for zi in infos[:60000]:
+        try:
+            src.seek(zi.header_offset)
+            h = src.read(30)
+            if len(h) < 30 or h[:4] != b'PK\x03\x04':
+                bad += 1
+                continue
+            nl, el = struct.unpack('<HH', h[26:30])
+            spans.append((zi.header_offset, zi.header_offset + 30 + nl + el + zi.compress_size))
+        except Exception:
+            bad += 1
+    spans.sort()
+    overl = sum(1 for a, b in zip(spans, spans[1:]) if b[0] < a[1])
+    if overl:
+        bomb(r, f'{overl:,} entries overlap and reuse the same data (non-recursive zip bomb technique)')
+    if bad:
+        add(r, 10, f'{bad} entries point to invalid data (malformed on purpose?)')
+    names_low = [zi.filename.lower() for zi in infos]
+    if any(x.endswith('vbaproject.bin') for x in names_low):
+        add(r, 18, 'Office document with macros')
+    if ext in OFFICE or 'word/document.xml' in names_low or 'xl/workbook.xml' in names_low:
+        for zi in infos:
+            if zi.filename.lower().endswith('.rels') and zi.file_size < 1 * MB:
+                try:
+                    t = zf.read(zi).decode('utf-8', 'replace').lower()
+                except Exception:
+                    continue
+                if 'targetmode="external"' in t and re.search(r'(attachedtemplate|oleobject|frame)', t) and 'http' in t:
+                    add(r, 30, 'Office document loads a remote template/object from the internet when opened')
+                    break
+    if ext == 'jar' or any(x.endswith('.class') for x in names_low[:400]) or 'meta-inf/mods.toml' in names_low \
+            or 'fabric.mod.json' in names_low:
+        r['details']['type'] = 'Java archive / Minecraft mod'
+        check_jar_classes(r, zf, infos, ctx)
+    if ext in ('msix', 'appx', 'msixbundle', 'appxbundle') and not any('appxsignature.p7x' in x for x in names_low):
+        add(r, 20, 'app package without a signature')
+    # 1. the central directory only (nothing decompressed): traversal, names, passwords, padding, what to open
+    enc, enc_exec, members, todo = 0, 0, [], []
+    dangerous_names = []
+    if n > 60000:
+        incomplete(r, f'only the first 60,000 of {n:,} entries were checked')
+    for zi in infos[:60000]:
+        mname = zi.filename
+        mext = ext_of(mname)
+        parts = mname.replace('\\', '/').split('/')
+        if '..' in parts or mname.startswith(('/', '\\')) or re.match(r'^[a-zA-Z]:', mname):
+            add(r, 20, f'entry "{mname[:60]}" would be written outside the extraction folder (path traversal)')
+        if zi.is_dir():
+            continue
+        name_checks(r, mname, 'inside archive: ')
+        if zi.flag_bits & 1:
+            enc += 1
+            if mext in DANGEROUS:
+                enc_exec += 1
+            continue
+        ratio = zi.file_size / max(zi.compress_size, 1)
+        if mext in EXEC and zi.file_size > 100 * MB and ratio > 20:
+            add(r, 40, f'"{mname[:60]}" is a program inflated to {human(zi.file_size)} with padding - '
+                       f'a common info-stealer trick to slip past antivirus size limits')
+        elif zi.file_size > 100 * MB and ratio > 1000:
+            bomb(r, f'"{mname[:60]}" expands {ratio:,.0f}x to {human(zi.file_size)}')
+            continue
+        if mext in DANGEROUS:
+            dangerous_names.append(mname)
+        if not (mext in INTERESTING_EXT or zi.file_size <= 2 * MB) or (ext == 'jar' and mext == 'class'):
+            continue
+        if mext in ARCHIVE and depth >= MAX_NEST:
+            bomb(r, f'archives nested more than {MAX_NEST} levels deep')
+            continue
+        todo.append(zi)
+    # 2. open the members, programs and scripts first, so a pile of harmless files cannot use up the limits
+    todo.sort(key=lambda zi: (ext_of(zi.filename) not in DANGEROUS, ext_of(zi.filename) not in INTERESTING_EXT))
+    for k, zi in enumerate(todo):
+        if k >= 400 or ctx_expired(ctx):
+            incomplete(r, f'{len(todo) - k:,} of {len(todo):,} files inside were not opened ' + ('(limit of 400)' if k >= 400 else '(time/size limit)'))
+            break
+        mname = zi.filename
+        try:
+            with zf.open(zi) as fh:
+                data = fh.read(min(zi.file_size, 64 * MB) + 1)
+        except Exception as e:
+            if 'overlap' in str(e).lower():
+                bomb(r, 'entries overlap (detected while reading)')
+            else:
+                incomplete(r, f'could not open "{mname[:60]}" inside ({e.__class__.__name__})')
+            continue
+        ctx['budget'] -= len(data)
+        if zi.file_size < 64 * MB and len(data) > zi.file_size:
+            bomb(r, f'"{mname[:60]}" unpacks to more than its declared size (lies about its contents)')
+            continue
+        sub = new_result(r['path'] + '!' + mname, zi.file_size)
+        sub['name'] = os.path.basename(mname)
+        try:
+            analyze_blob(sub, mname, data, ctx, depth + 1, size=zi.file_size)
+        except Exception as e:
+            sub['error'] = str(e)[:100]
+        finalize(sub)
+        members.append(sub)
+    if enc_exec:
+        add(r, 30, f'password-protected archive hiding {enc_exec} program/script file(s) - antivirus cannot look inside')
+    elif enc:
+        add(r, 6, 'password-protected archive (contents cannot be checked)')
+    if dangerous_names:
+        add(r, 5, f'contains {len(dangerous_names)} program/script file(s), e.g. {dangerous_names[0][:60]}')
+    if len(dangerous_names) == 1 and len(infos) <= 3 and ext == 'zip':
+        add(r, 6, 'zip holding just one program - the typical way fake downloads are delivered')
+    merge_members(r, members)
+
+
+def merge_members(r, members):
+    members.sort(key=lambda m: -m['score'])
+    r['members'] = [{'name': m['path'].split('!', 1)[-1], 'score': m['score'], 'level': m['level'],
+                     'verdict': m['verdict'], 'why': [t for p, t, h in sorted(m['reasons'], key=lambda x: -x[0])[:4] if p > 0]}
+                    for m in members[:50]]
+    # A program inside an archive cannot have its signature checked, so a real company's DLL looks like any other.
+    # Its soft "could do X" signals (imports, packing) add at most 19 points in total - MEDIUM at most. Hard
+    # evidence (a disguised program, known malware, a bomb, a rule match) still counts in full.
+    soft_left = 19
+    for m in members[:3]:
+        if m['score'] >= 20:
+            why = next((t for p, t, h in sorted(m['reasons'], key=lambda x: -x[0]) if p > 0), '')
+            pts = m['score'] * 0.9
+            if m.get('kind') == 'pe' and not (m['known_malware'] or m['bomb'] or any(h for p, t, h in m['reasons'] if p > 0)):
+                pts = min(pts, soft_left)
+                soft_left -= pts
+            if pts > 0:
+                add(r, pts, f'contains "{m["path"].split("!", 1)[-1][:60]}" ({m["level"]}): {why}',
+                    hard=m['known_malware'] or m['bomb'])
+        if m['known_malware']:
+            r['known_malware'] = True
+        if m['bomb']:
+            r['bomb'] = True
+    gaps = [m for m in members if m.get('incomplete') or m.get('error')]
+    if gaps:
+        incomplete(r, f'could not check all of "{gaps[0]["path"].split("!", 1)[-1][:60]}"'
+                      + (f' and {len(gaps) - 1} more' if len(gaps) > 1 else ''))
+
+
+XZ_MEMLIMIT = 256 * MB          # an .xz file can ask for gigabytes of dictionary; refuse more than this
+
+
+def _xz_chunks(src, size=4 * MB):
+    """Unpacks .xz/.lzma data from a file object in pieces of at most `size`, with a memory limit (lzma.LZMAFile has
+    none). Handles several streams one after the other, like LZMAFile."""
+    d = lzma.LZMADecompressor(memlimit=XZ_MEMLIMIT)
+    while True:
+        if d.eof:
+            rest = d.unused_data
+            if not rest:
+                rest = src.read(64 * 1024)
+                if not rest:
+                    return
+            d = lzma.LZMADecompressor(memlimit=XZ_MEMLIMIT)
+            raw = rest
+        elif d.needs_input:
+            raw = src.read(64 * 1024)
+            if not raw:
+                if not d.eof:
+                    raise EOFError('compressed data ends early')
+                return
+        else:
+            raw = b''
+        out = d.decompress(raw, max_length=size)
+        if out:
+            yield out
+
+
+def _stream_chunks(kind, src):
+    if kind == 'xz':
+        yield from _xz_chunks(src)
+        return
+    with {'gz': gzip.GzipFile, 'bz2': bz2.BZ2File}[kind](fileobj=src) as fh:
+        while True:
+            c = fh.read(4 * MB)
+            if not c:
+                return
+            yield c
+
+
+def analyze_stream(r, data, kind, name, ctx, depth, path=None):
+    csize = len(data)
+    total, head, stopped = 0, bytearray(), False
+    src = open(path, 'rb') if path else io.BytesIO(bytes(data))
+    try:
+        with src:
+            for c in _stream_chunks(kind, src):
+                if len(head) < 64 * MB:
+                    head += c[:64 * MB - len(head)]
+                total += len(c)
+                ctx['budget'] -= len(c)
+                if total > 1 * GB or ctx_expired(ctx):
+                    stopped = True
+                    break
+    except lzma.LZMAError as e:
+        if 'memory' in str(e).lower():
+            incomplete(r, f'needs more than {human(XZ_MEMLIMIT)} of memory to unpack, so it was not opened')
+        else:
+            add(r, 8, f'compressed data is damaged ({e.__class__.__name__})')
+    except Exception as e:
+        add(r, 8, f'compressed data is damaged ({e.__class__.__name__})')
+    if stopped:
+        incomplete(r, f'only the first {human(total)} was unpacked (time/size limit)')
+    ratio = total / max(csize, 1)
+    r['details']['archive'] = f'{human(csize)} packed -> {"more than " if stopped else ""}{human(total)}'
+    if (stopped and ratio > 100) or (total > 500 * MB and ratio > 300):
+        bomb(r, f'{kind} data expands {ratio:,.0f}x ({human(csize)} -> {"over " if stopped else ""}{human(total)})')
+    inner = re.sub(r'\.(gz|tgz|bz2|xz|txz)$', '', name, flags=re.I)
+    if bytes(head[257:262]) == b'ustar':
+        analyze_tar(r, io.BytesIO(bytes(head)), ctx, depth, partial=stopped or total > len(head))
+    elif head:
+        sub = new_result(r['path'] + '!' + os.path.basename(inner), total)
+        analyze_blob(sub, inner, bytes(head), ctx, depth + 1, size=total)
+        finalize(sub)
+        merge_members(r, [sub])
+
+
+def analyze_tar(r, fobj, ctx, depth, partial=False):
+    members, declared, n, skipped = [], 0, 0, 0
+    if partial:
+        incomplete(r, 'only the start of this tar archive was checked')
+    try:
+        with tarfile.open(fileobj=fobj, mode='r:') as tf:
+            for ti in tf:
+                n += 1
+                if n > 50000 or ctx_expired(ctx):
+                    incomplete(r, f'stopped after {n - 1:,} entries (time/size limit)')
+                    break
+                declared += ti.size
+                name_checks(r, ti.name, 'inside archive: ')
+                if '..' in ti.name.split('/') or ti.name.startswith('/'):
+                    add(r, 20, f'entry "{ti.name[:60]}" would be written outside the extraction folder')
+                if ti.issym() or ti.islnk():
+                    if ti.linkname.startswith('/') or '..' in ti.linkname:
+                        add(r, 15, 'contains links pointing outside the extraction folder')
+                if ti.isfile() and ext_of(ti.name) in INTERESTING_EXT:
+                    if len(members) >= 200:
+                        skipped += 1
+                        continue
+                    f = tf.extractfile(ti)
+                    if f:
+                        data = f.read(64 * MB)
+                        ctx['budget'] -= len(data)
+                        sub = new_result(r['path'] + '!' + ti.name, ti.size)
+                        analyze_blob(sub, ti.name, data, ctx, depth + 1, size=ti.size)
+                        finalize(sub)
+                        members.append(sub)
+    except Exception as e:
+        if not partial:
+            add(r, 6, f'tar archive is damaged ({e.__class__.__name__})')
+    if skipped:
+        incomplete(r, f'{skipped:,} more programs or scripts inside were not opened (limit of 200)')
+    if declared > 20 * GB:
+        bomb(r, f'tar archive declares {human(declared)} of contents')
+    r['details']['entries'] = f'{n:,}'
+    merge_members(r, members)
+
+
+TAR_EXE = V.sys_exe('tar.exe')
+
+
+def _incomplete(r, text):
+    """Part of the file could not be checked: never remember it as clean (the reason with points is added by the
+    caller, so this only sets the flag that incomplete() sets)."""
+    r['incomplete'] = True
+    r['details']['not checked'] = text
+
+
+class _Capped(io.RawIOBase):
+    """Reads at most `left` bytes from a pipe, then reports end-of-file."""
+    def __init__(self, f, left):
+        self.f, self.left, self.hit = f, left, False
+
+    def readable(self):
+        return True
+
+    def readinto(self, b):
+        if self.left <= 0:
+            self.hit = True
+            return 0
+        n = self.f.readinto(memoryview(b)[:min(len(b), self.left)]) or 0
+        self.left -= n
+        return n
+
+
+def analyze_libarchive(r, path, kind, ctx, depth):
+    """7z, RAR and CAB: Windows' tar.exe re-packs the entries as a tar stream on its stdout, which is read here.
+    Nothing is extracted to disk and nothing inside is run."""
+    try:
+        packed = max(os.path.getsize(path), 1)
+    except OSError:
+        packed = 1
+    cap = max(0, min(ctx['budget'], 1 * GB))
+    try:
+        p = subprocess.Popen([TAR_EXE, '-cf', '-', '--format', 'pax', '@' + path], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             creationflags=0x08000000 | 0x00004000)     # no window, below-normal priority
+    except OSError as e:
+        r['details']['note'] = f'{kind.upper()} contents could not be opened ({e.__class__.__name__})'
+        _incomplete(r, f'{kind.upper()} contents were not checked')
+        return
+    left = max(1.0, min(60.0, ctx['deadline'] - time.time()))
+    timer = threading.Timer(left, p.kill)
+    timer.daemon = True
+    timer.start()
+    members, dangerous_names, declared, n, analysed, stopped, err = [], [], 0, 0, 0, '', ''
+    src = _Capped(p.stdout, cap)
+    try:
+        with tarfile.open(fileobj=io.BufferedReader(src, 1 * MB), mode='r|') as tf:
+            for ti in tf:
+                n += 1
+                if n > 20000:
+                    bomb(r, f'more than 20,000 entries (designed to exhaust programs that list or extract it)')
+                    break
+                if ctx_expired(ctx):
+                    stopped = 'the scan ran out of time'
+                    break
+                if not ti.isfile():
+                    continue
+                declared += ti.size
+                mname = ti.name
+                mext = ext_of(mname)
+                name_checks(r, mname, 'inside archive: ')
+                if '..' in mname.replace('\\', '/').split('/') or mname.startswith(('/', '\\')) or mname[1:3] == ':\\':
+                    add(r, 20, f'entry "{mname[:60]}" would be written outside the extraction folder')
+                if ti.size > 2 * GB and ti.size > 200 * packed:
+                    bomb(r, f'"{mname[:60]}" unpacks to {human(ti.size)} from a {human(packed)} archive')
+                    break
+                if declared > 20 * GB:
+                    bomb(r, f'archive declares {human(declared)} of contents')
+                    break
+                if mext in DANGEROUS:
+                    dangerous_names.append(mname)
+                want = (mext in INTERESTING_EXT or ti.size <= 2 * MB) and analysed < 200
+                if not want:
+                    continue
+                if ti.size > src.left:
+                    stopped = 'it is larger than Ellis reads in one scan'
+                    break
+                f = tf.extractfile(ti)
+                if not f:
+                    continue
+                data = f.read(min(ti.size, 64 * MB))
+                ctx['budget'] -= len(data)
+                analysed += 1
+                sub = new_result(r['path'] + '!' + mname, ti.size)
+                sub['name'] = os.path.basename(mname.replace('\\', '/'))
+                try:
+                    analyze_blob(sub, mname, data, ctx, depth + 1, size=ti.size)
+                except Exception as e:
+                    sub['error'] = str(e)[:100]
+                finalize(sub)
+                members.append(sub)
+    except Exception as e:
+        err = e.__class__.__name__
+    finally:
+        try:
+            p.kill()
+        except OSError:
+            pass
+        timer.cancel()
+        try:
+            msg = p.stderr.read(4096).decode('utf-8', 'replace').lower()
+        except (OSError, ValueError):
+            msg = ''
+        p.wait()
+        p.stdout.close()
+        p.stderr.close()
+    if src.hit and not stopped and not r['bomb']:
+        stopped = 'it is larger than Ellis reads in one scan'
+    r['details']['entries'] = f'{n:,}' + ('' if not (stopped or err or msg) else '+')
+    if r['bomb']:
+        pass
+    elif 'encrypt' in msg or 'passphrase' in msg or 'password' in msg:
+        if dangerous_names:
+            add(r, 30, 'password-protected archive hiding program/script files - antivirus cannot look inside')
+        else:
+            add(r, 20, 'password-protected archive (Ellis cannot look inside)')
+        _incomplete(r, 'password-protected: contents not checked')
+    elif n == 0 and (err or msg or p.returncode):
+        add(r, 20, f'Ellis could not open this {kind.upper()} archive (damaged, password-protected or an unusual '
+                   f'variant) - check the files after extracting')
+        _incomplete(r, f'{kind.upper()} contents were not checked')
+    elif err or (msg and 'error' in msg) or stopped:
+        add(r, 8, f'only part of this {kind.upper()} archive could be checked'
+                  + (f' ({stopped})' if stopped else ' (damaged or unusual entries)'))
+        _incomplete(r, 'only part of the archive was checked')
+    if dangerous_names:
+        add(r, 5, f'contains {len(dangerous_names)} program/script file(s), e.g. {dangerous_names[0][:60]}')
+    merge_members(r, members)
+
+
+def analyze_iso(r, data, ctx, depth):
+    """Minimal ISO-9660 reader: root directory plus one level, looking for hidden files and shortcut+DLL layouts."""
+    try:
+        pvd = 0x8000
+        if bytes(data[pvd + 1:pvd + 6]) != b'CD001':
+            add(r, 3, 'disk image contents not inspected (UDF/other format)')
+            return
+        root = pvd + 156
+        lba, ln = struct.unpack_from('<I', data, root + 2)[0], struct.unpack_from('<I', data, root + 10)[0]
+        entries, seen, budget = [], set(), {'records': 0}
+
+        def walk_dir(lba, ln, prefix, lvl):
+            if lba in seen:                         # a folder that lists itself or an earlier folder
+                return
+            seen.add(lba)
+            off, end = lba * 2048, lba * 2048 + min(ln, 4 * MB)
+            while off < end and off < len(data):
+                budget['records'] += 1
+                if budget['records'] > 50000 or ctx_expired(ctx):
+                    raise OverflowError
+                rl = data[off]
+                if rl == 0:
+                    off = (off // 2048 + 1) * 2048
+                    continue
+                if rl < 34:
+                    raise struct.error('directory record too short')
+                elba = struct.unpack_from('<I', data, off + 2)[0]
+                esz = struct.unpack_from('<I', data, off + 10)[0]
+                flags = data[off + 25]
+                nl = data[off + 32]
+                nm = bytes(data[off + 33:off + 33 + nl]).decode('latin1').split(';')[0]
+                if nm not in ('\x00', '\x01'):
+                    if flags & 2:
+                        if lvl < 2:
+                            walk_dir(elba, esz, prefix + nm + '/', lvl + 1)
+                    else:
+                        entries.append((prefix + nm, elba, esz, bool(flags & 1)))
+                off += rl
+                if len(entries) > 5000:
+                    raise OverflowError
+        try:
+            walk_dir(lba, ln, '', 0)
+        except OverflowError:
+            incomplete(r, f'stopped reading the disk image\'s folders after {len(entries):,} files (limit)')
+    except (struct.error, IndexError):
+        add(r, 6, 'disk image is damaged')
+        return
+    r['details']['image files'] = ', '.join(e[0] for e in entries[:12]) + (' ...' if len(entries) > 12 else '')
+    hidden = [e for e in entries if e[3]]
+    exts = {ext_of(e[0]) for e in entries}
+    if hidden:
+        add(r, 20, f'disk image contains hidden files ({", ".join(e[0] for e in hidden[:4])})')
+    if 'lnk' in exts and exts & {'dll', 'exe', 'bat', 'cmd', 'vbs', 'js', 'ps1'}:
+        add(r, 30, 'disk image with a shortcut plus programs/scripts - the classic malware ISO layout')
+    members = []
+    todo = sorted((e for e in entries if ext_of(e[0]) in INTERESTING_EXT), key=lambda e: ext_of(e[0]) not in DANGEROUS)
+    if len(todo) > 100:
+        incomplete(r, f'{len(todo) - 100:,} more files in the disk image were not opened (limit of 100)')
+    for k, (nm, elba, esz, hid) in enumerate(todo[:100]):
+        if ctx_expired(ctx):
+            incomplete(r, f'{len(todo) - k:,} files in the disk image were not opened (time/size limit)')
+            break
+        blob = bytes(data[elba * 2048: elba * 2048 + min(esz, 64 * MB)])
+        ctx['budget'] -= len(blob)
+        sub = new_result(r['path'] + '!' + nm, esz)
+        analyze_blob(sub, nm, blob, ctx, depth + 1, size=esz)
+        finalize(sub)
+        members.append(sub)
+    merge_members(r, members)
+
+
+# ----------------------------------------------------------------------------- dispatcher
+MAX_NEST = 4                    # archives inside archives: zip, gz/bz2/xz, tar and ISO alike
+
+
+def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
+    size = len(data) if size is None else size
+    kind = kind or sniff(data, name)
+    r['kind'] = kind
+    if kind in ('zip', 'gz', 'bz2', 'xz', 'tar', 'iso') and depth > MAX_NEST:
+        bomb(r, f'archives nested more than {MAX_NEST} levels deep')
+        return
+    ext = ext_of(name)
+    name_checks(r, name)
+    if kind == 'pe' and ext and ext not in PE_OK_EXT:
+        if ext in LOOKS_HARMLESS:
+            add(r, 40, f'is really a program disguised as a .{ext} file', True)
+        else:
+            add(r, 10, f'is a program with an unusual extension (.{ext})')
+    if kind in ('zip', 'rar', '7z') and ext in LOOKS_HARMLESS - {'docx', 'xlsx', 'pptx'}:
+        add(r, 15, f'is really an archive disguised as a .{ext} file')
+    truncated = len(data) < size
+    if kind == 'pe':
+        analyze_pe(r, data, size, truncated)
+    elif kind == 'zip':
+        src = open(path, 'rb') if path else io.BytesIO(bytes(data))
+        with src:
+            analyze_zip(r, src, name, ctx, depth)
+    elif kind in ('gz', 'bz2', 'xz'):
+        analyze_stream(r, data, kind, name, ctx, depth, path)
+    elif kind == 'tar':
+        src = open(path, 'rb') if path else io.BytesIO(bytes(data))
+        with src:
+            analyze_tar(r, src, ctx, depth, partial=truncated)
+    elif kind == 'iso':
+        analyze_iso(r, data, ctx, depth)
+    elif kind in ('7z', 'rar', 'cab') and path and os.path.isfile(TAR_EXE):
+        analyze_libarchive(r, path, kind, ctx, depth)
+    elif kind in ('7z', 'rar', 'cab'):
+        r['details']['note'] = f'{kind.upper()} inside another archive is not opened; Ellis checks it once you extract it'
+        add(r, 10, f'contains a {kind.upper()} archive that could not be checked from here')
+        _incomplete(r, f'{kind.upper()} contents were not checked')
+    elif kind == 'disk':
+        r['details']['note'] = 'disk image contents are not opened; Ellis checks the files once you extract them'
+        add(r, 10, 'virtual hard disk file - sometimes used to smuggle malware past security warnings')
+    elif kind == 'lnk':
+        analyze_lnk(r, data)
+    elif kind == 'ole':
+        analyze_ole(r, data, name)
+    elif kind == 'pdf':
+        analyze_pdf(r, data)
+    elif kind == 'onenote':
+        analyze_onenote(r, data)
+    elif kind == 'chm':
+        analyze_chm(r, data)
+    elif kind == 'web':
+        analyze_web(r, data, name)
+    elif kind in ('script', 'urlfile'):
+        analyze_script(r, data, name)
+    elif kind == 'class':
+        b = bytes(data[:4 * MB]).lower()
+        for pts, text, needles, need, hard in JAR_RULES:
+            if sum(1 for x in needles if x in b) >= need:
+                add(r, pts, text, hard)
+    elif ext in ('txt', 'md', 'log') and size < 4 * MB:
+        t = get_text(data, 1 * MB)
+        if rule_hit(CLICKFIX_RULE, t):    # ClickFix instructions saved as text
+            add(r, 20, 'text tells you to paste a command into Win+R or a terminal (ClickFix scam)')
+    # YARA named-rule detections (optional layer; hard points, so a valid signature
+    # cannot hide them). No-op when yara-python is not installed.
+    try:
+        import yararules
+        for _y in yararules.scan(data, name):
+            if _y.get('overlaps') and any(t == _y['overlaps'] for p, t, h in r['reasons']):
+                r['details']['also matched'] = _y['rule']    # same finding as an Ellis check: not counted twice
+                continue
+            add(r, _y['points'], 'matches rule ' + _y['rule'] + ' (' + _y['desc'] + ')', hard=True)
+    except Exception:
+        pass
+
+
+def analyze_file(path, ctx=None):
+    """Static analysis of one file on disk (no signature/Defender/online yet)."""
+    ctx = ctx or new_ctx()
+    r = new_result(path)
+    try:
+        st = os.stat(path)
+    except OSError as e:
+        r['error'] = f'cannot open ({e.strerror})'
+        return r
+    r['size'] = size = st.st_size
+    attrs = getattr(st, 'st_file_attributes', 0)
+    if attrs & 0x440000:            # cloud-only placeholder (OneDrive etc.)
+        r['kind'] = 'cloud'
+        r['details']['note'] = 'online-only file (not on this PC) - skipped'
+        return r
+    try:
+        with open(path, 'rb') as f:
+            if size == 0:
+                r['kind'] = 'empty'
+            else:
+                m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+                try:
+                    kind = sniff(m, path)
+                    if kind != 'other' or ext_of(path) in INTERESTING_EXT or size <= 256 * MB:
+                        hc = cache_get(path, st, 'h')
+                        if hc and len(hc) == 3:
+                            r['sha256'], r['sha1'], r['md5'] = hc
+                        else:
+                            hash_all(r, m)
+                            cache_put(path, st, 'h', [r['sha256'], r['sha1'], r['md5']])
+                    analyze_blob(r, os.path.basename(path), m, ctx, 0, path=path, size=size, kind=kind)
+                finally:
+                    m.close()
+    except PermissionError:
+        r['error'] = 'in use or access denied (run Ellis as administrator to check it)'
+    except FileNotFoundError:
+        r['error'] = 'the file disappeared while being scanned (possibly removed by your antivirus)'
+    except (OSError, ValueError) as e:
+        r['error'] = str(e)[:200]
+    if attrs & 0x2 and (r['kind'] in ('pe', 'script', 'lnk') or ext_of(path) in DANGEROUS):
+        add(r, 8, 'is a hidden file')
+    location_checks(r, path)
+    motw_checks(r, path)
+    ioc_checks(r, path)
+    return r
+
+
+# ----------------------------------------------------------------------------- signatures, Defender, online reputation
+SIG_PS = r'''
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$paths = Get-Content -Raw -Encoding UTF8 -LiteralPath $args[0] | ConvertFrom-Json
+$out = foreach ($p in $paths) {
+  try { $s = Get-AuthenticodeSignature -LiteralPath $p -ErrorAction Stop
+        $n = ''; if ($s.SignerCertificate) { $n = $s.SignerCertificate.Subject }
+        [pscustomobject]@{p = $p; s = [string]$s.Status; n = $n; t = [string]$s.SignatureType} }
+  catch { [pscustomobject]@{p = $p; s = 'Error'; n = ''; t = ''} }
+}
+ConvertTo-Json -Compress -InputObject @($out)
+'''
+
+
+def run_ps_file(script, args=(), timeout=600):
+    """Runs a PowerShell script hidden and returns what it printed. The script goes in from memory (elevate.py), not
+    as a .ps1 file in %TEMP% that another program could swap while it runs. Raises TimeoutExpired like subprocess."""
+    rc, out, _ = V.run_ps_hidden(script, args, timeout=timeout, flags=NOWIN)
+    if rc is None:
+        raise subprocess.TimeoutExpired('powershell.exe', timeout)
+    return out.decode('utf-8', 'replace')
+
+
+def check_signatures(paths):
+    """{path: (status, signer, type)}. Uses the per-file cache, then WinVerifyTrust in-process (offline, cache-only
+    revocation); PowerShell's Get-AuthenticodeSignature only if that is unavailable."""
+    res, todo = {}, []
+    now = time.time()
+    for p in paths:
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        c = cache_get(p, st, 's')
+        if c and len(c) == 4 and now - c[3] < SIG_CACHE_DAYS * 86400:
+            res[p] = tuple(c[:3])
+        else:
+            todo.append((p, st))
+    if WT is not None:
+        for p, st in todo:
+            v = WT.verify(p)
+            res[p] = v
+            if v[0] != 'UnknownError':
+                cache_put(p, st, 's', [v[0], v[1], v[2], now])
+        return res
+    return dict(res, **_ps_signatures([p for p, _ in todo]))
+
+
+def _ps_signatures(paths):
+    res = {}
+    paths = list(paths)
+    for i in range(0, len(paths), 300):
+        chunk = paths[i:i + 300]
+        fd, jp = tempfile.mkstemp(suffix='.json', prefix='ellis_')
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(chunk, f)
+        try:
+            out = run_ps_file(SIG_PS, [jp], timeout=120 + 2 * len(chunk))
+            j = json.loads(out[out.find('['):]) if '[' in out else []
+            if isinstance(j, dict):
+                j = [j]
+            for x in j:
+                cn = re.search(r'CN=(?:"([^"]+)"|([^,]+))', x.get('n') or '')
+                res[x['p']] = (x.get('s', ''), (cn.group(1) or cn.group(2)).strip() if cn else '', x.get('t', ''))
+        except Exception:
+            pass
+        finally:
+            try:
+                os.remove(jp)
+            except OSError:
+                pass
+    return res
+
+
+def apply_signature(r, st, cn, typ=''):
+    r['sig_status'], r['signer'] = st, cn
+    prog = r['kind'] in ('pe', 'ole')
+    if st == 'Valid':
+        r['signed_valid'] = True
+        if (cn or '').lower() in BROWSER_SIGNERS.get((r.get('name') or '').lower(), ()):
+            r['reasons'] = [x for x in r['reasons'] if not x[1].startswith(BROWSER_IMPOSTER)]   # the real browser
+        r['details']['signed by'] = cn + (' (Windows catalog)' if typ == 'Catalog' else '')
+        r['trusted_signer'] = trusted_signer(cn)
+        add(r, -25 if r['trusted_signer'] else -15, f'digitally signed by {cn}')
+    elif st == 'HashMismatch':
+        add(r, 45, 'its digital signature is broken - the file was changed after it was signed', True)
+    elif st in ('NotTrusted', 'UnknownError') and prog:
+        add(r, 15, 'signed with a certificate Windows does not trust (self-made, expired or revoked)')
+    elif st == 'NotSigned' and prog:
+        add(r, 5, 'not digitally signed')
+        if r['downloaded']:
+            add(r, 10, 'downloaded from the internet without a digital signature')
+    comp = (r.get('company') or '').lower()
+    if comp and st != 'Valid':
+        for b in ('microsoft', 'google', 'nvidia', 'adobe', 'apple', 'intel', 'valve', 'discord', 'mozilla', 'g.skill'):
+            if b in comp:
+                add(r, 25, f'claims to be made by "{r["company"]}" but is not signed by them')
+                break
+
+
+def find_mpcmdrun():
+    cands = []
+    plat = os.path.join(os.environ.get('ProgramData', r'C:\ProgramData'), r'Microsoft\Windows Defender\Platform')
+    try:
+        cands += sorted((os.path.join(plat, d, 'MpCmdRun.exe') for d in os.listdir(plat)), reverse=True)
+    except OSError:
+        pass
+    cands.append(os.path.join(os.environ.get('ProgramFiles', r'C:\Program Files'), r'Windows Defender\MpCmdRun.exe'))
+    return next((c for c in cands if os.path.isfile(c)), None)
+
+
+DEFENDER_CACHE_HOURS = 24
+
+
+def defender_scan_cached(path):
+    """defender_scan, but a 'clean' answer for an unchanged file is reused for a day (Defender's definitions update
+    about daily). Threats and errors are never cached, so anything flagged is checked again every time."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return defender_scan(path)
+    c = cache_get(path, st, 'd')
+    if c and len(c) == 2 and c[0] == 'clean' and time.time() - c[1] < DEFENDER_CACHE_HOURS * 3600:
+        return ('clean', [])
+    status, names = defender_scan(path)
+    if status == 'clean':
+        cache_put(path, st, 'd', ['clean', time.time()])
+    return status, names
+
+
+def defender_scan(path):
+    exe = find_mpcmdrun()
+    if not exe:
+        return ('error', ['Defender command-line tool not found'])
+    try:
+        p = subprocess.run([exe, '-Scan', '-ScanType', '3', '-File', path, '-DisableRemediation'],
+                           capture_output=True, text=True, timeout=900, creationflags=NOWIN)
+    except Exception as e:
+        return ('error', [str(e)[:100]])
+    out = (p.stdout or '') + (p.stderr or '')
+    if p.returncode == 2:
+        return ('threat', re.findall(r'Threat\s*:\s*(.+)', out) or ['(unnamed threat)'])
+    if p.returncode == 0:
+        return ('clean', [])
+    return ('error', [out.strip()[-160:]])
+
+
+def http_json(url, headers=None, data=None, timeout=8):
+    req = urllib.request.Request(url, data=data, headers=dict({'User-Agent': 'Ellis-scanner', 'Accept': 'application/json'},
+                                                              **(headers or {})))
+    try:
+        with _open_same_host(req, timeout=timeout) as resp:
+            return resp.status, json.loads(resp.read(2 * MB).decode('utf-8', 'replace') or 'null')
+    except urllib.error.HTTPError as e:
+        return e.code, None
+    except Exception:
+        return 0, None
+
+
+def online_checks(r, settings):
+    """Sends only the file's hashes, never the file."""
+    if not r['sha256']:
+        return
+    st, j = http_json(f'https://hashlookup.circl.lu/lookup/sha256/{r["sha256"]}')
+    if st == 200 and j:
+        src = j.get('ProductName') or j.get('FileName') or 'public software database'
+        add(r, -15, f'known legitimate file (CIRCL hashlookup: {str(src)[:60]})')
+    try:
+        p = subprocess.run([V.sys_exe('nslookup.exe'), '-type=TXT', f'{r["md5"]}.malware.hash.cymru.com'], capture_output=True,
+                           text=True, timeout=10, creationflags=NOWIN)
+        m = re.search(r'"(\d+) (\d+)"', p.stdout)
+        if m and int(m.group(2)) >= 5:
+            # This answer comes over ordinary DNS, which anyone on the network could fake. It still flags the file, but
+            # on its own it never marks it as known malware, so it can't make Ellis quarantine anything by itself.
+            add(r, 80, f'known malware: {m.group(2)}% of antivirus engines detect it (Team Cymru)', True)
+    except Exception:
+        pass
+    vt = (settings.get('vt_key') or '').strip()
+    if vt and r['kind'] in ('pe', 'script', 'lnk', 'zip', 'ole', 'pdf', 'iso', '7z', 'rar', 'onenote', 'web'):
+        st, j = http_json(f'https://www.virustotal.com/api/v3/files/{r["sha256"]}', {'x-apikey': vt})
+        if st == 200 and j:
+            a = j.get('data', {}).get('attributes', {})
+            s = a.get('last_analysis_stats', {})
+            mal, tot = s.get('malicious', 0), sum(s.values()) or 1
+            lab = (a.get('popular_threat_classification') or {}).get('suggested_threat_label', '')
+            r['details']['VirusTotal'] = f'{mal}/{tot} engines flag it' + (f' ({lab})' if lab else '')
+            if mal >= 5:
+                r['known_malware'] = True
+                add(r, 85, f'VirusTotal: {mal} of {tot} antivirus engines detect it{" as " + lab if lab else ""}', True)
+            elif mal >= 2:
+                add(r, 25, f'VirusTotal: {mal} of {tot} engines flag it')
+            elif mal == 0 and tot > 40 and a.get('times_submitted', 0) > 3:
+                add(r, -5, 'VirusTotal: no engine flags it')
+    mb = (settings.get('mb_key') or '').strip()
+    if mb:
+        st, j = http_json('https://mb-api.abuse.ch/api/v1/', {'Auth-Key': mb},
+                          urllib.parse.urlencode({'query': 'get_info', 'hash': r['sha256']}).encode())
+        if st == 200 and j and j.get('query_status') == 'ok':
+            sig = (j.get('data') or [{}])[0].get('signature') or 'malware'
+            r['known_malware'] = True
+            add(r, 90, f'listed in MalwareBazaar as {sig}', True)
+
+
+# ----------------------------------------------------------------------------- batch scanning
+SKIP_DIRS = {'$recycle.bin', 'system volume information', 'winsxs', '$windows.~bt', '$windows.~ws',
+             'windowsapps', 'node_modules', '.git', '__pycache__', 'servicing', 'assembly', 'softwaredistribution'}
+
+
+def iter_files(root, max_depth=99, only_interesting=False, skip_dirs=SKIP_DIRS):
+    if os.path.isfile(root):
+        yield root
+        return
+    stack = [(root, 1)]
+    qdir = QDIR.lower()
+    while stack:
+        d, depth = stack.pop()
+        try:
+            it = os.scandir(d)
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                try:
+                    if e.is_symlink():
+                        continue
+                    if e.is_dir(follow_symlinks=False):
+                        st = e.stat(follow_symlinks=False)
+                        if getattr(st, 'st_file_attributes', 0) & 0x400:
+                            continue        # junction: don't follow
+                        if depth < max_depth and e.name.lower() not in skip_dirs and not e.path.lower().startswith(qdir):
+                            stack.append((e.path, depth + 1))
+                    elif not only_interesting or ext_of(e.name) in INTERESTING_EXT:
+                        yield e.path
+                except OSError:
+                    pass
+
+
+def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40):
+    """Yields finished results. `files` is any iterable of paths."""
+    batch_items = []
+    done = 0
+    gen = verdict_gen(settings)
+    stats = {}
+
+    def flush(items):
+        fresh = [r for r in items if not r.get('_cached')]
+        sig_paths = [r['path'] for r in fresh if r['kind'] in ('pe', 'ole') or ext_of(r['path']) in ('ps1', 'msi', 'msix', 'appx')]
+        sigs = check_signatures(sig_paths) if sig_paths else {}
+        for r in items:
+            if r.pop('_cached', False):
+                apply_allow(r)
+                continue
+            if r['path'] in sigs:
+                apply_signature(r, *sigs[r['path']])
+            finalize(r)
+            risky_kind = r['kind'] not in ('other', 'empty', 'cloud', '?')
+            if settings.get('defender', True) and risky_kind and not r['error'] and \
+                    (r['score'] >= 20 or r['downloaded'] or (total or 99) <= 5):
+                status, names = defender_scan_cached(r['path'])
+                r['details']['Microsoft Defender'] = {'threat': 'DETECTED ' + ', '.join(names), 'clean': 'nothing found',
+                                                      'error': 'could not run (' + (names[0] if names else '') + ')'}[status]
+                if status == 'threat':
+                    r['known_malware'] = True
+                    add(r, 90, 'Microsoft Defender identifies it as ' + ', '.join(names), True)
+            if settings.get('online') and risky_kind and r['sha256']:
+                online_checks(r, settings)
+            finalize(r)
+            apply_allow(r)
+            remember_clean(r, stats.pop(r['path'], None), gen)
+        return items
+
+    for p in files:
+        if cancel and cancel.is_set():
+            break
+        ctx = new_ctx()
+        ctx['cancel'] = cancel
+        try:
+            r, st = clean_result_cached(p, gen)
+            if r is None:
+                stats[p] = st
+                r = analyze_file(p, ctx)
+        except (RecursionError, MemoryError) as e:
+            r = new_result(p)                   # nested or expanded so far the scanner ran out: never "low risk"
+            r['error'] = f'scanner error: {e.__class__.__name__}'
+            bomb(r, 'nests or expands so far that the scanner had to stop')
+        except Exception as e:
+            r = new_result(p)
+            r['error'] = f'scanner error: {e.__class__.__name__}: {str(e)[:120]}'
+        batch_items.append(r)
+        done += 1
+        if progress:
+            progress(done, total, p)
+        if len(batch_items) >= batch:
+            yield from flush(batch_items)
+            batch_items = []
+            if done % 2000 < batch:
+                cache_save()
+    if batch_items:
+        yield from flush(batch_items)
+    cache_save()
+
+
+def report(r):
+    L = [f"{r['verdict']}  -  risk {r['level'].upper()} ({r['score']}/100)", r['path'], '']
+    if r['error']:
+        L += ['Note: ' + r['error'], '']
+    L.append(f"{'size':>18}: {human(r['size'])}")
+    L.append(f"{'type':>18}: {r['kind']}")
+    for k, v in r['details'].items():
+        L.append(f'{k:>18}: {v}')
+    L += ['', 'Why:']
+    rs = sorted(r['reasons'], key=lambda x: -abs(x[0]))
+    if not rs:
+        L.append('   nothing suspicious found')
+    for p, t, h in rs:
+        L.append(f'  {p:+4d}  {t}')
+    if r['members']:
+        L += ['', 'Inside the archive (riskiest first):']
+        for m in r['members'][:25]:
+            L.append(f"  [{m['level'].upper():8}] {m['score']:3d}  {m['name'][:90]}")
+            for w in m['why'][:2]:
+                L.append(f'                 - {w}')
+    if r['sha256']:
+        L += ['', f'SHA-256: {r["sha256"]}', f'SHA-1:   {r["sha1"]}', f'MD5:     {r["md5"]}']
+    return '\n'.join(L)
+
+
+# ----------------------------------------------------------------------------- check a link (offline)
+SHORTENERS = ('bit.ly', 'tinyurl.com', 't.co', 'is.gd', 'cutt.ly', 'rb.gy', 'goo.su', 'ow.ly', 'shorturl.at', 'tiny.cc', 'rebrand.ly')
+LINK_DANGEROUS_EXT = ('exe', 'scr', 'msi', 'msix', 'bat', 'cmd', 'ps1', 'vbs', 'vbe', 'js', 'jse', 'wsf', 'hta', 'lnk',
+                      'iso', 'img', 'vhd', 'zip', 'rar', '7z', 'jar', 'apk', 'dll', 'cpl', 'reg', 'url', 'appx')
+
+
+def check_link(url):
+    """Judges a web address without visiting it or sending it anywhere."""
+    url = (url or '').strip().strip('<>"\'')
+    if not url or len(url) > 4096:
+        return {'ok': False, 'error': 'Paste a web address to check.'}
+    if not re.match(r'(?i)^[a-z][a-z0-9+.-]*://', url):
+        url = 'http://' + url
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host = (parts.hostname or '').lower()
+    except ValueError:
+        host = ''
+    if not host or '.' not in host and not re.fullmatch(r'[\d.]+', host):
+        return {'ok': False, 'error': "That doesn't look like a web address."}
+    r = new_result('link')
+    judge_url(r, url, 'leads to', exec_like=True)
+    if parts.scheme.lower() not in ('http', 'https'):
+        add(r, 20, f'uses "{parts.scheme}:", not a normal web link')
+    if '@' in parts.netloc:
+        add(r, 30, 'hides the real address after an "@" (the part before it is ignored)', True)
+    if any(lbl.startswith('xn--') for lbl in host.split('.')):
+        try:
+            shown = host.encode('ascii').decode('idna')
+        except Exception:
+            shown = host
+        add(r, 25, f'uses look-alike letters from other alphabets ("{shown}")')
+    if host in SHORTENERS:
+        add(r, 8, 'is a short link: the real destination is hidden until you open it')
+    if host.count('.') >= 4:
+        add(r, 10, 'has an unusually long chain of sub-domains, a trick to push the real site name out of view')
+    ext = ext_of(parts.path or '')
+    if ext in LINK_DANGEROUS_EXT:
+        add(r, 15, f'downloads a .{ext} file straight away')
+    if parts.scheme.lower() == 'http':
+        add(r, 3, 'is not encrypted (http instead of https)')
+    finalize(r)
+    return {'ok': True, 'url': url, 'host': host, 'level': r['level'], 'score': r['score'],
+            'known_bad': r['known_malware'], 'reasons': sorted(r['reasons'], key=lambda x: -x[0]),
+            'lists': intel_status()}

@@ -1,0 +1,14 @@
+# build output
+dist/
+build/
+*.spec
+
+# Python
+__pycache__/
+*.pyc
+
+# local only: never published
+_private/
+.impeccable/
+*.log
+.env

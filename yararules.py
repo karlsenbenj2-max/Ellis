@@ -1,0 +1,118 @@
+"""yararules.py - optional YARA detection layer for Ellis.
+
+Loads a curated, bundled rule set (yara/ellis.yar) once, and scans file data
+during a normal scan. Named rule hits are folded into the engine score as HARD
+points (outside the signed-valid multiplier), so a valid signature cannot hide a
+detection.
+
+Design (keeps CPU light, per the app's "stay out of the way" goal):
+  * yara-python is optional. If it is missing, this layer silently disables
+    itself and Ellis runs exactly as before (same pattern as the WinVerifyTrust
+    fallback in engine.py).
+  * Rules are compiled once, lazily, and cached for the process.
+  * Only data already being analysed is scanned, and only up to _MAX_SCAN bytes,
+    with a match timeout - so a huge or pathological file can't stall a scan.
+  * Users can drop extra rules in %LOCALAPPDATA%\\Ellis\\yara\\*.yar.
+
+Public API:
+    available()        -> bool
+    scan(data, name='')-> list[dict(rule, severity, points, desc, mitre)]
+"""
+import os
+import sys
+import threading
+
+try:
+    import yara
+    # Guard against a same-named module shadowing yara-python (e.g. a bundled
+    # rules directory called 'yara' on sys.path): only treat it as available if
+    # it is really the yara-python API.
+    _AVAILABLE = bool(getattr(yara, 'compile', None))
+except Exception:                       # yara-python not installed / failed to load
+    yara = None
+    _AVAILABLE = False
+
+# severity (from each rule's meta) -> engine points. Added as HARD points.
+SEVERITY_POINTS = {'critical': 60, 'high': 38, 'medium': 18, 'low': 8}
+_MAX_SCAN = 32 * 1024 * 1024            # never hand more than 32 MiB to YARA
+_MATCH_TIMEOUT = 15                     # seconds
+
+_lock = threading.Lock()
+_rules = None
+_loaded = False
+
+
+def available():
+    return _AVAILABLE
+
+
+def _bundled_rules():
+    # NOTE: the folder is 'yara_rules', never 'yara' - a 'yara' directory on
+    # sys.path (or in the PyInstaller bundle) would shadow the yara-python module.
+    base = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, 'yara_rules', 'ellis.yar')
+
+
+def _user_rules_dir():
+    la = os.environ.get('LOCALAPPDATA')
+    return os.path.join(la, 'Ellis', 'yara') if la else None
+
+
+def _load():
+    global _rules, _loaded
+    if _loaded:
+        return _rules
+    with _lock:
+        if _loaded:
+            return _rules
+        _loaded = True
+        if not _AVAILABLE:
+            _rules = None
+            return None
+        srcs = {}
+        bundled = _bundled_rules()
+        if os.path.isfile(bundled):
+            srcs['ellis'] = bundled
+        d = _user_rules_dir()
+        if d and os.path.isdir(d):
+            for fn in sorted(os.listdir(d)):
+                if fn.lower().endswith(('.yar', '.yara')):
+                    srcs['user_' + fn] = os.path.join(d, fn)
+        if not srcs:
+            _rules = None
+            return None
+        try:
+            _rules = yara.compile(filepaths=srcs)
+        except Exception:               # a broken user rule must not break scanning
+            try:
+                _rules = yara.compile(filepaths={'ellis': bundled}) if os.path.isfile(bundled) else None
+            except Exception:
+                _rules = None
+        return _rules
+
+
+def scan(data, name=''):
+    """Return a list of match dicts for `data` (bytes-like). Never raises."""
+    try:
+        rules = _load()
+        if rules is None or data is None or not len(data):
+            return []
+        buf = data if isinstance(data, (bytes, bytearray)) else bytes(data)
+        if len(buf) > _MAX_SCAN:
+            buf = buf[:_MAX_SCAN]
+        matches = rules.match(data=buf, timeout=_MATCH_TIMEOUT)
+    except Exception:
+        return []
+    out = []
+    for m in matches:
+        meta = getattr(m, 'meta', {}) or {}
+        sev = str(meta.get('severity', 'medium')).lower()
+        out.append({
+            'rule': m.rule,
+            'severity': sev,
+            'points': SEVERITY_POINTS.get(sev, 18),
+            'desc': str(meta.get('description', m.rule)),
+            'mitre': str(meta.get('mitre', '')),
+            'overlaps': str(meta.get('overlaps', '')),
+        })
+    return out

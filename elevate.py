@@ -1,0 +1,157 @@
+"""Runs a PowerShell script as administrator without putting it in a file first.
+
+A script saved under %LOCALAPPDATA% and then run as admin can be swapped by any program the user runs, between the
+moment it is written and the moment the admin prompt is accepted. Here the script travels inside the command line of
+the elevated PowerShell (compressed and Base64-encoded), which Ellis fixes before Windows shows the prompt, so there is
+nothing on disk to swap. No path or user name is put into the command either, so a ' in a user name cannot break it.
+"""
+import os
+import gzip
+import base64
+import ctypes
+from ctypes import wintypes
+
+ERROR_CANCELLED = 1223                      # the user said No at the admin prompt
+SEE_MASK_NOCLOSEPROCESS, SEE_MASK_NOASYNC = 0x40, 0x100
+MAX_PARAMS = 30000                          # the command line limit is 32767 characters
+
+
+class _SEI(ctypes.Structure):
+    _fields_ = [('cbSize', wintypes.DWORD), ('fMask', ctypes.c_ulong), ('hwnd', wintypes.HWND),
+                ('lpVerb', wintypes.LPCWSTR), ('lpFile', wintypes.LPCWSTR), ('lpParameters', wintypes.LPCWSTR),
+                ('lpDirectory', wintypes.LPCWSTR), ('nShow', ctypes.c_int), ('hInstApp', wintypes.HINSTANCE),
+                ('lpIDList', ctypes.c_void_p), ('lpClass', wintypes.LPCWSTR), ('hkeyClass', wintypes.HKEY),
+                ('dwHotKey', wintypes.DWORD), ('hIconOrMonitor', wintypes.HANDLE), ('hProcess', wintypes.HANDLE)]
+
+
+_shell32 = ctypes.WinDLL('shell32', use_last_error=True)
+_shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(_SEI)]
+_shell32.ShellExecuteExW.restype = wintypes.BOOL
+_k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+_k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+_k32.WaitForSingleObject.restype = wintypes.DWORD
+_k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+_k32.CloseHandle.argtypes = [wintypes.HANDLE]
+_k32.GetSystemDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
+_k32.GetSystemWindowsDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
+_ole32 = ctypes.WinDLL('ole32')
+
+
+def ps_quote(text):
+    """A PowerShell single-quoted string literal. PowerShell also treats the curly quotes as quotes, so all of
+    them are doubled."""
+    out = str(text)
+    for q in ("'", '\u2018', '\u2019', '\u201a', '\u201b'):
+        out = out.replace(q, q + q)
+    return "'" + out + "'"
+
+
+def system_dir():
+    buf = ctypes.create_unicode_buffer(300)
+    n = _k32.GetSystemDirectoryW(buf, 300)
+    return buf.value if 0 < n < 300 else os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32')
+
+
+def windows_dir():
+    buf = ctypes.create_unicode_buffer(300)
+    n = _k32.GetSystemWindowsDirectoryW(buf, 300)
+    return buf.value if 0 < n < 300 else os.environ.get('SystemRoot', r'C:\Windows')
+
+
+def sys_exe(name):
+    """Full path of a Windows program (System32, or the Windows folder for explorer.exe). Starting one by bare name
+    would also search the current folder, where a downloaded file of the same name could be waiting."""
+    return os.path.join(windows_dir() if name.lower() == 'explorer.exe' else system_dir(), name)
+
+
+def powershell_exe():
+    return os.path.join(system_dir(), 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+
+
+# Scripts end early with Stop-G <code> rather than exit: exit would also close a window opened with -NoExit before its
+# message could be read. The stub turns the code into the process exit code when the window is not kept open.
+STOP_FN = "function Stop-G($n) { $global:EllisCode = $n; throw 'ellis-stop' };"
+
+
+def encoded_command(script, keep_open=False):
+    """-EncodedCommand text that unpacks the script in memory and runs it. Arguments, if any, come in as JSON in the
+    ELLIS_ARGS environment variable (they are data, never code)."""
+    packed = base64.b64encode(gzip.compress(script.encode('utf-8'), 9)).decode('ascii')
+    stub = ("$global:EllisCode=0;$ProgressPreference='SilentlyContinue';" + STOP_FN +
+            "$z=New-Object IO.Compression.GZipStream((New-Object IO.MemoryStream(,[Convert]::FromBase64String('"
+            + packed + "'))),([IO.Compression.CompressionMode]::Decompress));"
+            "$t=(New-Object IO.StreamReader($z,[Text.Encoding]::UTF8)).ReadToEnd();"
+            "$a=@();if($env:ELLIS_ARGS){$a=@($env:ELLIS_ARGS|ConvertFrom-Json|ForEach-Object{$_})};"
+            "try{& ([scriptblock]::Create($t)) @a}catch{if(\"$_\" -ne 'ellis-stop'){Write-Host \"Error: $_\";"
+            "if(-not $global:EllisCode){$global:EllisCode=1}}}"
+            + ("" if keep_open else ";exit $global:EllisCode"))
+    return base64.b64encode(stub.encode('utf-16-le')).decode('ascii')
+
+
+def parameters(script, keep_open=False):
+    p = ('-NoProfile -ExecutionPolicy Bypass ' + ('-NoExit ' if keep_open else '-NonInteractive ')
+         + '-EncodedCommand ' + encoded_command(script, keep_open))
+    if len(p) > MAX_PARAMS:
+        raise ValueError(f'script too long to pass on the command line ({len(p)} characters)')
+    return p
+
+
+def run_as_admin(script, visible=False, keep_open=False, wait=None, verb='runas'):
+    """Starts PowerShell as administrator (Windows shows its own prompt) running `script` from memory.
+
+    Returns (state, value): ('cancelled', None) when the prompt was declined, ('started', None) when not waiting,
+    ('done', exit code), ('timeout', None), or ('error', message). Blocks until the prompt is answered.
+    verb='open' runs it without elevation (for tests)."""
+    params = parameters(script, keep_open)
+    hr = _ole32.CoInitializeEx(None, 0x2 | 0x4)     # apartment threaded, no OLE1 DDE, as ShellExecuteEx expects
+    try:
+        sei = _SEI()
+        sei.cbSize = ctypes.sizeof(_SEI)
+        sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC
+        sei.lpVerb, sei.lpFile, sei.lpParameters = verb, powershell_exe(), params
+        sei.nShow = 1 if visible else 0
+        if not _shell32.ShellExecuteExW(ctypes.byref(sei)):
+            err = ctypes.get_last_error()
+            if err == ERROR_CANCELLED:
+                return 'cancelled', None
+            return 'error', ctypes.FormatError(err).strip() or f'error {err}'
+        if not sei.hProcess:
+            return 'started', None
+        try:
+            if wait is None:
+                return 'started', None
+            if _k32.WaitForSingleObject(sei.hProcess, int(wait * 1000)) != 0:
+                return 'timeout', None
+            code = wintypes.DWORD()
+            _k32.GetExitCodeProcess(sei.hProcess, ctypes.byref(code))
+            return 'done', code.value
+        finally:
+            _k32.CloseHandle(sei.hProcess)
+    finally:
+        if hr in (0, 1):
+            _ole32.CoUninitialize()
+
+
+def run_ps_hidden(script, args=(), timeout=600, env=None, flags=0x08000000):
+    """Runs a PowerShell script hidden, as the current user, from memory (no .ps1 file in %TEMP% that another program
+    could swap while Ellis runs it, which matters most when Ellis itself runs as administrator).
+    Returns (exit code or None on timeout, stdout bytes, stderr bytes)."""
+    import json
+    import subprocess
+    e = dict(os.environ if env is None else env)
+    if args:
+        e['ELLIS_ARGS'] = json.dumps([str(x) for x in args])
+    cmd = [powershell_exe(), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+           '-EncodedCommand', encoded_command(script)]
+    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         creationflags=flags, env=e, cwd=system_dir())
+    try:
+        out, err = p.communicate(timeout=timeout)
+        return p.returncode, out or b'', err or b''
+    except subprocess.TimeoutExpired:
+        p.kill()
+        try:
+            out, err = p.communicate(timeout=10)
+        except Exception:
+            out, err = b'', b''
+        return None, out or b'', err or b''

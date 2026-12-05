@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>Ellis Setup</title>
+<link rel="stylesheet" href="wizard.css">
+</head>
+<body>
+<div class="frame">
+  <aside class="rail" aria-label="Setup steps">
+    <div class="brand">
+      <span class="buddy" data-scale="2"></span>
+      <div><b>Ellis</b><small>Setup <span data-v="version">1.1.0</span></small></div>
+    </div>
+    <ol class="steps" id="steps">
+      <li data-step="welcome">Welcome</li>
+      <li data-step="about">What it does</li>
+      <li data-step="location">Location</li>
+      <li data-step="options">Options</li>
+      <li data-step="install">Install</li>
+      <li data-step="finish">Finish</li>
+    </ol>
+    <p class="rail-note">Installs for this Windows account only. No administrator permission needed.</p>
+  </aside>
+
+  <main class="main">
+    <!-- 1 welcome -->
+    <section class="page" id="p-welcome" aria-labelledby="h-welcome">
+      <div class="intro">
+        <span class="buddy" id="buddy-welcome" data-scale="5"></span>
+        <div class="title">
+          <h1 id="h-welcome" tabindex="-1">Ellis <small>Setup <span data-v="version">1.1.0</span></small></h1>
+          <p class="credit">designed by Claude Code</p>
+        </div>
+      </div>
+      <p class="lead">Ellis checks files for signs of risk, looks over Windows for weak settings and suspicious start-up entries, and can keep watch on your Downloads and start-up folders while you work.</p>
+      <p class="muted">It is a second opinion. Keep Microsoft Defender, or the antivirus you already use, switched on.</p>
+      <dl class="ledger">
+        <div><dt>Installs to</dt><dd class="path" data-v="dir">%LOCALAPPDATA%\Programs\Ellis</dd></div>
+        <div><dt>Space needed</dt><dd data-v="need">about 60 MB</dd></div>
+        <div><dt>Who it's for</dt><dd>Only this Windows account. Other people on this PC won't see it.</dd></div>
+        <div><dt>Takes</dt><dd>Under a minute. You can remove it any time from Settings, Apps.</dd></div>
+      </dl>
+    </section>
+
+    <!-- 2 about -->
+    <section class="page" id="p-about" aria-labelledby="h-about">
+      <h1 id="h-about" tabindex="-1">What Ellis touches</h1>
+      <p class="muted">In plain terms, before anything is copied.</p>
+      <dl class="ledger">
+        <div><dt>Reads</dt><dd>Files you ask it to scan, plus Windows settings, start-up entries, services, drivers and browser extensions it checks for weak spots.</dd></div>
+        <div><dt>Never</dt><dd>Uploads your files. Scanning happens entirely on this PC.</dd></div>
+        <div><dt>Online lookups</dt><dd>Off by default. If you turn them on, only a file's SHA-256 fingerprint is sent to VirusTotal or MalwareBazaar, never the file or its name.</dd></div>
+        <div><dt>Changes</dt><dd>Only what you ask for: moving a file into quarantine, or hardening Windows settings. Windows asks for your permission first, and every change has an undo.</dd></div>
+        <div><dt>Keeps</dt><dd>Settings, logs and quarantined files in <span class="path">%LOCALAPPDATA%\Ellis</span>.<span class="muted">Quarantined files are scrambled so they can't run.</span></dd></div>
+      </dl>
+    </section>
+
+    <!-- 3 location -->
+    <section class="page" id="p-location" aria-labelledby="h-location">
+      <h1 id="h-location" tabindex="-1">Where to install</h1>
+      <p class="muted">The default folder is yours alone and needs no administrator permission. Most people keep it.</p>
+      <label class="field" for="dir">Folder</label>
+      <div class="row">
+        <input type="text" id="dir" spellcheck="false" autocomplete="off" aria-describedby="dir-facts dir-msg">
+        <button type="button" id="browse">B<u class="k">r</u>owse…</button>
+      </div>
+      <p class="facts" id="dir-facts"></p>
+      <div id="dir-msg" role="status" aria-live="polite"></div>
+    </section>
+
+    <!-- 4 options -->
+    <section class="page" id="p-options" aria-labelledby="h-options">
+      <h1 id="h-options" tabindex="-1">Shortcuts and start-up</h1>
+      <p class="muted">You can change start-up later in Ellis, under Settings.</p>
+      <div class="opts">
+        <label class="opt"><input type="checkbox" id="o-start" checked><div><b>Start menu shortcut</b><span>Press Start and type Ellis to find it.</span></div></label>
+        <label class="opt"><input type="checkbox" id="o-desktop"><div><b>Desktop shortcut</b><span>An icon on your desktop.</span></div></label>
+        <label class="opt"><input type="checkbox" id="o-auto"><div><b>Start with Windows</b><span>Starts quietly in the notification area when you sign in, with real-time watch on.</span></div></label>
+      </div>
+      <div id="run-msg" role="status" aria-live="polite"></div>
+    </section>
+
+    <!-- 5 install -->
+    <section class="page" id="p-install" aria-labelledby="h-install">
+      <h1 id="h-install" tabindex="-1">Installing</h1>
+      <p class="muted" id="inst-sub">Copying program files to</p>
+      <p class="path tuck" data-v="dir"></p>
+      <div class="meter" role="progressbar" aria-labelledby="h-install" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="meter"><i id="meter-fill"></i></div>
+      <div class="counts"><span id="cnt-files">0 files</span><span id="cnt-bytes"></span></div>
+      <div class="current" id="cur-file"></div>
+      <ul class="tasks" id="tasks"></ul>
+    </section>
+
+    <!-- 6 finish -->
+    <section class="page" id="p-finish" aria-labelledby="h-finish">
+      <div class="intro">
+        <span class="buddy" id="buddy-finish" data-scale="5"></span>
+        <div class="title">
+          <h1 id="h-finish" tabindex="-1">Ellis is installed</h1>
+          <p class="credit">designed by Claude Code</p>
+        </div>
+      </div>
+      <p class="lead" id="fin-text">It's in <span class="path" data-v="dir"></span>.</p>
+      <div class="opts">
+        <label class="opt"><input type="checkbox" id="o-launch" checked><div><b>Open Ellis now</b><span>It opens with a short welcome sheet where you pick real-time watch, start-up and the tripwire.</span></div></label>
+      </div>
+      <p class="muted small gap">To remove it later: Settings, Apps, Installed apps, Ellis, Uninstall.</p>
+      <p class="muted small">Ellis is free software (GNU GPL v3 or later) and comes with no warranty. It is a second opinion: keep Microsoft Defender on.</p>
+      <p class="muted small">Ellis is an independent project and is not made or endorsed by Anthropic.</p>
+    </section>
+
+    <!-- error -->
+    <section class="page" id="p-error" aria-labelledby="h-error">
+      <h1 id="h-error" tabindex="-1">Setup couldn't finish</h1>
+      <div class="msg err"><b id="err-text">Something went wrong.</b></div>
+      <p class="muted gap">Nothing outside the install folder was changed. A log of what happened is in <span class="path" id="err-log"></span>.</p>
+    </section>
+
+    <footer class="bar" id="bar">
+      <div class="status" id="status"></div>
+      <div class="ask" id="ask"><span id="ask-text">Cancel setup? Nothing has been installed yet.</span>
+        <button type="button" id="ask-no">Keep going</button><button type="button" id="ask-yes">Cancel setup</button></div>
+      <button type="button" id="back" accesskey="b"><u class="k">B</u>ack</button>
+      <button type="button" id="next" class="primary" accesskey="n"><u class="k">N</u>ext</button>
+      <button type="button" id="cancel">Cancel</button>
+    </footer>
+  </main>
+</div>
+<script src="buddy.js"></script>
+<script src="setup.js"></script>
+</body>
+</html>

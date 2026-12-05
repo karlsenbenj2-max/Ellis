@@ -1,0 +1,439 @@
+"""Ellis Setup: a per-user installer with a pywebview wizard.
+
+    Ellis-Setup-1.1.0.exe                       wizard
+    Ellis-Setup-1.1.0.exe --silent [--dir PATH] [--no-shortcuts] [--no-register]
+                               [--desktop-shortcut] [--autostart] [--launch]
+
+--silent installs with the defaults (Start-menu shortcut, no desktop shortcut, no start-up entry),
+closing a running Ellis from the target folder if needed. --no-register skips the registry
+and shortcuts entirely (for test installs into a scratch folder). Exit code 0 = installed,
+1 = failed, 2 = bad arguments, 3 = another Setup is running. A log goes to %TEMP%\\Ellis-setup.log.
+
+Not frozen (python installer/setup.py), the payload is read from build/payload.zip or --payload.
+"""
+import argparse
+import os
+import shutil
+import sys
+import threading
+import time
+import zipfile
+
+import pcommon as C
+
+LOG_NAME = 'Ellis-setup.log'
+
+
+def payload_path(arg=None):
+    if arg:
+        return arg
+    if getattr(sys, 'frozen', False):
+        return os.path.join(sys._MEIPASS, 'payload.zip')
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'build', 'payload.zip')
+
+
+def safe_member(name):
+    """Zip member name -> safe relative path, or None if it would escape the folder."""
+    rel = os.path.normpath(name.replace('/', os.sep))
+    if not rel or rel == '.' or os.path.isabs(rel) or rel.startswith('..') or ':' in rel:
+        return None
+    return rel
+
+
+# ----------------------------------------------------------------------------- the installer itself
+class Installer:
+    def __init__(self, payload):
+        self.payload = payload
+        self.lock = threading.Lock()
+        self.p = {'state': 'idle', 'done': 0, 'total': 0, 'files': 0, 'files_total': 0, 'file': '',
+                  'tasks': [], 'error': '', 'log': os.path.join(os.environ.get('TEMP', ''), LOG_NAME)}
+        self.total, self.files_total = 0, 0
+        try:
+            with zipfile.ZipFile(payload) as z:
+                infos = [i for i in z.infolist() if not i.is_dir()]
+                self.total = sum(i.file_size for i in infos)
+                self.files_total = len(infos)
+        except (OSError, zipfile.BadZipFile) as e:
+            C.log('payload unreadable:', payload, e)
+
+    # progress helpers -------------------------------------------------------
+    def task(self, key, state):
+        with self.lock:
+            for t in self.p['tasks']:
+                if t['key'] == key:
+                    t['state'] = state
+
+    def snapshot(self):
+        with self.lock:
+            d = dict(self.p)
+            d['tasks'] = [dict(t) for t in self.p['tasks']]
+            return d
+
+    # main -------------------------------------------------------------------
+    def run(self, folder, start_menu=True, desktop=False, autostart=False, register=True):
+        folder = os.path.normpath(os.path.abspath(folder.strip().strip('"')))
+        tasks = [{'key': 'copy', 'label': 'Copy program files', 'state': 'wait'}]
+        old = C.old_install_folder() if register else None
+        if old:
+            tasks += [{'key': 'old', 'label': 'Remove the old ' + C.OLD_NAME + ' version (keeps your data)', 'state': 'wait'}]
+        if register:
+            tasks += [{'key': 'reg', 'label': 'Add to Apps in Settings', 'state': 'wait'},
+                      {'key': 'lnk', 'label': 'Create shortcuts', 'state': 'wait'},
+                      {'key': 'run', 'label': 'Start with Windows', 'state': 'wait'}]
+        with self.lock:
+            self.p.update(state='running', done=0, total=self.total, files=0, files_total=self.files_total,
+                          tasks=tasks, error='', file='')
+        C.log('install to', folder, dict(start_menu=start_menu, desktop=desktop, autostart=autostart, register=register))
+        created = False
+        staging = os.path.join(folder, C.STAGING)
+        try:
+            if not self.files_total:
+                raise RuntimeError('This copy of Setup is damaged (its program files are missing). Download it again.')
+            problem = C.install_dir_problem(folder)
+            if problem:
+                raise RuntimeError(problem)
+            if C.free_bytes(folder) < self.total + 16 * 1024 * 1024:
+                raise RuntimeError(f'Not enough free space. Ellis needs {C.fmt_size(self.total)}.')
+            if C.find_running(folder) and not C.terminate_running(folder):
+                raise RuntimeError('Ellis is still running from this folder and could not be closed. Quit it from its tray icon and try again.')
+            self.task('copy', 'run')
+            if not os.path.isdir(folder):
+                os.makedirs(folder)
+                created = True
+            if not C.can_write(folder):
+                raise RuntimeError('Setup cannot write to that folder. Choose a folder in your own user profile.')
+
+            # 1. unpack into a staging folder, so a failure leaves any existing install untouched
+            if os.path.isdir(staging):
+                shutil.rmtree(staging, onexc=_force)
+            os.makedirs(staging)
+            rels = self._extract(staging)
+
+            # 2. swap: remove the previous version's files, move the new ones in
+            self._remove_previous(folder)
+            for entry in os.listdir(staging):
+                dst = os.path.join(folder, entry)
+                if os.path.lexists(dst):
+                    _remove(dst)
+                _retry(lambda e=entry, d=dst: os.replace(os.path.join(staging, e), d))
+            os.rmdir(staging)
+            C.write_manifest(folder, rels)
+            size_kb = sum(_size(os.path.join(folder, r)) for r in rels) // 1024
+            self.task('copy', 'ok')
+            C.log('copied', len(rels), 'files,', size_kb, 'KB')
+
+            # 3. the same app under its previous name: its own quiet uninstaller removes it, data stays
+            if old:
+                self.task('old', 'run')
+                gone = C.retire_old_install(old)
+                C.log('old install', old, 'removed' if gone else 'NOT removed')
+                self.task('old', 'ok' if gone else 'bad')
+
+            # 4. Windows integration (HKCU only)
+            if register:
+                self.task('reg', 'run')
+                C.write_uninstall_entry(folder, size_kb)
+                self.task('reg', 'ok')
+
+                self.task('lnk', 'run')
+                want = [p for p, on in ((C.start_menu_lnk(), start_menu), (C.desktop_lnk(), desktop)) if on]
+                drop = [p for p, on in ((C.start_menu_lnk(), start_menu), (C.desktop_lnk(), desktop)) if not on]
+                C.remove_shortcuts_if_ours(folder, drop)
+                ok = C.create_shortcuts(folder, want)
+                self.task('lnk', ('ok' if ok else 'bad') if want else 'skip')
+
+                self.task('run', 'run')
+                if autostart:
+                    C.set_run(folder)
+                    self.task('run', 'ok')
+                else:
+                    C.remove_run_if_ours(folder)
+                    self.task('run', 'skip')
+            with self.lock:
+                self.p.update(state='done', file='', done=self.total)
+            C.log('done')
+            return True
+        except Exception as e:  # noqa: BLE001 - shown to the user in plain words
+            C.log('FAILED:', repr(e))
+            msg = str(e) if isinstance(e, RuntimeError) else _plain_error(e)
+            try:
+                if os.path.isdir(staging):
+                    shutil.rmtree(staging, onexc=_force)
+                if created and os.path.isdir(folder) and not os.listdir(folder):
+                    os.rmdir(folder)
+            except OSError:
+                pass
+            with self.lock:
+                for t in self.p['tasks']:
+                    if t['state'] == 'run':
+                        t['state'] = 'bad'
+                self.p.update(state='error', error=msg)
+            return False
+
+    def _extract(self, dest):
+        rels = []
+        with zipfile.ZipFile(self.payload) as z:
+            for info in z.infolist():
+                rel = safe_member(info.filename)
+                if rel is None:
+                    raise RuntimeError(f'This copy of Setup is damaged (bad entry {info.filename!r}). Download it again.')
+                out = os.path.join(dest, rel)
+                if info.is_dir():
+                    os.makedirs(out, exist_ok=True)
+                    continue
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                with self.lock:
+                    self.p['file'] = rel
+                with z.open(info) as src, open(out, 'wb') as dst:
+                    while True:
+                        chunk = src.read(1 << 20)
+                        if not chunk:
+                            break
+                        dst.write(chunk)
+                        with self.lock:
+                            self.p['done'] += len(chunk)
+                t = time.mktime(info.date_time + (0, 0, -1))
+                os.utime(out, (t, t))
+                rels.append(rel)
+                with self.lock:
+                    self.p['files'] += 1
+        return rels
+
+    def _remove_previous(self, folder):
+        if not os.path.isfile(os.path.join(folder, C.EXE_NAME)):
+            return
+        _ver, rels = C.read_manifest(folder)
+        for rel in rels or []:
+            p = os.path.join(folder, rel)
+            if C.is_inside(p, folder) and os.path.isfile(p):
+                _remove(p)
+        for name in ('_internal', C.EXE_NAME, C.UNINSTALLER, C.MANIFEST):
+            p = os.path.join(folder, name)
+            if os.path.lexists(p):
+                _remove(p)
+
+
+def _size(p):
+    try:
+        return os.path.getsize(p)
+    except OSError:
+        return 0
+
+
+def _force(func, path, _exc):
+    try:
+        os.chmod(path, 0o666)
+        func(path)
+    except OSError:
+        pass
+
+
+def _retry(fn, tries=12, delay=0.25):
+    for i in range(tries):
+        try:
+            return fn()
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(delay)
+
+
+def _remove(p):
+    if os.path.isdir(p) and not os.path.islink(p):
+        _retry(lambda: shutil.rmtree(p, onexc=_force) or (os.path.exists(p) and _raise_locked(p)))
+    else:
+        def rm():
+            try:
+                os.chmod(p, 0o666)
+            except OSError:
+                pass
+            os.remove(p)
+        _retry(rm)
+
+
+def _raise_locked(p):
+    raise PermissionError(f'{p} is in use')
+
+
+def _plain_error(e):
+    if isinstance(e, PermissionError):
+        return f'A file is in use or access was denied ({getattr(e, "filename", "") or e}). Close Ellis and try again.'
+    if isinstance(e, OSError) and getattr(e, 'winerror', None) == 112:
+        return 'The disk is full.'
+    return f'{type(e).__name__}: {e}'
+
+
+# ----------------------------------------------------------------------------- wizard bridge
+class Api:
+    def __init__(self, inst):
+        self._inst = inst
+        self._window = None
+        self._thread = None
+
+    def info(self):
+        e = C.read_uninstall_entry() or {}
+        loc = e.get('InstallLocation')
+        existing = None
+        d = C.default_install_dir()
+        if loc and os.path.isfile(os.path.join(loc, C.EXE_NAME)):
+            d = loc
+        ver = C.installed_version(d)
+        if ver:
+            existing = {'dir': d, 'version': ver}
+        run = C.get_run_value() or ''
+        return {'version': C.VERSION, 'dir': d, 'need': C.fmt_size(self._inst.total),
+                'data_dir': C.data_dir(), 'existing': existing,
+                'start_menu': True,
+                'desktop': bool(existing) and os.path.isfile(C.desktop_lnk()),
+                'autostart': bool(existing) and C.norm(os.path.join(d, C.EXE_NAME)) in run.lower(),
+                'log': self._inst.p['log']}
+
+    def check(self, path):
+        try:
+            path = (path or '').strip().strip('"')
+            if path:
+                path = os.path.normpath(os.path.expandvars(path))
+            problem = C.install_dir_problem(path)
+            if problem:
+                return {'ok': False, 'error': problem, 'path': path}
+            if not C.can_write(path):
+                return {'ok': False, 'path': path, 'error': 'Setup cannot write there. Choose a folder in your own user profile.'}
+            free = C.free_bytes(path)
+            ver = C.installed_version(path)
+            mode = 'install' if not ver else ('repair' if ver == C.VERSION else 'upgrade')
+            out = {'ok': True, 'path': path, 'mode': mode, 'existing_version': ver,
+                   'running': len(C.find_running(path)) if ver else 0,
+                   'need': C.fmt_size(self._inst.total), 'free': C.fmt_size(free),
+                   'drive': os.path.splitdrive(path)[0].upper()}
+            if free < self._inst.total + 16 * 1024 * 1024:
+                out.update(ok=False, error=f'Not enough free space on {out["drive"]}: Ellis needs {out["need"]}, {out["free"]} is free.')
+            return out
+        except Exception as e:  # noqa: BLE001
+            C.log('check failed', repr(e))
+            return {'ok': False, 'path': path, 'error': str(e)}
+
+    def browse(self, current):
+        import webview
+        start = C.nearest_existing(current or C.default_install_dir()) or ''
+        try:
+            r = self._window.create_file_dialog(webview.FileDialog.FOLDER, directory=start)
+        except Exception as e:  # noqa: BLE001
+            C.log('browse failed', repr(e))
+            return None
+        if not r:
+            return None
+        p = os.path.normpath(r[0] if isinstance(r, (list, tuple)) else r)
+        # a chosen parent folder gets its own Ellis subfolder, like most installers do
+        if os.path.basename(p).lower() != 'ellis' and not os.path.isfile(os.path.join(p, C.EXE_NAME)):
+            p = os.path.join(p, 'Ellis')
+        return p
+
+    def close_running(self, path):
+        try:
+            ok = C.terminate_running(os.path.normpath(path))
+            return {'ok': ok, 'error': '' if ok else 'Ellis could not be closed. Quit it from its tray icon, then try again.'}
+        except Exception as e:  # noqa: BLE001
+            return {'ok': False, 'error': str(e)}
+
+    def install(self, opts):
+        if self._thread and self._thread.is_alive():
+            return {'ok': False, 'error': 'Setup is already running.'}
+        self._thread = threading.Thread(target=self._inst.run, daemon=True, kwargs=dict(
+            folder=opts.get('dir', ''), start_menu=bool(opts.get('start_menu')), desktop=bool(opts.get('desktop')),
+            autostart=bool(opts.get('autostart')), register=True))
+        self._thread.start()
+        self._folder = os.path.normpath(opts.get('dir', ''))
+        return {'ok': True}
+
+    def progress(self):
+        return self._inst.snapshot()
+
+    def finish(self, launch):
+        if launch and self._inst.p['state'] == 'done':
+            try:
+                exe = os.path.join(self._folder, C.EXE_NAME)
+                C.launch_detached([exe], cwd=self._folder)
+                C.log('launched', exe)
+            except OSError as e:
+                C.log('launch failed', e)
+        self._close()
+
+    def quit(self):
+        if self._thread and self._thread.is_alive():
+            return
+        self._close()
+
+    def _close(self):
+        threading.Thread(target=self._window.destroy, daemon=True).start()
+
+
+def run_wizard(inst):
+    import webview
+    if not C.webview2_installed():
+        C.message_box('Ellis needs the Microsoft Edge WebView2 Runtime, which is part of Windows 11 and most '
+                      'up-to-date Windows 10 PCs. It is missing on this PC.\n\nInstall "WebView2 Runtime" from '
+                      "Microsoft's website (or run Windows Update), then run Setup again.",
+                      'Ellis Setup', C.MB_ICONWARN)
+        return 1
+    api = Api(inst)
+    dark = C.system_dark()
+    win = webview.create_window('Ellis Setup', html=C.load_page('setup.html'), js_api=api,
+                                width=780, height=560, resizable=False, background_color='#1b1a18' if dark else '#f6f4ef')
+    api._window = win
+
+    def on_closing():
+        return not (api._thread and api._thread.is_alive())      # no closing mid-copy
+
+    win.events.closing += on_closing
+    if dark:
+        win.events.shown += lambda: C.dark_title_bar(win)
+    webview.start(gui='edgechromium', private_mode=True)
+    return 0 if inst.p['state'] in ('done', 'idle') else 1
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog='Ellis-Setup', add_help=True)
+    ap.add_argument('--silent', action='store_true')
+    ap.add_argument('--dir')
+    ap.add_argument('--no-shortcuts', action='store_true')
+    ap.add_argument('--no-register', action='store_true')
+    ap.add_argument('--desktop-shortcut', action='store_true')
+    ap.add_argument('--autostart', action='store_true')
+    ap.add_argument('--launch', action='store_true')
+    ap.add_argument('--payload')
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit:
+        return 2
+    C.set_log(LOG_NAME)
+    C.log('Ellis Setup', C.VERSION, 'args', sys.argv[1:])
+    C.set_app_id(C.APP_ID + '.Setup')
+    if not C.single_instance('EllisSetup'):
+        if not a.silent:
+            C.message_box('Ellis Setup is already open.', 'Ellis Setup', C.MB_ICONINFO)
+        return 3
+    inst = Installer(payload_path(a.payload))
+    if not a.silent:
+        try:
+            return run_wizard(inst)
+        except Exception as e:  # noqa: BLE001
+            C.log('wizard failed', repr(e))
+            C.message_box(f'Setup could not open its window:\n{e}\n\nA log is in {inst.p["log"]}.',
+                          'Ellis Setup', C.MB_ICONERROR)
+            return 1
+    folder = a.dir or C.default_install_dir()
+    if not a.dir:
+        e = C.read_uninstall_entry() or {}
+        if e.get('InstallLocation') and os.path.isfile(os.path.join(e['InstallLocation'], C.EXE_NAME)):
+            folder = e['InstallLocation']
+    ok = inst.run(folder, start_menu=not a.no_shortcuts, desktop=a.desktop_shortcut and not a.no_shortcuts,
+                  autostart=a.autostart, register=not a.no_register)
+    if ok and a.launch:
+        C.launch_detached([os.path.join(folder, C.EXE_NAME)], cwd=folder)
+    if not ok:
+        C.log('error:', inst.p['error'])
+    return 0 if ok else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

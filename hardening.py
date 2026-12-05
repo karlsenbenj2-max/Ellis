@@ -1,0 +1,318 @@
+"""Windows hardening: the settings Ellis can tighten, the script that applies them, and the undo script.
+
+Both scripts run as administrator from memory (see elevate.py). Before changing anything, the hardening script saves the
+current value of each setting it changes in HKLM\\SOFTWARE\\Ellis\\Hardening, which only administrators can change; Undo
+checks every saved value against HARDEN_BACKUP before using it. Used by the app and by the uninstaller, so it needs
+nothing but the standard library and elevate.py.
+"""
+import os
+import json
+
+import elevate as V
+
+
+# ----------------------------------------------------------------------------- hardening
+ASR_RECOMMENDED = [  # (id, action, label). Action 1 = block, 6 = warn (you can click to allow), 2 = audit only
+    ('56a863a9-875e-4185-98a7-b882c64b5ce5', 1, 'Block abuse of exploited vulnerable signed drivers'),
+    ('9e6c4e1f-7d60-472f-ba1a-a39ef669e4b2', 1, 'Block credential stealing from LSASS'),
+    ('d4f940ab-401b-4efc-aadc-ad5f3c50688a', 1, 'Block Office apps from creating child processes'),
+    ('3b576869-a4ec-4529-8536-b80a7769e899', 1, 'Block Office apps from creating executable content'),
+    ('75668c1f-73b5-4cf0-bb93-3ecf5cb7cc84', 1, 'Block Office apps from injecting into other processes'),
+    ('26190899-1602-49e8-8b27-eb1d0a1ce869', 1, 'Block Office communication apps from creating child processes'),
+    ('92e97fa1-2edf-4476-bdd6-9dd0b4dddc7b', 1, 'Block Win32 API calls from Office macros'),
+    ('be9ba2d9-53ea-4cdc-84e5-9b1eeee46550', 1, 'Block executable content from email and webmail'),
+    ('d3e037e1-3eb8-44c8-a917-57927947596d', 1, 'Block JavaScript/VBScript from launching downloaded executables'),
+    ('5beb7efe-fd9a-4556-801d-275e5ffc04cc', 1, 'Block execution of potentially obfuscated scripts'),
+    ('7674ba52-37eb-4a4f-a9a1-f0f9a1619a2c', 1, 'Block Adobe Reader from creating child processes'),
+    ('e6db77e5-3df2-4cf1-b95a-636979351e5b', 1, 'Block persistence through WMI event subscription'),
+    ('b2b3f03d-6a65-4f7b-a9c7-1c7ef74a9ba4', 1, 'Block untrusted and unsigned processes that run from USB'),
+    ('c1db55ab-c21a-4637-bb3f-a12568109d35', 1, 'Use advanced protection against ransomware'),
+    ('c0033c00-d16d-4114-a5a0-dc9b3a7d2ceb', 1, 'Block use of copied or impersonated system tools'),
+    ('33ddedf1-c6e0-47cb-833e-de6133960387', 1, 'Block rebooting machine in Safe Mode'),
+    ('01443614-cd74-433a-b99e-2ecdc07bfc25', 6, 'Warn before running brand-new/rare programs (prevalence rule)'),
+    ('d1e49aac-8f56-4280-b9ba-993a6d77406c', 2, 'Log (audit) process creation from PSExec/WMI'),
+]
+
+HARDEN_ITEMS = [  # key, label, default, PowerShell
+    ('defender', 'Defender: block unwanted apps, network protection, strong cloud blocking, sample submission', True,
+     "Set-MpPreference -PUAProtection Enabled -EnableNetworkProtection Enabled -MAPSReporting Advanced "
+     "-SubmitSamplesConsent SendSafeSamples -CloudBlockLevel High -CloudExtendedTimeout 50 -DisableBlockAtFirstSeen $false "
+     "-DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -ScanAvgCPULoadFactor 30 -ErrorAction Stop"),
+    ('asr', 'Attack-surface-reduction rules (18 rules; the "rare program" rule only warns)', True, None),
+    ('driverblock', 'Microsoft vulnerable-driver blocklist', True,
+     "Set-GReg 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\CI\\Config' VulnerableDriverBlocklistEnable 1 DWord"),
+    ('smartscreen', 'SmartScreen for downloaded apps and files', True,
+     "Set-GReg 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer' SmartScreenEnabled 'Warn' String"),
+    ('firewall', 'Firewall on for all networks', True, 'Set-NetFirewallProfile -All -Enabled True -ErrorAction Stop'),
+    ('autorun', 'Disable AutoRun on all drives (USB autorun attacks)', True,
+     "Set-GReg 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer' NoDriveTypeAutoRun 255 DWord"),
+    ('smb1', 'Remove old SMBv1 file sharing', True,
+     'Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart -ErrorAction SilentlyContinue | Out-Null'),
+    ('ps2', 'Remove PowerShell 2.0 (used to bypass modern script scanning)', True,
+     'Disable-WindowsOptionalFeature -Online -FeatureName MicrosoftWindowsPowerShellV2Root -NoRestart -ErrorAction SilentlyContinue | Out-Null'),
+    ('pslog', 'Record PowerShell script activity in the event log', True,
+     "Set-GReg 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\PowerShell\\ScriptBlockLogging' EnableScriptBlockLogging 1 DWord"),
+    ('uac', 'UAC: always ask on the secure desktop', True,
+     "Set-GReg 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' EnableLUA 1 DWord; "
+     "Set-GReg 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' ConsentPromptBehaviorAdmin 2 DWord; "
+     "Set-GReg 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' PromptOnSecureDesktop 1 DWord"),
+    ('rdp', 'Turn off Remote Desktop', True,
+     "Set-GReg 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server' fDenyTSConnections 1 DWord"),
+    ('lsa', 'Local Security Authority protection (stops password dumping; needs restart)', False,
+     "Set-GReg 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa' RunAsPPL 2 DWord"),
+    ('cfa', 'Ransomware protection / controlled folder access (games may need allowing)', False,
+     'Set-MpPreference -EnableControlledFolderAccess Enabled -ErrorAction Stop'),
+    ('hvci', 'Memory integrity / core isolation (some RGB & anti-cheat drivers refuse it; needs restart)', False,
+     "Set-GReg 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity' Enabled 1 DWord"),
+    ('wsh', 'Disable Windows Script Host (.vbs/.js files) - blocks a big malware family', False,
+     "Set-GReg 'HKLM:\\SOFTWARE\\Microsoft\\Windows Script Host\\Settings' Enabled 0 DWord"),
+]
+
+# Every setting the hardening items change, so Undo can put each one back the way it was before Ellis first changed it.
+# The backup lives in HKLM\SOFTWARE\Ellis\Hardening, which only administrators can change, and Undo checks every saved
+# value against this list (fixed inside the script) before using it. `off` marks protections Undo never switches off:
+# if one was off before, Undo leaves it on and says so.
+HARDEN_KEY = r'HKLM:\SOFTWARE\Ellis\Hardening'
+HARDEN_KEY_WINREG = r'SOFTWARE\Ellis\Hardening'
+_POL_SYS = r'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+HARDEN_BACKUP = [  # id, item, kind ('mp' Defender preference, 'reg' registry value, 'fw' firewall profile), where, name, check, off
+    ('mp.PUAProtection', 'defender', 'mp', '', 'PUAProtection', ('int', 0, 2), None),
+    ('mp.EnableNetworkProtection', 'defender', 'mp', '', 'EnableNetworkProtection', ('int', 0, 2), None),
+    ('mp.MAPSReporting', 'defender', 'mp', '', 'MAPSReporting', ('int', 0, 2), None),
+    ('mp.SubmitSamplesConsent', 'defender', 'mp', '', 'SubmitSamplesConsent', ('int', 0, 3), None),
+    ('mp.CloudBlockLevel', 'defender', 'mp', '', 'CloudBlockLevel', ('set', 0, 1, 2, 4, 6), None),
+    ('mp.CloudExtendedTimeout', 'defender', 'mp', '', 'CloudExtendedTimeout', ('int', 0, 50), None),
+    ('mp.ScanAvgCPULoadFactor', 'defender', 'mp', '', 'ScanAvgCPULoadFactor', ('int', 5, 100), None),
+    ('mp.DisableBlockAtFirstSeen', 'defender', 'mp', '', 'DisableBlockAtFirstSeen', ('bool',), True),
+    ('mp.DisableBehaviorMonitoring', 'defender', 'mp', '', 'DisableBehaviorMonitoring', ('bool',), True),
+    ('mp.DisableIOAVProtection', 'defender', 'mp', '', 'DisableIOAVProtection', ('bool',), True),
+    ('mp.DisableScriptScanning', 'defender', 'mp', '', 'DisableScriptScanning', ('bool',), True),
+    ('mp.EnableControlledFolderAccess', 'cfa', 'mp', '', 'EnableControlledFolderAccess', ('int', 0, 6), None),
+    ('reg.driverblock', 'driverblock', 'reg', r'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Config',
+     'VulnerableDriverBlocklistEnable', ('int', 0, 1), None),
+    ('reg.smartscreen', 'smartscreen', 'reg', r'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer',
+     'SmartScreenEnabled', ('str', 'Off', 'Warn', 'Prompt', 'RequireAdmin'), None),
+    ('reg.autorun', 'autorun', 'reg', r'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer',
+     'NoDriveTypeAutoRun', ('int', 0, 255), None),
+    ('reg.pslog', 'pslog', 'reg', r'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging',
+     'EnableScriptBlockLogging', ('int', 0, 1), None),
+    ('reg.uac.lua', 'uac', 'reg', _POL_SYS, 'EnableLUA', ('int', 0, 1), 0),
+    ('reg.uac.consent', 'uac', 'reg', _POL_SYS, 'ConsentPromptBehaviorAdmin', ('int', 0, 5), None),
+    ('reg.uac.secure', 'uac', 'reg', _POL_SYS, 'PromptOnSecureDesktop', ('int', 0, 1), None),
+    ('reg.rdp', 'rdp', 'reg', r'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server', 'fDenyTSConnections', ('int', 0, 1), None),
+    ('reg.lsa', 'lsa', 'reg', r'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa', 'RunAsPPL', ('int', 0, 2), None),
+    ('reg.hvci', 'hvci', 'reg', r'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity',
+     'Enabled', ('int', 0, 1), None),
+    ('reg.wsh', 'wsh', 'reg', r'HKLM:\SOFTWARE\Microsoft\Windows Script Host\Settings', 'Enabled', ('int', 0, 1), None),
+    ('fw.Domain', 'firewall', 'fw', '', 'Domain', ('bool',), False),
+    ('fw.Private', 'firewall', 'fw', '', 'Private', ('bool',), False),
+    ('fw.Public', 'firewall', 'fw', '', 'Public', ('bool',), False),
+]
+HARDEN_OFF_LABELS = {'mp.DisableBlockAtFirstSeen': 'Defender block at first sight',
+                     'mp.DisableBehaviorMonitoring': 'Defender behaviour monitoring',
+                     'mp.DisableIOAVProtection': 'Defender scanning of downloads and attachments',
+                     'mp.DisableScriptScanning': 'Defender script scanning', 'reg.uac.lua': 'User Account Control',
+                     'fw.Domain': 'firewall (domain networks)', 'fw.Private': 'firewall (private networks)',
+                     'fw.Public': 'firewall (public networks)'}
+ASR_ACTION_WORD = {1: 'Enabled', 6: 'Warn', 2: 'AuditMode'}
+
+HARDEN_COMMON = r"""
+$ErrorActionPreference = 'Continue'
+# Stop-G ends the script with a result code (Ellis defines it; this one is for a copy run by hand).
+if (-not (Get-Command Stop-G -ErrorAction SilentlyContinue)) { function global:Stop-G($n) { exit $n } }
+if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { 'Run this as administrator.'; Stop-G 1 }
+$K = 'HKLM:\SOFTWARE\Ellis\Hardening'
+function Get-GRegVal($k, $n) { try { (Get-ItemProperty -LiteralPath $k -Name $n -ErrorAction Stop).$n } catch { $null } }
+# Creates the key only when it is missing: New-Item -Force on an existing key would wipe every value in it.
+function Set-GReg($k, $n, $v, $t) {
+  if (-not (Test-Path -LiteralPath $k)) { New-Item -Path $k -Force -ErrorAction Stop | Out-Null }
+  Set-ItemProperty -LiteralPath $k -Name $n -Value $v -Type $t -ErrorAction Stop
+}
+$bk = @{ s = @{}; asr = @{} }
+function Read-GBackup($json) {
+  if (-not $json) { return }
+  $o = $json | ConvertFrom-Json -ErrorAction Stop
+  if ($o.s) { foreach ($p in $o.s.PSObject.Properties) { if (-not $bk.s.ContainsKey($p.Name)) { $bk.s[$p.Name] = $p.Value } } }
+  if ($o.asr) { foreach ($p in $o.asr.PSObject.Properties) { if (-not $bk.asr.ContainsKey($p.Name)) { $bk.asr[$p.Name] = $p.Value } } }
+}
+function Test-GInt($v, $lo, $hi) { ($v -is [int] -or $v -is [long] -or $v -is [byte] -or $v -is [uint32]) -and $v -ge $lo -and $v -le $hi }
+"""
+
+
+def _ps_check(check):
+    """PowerShell test of $v for one HARDEN_BACKUP check."""
+    kind = check[0]
+    if kind == 'int':
+        return f'(Test-GInt $v {check[1]} {check[2]})'
+    if kind == 'set':
+        return f'((Test-GInt $v 0 255) -and (@({",".join(str(x) for x in check[1:])}) -contains [int]$v))'
+    if kind == 'str':
+        return f'(($v -is [string]) -and (@({",".join(V.ps_quote(x) for x in check[1:])}) -contains $v))'
+    return '($v -is [bool])'
+
+
+def _ps_lit(v):
+    return '$true' if v is True else '$false' if v is False else str(int(v))
+
+
+def legacy_backup(folder):
+    """The backup older versions of Ellis kept in a file, converted to the current format, or None.
+    Its values are only used after Undo has checked each one against HARDEN_BACKUP."""
+    try:
+        with open(os.path.join(folder, 'hardening-backup.json'), encoding='utf-8-sig') as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(old, dict):
+        return None
+    s, asr = {}, {}
+    for hid, item, kind, where, name, check, off in HARDEN_BACKUP:
+        if kind == 'mp' and name in old:
+            s[hid] = {'v': old[name]}
+    for row in old.get('reg') or []:
+        if isinstance(row, list) and len(row) == 3:
+            for hid, item, kind, where, name, check, off in HARDEN_BACKUP:
+                if kind == 'reg' and str(row[0]).lower() == where.lower() and row[1] == name:
+                    s[hid] = {'v': row[2]}
+    ids = [str(x).lower() for x in old.get('AsrIds') or []]
+    acts = list(old.get('AsrActions') or [])
+    if 'AsrIds' in old:
+        have = {i: acts[n] for n, i in enumerate(ids) if n < len(acts)}
+        for rid, a, label in ASR_RECOMMENDED:
+            asr[rid] = have.get(rid, -1)
+    return {'s': s, 'asr': asr}
+
+
+def _legacy_lines(folder):
+    leg = legacy_backup(folder)
+    if not leg:
+        return [], []
+    path = os.path.join(folder, 'hardening-backup.json')
+    return ([f'try {{ Read-GBackup {V.ps_quote(json.dumps(leg))} }} catch {{ }}'],
+            [f'Remove-Item -LiteralPath {V.ps_quote(path)} -Force -ErrorAction SilentlyContinue'])
+
+
+def build_harden_script(choices, folder):
+    """The hardening script for the ticked items. It saves the current value of every setting it is about to
+    change (unless an earlier run already saved it), stores that in HKLM, and only then makes the changes."""
+    read_legacy, drop_legacy = _legacy_lines(folder)
+    L = ['# Ellis hardening script. Ellis runs it from memory as administrator; this copy is only for reading.',
+         HARDEN_COMMON,
+         "try { Read-GBackup (Get-GRegVal $K 'Backup') } catch { Write-Host \"The saved backup could not be read, so nothing was changed: $_\"; Stop-G 3 }",
+         *read_legacy,
+         'function Save-G($id, $v) { if (-not $bk.s.ContainsKey($id)) { $bk.s[$id] = @{ v = $v } } }',
+         '$mp = $null; try { $mp = Get-MpPreference -ErrorAction Stop } catch { }']
+    for hid, item, kind, where, name, check, off in HARDEN_BACKUP:
+        if not choices.get(item):
+            continue
+        if kind == 'mp':
+            L.append(f'if ($mp) {{ Save-G {V.ps_quote(hid)} $mp.{name} }}')
+        elif kind == 'reg':
+            L.append(f'Save-G {V.ps_quote(hid)} (Get-GRegVal {V.ps_quote(where)} {V.ps_quote(name)})')
+        else:
+            L.append(f'$f = Get-NetFirewallProfile -Name {V.ps_quote(name)} -ErrorAction SilentlyContinue; '
+                     f'if ($f) {{ Save-G {V.ps_quote(hid)} ([string]$f.Enabled -eq \'True\') }}')
+    if choices.get('asr'):
+        ours = ','.join(V.ps_quote(i) for i, a, l in ASR_RECOMMENDED)
+        L.append('$cur = @{}; if ($mp) { $ids = @($mp.AttackSurfaceReductionRules_Ids); $acts = @($mp.AttackSurfaceReductionRules_Actions); '
+                 'for ($i = 0; $i -lt $ids.Count; $i++) { if ($ids[$i]) { $cur[([string]$ids[$i]).ToLower()] = [int]$acts[$i] } } }')
+        L.append(f'foreach ($id in @({ours})) {{ if (-not $bk.asr.ContainsKey($id)) {{ '
+                 'if ($cur.ContainsKey($id)) { $bk.asr[$id] = $cur[$id] } else { $bk.asr[$id] = -1 } } }')
+    L.append("try { if (-not (Test-Path -LiteralPath $K)) { New-Item -Path $K -Force -ErrorAction Stop | Out-Null }; "
+             "Set-ItemProperty -LiteralPath $K -Name Backup -Value ($bk | ConvertTo-Json -Depth 6 -Compress) -Type String -ErrorAction Stop } "
+             "catch { Write-Host \"Your current settings could not be saved, so nothing was changed: $_\"; Stop-G 2 }")
+    L += drop_legacy
+    L.append("Write-Host 'Your current settings are saved, so Undo in Ellis can put them back.'")
+    for key, label, default, cmd in HARDEN_ITEMS:
+        if not choices.get(key):
+            continue
+        L.append(f'Write-Host {V.ps_quote("-> " + label)}')
+        if key == 'asr':
+            ids = ','.join(V.ps_quote(i) for i, a, l in ASR_RECOMMENDED)
+            acts = ','.join(V.ps_quote(ASR_ACTION_WORD[a]) for i, a, l in ASR_RECOMMENDED)
+            cmd = f'Add-MpPreference -AttackSurfaceReductionRules_Ids {ids} -AttackSurfaceReductionRules_Actions {acts} -ErrorAction Stop'
+        L.append(f'try {{ {cmd} }} catch {{ Write-Host "   could not apply: $_" }}')
+    L.append("Write-Host ''; Write-Host 'Done. Restart the PC to finish. If anything misbehaves, use Undo on the Harden Windows page in Ellis.'")
+    return '\n'.join(L) + '\n'
+
+
+def build_undo_script(folder):
+    """Puts back each saved setting. Every value is checked against HARDEN_BACKUP first; anything else in the backup
+    is ignored. Only the attack-surface rules Ellis adds are touched. Protections Ellis never switches off are left on."""
+    read_legacy, drop_legacy = _legacy_lines(folder)
+    L = ['# Ellis undo script. Ellis runs it from memory as administrator; this copy is only for reading.',
+         HARDEN_COMMON,
+         "try { Read-GBackup (Get-GRegVal $K 'Backup') } catch { Write-Host \"The saved backup could not be read, so nothing was changed: $_\"; Stop-G 3 }",
+         *read_legacy,
+         "if (-not $bk.s.Count -and -not $bk.asr.Count) { 'No backup found - nothing to undo.'; Stop-G 0 }",
+         '$left = @{}; $asrLeft = @{}; $bad = @(); $kept = @(); $mpa = @{}; $mpIds = @()']
+    for hid, item, kind, where, name, check, off in HARDEN_BACKUP:
+        q = V.ps_quote(hid)
+        L.append(f'if ($bk.s.ContainsKey({q})) {{ $v = $bk.s[{q}].v')
+        if off is not None:
+            L.append(f'  if ($v -is [bool] -or $v -is [int]) {{ if ($v -eq {_ps_lit(off)}) {{ $kept += {V.ps_quote(HARDEN_OFF_LABELS[hid])} }} }}')
+        elif kind == 'mp':
+            L.append(f'  if {_ps_check(check)} {{ $mpa[{V.ps_quote(name)}] = $v; $mpIds += {q} }} else {{ $bad += {q} }}')
+        else:
+            typ = 'String' if check[0] == 'str' else 'DWord'
+            L.append(f'  if ($null -eq $v) {{ Remove-ItemProperty -LiteralPath {V.ps_quote(where)} -Name {V.ps_quote(name)} -ErrorAction SilentlyContinue }}')
+            L.append(f'  elseif {_ps_check(check)} {{ try {{ Set-GReg {V.ps_quote(where)} {V.ps_quote(name)} $v {typ} }} '
+                     f'catch {{ $left[{q}] = $bk.s[{q}]; Write-Host "   could not restore {name}: $_" }} }}')
+            L.append(f'  else {{ $bad += {q} }}')
+        L.append('}')
+    L.append('if ($mpa.Count) { try { Set-MpPreference @mpa -ErrorAction Stop } catch { '
+             'foreach ($i in $mpIds) { $left[$i] = $bk.s[$i] }; Write-Host "   could not restore the Defender settings: $_" } }')
+    ours = ','.join(V.ps_quote(i) for i, a, l in ASR_RECOMMENDED)
+    L.append('$cur = @(); try { $cur = @((Get-MpPreference -ErrorAction Stop).AttackSurfaceReductionRules_Ids | '
+             'Where-Object { $_ } | ForEach-Object { ([string]$_).ToLower() }) } catch { }')
+    L.append(f'foreach ($id in @({ours})) {{ if ($bk.asr.ContainsKey($id)) {{ $a = $bk.asr[$id]; try {{ '
+             'if ($a -eq -1) { if ($cur -contains $id) { Remove-MpPreference -AttackSurfaceReductionRules_Ids $id -ErrorAction Stop } } '
+             'elseif (Test-GInt $a 0 6) { Add-MpPreference -AttackSurfaceReductionRules_Ids $id -AttackSurfaceReductionRules_Actions ([int]$a) -ErrorAction Stop } '
+             "} catch { $asrLeft[$id] = $a; Write-Host \"   could not restore attack-surface rule ${id}: $_\" } } }")
+    L.append('if ($left.Count -or $asrLeft.Count) {')
+    L.append("  try { Set-ItemProperty -LiteralPath $K -Name Backup -Value (@{ s = $left; asr = $asrLeft } | ConvertTo-Json -Depth 6 -Compress) -Type String -ErrorAction Stop } "
+             "catch { Write-Host \"   could not update the saved backup: $_\" }")
+    L.append("  Write-Host 'Some settings could not be put back. They stay saved, so you can run Undo again.'")
+    L.append('} else {')
+    L.append('  Remove-Item -LiteralPath $K -Recurse -Force -ErrorAction SilentlyContinue')
+    L.append("  $e = Get-Item -LiteralPath 'HKLM:\\SOFTWARE\\Ellis' -ErrorAction SilentlyContinue")
+    L.append("  if ($e -and -not $e.SubKeyCount -and -not $e.ValueCount) { Remove-Item -LiteralPath 'HKLM:\\SOFTWARE\\Ellis' -Force -ErrorAction SilentlyContinue }")
+    L.append('}')
+    L += drop_legacy
+    L.append("if ($bad.Count) { Write-Host ('Ignored saved values that are not valid settings: ' + ($bad -join ', ')) }")
+    L.append("if ($kept.Count) { Write-Host ('Left on, because Ellis never switches protections off: ' + ($kept -join ', ') + '. You can turn them off in Windows Security if you really need to.') }")
+    L.append("if ($left.Count -or $asrLeft.Count) { Write-Host 'Undo did not finish.'; Stop-G 4 }")
+    L.append("Write-Host 'Previous settings restored (SMBv1 and PowerShell 2.0 stay removed). Restart the PC to finish.'")
+    return '\n'.join(L) + '\n'
+
+
+def write_reading_copy(folder, name, script):
+    """A copy of what Ellis ran, for anyone who wants to read it. Ellis never runs these files."""
+    try:
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, name), 'w', encoding='utf-8-sig') as f:
+            f.write(script)
+    except OSError:
+        pass
+
+
+def harden_backup_exists(folder):
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, HARDEN_KEY_WINREG, 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as k:
+            if winreg.QueryValueEx(k, 'Backup')[0]:
+                return True
+    except OSError:
+        pass
+    return legacy_backup(folder) is not None
+
+
+def run_harden_script(script):
+    """Shows the admin prompt and runs the script in a visible PowerShell window that stays open.
+    Returns {'ok': True} or {'ok': False, 'cancelled': bool, 'error': text}."""
+    state, val = V.run_as_admin(script, visible=True, keep_open=True)
+    if state == 'cancelled':
+        return {'ok': False, 'cancelled': True, 'error': 'The administrator prompt was cancelled, so nothing changed.'}
+    if state == 'error':
+        return {'ok': False, 'error': f'Windows could not start PowerShell as administrator: {val}'}
+    return {'ok': True}

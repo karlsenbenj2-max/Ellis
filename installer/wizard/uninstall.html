@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>Uninstall Ellis</title>
+<link rel="stylesheet" href="wizard.css">
+</head>
+<body>
+<div class="frame">
+  <aside class="rail" aria-label="Uninstall steps">
+    <div class="brand">
+      <span class="buddy" data-scale="2"></span>
+      <div><b>Ellis</b><small>Uninstall <span data-v="version">1.1.0</span></small></div>
+    </div>
+    <ol class="steps" id="steps">
+      <li data-step="confirm">Confirm</li>
+      <li data-step="remove">Remove</li>
+      <li data-step="done">Done</li>
+    </ol>
+    <p class="rail-note">Only files Ellis put on this PC are removed. Anything else in its folder is left alone.</p>
+  </aside>
+
+  <main class="main">
+    <section class="page" id="p-confirm" aria-labelledby="h-confirm">
+      <h1 id="h-confirm" tabindex="-1">Remove Ellis</h1>
+      <p class="lead">This removes the program from <span class="path" data-v="dir"></span>, its shortcuts, its start-with-Windows entry and the hidden tripwire files it placed in your folders.</p>
+      <div class="opts">
+        <label class="opt" id="row-data"><input type="checkbox" id="o-data"><div><b>Also delete my Ellis data (settings, logs)</b><span>Stored in <span class="mono" data-v="data_dir"></span>. Keep it if you might reinstall.</span></div></label>
+        <label class="opt" id="row-quar"><input type="checkbox" id="o-quar"><div><b>Also delete quarantined files <span class="muted" data-v="quar_count"></span></b><span>They are scrambled so they can't run, so keeping them is harmless. Deleting them can't be undone.</span></div></label>
+      </div>
+      <div id="hard-msg"></div>
+      <div class="opts hide gap-s" id="hard-opts">
+        <label class="opt"><input type="checkbox" id="o-hard"><div><b>Undo the Windows hardening first</b><span>Windows will ask for permission. Restart the PC afterwards to finish.</span></div></label>
+      </div>
+      <div id="run-msg"></div>
+    </section>
+
+    <section class="page" id="p-remove" aria-labelledby="h-remove">
+      <h1 id="h-remove" tabindex="-1">Removing Ellis</h1>
+      <p class="muted">This takes a few seconds.</p>
+      <ul class="tasks" id="tasks"></ul>
+    </section>
+
+    <section class="page" id="p-done" aria-labelledby="h-done">
+      <h1 id="h-done" tabindex="-1">Ellis has been removed</h1>
+      <p class="lead" id="done-lead">Thanks for trying it.</p>
+      <dl class="ledger" id="done-list"></dl>
+    </section>
+
+    <section class="page" id="p-error" aria-labelledby="h-error">
+      <h1 id="h-error" tabindex="-1">Uninstall couldn't finish</h1>
+      <div class="msg err"><b id="err-text"></b></div>
+      <p class="muted gap">A log of what happened is in <span class="path" id="err-log"></span>.</p>
+    </section>
+
+    <footer class="bar" id="bar">
+      <div class="status" id="status"></div>
+      <button type="button" id="go" class="primary" accesskey="u"><u class="k">U</u>ninstall</button>
+      <button type="button" id="cancel">Cancel</button>
+    </footer>
+  </main>
+</div>
+<script src="buddy.js"></script>
+<script src="uninstall.js"></script>
+</body>
+</html>

@@ -1,0 +1,737 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<!-- Only Ellis's own files may run or style this page: no inline scripts, on...= handlers, style= attributes or
+     eval. (pywebview's bridge is injected by the window itself, which this policy does not limit.) -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<title>Ellis</title>
+<link rel="icon" href="mark.svg" type="image/svg+xml">
+<script src="boot.js"></script>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="scanview.css">
+</head>
+<body class="booting">
+<p class="boot-msg" id="boot-msg" role="status" hidden>Connecting to Ellis…</p>
+
+<div class="intro" id="intro" aria-hidden="true">
+  <div class="intro-stage">
+    <canvas id="intro-pixel" width="104" height="70"></canvas>
+    <div class="intro-name"><img src="mark.svg" alt=""><span>Ellis</span></div>
+  </div>
+</div>
+
+<a class="skip" href="#main">Skip to content</a>
+
+<div class="app" id="app">
+  <aside class="side" aria-label="Ellis">
+    <div class="brand">
+      <span class="brand-mark" id="brand-buddy" aria-hidden="true"></span>
+      <span class="brand-name">Ellis</span>
+      <span class="credit brand-credit">designed by Claude Code</span>
+    </div>
+
+    <nav class="nav" id="nav" aria-label="Sections">
+      <ul>
+        <li><button type="button" data-view="overview" aria-current="page">Home</button></li>
+        <li><button type="button" data-view="scan">Scan <span class="nav-n" id="nav-n-scan"></span></button></li>
+        <li><button type="button" data-view="check">System check <span class="nav-n" id="nav-n-check"></span></button></li>
+        <li><button type="button" data-view="realtime">Real-time protection <span class="nav-n" id="nav-n-realtime"></span></button></li>
+        <li><button type="button" data-view="quarantine">Quarantine <span class="nav-n" id="nav-n-quarantine"></span></button></li>
+        <li class="nav-gap"><button type="button" data-view="other">Tools <span class="nav-n" id="nav-n-other"></span></button></li>
+        <li><button type="button" data-view="harden">Harden Windows</button></li>
+        <li><button type="button" data-view="settings">Settings <span class="nav-n" id="nav-n-settings"></span></button></li>
+      </ul>
+    </nav>
+
+    <div class="side-foot">
+      <div class="buddy" aria-hidden="true"><canvas id="buddy" width="104" height="70"></canvas></div>
+      <p class="buddy-say" id="buddy-say"></p>
+      <p class="watch-line" id="side-watch"><i class="sq" aria-hidden="true"></i><span>Real-time protection</span></p>
+      <p class="side-ver" id="side-ver">1.0.0</p>
+      <p class="side-demo" id="side-demo" hidden>Preview with sample data. Nothing on this PC is scanned.</p>
+    </div>
+  </aside>
+
+  <main class="main" id="main" tabindex="-1">
+    <div class="statusbar m-only" id="statusbar">
+      <span class="sb-state" id="sb-state"><i class="sb-dot" aria-hidden="true"></i><b id="sb-text">Protected</b></span>
+      <span class="sb-item" id="sb-av"></span>
+      <span class="sb-item sb-job" id="sb-job"></span>
+      <span class="sb-item sb-push" id="sb-q"></span>
+      <span class="sb-item" id="sb-score"></span>
+    </div>
+    <div class="notices" id="notices" role="status" aria-live="polite"></div>
+
+    <!-- ============================================================ Overview -->
+    <section class="view" id="view-overview" data-view="overview" aria-labelledby="h-overview">
+      <h1 class="sr-only" id="h-overview">Overview</h1>
+      <div class="ov">
+        <div class="ov-main">
+          <div class="ov-hero" id="ov-hero">
+          <p class="ov-readout m-only" id="ov-readout"><i class="sb-dot" aria-hidden="true"></i><span id="ov-readout-text">Protected</span></p>
+          <p class="ov-status" id="ov-status"><i class="sq" aria-hidden="true"></i><span id="ov-status-text">Loading…</span></p>
+          <p class="ov-sub" id="ov-sub"></p>
+
+          <div class="ov-score" id="ov-score">
+            <div class="ov-score-num">
+              <span class="big" id="ov-score-n">–</span>
+              <span class="ov-score-of">/ 100</span>
+            </div>
+            <div class="ov-score-meta">
+              <p class="ov-score-label">Security score <span id="ov-score-word"></span></p>
+              <p class="ov-score-when" id="ov-score-when">No system check yet</p>
+              <div class="ruler" aria-hidden="true"><div class="ruler-ticks"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><i class="ruler-mark" id="ov-ruler-mark"></i></div>
+            </div>
+          </div>
+          <div class="gauge m-only" id="ov-gauge" aria-hidden="true">
+            <div class="gauge-segs" id="ov-gauge-segs"></div>
+            <div class="gauge-scale"><span>0</span><span>25</span><span>50</span><span>75</span><span>100</span></div>
+          </div>
+          </div>
+
+          <div class="ov-streak" id="ov-streak" hidden>
+            <svg class="flame" viewBox="0 0 16 20" width="24" height="30" aria-hidden="true" focusable="false"><path class="fl-o" d="M8 .8C9.2 4 13.6 6.4 14.2 11.2C14.8 15.9 11.8 19.2 8 19.2C4.2 19.2 1.2 16.4 1.6 12.4C1.9 9.6 3.6 8 4.6 6.6C4.9 8.6 5.8 9.6 6.8 9.9C6.2 6.6 6.6 3.4 8 .8Z"/><path class="fl-i" d="M8.2 9.4C9.4 11.4 11 12.6 11 15C11 17 9.6 18.2 8 18.2C6.4 18.2 5 17 5 15.2C5 13.6 6 12.6 6.8 12C7 13 7.4 13.6 8 13.8C7.8 12.2 7.8 10.8 8.2 9.4Z"/></svg>
+            <p><strong id="ov-streak-text"></strong><small class="ov-streak-warn" id="ov-streak-warn" hidden></small></p>
+            <span class="embers" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+          </div>
+
+          <h2 class="h-sec">Needs attention</h2>
+          <ul class="attn" id="ov-attn"></ul>
+
+          <p class="ov-last" id="ov-last"></p>
+
+          <div class="ov-actions" role="group" aria-label="Actions">
+            <button type="button" class="link" id="ov-act-scan">Threat scan</button>
+            <button type="button" class="link" id="ov-act-check">System check</button>
+            <button type="button" class="link" id="ov-act-daily">Daily check</button>
+            <button type="button" class="link" id="ov-act-weekly">Weekly check</button>
+            <button type="button" class="link" id="ov-act-rt">Turn on real-time protection</button>
+          </div>
+        </div>
+
+        <aside class="ov-ledger" aria-label="This PC">
+          <h2 class="h-sec">This PC</h2>
+          <dl class="ledger" id="ov-ledger"></dl>
+          <h2 class="h-sec">Recent activity</h2>
+          <ol class="mini-log" id="ov-events"></ol>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ============================================================ Scan -->
+    <section class="view" id="view-scan" data-view="scan" aria-labelledby="h-scan" hidden>
+      <header class="vh">
+        <h1 id="h-scan">Scan</h1>
+        <div class="vh-actions">
+          <button type="button" class="btn" id="scan-stop" disabled hidden>Stop scan</button>
+        </div>
+      </header>
+      <div class="scan-pick" id="scan-pick" role="group" aria-label="Start a scan">
+        <button type="button" class="sp rec" data-scan="threat"><span class="sp-tag">Recommended</span><b>Threat scan</b><span>Running programs and start-up items first, then Downloads, Desktop and start-up folders.</span></button>
+        <button type="button" class="sp" data-scan="quick"><b>Quick scan</b><span>Only Downloads, Desktop and start-up folders, where most malware lands.</span></button>
+        <button type="button" class="sp" data-scan="full"><b>Full scan</b><span>Every drive on this PC, checking the file types malware uses: programs, scripts, shortcuts, archives, documents and web pages. Can take a while.</span></button>
+        <div class="sp sp-custom"><b>Choose what to scan</b><span>Pick files or a folder. Or right-click anything in File Explorer and choose Scan with Ellis.</span>
+          <span class="sp-btns"><button type="button" class="btn small" data-scan="files">Files…</button><button type="button" class="btn small" data-scan="folder">Folder…</button></span></div>
+      </div>
+      <div class="sv-host" id="scan-sv" hidden></div>
+      <div class="progress" id="scan-prog">
+        <p class="prog-line"><span id="scan-status" aria-live="polite">Pick a scan above. Only files that need a look are listed.</span></p>
+        <div class="bar" id="scan-bar" role="progressbar" aria-label="Scan progress" aria-valuemin="0" aria-valuemax="100" hidden><i></i></div>
+        <p class="prog-path" id="scan-path" hidden></p>
+      </div>
+      <div class="split">
+        <div class="pane-main">
+          <div class="toolbar">
+            <p class="tally" id="scan-tally"></p>
+            <label class="filter"><span class="sr-only">Filter results</span><input type="search" id="scan-filter" placeholder="Filter by name or folder" autocomplete="off" spellcheck="false"></label>
+            <label class="check"><input type="checkbox" id="scan-clean"> Show clean files</label>
+            <button type="button" class="btn" id="scan-quar" disabled>Quarantine selected</button>
+          </div>
+          <div class="grid-host" id="scan-grid"></div>
+        </div>
+        <aside class="detail" id="scan-detail" aria-label="Details" tabindex="-1"></aside>
+      </div>
+    </section>
+
+    <!-- ============================================================ System check -->
+    <section class="view" id="view-check" data-view="check" aria-labelledby="h-check" hidden>
+      <header class="vh">
+        <h1 id="h-check">System check</h1>
+        <div class="vh-actions">
+          <button type="button" class="btn primary" id="check-run">Run check</button>
+        </div>
+      </header>
+      <fieldset class="seg" id="check-pick">
+        <legend class="sr-only">What to check</legend>
+      </fieldset>
+      <div class="progress">
+        <p class="prog-line"><span id="check-status" aria-live="polite">Looks for weak Windows settings and for suspicious things that start with Windows or run in the background. Nothing is changed.</span></p>
+        <div class="bar" id="check-bar" role="progressbar" aria-label="Check progress" aria-valuemin="0" aria-valuemax="100" hidden><i></i></div>
+      </div>
+      <div class="split">
+        <div class="pane-main">
+          <div class="toolbar">
+            <p class="tally" id="check-tally"></p>
+            <label class="check"><input type="checkbox" id="check-ok"> Show passed and info items</label>
+          </div>
+          <div class="grid-host" id="check-grid"></div>
+        </div>
+        <aside class="detail" id="check-detail" aria-label="Details" tabindex="-1"></aside>
+      </div>
+    </section>
+
+    <!-- ============================================================ Real-time -->
+    <section class="view" id="view-realtime" data-view="realtime" aria-labelledby="h-rt" hidden>
+      <header class="vh">
+        <h1 id="h-rt">Real-time protection</h1>
+        <div class="vh-actions">
+          <span class="switch-label" id="rt-switch-label">Off</span>
+          <button type="button" class="switch" role="switch" aria-checked="false" id="rt-switch" aria-labelledby="h-rt"><i></i></button>
+        </div>
+      </header>
+      <p class="rt-sub" id="rt-sub"></p>
+      <fieldset class="opts" id="rt-opts">
+        <legend class="h-sec">Watch for</legend>
+      </fieldset>
+      <div class="applybar inline" hidden><span class="ab-n"></span><span class="ab-btns"><button type="button" class="btn" data-discard>Discard</button><button type="button" class="btn primary" data-apply>Apply changes</button></span></div>
+      <div class="split">
+        <div class="pane-main">
+          <div class="toolbar">
+            <p class="tally" id="rt-tally">Event log</p>
+            <span class="tb-btns">
+              <button type="button" class="btn" id="rt-export-csv" title="Save the last 30 days as a spreadsheet file">Export CSV…</button>
+              <button type="button" class="btn" id="rt-export-html" title="Save the last 30 days as a web page">Export HTML…</button>
+              <button type="button" class="btn" id="rt-clear" title="Clears this list. The saved 30-day history is kept.">Clear list</button>
+            </span>
+          </div>
+          <div class="grid-host" id="rt-grid"></div>
+        </div>
+        <aside class="detail" id="rt-detail" aria-label="Details" tabindex="-1"></aside>
+      </div>
+    </section>
+
+    <!-- ============================================================ Quarantine -->
+    <section class="view" id="view-quarantine" data-view="quarantine" aria-labelledby="h-q" hidden>
+      <header class="vh">
+        <h1 id="h-q">Quarantine</h1>
+        <div class="vh-actions">
+          <button type="button" class="btn" id="q-restore" disabled>Restore</button>
+          <button type="button" class="btn danger" id="q-delete" disabled>Delete permanently</button>
+          <button type="button" class="btn" id="q-open">Open folder</button>
+        </div>
+      </header>
+      <p class="rt-sub">Quarantined files are stored scrambled so they cannot run. Restoring puts a file back where it was found.</p>
+      <div class="split">
+        <div class="pane-main">
+          <div class="grid-host" id="q-grid"></div>
+        </div>
+        <aside class="detail" id="q-detail" aria-label="Details" tabindex="-1"></aside>
+      </div>
+    </section>
+
+    <!-- ============================================================ Harden -->
+    <section class="view" id="view-harden" data-view="harden" aria-labelledby="h-harden" hidden>
+      <header class="vh">
+        <h1 id="h-harden">Harden Windows</h1>
+        <div class="vh-actions">
+          <button type="button" class="btn primary" id="hd-apply">Apply selected</button>
+          <button type="button" class="btn" id="hd-undo">Undo</button>
+        </div>
+      </header>
+      <div class="page">
+        <p class="lede">Turns on protections Windows already has but leaves off. Ellis writes a PowerShell script, saves your current settings first, and Windows asks for administrator permission before anything changes. Some items need a restart.</p>
+        <div class="callout" id="hd-passive" hidden></div>
+        <fieldset class="hlist" id="hd-list">
+          <legend class="sr-only">Protections to turn on</legend>
+        </fieldset>
+        <p class="hd-foot"><span id="hd-status"></span> <button type="button" class="link" id="hd-folder">Open script folder</button></p>
+      </div>
+    </section>
+
+    <!-- ============================================================ Settings -->
+    <section class="view" id="view-settings" data-view="settings" aria-labelledby="h-settings" hidden>
+      <header class="vh"><h1 id="h-settings">Settings</h1></header>
+      <div class="page settings-page">
+        <p class="lede">Changes here only take effect when you press <strong>Apply changes</strong> and confirm.</p>
+
+        <h2 class="h-sec set-h">Daily check</h2>
+        <div class="form">
+          <div class="row" id="daily-row">
+            <div class="row-label"><span class="lbl">Run daily check for the day</span>
+              <p class="hint">One button for your daily look-over. It runs what you tick, one after the other, and keeps a record of every run. Scans never start by themselves.</p>
+              <p class="hint">Once a day: after a finished run the button opens again at 12:00 am. A run counts towards your streak when it finishes every step and includes a scan or the system check.</p></div>
+            <div class="row-ctl stack daily">
+              <span class="btns"><button type="button" class="btn primary" id="daily-run">Run daily check for the day</button></span>
+              <p class="daily-status" id="daily-status" aria-live="polite"></p>
+              <fieldset class="daily-tasks">
+                <legend>It runs</legend>
+                <label class="check"><input type="checkbox" name="daily-task" value="intel"><span>Update threat lists <span class="sub">needs the abuse.ch key below</span></span></label>
+                <label class="check"><input type="checkbox" name="daily-task" value="threat"><span>Threat scan <span class="sub">running programs, start-up items, then your usual folders</span></span></label>
+                <label class="check"><input type="checkbox" name="daily-task" value="quick"><span>Quick scan <span class="sub">Downloads, Desktop and start-up folders (skipped when the threat scan is ticked: it covers them)</span></span></label>
+                <label class="check"><input type="checkbox" name="daily-task" value="check"><span>System check <span class="sub">start-up entries, Windows protection, connections</span></span></label>
+                <label class="check"><input type="checkbox" name="daily-task" value="updates"><span>Check for app updates <span class="sub">only checks: installing stays your choice</span></span></label>
+              </fieldset>
+              <div class="daily-hist" id="daily-hist"></div>
+            </div>
+          </div>
+          <div class="row" id="tz-row">
+            <div class="row-label"><label for="set-tz">Time zone for the daily check</label>
+              <p class="hint">Ellis uses this time zone only for the daily check and your streak. Your day runs from 12:00 am to 11:59 pm in it, and you get one daily check per day. The weekly check runs from Monday 12:00 am to Sunday 11:59 pm in the same time zone. Automatic follows the time zone Windows is set to.</p>
+              <p class="hint">Changing it can't add a day to your streak: a day you've already checked has to end first.</p></div>
+            <div class="row-ctl stack"><select id="set-tz" data-setting="time_zone"><option value="auto">Automatic</option></select>
+              <p class="hint" id="tz-now" aria-live="polite"></p></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><label for="set-remind">Remind me to do my checks</label>
+              <p class="hint">Home shows a reminder, with the date of the last one, when today's daily check or this week's weekly check hasn't been done. While Ellis runs in the background it also sends one Windows notification a day for each, between 9:00 and 22:00 in your time zone.</p></div>
+            <div class="row-ctl"><input type="checkbox" id="set-remind" data-setting="check_reminders"></div>
+          </div>
+        </div>
+
+        <h2 class="h-sec set-h">Weekly check</h2>
+        <div class="form">
+          <div class="row" id="weekly-row">
+            <div class="row-label"><span class="lbl">Run weekly check</span>
+              <p class="hint">A deeper once-a-week routine in one button: a full scan of every drive, a restore point and a clean-up on top of the daily checks. Start it when the PC can stay on for a while. You can keep using it, and every run is recorded.</p>
+              <p class="hint">Once a week: after a finished run the button opens again on Monday at 12:00 am.</p></div>
+            <div class="row-ctl stack daily">
+              <span class="btns"><button type="button" class="btn primary" id="weekly-run">Run weekly check</button></span>
+              <p class="daily-status" id="weekly-status" aria-live="polite"></p>
+              <ol class="weekly-steps">
+                <li>Update threat lists <span class="sub">needs the abuse.ch key</span></li>
+                <li>Create a restore point <span class="sub">Windows asks for administrator permission</span></li>
+                <li>Clean temporary files <span class="sub">only old files that aren't in use</span></li>
+                <li>Full scan <span class="sub">every drive, the longest step</span></li>
+                <li>System check <span class="sub">start-up entries, Windows protection, connections</span></li>
+                <li>Check for app updates <span class="sub">only checks: installing stays your choice</span></li>
+              </ol>
+              <div class="daily-hist" id="weekly-hist"></div>
+            </div>
+          </div>
+        </div>
+
+        <h2 class="h-sec set-h">Scanning</h2>
+        <div class="form">
+          <div class="row">
+            <div class="row-label"><span class="lbl" id="watch-lbl">Folders real-time protection watches</span>
+              <p class="hint">New and changed files here are checked as they appear. Documents and OneDrive are watched at their top level. Start-up folders are always watched.</p></div>
+            <div class="row-ctl stack" role="group" aria-labelledby="watch-lbl">
+              <label class="check"><input type="checkbox" name="watch-folder" value="downloads"><span>Downloads</span></label>
+              <label class="check"><input type="checkbox" name="watch-folder" value="desktop"><span>Desktop</span></label>
+              <label class="check"><input type="checkbox" name="watch-folder" value="documents"><span>Documents</span></label>
+              <label class="check" id="watch-od"><input type="checkbox" name="watch-folder" value="onedrive"><span>OneDrive (also added to Quick scan)</span></label>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-label"><label for="set-defender">Double-check with Microsoft Defender</label>
+              <p class="hint">Also asks Defender about files Ellis rates as risky or that came from the internet. Uses Defender's own engine, offline.</p></div>
+            <div class="row-ctl"><input type="checkbox" id="set-defender" data-setting="defender"></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><label for="set-online">Online reputation look-ups</label>
+              <p class="hint">Looks up a risky file's SHA-256 fingerprint with CIRCL, Team Cymru and, if you add keys, VirusTotal and MalwareBazaar. Only the fingerprint is sent: never the file, its name or its location. Team Cymru gets the shorter MD5 fingerprint over ordinary DNS, so your network can see that one.</p></div>
+            <div class="row-ctl"><input type="checkbox" id="set-online" data-setting="online"></div>
+          </div>
+        </div>
+
+        <h2 class="h-sec set-h">Threat lists and keys</h2>
+        <div class="form">
+          <div class="row">
+            <div class="row-label"><label for="set-mb">abuse.ch Auth-Key</label>
+              <p class="hint">Optional and free from auth.abuse.ch. Turns on the threat lists below and MalwareBazaar look-ups. Stored encrypted by Windows for your user account.</p></div>
+            <div class="row-ctl key"><input type="password" id="set-mb" data-setting="mb_key" autocomplete="off" spellcheck="false"><button type="button" class="btn small" data-reveal="set-mb" aria-pressed="false">Show</button><button type="button" class="btn small" data-forget="mb_key" hidden>Remove</button></div>
+          </div>
+          <div class="row" id="intel-row">
+            <div class="row-label"><span class="lbl">Threat lists</span>
+              <p class="hint">The newest malware fingerprints (MalwareBazaar) and malware links (URLhaus). Scans and Check a link use them. Only the lists are downloaded; nothing about this PC is sent.</p></div>
+            <div class="row-ctl stack">
+              <p class="daily-status" id="intel-status" aria-live="polite"></p>
+              <span class="btns"><button type="button" class="btn small" id="intel-update">Update now</button></span>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-label"><label for="set-autointel">Update threat lists automatically</label>
+              <p class="hint">Every 6 hours while Ellis is running, starting 5 minutes after it opens. It waits while you are on mobile data or a metered connection, on battery saver, in a full-screen game or video, or while a scan runs.</p></div>
+            <div class="row-ctl"><input type="checkbox" id="set-autointel" data-setting="auto_intel"></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><label for="set-vt">VirusTotal API key</label>
+              <p class="hint">Optional. A free key from virustotal.com, used by Online reputation look-ups.</p></div>
+            <div class="row-ctl key"><input type="password" id="set-vt" data-setting="vt_key" autocomplete="off" spellcheck="false"><button type="button" class="btn small" data-reveal="set-vt" aria-pressed="false">Show</button><button type="button" class="btn small" data-forget="vt_key" hidden>Remove</button></div>
+          </div>
+        </div>
+
+        <h2 class="h-sec set-h">Allowed files and folders</h2>
+        <div class="form">
+          <div class="row" id="allow-row">
+            <div class="row-label"><span class="lbl">Trusted by you</span>
+              <p class="hint">Scans and real-time protection treat these as clean. A file is trusted by its fingerprint, so if it changes it is checked again. To allow a file, select it in scan results and press Allow.</p></div>
+            <div class="row-ctl stack">
+              <ul class="allow-list" id="allow-list"></ul>
+              <span class="btns"><button type="button" class="btn small" id="allow-folder">Allow a folder…</button></span>
+            </div>
+          </div>
+        </div>
+
+        <h2 class="h-sec set-h">Windows</h2>
+        <div class="form">
+          <div class="row">
+            <div class="row-label"><label for="set-sww">Start with Windows</label>
+              <p class="hint">Starts in the notification area when you sign in, so real-time protection keeps running after a restart.</p></div>
+            <div class="row-ctl"><input type="checkbox" id="set-sww" data-setting="start_with_windows"></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><label for="set-menu">"Scan with Ellis" in File Explorer</label>
+              <p class="hint">Adds it to the right-click menu of files, folders and drives. On Windows 11 it is under "Show more options".</p></div>
+            <div class="row-ctl"><input type="checkbox" id="set-menu" data-setting="explorer_menu"></div>
+          </div>
+        </div>
+
+        <h2 class="h-sec set-h">Appearance</h2>
+        <div class="form">
+          <div class="row">
+            <div class="row-label"><span class="lbl" id="lbl-theme">Look</span>
+              <p class="hint">Modern is dark and compact. Legacy is the original paper look, which follows Windows light or dark mode. This one changes straight away.</p></div>
+            <div class="row-ctl">
+              <fieldset class="theme-pick" id="theme-pick" aria-labelledby="lbl-theme">
+                <label class="tp"><input type="radio" name="ui-theme" value="modern">
+                  <span class="tp-prev tp-modern" aria-hidden="true"><i class="tp-side"></i><i class="tp-bar"></i><i class="tp-dot"></i><i class="tp-big"></i><i class="tp-gauge"></i><i class="tp-l1"></i><i class="tp-l2"></i></span>
+                  <span class="tp-name">Modern</span></label>
+                <label class="tp"><input type="radio" name="ui-theme" value="legacy">
+                  <span class="tp-prev tp-legacy" aria-hidden="true"><i class="tp-side"></i><i class="tp-nav"></i><i class="tp-big">74</i><i class="tp-rule"></i><i class="tp-l1"></i><i class="tp-l2"></i></span>
+                  <span class="tp-name">Legacy</span></label>
+              </fieldset>
+            </div>
+          </div>
+        </div>
+
+        <h2 class="h-sec set-h">Data</h2>
+        <div class="form">
+          <div class="row">
+            <div class="row-label"><span class="lbl">Data folder</span>
+              <p class="hint">Settings, the event log, quarantine, the allow list, threat lists and hardening scripts.</p></div>
+            <div class="row-ctl stack">
+              <code class="path-full" id="set-appdir"></code>
+              <span class="btns"><button type="button" class="btn small" data-open="data">Open folder</button><button type="button" class="btn small" data-open="log">Open log file</button><button type="button" class="btn small" id="set-showlog" aria-expanded="false" aria-controls="set-log">Show recent log</button></span>
+            </div>
+          </div>
+          <pre class="logview" id="set-log" hidden></pre>
+        </div>
+
+        <div class="applybar" hidden><span class="ab-n"></span><span class="ab-btns"><button type="button" class="btn" data-discard>Discard</button><button type="button" class="btn primary" data-apply>Apply changes</button></span></div>
+
+        <h2 class="h-sec about-h" id="about">About</h2>
+        <dl class="ledger about" id="about-dl"></dl>
+        <p class="credit about-credit">designed by Claude Code</p>
+        <p class="indep">Ellis is free software under the GNU General Public License v3.0 or later, and comes with no warranty. It is a second opinion, not a replacement for your antivirus: keep Microsoft Defender switched on.</p>
+        <p class="indep">Ellis is an independent project and is not made or endorsed by Anthropic.</p>
+        <p class="indep">The little buddy in the sidebar, on the scan screen and in the opening animation is Pixel the gatekeeper, an original character made for Ellis. The shield logo is original too.</p>
+        <p class="indep">Ellis is named after James Ellis, the British engineer who worked out public-key encryption in secret in 1970, years before it was reinvented in public. The app has no connection to him or his family.</p>
+        <details class="lic">
+          <summary>Licences</summary>
+          <pre id="about-lic"></pre>
+        </details>
+      </div>
+    </section>
+
+    <!-- ============================================================ Other -->
+    <section class="view" id="view-other" data-view="other" aria-labelledby="h-other" hidden>
+      <header class="vh"><h1 id="h-other">Tools</h1></header>
+      <div class="page other">
+
+        <section class="ot" aria-labelledby="ot-link-h">
+          <div class="ot-head">
+            <div class="ot-title">
+              <h2 id="ot-link-h">Check a link</h2>
+              <p class="ot-lede">Paste a web address from an email, text or pop-up before you open it. It is checked on this PC against Ellis's rules and the threat lists: the link is not opened or sent anywhere.</p>
+            </div>
+          </div>
+          <form class="link-form" id="link-form" autocomplete="off">
+            <label class="sr-only" for="link-in">Web address</label>
+            <input type="text" id="link-in" placeholder="Paste a link, for example https://example.com/invoice" spellcheck="false">
+            <button type="submit" class="btn primary" id="link-go">Check link</button>
+          </form>
+          <div class="link-out" id="link-out" aria-live="polite"></div>
+        </section>
+
+        <section class="ot" aria-labelledby="ot-picks-h">
+          <div class="ot-head">
+            <div class="ot-title">
+              <h2 id="ot-picks-h">Recommended add-ons</h2>
+              <p class="ot-lede">Free extensions and apps that cover what an antivirus can't: scam sites, phishing and reused passwords. Each button opens the official store or download page in your browser. Ellis doesn't install anything itself.</p>
+            </div>
+            <div class="ot-acts"><button type="button" class="btn" id="picks-check">Check again</button></div>
+          </div>
+          <h3 class="pk-h">Browser extensions</h3>
+          <ul class="dev picks" id="picks-ext" aria-busy="false"></ul>
+          <h3 class="pk-h">Apps</h3>
+          <ul class="dev picks" id="picks-apps" aria-busy="false"></ul>
+          <p class="pk-note">Keep one antivirus with real-time protection: Microsoft Defender (with Ellis as a second opinion) is enough. The free Malwarebytes app only scans when you ask, so it doesn't clash with Defender.</p>
+        </section>
+
+        <section class="ot" aria-labelledby="ot-upd-h">
+          <div class="ot-head">
+            <div class="ot-title">
+              <h2 id="ot-upd-h">Software updates</h2>
+              <p class="ot-lede">Keeps your apps patched against known security holes.</p>
+            </div>
+            <div class="ot-acts"><button type="button" class="btn primary" id="upd-check">Check for updates</button></div>
+          </div>
+          <div class="callout" id="upd-nowinget" hidden></div>
+          <div class="ot-bar">
+            <p class="ot-status" id="upd-status" aria-live="polite"></p>
+            <div class="ot-acts" role="group" aria-label="Install updates">
+              <button type="button" class="btn" id="upd-sel" disabled>Update selected</button>
+              <button type="button" class="btn" id="upd-all" disabled>Update all</button>
+            </div>
+          </div>
+          <div class="tbl-wrap" id="upd-wrap" hidden>
+            <table class="tbl upd" aria-label="Apps with updates">
+              <colgroup><col class="c-chk"><col><col class="c-ver"><col class="c-ver"><col class="c-src"><col class="c-st"></colgroup>
+              <thead><tr>
+                <th scope="col" class="c-chk"><input type="checkbox" id="upd-allbox" aria-label="Select all apps"></th>
+                <th scope="col">App</th><th scope="col">Installed</th><th scope="col">Available</th><th scope="col">Source</th><th scope="col">Status</th>
+              </tr></thead>
+              <tbody id="upd-body"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="ot" aria-labelledby="ot-dev-h">
+          <div class="ot-head">
+            <div class="ot-title">
+              <h2 id="ot-dev-h">Device security</h2>
+              <p class="ot-lede">Hardware and Windows protections. Read-only: Ellis shows them and links to the right Windows page.</p>
+            </div>
+            <div class="ot-acts"><button type="button" class="btn" id="dev-check">Check again</button></div>
+          </div>
+          <ul class="dev" id="dev-list" aria-busy="false"></ul>
+        </section>
+
+        <section class="ot compact" aria-labelledby="ot-wifi-h">
+          <div class="ot-title">
+            <h2 id="ot-wifi-h">Wi-Fi check</h2>
+            <p class="ot-lede">How the Wi-Fi network you are on is encrypted. Open, WEP and old WPA networks can be read by anyone nearby.</p>
+          </div>
+          <div class="ot-out">
+            <div class="ot-read" id="wifi-out" aria-live="polite"></div>
+            <button type="button" class="btn" id="wifi-check">Check Wi-Fi</button>
+          </div>
+        </section>
+
+        <section class="ot compact" aria-labelledby="ot-tmp-h">
+          <div class="ot-title">
+            <h2 id="ot-tmp-h">Temporary files</h2>
+            <p class="ot-lede">Installers and apps leave files in your Temp folder and rarely remove them. Cleaning deletes only inside %TEMP% and skips files in use.</p>
+          </div>
+          <div class="ot-out">
+            <div class="ot-read" id="tmp-out" aria-live="polite"></div>
+            <button type="button" class="btn" id="tmp-clean" disabled>Clean</button>
+          </div>
+        </section>
+
+        <section class="ot compact" aria-labelledby="ot-rp-h">
+          <div class="ot-title">
+            <h2 id="ot-rp-h">Restore point</h2>
+            <p class="ot-lede">A snapshot of Windows settings and system files to roll back to if an install or update goes wrong. Windows asks for administrator permission and makes at most one every 24 hours.</p>
+          </div>
+          <div class="ot-out">
+            <div class="ot-read" id="rp-out" aria-live="polite"></div>
+            <button type="button" class="btn" id="rp-make">Create restore point</button>
+          </div>
+        </section>
+
+        <section class="ot compact" aria-labelledby="ot-wdo-h">
+          <div class="ot-title">
+            <h2 id="ot-wdo-h">Microsoft Defender Offline scan</h2>
+            <p class="ot-lede">Restarts the PC and scans before Windows starts, when rootkits and other hidden malware can't hide or defend themselves. Takes about 15 minutes. Windows asks for administrator permission.</p>
+          </div>
+          <div class="ot-out">
+            <div class="ot-read" id="wdo-out" aria-live="polite"></div>
+            <button type="button" class="btn" id="wdo-start">Restart and scan…</button>
+          </div>
+        </section>
+
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- ============================================================ First run -->
+<section class="welcome" id="welcome" aria-labelledby="w-h" hidden>
+  <div class="w-inner">
+    <div class="w-top">
+      <span class="w-mark" id="w-buddy" aria-hidden="true"></span>
+      <p class="w-step" id="w-step" aria-live="polite">Step 1 of 8</p>
+      <div class="w-skipbox">
+        <button type="button" class="btn small w-skip" id="w-skip" aria-describedby="w-skiphint">Skip setup</button>
+        <p class="w-skiphint" id="w-skiphint">Double-click to skip</p>
+      </div>
+    </div>
+
+    <!-- 1: welcome and the three basics -->
+    <div class="w-page" data-step="1">
+      <h1 id="w-h" tabindex="-1">Welcome to Ellis</h1>
+      <p class="w-lede">A file scanner, system check and real-time protection for this PC. This short setup picks the recommended settings with you. Nothing is saved until you press Finish on the last page.</p>
+      <div class="w-cols">
+        <ol class="w-points">
+          <li><span class="w-n">01</span><div><h2>It looks where trouble lands</h2><p>Quick scan checks Downloads, Desktop and start-up folders. Every result comes with its reasons, so you can judge for yourself.</p></div></li>
+          <li><span class="w-n">02</span><div><h2>It watches quietly</h2><p>Real-time protection checks new downloads, programs as they start, new start-up entries and commands pasted into Win+R. It runs at low priority.</p></div></li>
+          <li><span class="w-n">03</span><div><h2>Nothing leaves this PC</h2><p>Risky files go to quarantine, where you can restore them. Online look-ups are off unless you turn them on, and then only a file's fingerprint is sent.</p></div></li>
+        </ol>
+        <div class="w-side">
+          <fieldset class="w-choices">
+            <legend>The basics</legend>
+            <label class="w-choice"><input type="checkbox" id="w-rt" checked><span><strong>Turn on real-time protection</strong><small>Recommended. You can switch it off any time.</small></span></label>
+            <label class="w-choice"><input type="checkbox" id="w-sww" checked><span><strong>Start with Windows</strong><small>Keeps the watch running after a restart. Starts in the notification area.</small></span></label>
+            <label class="w-choice"><input type="checkbox" id="w-trip"><span><strong>Ransomware tripwire</strong><small>Places hidden bait files in Documents, Desktop and Pictures, and alerts you if anything changes them.</small></span></label>
+          </fieldset>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2: folders -->
+    <div class="w-page" data-step="2" hidden>
+      <h1 tabindex="-1">Which folders should Ellis watch?</h1>
+      <p class="w-lede">Real-time protection watches these folders for new and changed files and warns you about anything risky. Ellis reads files to check them and never uploads them. Only files it rates critical are moved to quarantine on their own, and you can restore them.</p>
+      <fieldset class="w-choices w-wide">
+        <legend>Recommended: all four</legend>
+        <label class="w-choice"><input type="checkbox" name="w-folder" value="downloads" checked><span><strong>Downloads</strong><small>Where most malware arrives: fake installers, cracked games, "invoice" files.</small></span></label>
+        <label class="w-choice"><input type="checkbox" name="w-folder" value="desktop" checked><span><strong>Desktop</strong><small>Files saved or dragged to the desktop, including the OneDrive desktop.</small></span></label>
+        <label class="w-choice"><input type="checkbox" name="w-folder" value="documents" checked><span><strong>Documents</strong><small>The top of Documents (and OneDrive Documents), where fake documents and scripts often get saved.</small></span></label>
+        <label class="w-choice" id="w-od-row"><input type="checkbox" name="w-folder" value="onedrive" checked><span><strong>OneDrive</strong><small id="w-od-sub">The top of your OneDrive folder. Quick scan also checks risky file types inside it. Files that live only in the cloud are skipped, never downloaded.</small></span></label>
+      </fieldset>
+      <p class="w-note">Start-up folders are always watched. Change this later in Settings › Scanning.</p>
+    </div>
+
+    <!-- 3: keys -->
+    <div class="w-page" data-step="3" hidden>
+      <h1 tabindex="-1">Add your free keys (optional)</h1>
+      <p class="w-lede">Two free services make Ellis better at spotting known malware. Each person needs their own key. Paste it here, or leave it empty and add it later in Settings › Threat lists and keys.</p>
+      <div class="w-keys">
+        <div class="w-key">
+          <label for="w-mb"><strong>abuse.ch Auth-Key</strong></label>
+          <p class="w-sub">Downloads the newest malware fingerprints (MalwareBazaar) and malware links (URLhaus) and checks against them on this PC. Ellis keeps the lists up to date every 6 hours. Only the lists are downloaded: nothing about this PC is sent.</p>
+          <div class="ctl"><input type="password" id="w-mb" autocomplete="off" spellcheck="false" placeholder="Paste your abuse.ch Auth-Key"><button type="button" class="btn small" data-wreveal="w-mb" aria-pressed="false">Show</button><button type="button" class="link" data-keylink="abusech">Get a free key</button></div>
+        </div>
+        <div class="w-key">
+          <label for="w-vt"><strong>VirusTotal API key</strong></label>
+          <p class="w-sub">Asks VirusTotal how many of about 70 antivirus engines flag a risky file. Only the file's fingerprint (its SHA-256) is sent, never the file or its name. Used only when online look-ups are on.</p>
+          <div class="ctl"><input type="password" id="w-vt" autocomplete="off" spellcheck="false" placeholder="Paste your VirusTotal API key"><button type="button" class="btn small" data-wreveal="w-vt" aria-pressed="false">Show</button><button type="button" class="link" data-keylink="virustotal">Get a free key</button></div>
+        </div>
+        <label class="w-choice"><input type="checkbox" id="w-online"><span><strong>Turn on online look-ups</strong><small>For risky files only: sends the fingerprint to CIRCL and Team Cymru (no key needed) and, with your keys, VirusTotal and MalwareBazaar. Off unless you tick it.</small></span></label>
+      </div>
+      <p class="w-note">Keys are kept only on this PC, encrypted by Windows for your user account.</p>
+    </div>
+
+    <!-- 4: daily check -->
+    <div class="w-page" data-step="4" hidden>
+      <h1 tabindex="-1">The daily check</h1>
+      <p class="w-lede">Scans never start by themselves. When you press Run daily check (on Home or in Settings), the ticked checks run one after the other and each run is recorded.</p>
+      <fieldset class="w-choices w-wide">
+        <legend>Recommended: all of them</legend>
+        <label class="w-choice"><input type="checkbox" name="w-daily" value="intel" checked><span><strong>Update threat lists</strong><small>Needs the abuse.ch key. Skipped until you add one.</small></span></label>
+        <label class="w-choice"><input type="checkbox" name="w-daily" value="threat" checked><span><strong>Threat scan</strong><small>Running programs and start-up items first, then your usual folders.</small></span></label>
+        <label class="w-choice"><input type="checkbox" name="w-daily" value="quick" checked><span><strong>Quick scan</strong><small>Downloads, Desktop and start-up folders. Skipped when the threat scan is ticked, because it already covers them.</small></span></label>
+        <label class="w-choice"><input type="checkbox" name="w-daily" value="check" checked><span><strong>System check</strong><small>Start-up entries, Windows protection settings, browser settings and connections.</small></span></label>
+        <label class="w-choice"><input type="checkbox" name="w-daily" value="updates" checked><span><strong>Check for app updates</strong><small>Only checks. Installing updates stays your choice.</small></span></label>
+      </fieldset>
+      <p class="w-note" id="w-daily-msg" aria-live="polite"></p>
+      <fieldset class="w-choices w-wide w-tz">
+        <legend>Your time zone</legend>
+        <p class="w-note w-tz-why">The daily check and your streak go by your day: 12:00 am to 11:59 pm in this time zone, with one daily check a day. You can change it later in Settings.</p>
+        <label class="w-choice"><input type="radio" name="w-tz" value="auto" checked><span><strong>Automatic (recommended)</strong><small id="w-tz-auto">Use the time zone Windows is set to.</small></span></label>
+        <label class="w-choice"><input type="radio" name="w-tz" value="pick"><span><strong>Pick my time zone</strong><small>If Windows is set to a different time zone from the one you live in.</small></span></label>
+        <select id="w-tz-pick" aria-label="Time zone" disabled><option value="">Loading…</option></select>
+      </fieldset>
+    </div>
+
+    <!-- 5: harden windows -->
+    <div class="w-page" data-step="5" hidden>
+      <h1 tabindex="-1">Harden Windows (optional)</h1>
+      <p class="w-lede">Windows has strong security settings that are switched off by default. Ellis can turn them on for you. You can skip this and do it later from the Harden Windows page.</p>
+      <div class="w-cols">
+        <div>
+          <label class="w-choice w-big"><input type="checkbox" id="w-hd-on"><span><strong>Harden Windows when I finish setup</strong><small>Off unless you tick it.</small></span></label>
+          <fieldset class="hlist w-hd" id="w-hd-list" disabled><legend class="sr-only">Protections to turn on</legend></fieldset>
+          <div class="w-hd-btns">
+            <button type="button" class="btn small" id="w-hd-all" disabled>Tick all, including optional</button>
+            <button type="button" class="btn small" id="w-hd-rec" disabled>Recommended only</button>
+          </div>
+        </div>
+        <div class="w-side">
+          <h2 class="w-side-h">Before you tick it</h2>
+          <ul class="w-facts">
+            <li><strong>Windows will ask for administrator permission.</strong> Changing these settings needs it: Ellis can't do it otherwise.</li>
+            <li><strong>It can be undone.</strong> Ellis saves your current settings first, somewhere only administrators can change, so the Harden Windows page can put them back.</li>
+            <li><strong>Some need a restart</strong> to take effect.</li>
+            <li><strong>Optional ones have trade-offs.</strong> Memory integrity can refuse some RGB and anti-cheat drivers, ransomware protection may need games allowed, and turning off Windows Script Host can break old scripts and installers.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- 6: tools tour -->
+    <div class="w-page" data-step="6" hidden>
+      <h1 tabindex="-1">The Tools page</h1>
+      <p class="w-lede">Extra checks you run when you need them. Open Tools in the menu on the left.</p>
+      <ol class="w-points w-tour">
+        <li><span class="w-n">01</span><div><h2>Check a link</h2><p>Paste a link from an email, text or pop-up before you click it. Ellis spots look-alike addresses, hidden real addresses and known malware links without opening it.</p></div></li>
+        <li><span class="w-n">02</span><div><h2>Recommended add-ons</h2><p>uBlock Origin Lite, Malwarebytes Browser Guard and Bitwarden for your browser, plus the Malwarebytes and Bitwarden apps for Windows. Shows which you already have and opens the official store page.</p></div></li>
+        <li><span class="w-n">03</span><div><h2>Software updates</h2><p>Lists apps with newer versions (using Windows' own winget) and installs the ones you pick. Out-of-date apps are a common way in.</p></div></li>
+        <li><span class="w-n">04</span><div><h2>Device security</h2><p>Secure Boot, TPM, firewall, memory integrity and more, each with a button to the right Windows page.</p></div></li>
+        <li><span class="w-n">05</span><div><h2>Wi-Fi check</h2><p>Tells you whether the network you're on is encrypted properly. Useful on café and hotel Wi-Fi.</p></div></li>
+        <li><span class="w-n">06</span><div><h2>Temporary files, restore point, offline scan</h2><p>Clears old temporary files (a common hiding place), makes a Windows restore point before big changes, and can restart the PC into Microsoft Defender's offline scan for hidden malware.</p></div></li>
+      </ol>
+    </div>
+
+    <!-- 7: everything else -->
+    <div class="w-page" data-step="7" hidden>
+      <h1 tabindex="-1">Everything else</h1>
+      <p class="w-lede">What each part of Ellis is for.</p>
+      <ol class="w-points w-tour w-two">
+        <li><span class="w-n">01</span><div><h2>Home</h2><p>Your security score, your daily-check streak (it glows orange at 10 days, red at 30, purple at 90 and ember after a year), anything that needs attention, and one-click scans, the daily check and the weekly check.</p></div></li>
+        <li><span class="w-n">02</span><div><h2>Scan</h2><p>Threat scan (recommended), Quick, Full, or pick files and folders. Every result says why it was flagged. Scans ask before they start.</p></div></li>
+        <li><span class="w-n">03</span><div><h2>System check</h2><p>Looks at start-up entries, services, drivers, browser extensions and settings, and Windows protection.</p></div></li>
+        <li><span class="w-n">04</span><div><h2>Real-time protection</h2><p>What Ellis watches in the background, and a history of everything it found over the last 30 days, which you can export. Changes need Apply changes.</p></div></li>
+        <li><span class="w-n">05</span><div><h2>Quarantine</h2><p>Risky files are scrambled here so they can't run. Restore anything that was a false alarm, or delete it for good.</p></div></li>
+        <li><span class="w-n">06</span><div><h2>Harden Windows</h2><p>Turns on Windows' stronger security settings, and can undo them.</p></div></li>
+        <li><span class="w-n">07</span><div><h2>Settings</h2><p>Daily and weekly checks, reminders, folders, keys, allowed files, appearance. Nothing changes until you press Apply changes.</p></div></li>
+        <li><span class="w-n">08</span><div><h2>Outside the window</h2><p>Right-click any file, folder or drive and choose Scan with Ellis. USB sticks are checked when plugged in. Ellis keeps running in the notification area.</p></div></li>
+      </ol>
+    </div>
+
+    <!-- 8: summary -->
+    <div class="w-page" data-step="8" hidden>
+      <h1 tabindex="-1">Ready to finish</h1>
+      <p class="w-lede">Check that this is what you want. Press Finish setup to save it, or go back to change something.</p>
+      <ul class="w-summary" id="w-summary"></ul>
+    </div>
+
+    <div class="w-nav">
+      <button type="button" class="btn" id="w-back">Back</button>
+      <span class="w-dots" id="w-dots" aria-hidden="true"></span>
+      <button type="button" class="btn primary big-btn" id="w-next">Next</button>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ Confirm sheet -->
+<dialog class="sheet" id="sheet" aria-labelledby="sheet-h">
+  <form method="dialog" class="sheet-in">
+    <h2 id="sheet-h"></h2>
+    <div class="sheet-body" id="sheet-body"></div>
+    <div class="sheet-btns">
+      <button type="submit" class="btn" value="cancel" id="sheet-cancel">Cancel</button>
+      <button type="submit" class="btn primary" value="ok" id="sheet-ok">OK</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="scanview.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

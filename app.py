@@ -1,0 +1,2412 @@
+"""Ellis - file-risk scanner, system checker and real-time watchdog for Windows 10/11.
+
+Desktop shell: a pywebview window (ui/index.html) plus a pystray tray icon, on top of engine.py, syscheck.py
+and protect.py. The JS bridge is the `Api` class below; see SPEC.md for the contract.
+
+  Ellis.exe | pythonw app.py        open the window
+  ... --tray                             start hidden in the tray with real-time watch on
+  ... --smoketest                        open the window, print SMOKE OK (and write APP_DIR\\smoke.txt), quit after 5 s
+  ... --selftest                         build harmless samples, check they are caught, write APP_DIR\\selftest.txt
+"""
+import os, sys, io, re, json, time, ctypes, platform, threading, traceback, subprocess, datetime, itertools, collections
+from ctypes import wintypes
+
+VERSION = '1.1.0'
+APP_NAME = 'Ellis'
+WINDOW_TITLE = 'Ellis'
+FROZEN = bool(getattr(sys, 'frozen', False))
+HERE = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
+BUNDLE = getattr(sys, '_MEIPASS', HERE) if FROZEN else HERE
+if not FROZEN:
+    sys.path.insert(0, HERE)
+
+# Same rule as engine.APP_DIR; worked out here first so a crash while importing the engine is still logged.
+APP_DIR = os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), APP_NAME)
+CRASH_LOG = os.path.join(APP_DIR, 'crash.log')
+
+
+def size_text(n):
+    n = float(n or 0)
+    for unit in ('bytes', 'KB', 'MB', 'GB'):
+        if n < 1024 or unit == 'GB':
+            return f'{int(n)} bytes' if unit == 'bytes' else f'{n:.1f} {unit}'
+        n /= 1024
+
+
+def day_text(iso):
+    """'today', 'yesterday (Fri 4 Dec)' or 'Mon 30 Nov, 5 days ago', for a notification."""
+    try:
+        d = datetime.datetime.fromisoformat(iso).date()
+    except (TypeError, ValueError):
+        return 'unknown'
+    diff = (datetime.date.today() - d).days
+    date = f'{d:%a} {d.day} {d:%b}' + ('' if d.year == datetime.date.today().year else f' {d.year}')
+    if diff == 0:
+        return 'today'
+    if diff == 1:
+        return f'yesterday ({date})'
+    return f'{date}, {diff} days ago'
+
+
+def wait_text(sec):
+    # '5 h 20 min', '12 min' or 'less than a minute'
+    m = int(max(0, sec) // 60)
+    if m < 1:
+        return 'less than a minute'
+    if m < 60:
+        return f'{m} min'
+    if m < 48 * 60:
+        return f'{m // 60} h {m % 60} min'
+    return f'{round(m / 1440)} days'
+
+
+# ============================================================================= crash logging
+def log_crash(what, exc_info=None):
+    try:
+        os.makedirs(APP_DIR, exist_ok=True)
+        tb = ''.join(traceback.format_exception(*exc_info)) if exc_info else traceback.format_exc()
+        with open(CRASH_LOG, 'a', encoding='utf-8') as f:
+            f.write(f'--- {datetime.datetime.now():%Y-%m-%d %H:%M:%S}  Ellis {VERSION}  {what}\n{tb}\n')
+    except Exception:
+        pass
+
+
+def install_crash_logging():
+    def hook(t, v, tb):
+        log_crash('uncaught exception', (t, v, tb))
+        if sys.__stderr__:
+            sys.__excepthook__(t, v, tb)
+
+    def thook(a):
+        if a.exc_type is not SystemExit:
+            log_crash(f'uncaught exception in thread {a.thread.name if a.thread else "?"}', (a.exc_type, a.exc_value, a.exc_traceback))
+
+    sys.excepthook = hook
+    threading.excepthook = thook
+
+
+install_crash_logging()
+
+import engine as E          # noqa: E402  (after crash logging on purpose)
+import syscheck as S        # noqa: E402
+import protect as P         # noqa: E402
+import tools as T           # noqa: E402  (the "Other" page)
+import tzday as TZ          # noqa: E402  (time zones: when the daily check's day begins and ends)
+import streak as SK         # noqa: E402  (the signed daily-check record behind the streak)
+import elevate as V         # noqa: E402  (full paths of Windows programs, PowerShell from memory)
+
+UI_DIR = os.path.join(BUNDLE, 'ui')
+UI_INDEX = os.path.join(UI_DIR, 'index.html')
+HARD_DIR = os.path.join(E.APP_DIR, 'hardening')
+STATE_FILE = os.path.join(E.APP_DIR, 'state.json')
+SMOKE_FILE = os.path.join(E.APP_DIR, 'smoke.txt')
+SELFTEST_FILE = os.path.join(E.APP_DIR, 'selftest.txt')
+
+# settings.json also holds 'first_run' and 'tray_notice_shown'; they are not part of get_state().settings.
+
+LEVEL_ORDER = {'critical': 0, 'high': 1, 'medium': 2, 'low': 3, 'info': 4, 'ok': 5}
+MAX_ITEMS = 20000           # results + findings + events kept for report()/quarantine()
+MAX_QUEUE = 5000            # undelivered events kept while the window is hidden
+MAX_POLL = 400
+MAX_CLEAN = 5000            # clean results sent per scan when "Show clean files" is on
+QID_RX = re.compile(r'^\d{8}-\d{6}-[0-9a-f]{6}$')
+SHA_RX = re.compile(r'^[0-9a-fA-F]{64}$')
+
+CHECKS = {  # which -> (label, function)
+    'posture': ('Security settings', S.posture),
+    'persistence': ('Start-up items', S.audit_persistence),
+    'processes': ('Running programs', S.audit_processes),
+    'network': ('Network', S.audit_network),
+    'extensions': ('Browser extensions', S.audit_extensions),
+    'browsers': ('Browser settings', S.audit_browser_policies),
+    'drivers': ('Drivers', S.audit_drivers),
+    'clickfix': ('ClickFix traces', S.audit_clickfix),
+}
+
+BUILTIN_LICENSES = f"""Ellis {VERSION}
+Copyright (C) 2026 The Ellis authors
+
+Ellis is free software under the GNU General Public License v3.0 or later, and comes with NO WARRANTY.
+See https://www.gnu.org/licenses/gpl-3.0.html. It is a second opinion: keep Microsoft Defender switched on.
+
+Ellis is built with these open-source components:
+
+- Python - Python Software Foundation License (PSF). https://docs.python.org/3/license.html
+- pywebview - BSD 3-Clause License. Copyright (c) Roman Sirokov and contributors.
+- pystray - GNU Lesser General Public License v3 (LGPL-3.0). Copyright (c) Moses Palmer.
+  pystray is used unmodified as a separate library module.
+- Pillow - MIT-CMU / HPND License. Copyright (c) Alex Clark and contributors; PIL (c) Secret Labs AB and Fredrik Lundh.
+- yara-python - Apache License 2.0; YARA - BSD 3-Clause License. Copyright (c) VirusTotal and the YARA authors.
+- Microsoft Edge WebView2 runtime - part of Windows, used under Microsoft's licence terms.
+
+The full notices are in LICENSES.txt, and the licence texts in the licenses folder, in the install folder."""
+
+
+# ============================================================================= helpers shared with guardian.py
+FOLDERID_DOWNLOADS = '{374DE290-123F-4565-9164-39C4925E467B}'
+FOLDERID_DESKTOP = '{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}'
+
+
+def known_folder(guid):
+    """A Windows known folder (Downloads, Desktop) wherever the user moved it; None if Windows can't say."""
+    import uuid
+
+    class _Guid(ctypes.Structure):
+        _fields_ = [('a', wintypes.DWORD), ('b', wintypes.WORD), ('c', wintypes.WORD), ('d', ctypes.c_ubyte * 8)]
+    u = uuid.UUID(guid)
+    g = _Guid(u.fields[0], u.fields[1], u.fields[2], (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+    shell32 = ctypes.WinDLL('shell32')
+    shell32.SHGetKnownFolderPath.argtypes = [ctypes.POINTER(_Guid), wintypes.DWORD, wintypes.HANDLE,
+                                             ctypes.POINTER(ctypes.c_wchar_p)]
+    p = ctypes.c_wchar_p()
+    try:
+        if shell32.SHGetKnownFolderPath(ctypes.byref(g), 0, None, ctypes.byref(p)) == 0:
+            return p.value
+    except OSError:
+        pass
+    finally:
+        if p:
+            ctypes.WinDLL('ole32').CoTaskMemFree(p)
+    return None
+
+
+def too_broad_to_allow(folder):
+    """True for a folder whose allowing would hide most real threats: a drive, Windows or anything in it, a folder that
+    holds the user folder (C:\\Users), the user folder itself, the program, app-data and Temp folders, Downloads and
+    Desktop."""
+    def n(p):
+        return os.path.normcase(os.path.normpath(p)).rstrip('\\/')
+    f = n(folder)
+    if len(f) <= 3:
+        return True
+    home = n(E.HOME)
+    if home == f or home.startswith(f + os.sep):
+        return True
+    win = n(os.environ.get('SystemRoot') or r'C:\Windows')
+    if f == win or f.startswith(win + os.sep):
+        return True
+    env = os.environ
+    broad = [env.get(k) for k in ('ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'ProgramData', 'APPDATA',
+                                  'LOCALAPPDATA', 'TEMP', 'TMP', 'PUBLIC', 'OneDrive')]
+    broad += [os.path.join(E.HOME, x) for x in ('AppData', r'AppData\Local', r'AppData\LocalLow', r'AppData\Roaming',
+                                                r'AppData\Local\Temp', r'AppData\Local\Programs', 'Downloads', 'Desktop')]
+    broad += [known_folder(FOLDERID_DOWNLOADS), known_folder(FOLDERID_DESKTOP)]
+    if env.get('OneDrive'):
+        broad.append(os.path.join(env['OneDrive'], 'Desktop'))
+    return any(b and n(b) == f for b in broad)
+
+
+class _POWER_THROTTLING(ctypes.Structure):
+    _fields_ = [('Version', ctypes.c_ulong), ('ControlMask', ctypes.c_ulong), ('StateMask', ctypes.c_ulong)]
+
+
+def be_gentle():
+    """Below-normal priority on the last 4 logical CPUs (efficiency cores), plus Windows' Efficiency mode (EcoQoS), so
+    scans never heat the PC up. The window itself runs in Edge WebView2's own processes and is not slowed down."""
+    try:
+        k = ctypes.windll.kernel32
+        k.GetCurrentProcess.restype = ctypes.c_void_p
+        h = ctypes.c_void_p(k.GetCurrentProcess())
+        k.SetPriorityClass(h, 0x4000)
+        n = os.cpu_count() or 4
+        mask = 0
+        for i in range(max(0, n - 4), n):
+            mask |= 1 << i
+        k.SetProcessAffinityMask(h, ctypes.c_size_t(mask))
+        pt = _POWER_THROTTLING(1, 1, 1)                 # PROCESS_POWER_THROTTLING_EXECUTION_SPEED on
+        k.SetProcessInformation(h, 4, ctypes.byref(pt), ctypes.sizeof(pt))     # 4 = ProcessPowerThrottling
+    except Exception:
+        pass
+
+
+def quick_targets(settings=None):
+    h = E.HOME
+    la, ra, pd = os.environ.get('LOCALAPPDATA', ''), os.environ.get('APPDATA', ''), os.environ.get('ProgramData', r'C:\ProgramData')
+    t = [(os.path.join(h, 'Downloads'), 3, False), (os.path.join(h, 'Desktop'), 2, False), (os.path.join(h, 'Documents'), 2, True),
+         (os.environ.get('TEMP', ''), 3, True), (r'C:\Windows\Temp', 2, True), (ra, 3, True), (la, 3, True), (pd, 3, True),
+         (r'C:\Users\Public', 3, True), (os.path.join(ra, '.minecraft', 'mods'), 2, False)] + [(d, 1, False) for d in S.STARTUP_DIRS]
+    od = os.environ.get('OneDrive')
+    if od and settings and 'onedrive' in str(settings.get('watch_folders', '')).split(','):
+        t.append((od, 3, True))                     # risky file types only; cloud-only files are skipped, never downloaded
+    return [(p, d, o) for p, d, o in t if p and os.path.isdir(p)]
+
+
+def gather(targets, cancel=None):
+    seen = set()
+    for root, depth, only in targets:
+        for p in E.iter_files(root, depth, only):
+            if cancel is not None and cancel.is_set():
+                return
+            if p.lower() not in seen:
+                seen.add(p.lower())
+                yield p
+
+
+THREAT_STAGES = [('defs', 'Checking threat list'), ('programs', 'Scanning running programs'),
+                 ('startup', 'Scanning startup items'), ('files', 'Scanning file system')]
+# autostart_entries() places whose targets the threat scan checks (services, drivers and browser policies are left to
+# the system check: there are hundreds of them and nearly all are Windows' own).
+STARTUP_WHERE = ('HKCU Run', 'HKCU RunOnce', 'HKCU Policies Run', 'HKLM Run', 'HKLM RunOnce', 'HKLM Policies Run',
+                 'Startup folder', 'Winlogon', 'Scheduled task', 'Image File Execution Options', 'Silent process exit',
+                 'AppInit_DLLs', 'Active Setup')
+
+
+def reload_iocs():
+    """Re-reads iocs.json (the known-bad hash, name, folder, domain and string lists). Offline. Returns the entry count.
+    Keys are replaced one by one so a scan or the monitor reading E.IOCS meanwhile never sees it empty."""
+    new = E.load_iocs()
+    for k, v in new.items():
+        E.IOCS[k] = v
+    return sum(len(v) for v in new.values()) + E.intel_reload()
+
+
+def running_program_paths():
+    """Unique executable files of the running processes (from the process list, not their memory)."""
+    out, seen = [], set()
+    for p in S.list_processes(want_cmd=False).values():
+        path = p.get('path') or ''
+        if path and path.lower() not in seen and os.path.isfile(path):
+            seen.add(path.lower())
+            out.append(path)
+    return sorted(out, key=str.lower)
+
+
+def startup_target_paths():
+    """Files that start-up entries (Run keys, Startup folders, scheduled tasks, Winlogon and the like) point at."""
+    out, seen = [], set()
+    for where, name, cmd in S.autostart_entries(include_tasks=True).values():
+        if not where.startswith(STARTUP_WHERE):
+            continue
+        try:
+            path = S.target_of(cmd)
+        except Exception:
+            continue
+        if path and os.path.isabs(path) and path.lower() not in seen and os.path.isfile(path):
+            seen.add(path.lower())
+            out.append(os.path.normpath(path))
+    return sorted(out, key=str.lower)
+
+
+def drives():
+    out = []
+    mask = ctypes.windll.kernel32.GetLogicalDrives()
+    for i in range(26):
+        if mask & (1 << i):
+            d = f'{chr(65 + i)}:\\'
+            if ctypes.windll.kernel32.GetDriveTypeW(d) in (2, 3):     # removable, fixed
+                out.append(d)
+    return out
+
+
+def launcher_command():
+    """What the HKCU Run value starts."""
+    if FROZEN:
+        return f'"{sys.executable}" --tray'
+    pyw = os.path.join(os.path.dirname(sys.executable), 'pythonw.exe')
+    if not os.path.isfile(pyw):
+        pyw = sys.executable
+    return f'"{pyw}" "{os.path.abspath(__file__)}" --tray'
+
+
+def scan_command():
+    """What Explorer's "Scan with Ellis" starts (the path is added after --scan)."""
+    if FROZEN:
+        return f'"{sys.executable}"'
+    pyw = os.path.join(os.path.dirname(sys.executable), 'pythonw.exe')
+    return f'"{pyw if os.path.isfile(pyw) else sys.executable}" "{os.path.abspath(__file__)}"'
+
+
+REQ_DIR = os.path.join(E.APP_DIR, 'scan-requests')
+
+
+def queue_scan_request(paths):
+    """Hands paths from Explorer's "Scan with Ellis" to the running Ellis (or to this one once it is up)."""
+    paths = [os.path.abspath(p) for p in paths if isinstance(p, str) and p.strip()][:200]
+    if not paths:
+        return
+    os.makedirs(REQ_DIR, exist_ok=True)
+    tmp = os.path.join(REQ_DIR, f'{time.time_ns()}-{os.getpid()}.tmp')
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(paths, f)
+    os.replace(tmp, tmp[:-4] + '.json')
+
+
+def take_scan_requests():
+    out = []
+    try:
+        names = sorted(n for n in os.listdir(REQ_DIR) if n.endswith('.json'))
+    except OSError:
+        return out
+    for n in names[:500]:
+        p = os.path.join(REQ_DIR, n)
+        try:
+            if os.path.getsize(p) < 256 * 1024:
+                with open(p, encoding='utf-8') as f:
+                    d = json.load(f)
+                out += [x for x in d if isinstance(x, str)] if isinstance(d, list) else []
+        except (OSError, ValueError):
+            pass
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+    seen, uniq = set(), []
+    for x in out:
+        if x.lower() not in seen and os.path.exists(x):
+            seen.add(x.lower())
+            uniq.append(x)
+    return uniq
+
+
+def is_admin():
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def now_iso():
+    return datetime.datetime.now().isoformat(timespec='seconds')
+
+
+
+
+
+
+
+# ----------------------------------------------------------------------------- clipboard (plain Win32, no extra packages)
+def set_clipboard(text):
+    u32 = ctypes.WinDLL('user32', use_last_error=True)
+    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    u32.OpenClipboard.argtypes = [wintypes.HWND]
+    u32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    u32.SetClipboardData.restype = wintypes.HANDLE
+    k32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    k32.GlobalAlloc.restype = wintypes.HGLOBAL
+    k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    k32.GlobalLock.restype = ctypes.c_void_p
+    k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    k32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+    data = text.encode('utf-16-le') + b'\x00\x00'
+    for _ in range(20):
+        if u32.OpenClipboard(None):
+            break
+        time.sleep(0.02)
+    else:
+        raise OSError('the clipboard is busy')
+    try:
+        u32.EmptyClipboard()
+        h = k32.GlobalAlloc(0x0002, len(data))          # GMEM_MOVEABLE
+        if not h:
+            raise OSError('out of memory')
+        p = k32.GlobalLock(h)
+        ctypes.memmove(p, data, len(data))
+        k32.GlobalUnlock(h)
+        if not u32.SetClipboardData(13, h):             # CF_UNICODETEXT; the clipboard owns h on success
+            k32.GlobalFree(h)
+            raise OSError('could not set clipboard data')
+    finally:
+        u32.CloseClipboard()
+
+
+# ----------------------------------------------------------------------------- logo mark (logo.py), for the tray
+RUST, GREY = (0xd9, 0x53, 0x2c, 255), (0x8a, 0x87, 0x80, 255)
+
+
+def draw_mark(size=64, colour=RUST):
+    """The smooth shield logo (logo.py), centred on a transparent square. colour: RGB or RGBA of the shield."""
+    import logo
+    return logo.draw_mark(size, tuple(colour)[:3] + (255,))
+
+
+def window_icon_path():
+    """An .ico for the window when running from source (the frozen exe carries its own icon)."""
+    for p in (os.path.join(BUNDLE, 'assets', 'ellis.ico'), os.path.join(HERE, 'assets', 'ellis.ico')):
+        if os.path.isfile(p):
+            return p
+    if FROZEN:
+        return None
+    p = os.path.join(E.APP_DIR, 'ellis.ico')
+    try:
+        if not os.path.isfile(p):
+            draw_mark(256).save(p, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+        return p
+    except Exception:
+        return None
+
+
+# ============================================================================= the backend
+class Core:
+    """All state and work. Api (the js_api object) is a thin, never-raising wrapper around this."""
+
+    def __init__(self, smoke=False, tray_mode=False):
+        self.smoke, self.tray_mode = smoke, tray_mode
+        self.window = None
+        self.tray = None
+        self.lock = threading.RLock()
+        self.settings = P.load_settings()
+        self.state = self._load_state()
+        # events
+        self.q = collections.deque(maxlen=MAX_QUEUE)
+        self.q_lock = threading.Lock()
+        self.prog_slots = {}
+        # items
+        self.items = collections.OrderedDict()
+        self.ids = itertools.count(1)
+        # workers
+        self.scan_cancel = None
+        self.scan_busy = False
+        self.scan_run = threading.Event()       # cleared while a scan is paused (the gate in the progress callback)
+        self.scan_run.set()
+        self.pause_since = None                 # time.time() when the current pause began
+        self.pause_total = 0.0                  # seconds spent paused in the current scan
+        self.checking = False
+        self.last_check_counts = {}             # {level: n} of the last system check, for the daily summary
+        self.daily_running = False
+        self.weekly_running = False
+        self.ledger = None
+        try:
+            self.ledger = SK.Ledger(E.APP_DIR)
+        except Exception:
+            log_crash('streak record')
+        self.monitor = None
+        self.clean_unsent = []          # (id, summary) of clean results from the current scan, for "Show clean files"
+        self.clean_sent = 0
+        # cached facts
+        self.admin = is_admin()
+        self.defender = {'mode': 'unknown', 'av_name': ''}
+        self.quitting = False
+        # "Other" page tools (updates, device security, Wi-Fi, temp files, restore point); they report through emit()
+        self.tools = T.Tools(self.emit, E.APP_DIR)
+        self.started = datetime.datetime.now().isoformat(timespec='seconds')
+        self.auto_stop = threading.Event()
+        self.yield_n = 0
+        P.QUIET['enabled'] = bool(self.settings.get('quiet_mode', True))
+        if not smoke:
+            P.register_toast_app(next((p for p in (os.path.join(BUNDLE, 'assets', 'ellis-256.png'),
+                                                   os.path.join(HERE, 'assets', 'ellis-256.png')) if os.path.isfile(p)), ''))
+            threading.Thread(target=P.history_prune, name='history-prune', daemon=True).start()
+        threading.Thread(target=self._observe_clock, name='clock-look', daemon=True).start()
+
+    # ------------------------------------------------------------------ persistence
+    def _load_state(self):
+        try:
+            with open(STATE_FILE, encoding='utf-8') as f:
+                d = json.load(f)
+                return d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _save_state(self):
+        with self.lock:
+            try:
+                with open(STATE_FILE, 'w', encoding='utf-8') as f:
+                    json.dump(self.state, f, indent=1)
+            except OSError:
+                pass
+
+    def _save_settings(self):
+        with self.lock:
+            P.save_settings(self.settings)
+
+    # ------------------------------------------------------------------ events
+    def emit(self, typ, **fields):
+        ev = dict(fields, type=typ)
+        with self.q_lock:
+            if len(self.q) == self.q.maxlen:        # the oldest event is about to fall off: forget its progress slot
+                for k, v in list(self.prog_slots.items()):
+                    if v is self.q[0]:
+                        del self.prog_slots[k]
+            if typ in ('scan_progress', 'check_progress'):
+                slot = self.prog_slots.get(typ)
+                if slot is not None:                # still undelivered: update it in place (coalesced)
+                    slot.clear()
+                    slot.update(ev)
+                    return
+                self.prog_slots[typ] = ev
+            self.q.append(ev)
+
+    def poll(self):
+        out = []
+        with self.q_lock:
+            while self.q and len(out) < MAX_POLL:
+                ev = self.q.popleft()
+                for k, v in list(self.prog_slots.items()):
+                    if v is ev:
+                        del self.prog_slots[k]
+                out.append(ev)
+            if not self.q:
+                self.prog_slots.clear()
+        return out
+
+    def notice(self, level, text):
+        self.emit('notice', level=level, text=text)
+
+    # ------------------------------------------------------------------ items with stable ids
+    def register(self, kind, data, prefix):
+        iid = f'{prefix}{next(self.ids)}'
+        with self.lock:
+            self.items[iid] = {'kind': kind, 'data': data}
+            while len(self.items) > MAX_ITEMS:
+                self.items.popitem(last=False)
+        return iid
+
+    def get_item(self, iid):
+        with self.lock:
+            return self.items.get(iid) if isinstance(iid, str) else None
+
+    @staticmethod
+    def result_summary(iid, r):
+        rs = sorted(r.get('reasons') or [], key=lambda x: -abs(x[0]))[:12]
+        return {'id': iid, 'path': r['path'], 'name': r['name'], 'folder': os.path.dirname(r['path']), 'size': r.get('size', 0),
+                'kind': r.get('kind', '?'), 'level': r['level'], 'score': r['score'], 'verdict': r['verdict'],
+                'sha256': r.get('sha256', ''), 'signer': r.get('signer', ''), 'signed_valid': bool(r.get('signed_valid')),
+                'downloaded': bool(r.get('downloaded')), 'known_malware': bool(r.get('known_malware')), 'bomb': bool(r.get('bomb')),
+                'error': r.get('error', ''), 'reasons': [[int(p), str(t), bool(h)] for p, t, h in rs],
+                'quarantined': bool(r.get('_quarantined'))}
+
+    # ------------------------------------------------------------------ state
+    def realtime_on(self):
+        m = self.monitor
+        return bool(m and m.is_alive() and not m.stop_ev.is_set())
+
+    def quarantine_count(self):
+        try:
+            return sum(1 for d in os.listdir(E.QDIR) if os.path.isfile(os.path.join(E.QDIR, d, 'meta.json')))
+        except OSError:
+            return 0
+
+    def public_settings(self):
+        """Settings for the page. The API keys never go to the page: it only learns whether each one is set."""
+        with self.lock:
+            out = {k: self.settings.get(k, v) for k, v in P.DEFAULTS.items()}
+        for k in P.SECRET_SETTINGS:
+            out['has_' + k] = bool(out.get(k))
+            out[k] = ''
+        return out
+
+    def get_state(self):
+        lc = self.state.get('last_check')
+        od = os.environ.get('OneDrive')
+        return {'version': VERSION, 'first_run': bool(self.settings.get('first_run', True)), 'settings': self.public_settings(),
+                'has_onedrive': bool(od and os.path.isdir(od)),
+                'realtime_on': self.realtime_on(), 'scanning': bool(self.scan_busy), 'checking': bool(self.checking),
+                'scan_paused': bool(self.scan_busy and not self.scan_run.is_set()),
+                'score': lc.get('score') if isinstance(lc, dict) else None, 'quarantine_count': self.quarantine_count(),
+                'is_admin': self.admin, 'defender_mode': self.defender['mode'], 'av_name': self.defender['av_name'],
+                'app_dir': E.APP_DIR, 'last_scan': self.state.get('last_scan'), 'last_check': lc,
+                'daily': self.daily_status(),
+                'weekly': self.weekly_status(),
+                'streak': self.streak_status(),
+                'tz': self.tz_info(),
+                'intel': E.intel_status(),
+                'started_hidden': bool(self.tray_mode),
+                'quiet': P.quiet_now(),
+                'allowed': E.allow_items(),
+                'migrated_from_guardian': bool(E.MIGRATED)}
+
+    # ------------------------------------------------------------------ Defender / antivirus facts (one cached query, off the UI thread)
+    DEFENDER_PS = r'''
+$o = [ordered]@{}
+try { $s = Get-MpComputerStatus -ErrorAction Stop; $o.mode = [string]$s.AMRunningMode; $o.rtp = [bool]$s.RealTimeProtectionEnabled } catch { $o.err = "$_" }
+try { $o.av = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction Stop | ForEach-Object { "$($_.displayName)=$('{0:X}' -f $_.productState)" }) } catch {}
+ConvertTo-Json -Compress -InputObject $o
+'''
+
+    def refresh_defender(self):
+        def work():
+            try:
+                txt = E.run_ps_file(self.DEFENDER_PS, timeout=60)
+                d = json.loads(txt[txt.find('{'):]) if '{' in txt else {}
+            except Exception:
+                d = {}
+            prods = []
+            for a in d.get('av') or []:
+                name, _, st = str(a).rpartition('=')
+                try:
+                    on = (int(st, 16) >> 12) & 0xF in (1, 3)
+                except ValueError:
+                    on = False
+                prods.append((name, on))
+            others = [n for n, on in prods if on and 'defender' not in n.lower()]
+            mode = str(d.get('mode') or '').lower()
+            if 'passive' in mode or 'edr block' in mode:
+                dm = 'passive'
+            elif mode == 'normal':
+                dm = 'active' if d.get('rtp') else ('passive' if others else 'off')
+            elif mode:                                   # "Not running" and the like
+                dm = 'passive' if others else 'off'
+            else:
+                dm = 'passive' if others else 'unknown'
+            name = others[0] if others else ('Microsoft Defender Antivirus' if dm == 'active' else (prods[0][0] if prods else ''))
+            self.defender = {'mode': dm, 'av_name': name}
+        threading.Thread(target=work, name='defender-query', daemon=True).start()
+
+    # ------------------------------------------------------------------ settings
+    def set_setting(self, key, value):
+        if key not in P.DEFAULTS:
+            return {'ok': False, 'error': f'unknown setting: {key}'}
+        default = P.DEFAULTS[key]
+        if isinstance(default, bool):
+            if not isinstance(value, bool):
+                return {'ok': False, 'error': f'{key} must be true or false'}
+        elif isinstance(default, str):
+            if not isinstance(value, str) or len(value) > 512:
+                return {'ok': False, 'error': f'{key} must be text'}
+            value = value.strip()
+        if not P.valid_choice(key, value):
+            if key == 'watch_folders':
+                return {'ok': False, 'error': 'watch_folders takes: ' + ', '.join(P.WATCH_CHOICES)}
+            if key == 'daily_tasks':
+                return {'ok': False, 'error': 'Choose at least one of: ' + ', '.join(P.DAILY_TASKS)}
+            if key == 'time_zone':
+                return {'ok': False, 'error': 'Pick a time zone from the list.'}
+            return {'ok': False, 'error': f'{key} must be one of: {", ".join(P.CHOICES[key])}'}
+        if key == 'explorer_menu':
+            try:
+                P.set_explorer_menu(value, scan_command(), f'{sys.executable},0' if FROZEN else '')
+            except OSError as e:
+                return {'ok': False, 'error': f'Could not change the Explorer menu: {e}'}
+        if key == 'start_with_windows':
+            try:
+                P.set_start_with_windows(value, launcher_command())
+            except OSError as e:
+                return {'ok': False, 'error': f'Could not change the start-up setting: {e}'}
+        if key == 'realtime':
+            return self.set_realtime(value)
+        with self.lock:
+            old = self.settings.get(key)
+            self.settings[key] = value
+        self._save_settings()
+        if key == 'tripwire' and old != value:
+            self._tripwire_changed(value)
+        if key == 'quiet_mode':
+            P.QUIET['enabled'] = value
+        if key == 'show_clean' and value:
+            self._send_unsent_clean()
+        if key == 'time_zone' and old != value:
+            P.log_event('action', f'daily check time zone: {TZ.display(self.tz_key()) if value else "not chosen"}'
+                                  + (' (follows Windows)' if value == TZ.AUTO else ''))
+        return {'ok': True, 'key': key, 'value': value}
+
+    def _tripwire_changed(self, on):
+        def work():
+            m = self.monitor if self.realtime_on() else None
+            if on:
+                if m:
+                    made = P.tripwire_setup()
+                    m.trip = {p: P.file_sig(p) for p in made}
+            else:
+                if m:
+                    m.trip = {}
+                P.tripwire_remove()
+        threading.Thread(target=work, name='tripwire', daemon=True).start()
+
+    def finish_onboarding(self, choices):
+        if not isinstance(choices, dict):
+            return {'ok': False, 'error': 'choices must be an object'}
+        rt, sw, tw = bool(choices.get('realtime')), bool(choices.get('start_with_windows')), bool(choices.get('tripwire'))
+        err = None
+        try:
+            P.set_start_with_windows(sw, launcher_command())
+        except OSError as e:
+            err = f'Could not change the start-up setting: {e}'
+            sw = False
+        tz = choices.get('time_zone')
+        tz = tz if isinstance(tz, str) and tz and TZ.valid(tz) else TZ.AUTO
+        with self.lock:
+            self.settings.update({'tripwire': tw, 'start_with_windows': sw, 'realtime': rt, 'first_run': False,
+                                  'time_zone': tz})
+        self._save_settings()
+        if rt:
+            self.start_monitor()
+        elif self.realtime_on():
+            self.stop_monitor()
+        if err:
+            self.notice('high', err)
+        return {'ok': True} if not err else {'ok': True, 'warning': err}
+
+    # ------------------------------------------------------------------ real-time watch
+    def on_rt_event(self, ev):
+        try:
+            r = ev.get('result')
+            rid = None
+            if r:
+                if 'QUARANTINED automatically' in ev.get('title', ''):
+                    r['_quarantined'] = True
+                rid = self.register('result', r, 'r')
+            item = {'time': ev.get('time', ''), 'level': ev.get('level', 'info'), 'title': ev.get('title', ''),
+                    'detail': ev.get('detail', ''), 'path': ev.get('path', '') or '', 'result_id': rid}
+            item['id'] = self.register('event', item, 'e')
+            self.emit('rt_event', item=item)
+            if item['level'] == 'critical' and self.window and not self.smoke:
+                self.show_window()
+        except Exception:
+            log_crash('rt event')
+
+    def start_monitor(self):
+        with self.lock:
+            if self.realtime_on():
+                return True
+            self.monitor = P.Monitor(self.settings, self.on_rt_event)
+            self.monitor.start()
+        self.emit('rt_state', on=True)
+        self.update_tray()
+        return True
+
+    def stop_monitor(self):
+        with self.lock:
+            m, self.monitor = self.monitor, None
+        if m:
+            m.stop()
+        self.emit('rt_state', on=False)
+        self.update_tray()
+
+    def set_realtime(self, on):
+        on = bool(on)
+        with self.lock:
+            self.settings['realtime'] = on
+        self._save_settings()
+        if on:
+            self.start_monitor()
+        else:
+            self.stop_monitor()
+        return {'ok': True, 'on': self.realtime_on() if on else False}
+
+    # ------------------------------------------------------------------ scanning
+    def pick(self, folder):
+        if not self.window:
+            return None
+        import webview
+        kind = webview.FileDialog.FOLDER if folder else webview.FileDialog.OPEN
+        start = os.path.join(E.HOME, 'Downloads')
+        res = self.window.create_file_dialog(kind, directory=start if os.path.isdir(start) else E.HOME, allow_multiple=not folder)
+        if not res:
+            return None
+        return [res] if isinstance(res, str) else [p for p in res if p]
+
+    def start_scan(self, kind, show_clean=None):
+        if kind not in ('quick', 'full', 'files', 'folder', 'threat'):
+            return {'ok': False, 'error': f'unknown scan kind: {kind}'}
+        with self.lock:
+            if self.scan_busy:
+                return {'ok': False, 'error': 'A scan is already running.'}
+            self.scan_busy = True
+        try:
+            if isinstance(show_clean, bool):
+                with self.lock:
+                    self.settings['show_clean'] = show_clean
+                self._save_settings()
+            if kind == 'files':
+                ps = self.pick(False)
+                if not ps:
+                    self.scan_busy = False
+                    return {'ok': False, 'error': 'cancelled'}
+                targets = [(os.path.normpath(p), 1, False) for p in ps]
+                label = os.path.basename(ps[0]) if len(ps) == 1 else f'{len(ps)} selected files'
+            elif kind == 'folder':
+                ps = self.pick(True)
+                if not ps:
+                    self.scan_busy = False
+                    return {'ok': False, 'error': 'cancelled'}
+                targets, label = [(os.path.normpath(ps[0]), 99, False)], os.path.normpath(ps[0])
+            elif kind == 'quick':
+                targets, label = None, 'Quick scan'
+            elif kind == 'threat':
+                targets, label = None, 'Threat scan'
+            else:
+                targets, label = None, 'Full scan'
+            return self.start_scan_targets(targets, label, kind)
+        except Exception:
+            self.scan_busy = False
+            raise
+
+    def start_scan_targets(self, targets, label, kind='folder'):
+        """Starts the scan worker. targets=None means work them out in the worker (quick/full/threat)."""
+        cancel = threading.Event()
+        with self.lock:
+            self.scan_cancel = cancel
+            self.scan_busy = True
+            self.clean_unsent, self.clean_sent = [], 0
+            self.scan_run.set()
+            self.pause_since, self.pause_total = None, 0.0
+        st = dict(self.settings)
+
+        def work():
+            P.background_thread(True)
+            t0 = time.time()
+            counts = {'critical': 0, 'high': 0, 'medium': 0, 'low': 0}
+            files = []
+            prog = {'scanned': 0}
+
+            def detections():
+                return counts.get('medium', 0) + counts.get('high', 0) + counts.get('critical', 0)
+
+            def handle(r):
+                counts[r['level']] = counts.get(r['level'], 0) + 1
+                if P.should_auto_quarantine(r, st):
+                    ok, info = P.quarantine(r['path'], r)
+                    r['verdict'] += ' - QUARANTINED' if ok else ' (quarantine failed)'
+                    r['_quarantined'] = ok
+                    if ok:
+                        self.notice('high', f'{r["name"]} is known malware and was moved into quarantine.')
+                if r['level'] in ('medium', 'high', 'critical'):
+                    P.history_add(r['level'], f'{label}: {r["name"]} - {r["verdict"]} ({r["score"]}/100)',
+                                  E.report(r), r['path'], 'scan')
+                self._deliver_result(r)
+
+            try:
+                if kind == 'threat':
+                    self._threat_stages(cancel, st, files, prog, handle, detections)
+                else:
+                    tg = targets
+                    if tg is None:
+                        tg = quick_targets(self.settings) if kind == 'quick' else [(d, 99, True) for d in drives()]
+                    last = 0.0
+                    for p in gather(tg, cancel):
+                        files.append(p)
+                        if time.time() - last > 0.25:
+                            last = time.time()
+                            self._scan_gate(cancel)
+                            self.emit('scan_progress', done=0, total=0, path='Listing files: ' + os.path.dirname(p),
+                                      scanned=0, detections=0)
+                    self.emit('scan_start', label=label, total=len(files))
+
+                    def progress(i, n, p):
+                        self._scan_gate(cancel)
+                        prog['scanned'] = i
+                        self.emit('scan_progress', done=i, total=n, path=p, scanned=i, detections=detections())
+
+                    for r in E.scan_files(files, st, progress=progress, cancel=cancel, total=len(files)):
+                        handle(r)
+            except Exception as e:
+                log_crash('scan worker')
+                self.notice('high', f'The scan stopped because of an error: {e.__class__.__name__}: {e}')
+            finally:
+                with self.lock:
+                    was_paused = not self.scan_run.is_set()
+                    self.scan_run.set()
+                    if self.pause_since is not None:
+                        self.pause_total += time.time() - self.pause_since
+                        self.pause_since = None
+                    secs = round(max(0.0, time.time() - t0 - self.pause_total), 1)
+                    self.scan_busy = False
+                    self.scan_cancel = None
+                    self.state['last_scan'] = {'when': now_iso(), 'files': len(files), 'counts': counts, 'label': label,
+                                               'stopped': cancel.is_set()}
+                self._save_state()
+                if was_paused:
+                    self.emit('scan_paused', paused=False)
+                P.background_thread(False)
+                self.emit('scan_done', counts=counts, files=len(files), seconds=secs, stopped=cancel.is_set(),
+                          kind=kind, scanned=prog['scanned'])
+
+        threading.Thread(target=work, name='scan', daemon=True).start()
+        return {'ok': True}
+
+    def _threat_stages(self, cancel, st, files, prog, handle, detections):
+        """The staged threat scan: threat list, running programs, start-up items, then the quick-scan file set.
+        Paths are scanned once even when several stages find them."""
+        stages = [{'key': k, 'label': lbl, 'state': 'wait'} for k, lbl in THREAT_STAGES]
+        seen = set()
+
+        def stage_event(cur):
+            self.emit('scan_stage', stage=cur, stages=[dict(x) for x in stages])
+
+        def fresh(paths):
+            out = []
+            for p in paths:
+                k = os.path.normcase(os.path.normpath(p))
+                if k not in seen:
+                    seen.add(k)
+                    out.append(p)
+            return out
+
+        self.emit('scan_start', label='Threat scan', total=0, kind='threat')
+        for i, (key, label) in enumerate(THREAT_STAGES):
+            self._scan_gate(cancel)
+            if cancel.is_set():
+                break
+            stages[i]['state'] = 'run'
+            stage_event(key)
+            ok = True
+            try:
+                if key == 'defs':
+                    n = reload_iocs()
+                    self.emit('scan_progress', done=1, total=1, path=f'Threat list: {n} known-bad entries loaded',
+                              scanned=prog['scanned'], detections=detections(), stage=key)
+                else:
+                    if key == 'programs':
+                        paths = fresh(running_program_paths())
+                    elif key == 'startup':
+                        paths = fresh(startup_target_paths())
+                    else:
+                        paths, last = [], 0.0
+                        for p in gather(quick_targets(self.settings), cancel):
+                            k = os.path.normcase(os.path.normpath(p))
+                            if k in seen:
+                                continue
+                            seen.add(k)
+                            paths.append(p)
+                            if time.time() - last > 0.25:
+                                last = time.time()
+                                self._scan_gate(cancel)
+                                self.emit('scan_progress', done=0, total=0, path='Listing files: ' + os.path.dirname(p),
+                                          scanned=prog['scanned'], detections=detections(), stage=key)
+                    files.extend(paths)
+                    base = prog['scanned']
+
+                    def progress(d, n, p, base=base, key=key):
+                        self._scan_gate(cancel)
+                        prog['scanned'] = base + d
+                        self.emit('scan_progress', done=d, total=n, path=p, scanned=prog['scanned'],
+                                  detections=detections(), stage=key)
+
+                    if not cancel.is_set():
+                        for r in E.scan_files(paths, st, progress=progress, cancel=cancel, total=len(paths)):
+                            handle(r)
+            except Exception:
+                log_crash(f'threat scan stage {key}')
+                ok = False
+            stages[i]['state'] = 'done' if ok and not cancel.is_set() else 'skip'
+        for x in stages:
+            if x['state'] in ('wait', 'run'):
+                x['state'] = 'skip'
+        stage_event(None)
+
+    def _scan_gate(self, cancel):
+        """Blocks the scan worker while paused; wakes every 200 ms to honour stop_scan(). While someone is typing or
+        moving the mouse, it also takes short breaks so the scan never makes the PC feel slow."""
+        self.yield_n += 1
+        if self.yield_n % 10 == 0 and P.idle_seconds() < 2:
+            time.sleep(0.03)
+        run = self.scan_run
+        while not run.is_set() and not cancel.is_set():
+            run.wait(0.2)
+
+    def pause_scan(self):
+        with self.lock:
+            if not self.scan_busy or not self.scan_cancel:
+                return {'ok': False, 'paused': False, 'error': 'No scan is running.'}
+            if not self.scan_run.is_set():
+                return {'ok': True, 'paused': True}
+            self.scan_run.clear()
+            self.pause_since = time.time()
+        self.emit('scan_paused', paused=True)
+        return {'ok': True, 'paused': True}
+
+    def resume_scan(self):
+        with self.lock:
+            if not self.scan_busy or not self.scan_cancel:
+                return {'ok': False, 'paused': False, 'error': 'No scan is running.'}
+            if self.scan_run.is_set():
+                return {'ok': True, 'paused': False}
+            if self.pause_since is not None:
+                self.pause_total += time.time() - self.pause_since
+                self.pause_since = None
+            self.scan_run.set()
+        self.emit('scan_paused', paused=False)
+        return {'ok': True, 'paused': False}
+
+    def _deliver_result(self, r):
+        clean = r['level'] == 'low' and not r.get('error')
+        if not clean:
+            iid = self.register('result', r, 'r')
+            self.emit('scan_result', item=self.result_summary(iid, r))
+            return
+        with self.lock:
+            if self.clean_sent + len(self.clean_unsent) >= MAX_CLEAN:
+                return
+            iid = self.register('result', r, 'r')
+            summ = self.result_summary(iid, r)
+            if self.settings.get('show_clean'):
+                self.clean_sent += 1
+                send = True
+            else:
+                self.clean_unsent.append(summ)
+                send = False
+        if send:
+            self.emit('scan_result', item=summ)
+
+    def _send_unsent_clean(self):
+        with self.lock:
+            batch, self.clean_unsent = self.clean_unsent, []
+            self.clean_sent += len(batch)
+        for s in batch:
+            self.emit('scan_result', item=s)
+
+    def stop_scan(self):
+        c = self.scan_cancel
+        if c:
+            c.set()                     # a paused worker sees this within 200 ms (see _scan_gate)
+        return {'ok': True, 'was_running': bool(c)}
+
+    # ------------------------------------------------------------------ daily check
+    DAILY_LABELS = {'intel': 'Threat list update', 'threat': 'Threat scan', 'quick': 'Quick scan', 'check': 'System check', 'updates': 'App update check'}
+
+    def daily_tasks(self):
+        t = [x for x in str(self.settings.get('daily_tasks', '')).split(',') if x in P.DAILY_TASKS]
+        if 'threat' in t and 'quick' in t:
+            t.remove('quick')                   # the threat scan already covers the quick-scan folders
+        return sorted(set(t), key=P.DAILY_TASKS.index)   # threat lists first, so the scans use them
+
+    DAILY_KEEP = 180                            # runs kept in the history (about half a year of daily use)
+
+    def daily_history(self):
+        h = self.state.get('daily_history')
+        return h if isinstance(h, list) else []
+
+    def daily_status(self):
+        """Nothing runs by itself: the person presses "Run daily check" and every run is kept. One finished daily
+        check a day: the button opens again at 12:00 am in the time zone that check was done in."""
+        hist = self.daily_history()
+        now = SK.now_utc()
+        today = TZ.day_of(now, self.tz_key())
+        locked, nxt = False, None
+        if self.ledger:
+            ok, nxt = self.ledger.can_start(now)
+            locked = not ok
+        return {'running': self.daily_running, 'tasks': self.daily_tasks(), 'last': hist[-1] if hist else None,
+                'today': sum(1 for r in hist if r.get('date') == today), 'history': hist[::-1][:60], 'total': len(hist),
+                'locked': locked, 'next_open': SK.iso(nxt) if locked and nxt else None}
+
+    def run_daily(self):
+        tasks = self.daily_tasks()
+        if not tasks:
+            return {'ok': False, 'error': 'Choose at least one thing for the daily check to do.'}
+        if self.ledger:
+            ok, nxt = self.ledger.can_start()
+            if not ok:
+                return {'ok': False, 'locked': True, 'next_open': SK.iso(nxt),
+                        'error': "Today's daily check is done. The next one opens at 12:00 am "
+                                 f'({wait_text((nxt - SK.now_utc()).total_seconds())} from now).'}
+        return self._start_routine('daily', tasks)
+
+    def _start_routine(self, kind, tasks):
+        name = 'daily check' if kind == 'daily' else 'weekly check'
+        with self.lock:
+            if self.daily_running or self.weekly_running:
+                return {'ok': False, 'error': f'The {"daily" if self.daily_running else "weekly"} check is already running.'}
+            if self.scan_busy or self.checking:
+                return {'ok': False, 'error': 'Wait for the current scan or system check to finish first.'}
+            if kind == 'daily':
+                self.daily_running = True
+            else:
+                self.weekly_running = True
+        threading.Thread(target=self._routine_worker, args=(kind, tasks), name=f'{kind}-run', daemon=True).start()
+        return {'ok': True, 'tasks': tasks, 'name': name}
+
+    def _daily_wait_until(self, done, limit=6 * 3600):
+        end = time.time() + limit
+        while not done() and not self.quitting and time.time() < end:
+            time.sleep(1)
+
+    # ------------------------------------------------------------------ weekly check
+    WEEKLY_LABELS = {'intel': 'Threat list update', 'restore': 'Restore point', 'temp': 'Temporary files clean-up',
+                     'full': 'Full scan', 'check': 'System check', 'updates': 'App update check'}
+    WEEKLY_KEEP = 104                           # about two years of weekly runs
+    WEEKLY_DUE_DAYS = 7
+
+    def weekly_history(self):
+        h = self.state.get('weekly_history')
+        return h if isinstance(h, list) else []
+
+    def _weekly_lock(self, now=None):
+        """UTC moment the next weekly check opens (Monday 12:00 am after the last finished one), or None."""
+        done = [r for r in self.weekly_history() if r.get('complete')]
+        if not done:
+            return None
+        r = done[-1]
+        tz = r.get('tz') or self.tz_key()
+        when = SK.parse(r.get('utc') or '')
+        if when is None:                          # from before time zones: its local date at noon is close enough
+            try:
+                when = TZ.to_utc(datetime.datetime.fromisoformat(r['date'] + 'T12:00:00'), tz)
+            except (KeyError, TypeError, ValueError, OSError):
+                return None
+        try:
+            return TZ.week_end(when, tz)
+        except OSError:
+            return None
+
+    def weekly_status(self):
+        hist = self.weekly_history()
+        last = hist[-1] if hist else None
+        now = SK.now_utc()
+        today = TZ.to_local(now, self.tz_key()).date()
+        try:
+            age = (today - datetime.date.fromisoformat(last['date'])).days if last else None
+        except (KeyError, TypeError, ValueError):
+            age = None
+        nxt = self._weekly_lock(now)
+        locked = bool(nxt and now < nxt)
+        done = [r for r in hist if r.get('complete')]
+        try:
+            done_age = (today - datetime.date.fromisoformat(done[-1]['date'])).days if done else None
+        except (KeyError, TypeError, ValueError):
+            done_age = None
+        return {'running': self.weekly_running, 'tasks': list(P.WEEKLY_TASKS), 'last': last, 'age_days': age,
+                'due': not locked and (done_age is None or done_age >= self.WEEKLY_DUE_DAYS),
+                'locked': locked, 'next_open': SK.iso(nxt) if locked else None,
+                'history': hist[::-1][:60], 'total': len(hist)}
+
+    def run_weekly(self):
+        nxt = self._weekly_lock()
+        if nxt and SK.now_utc() < nxt:
+            return {'ok': False, 'locked': True, 'next_open': SK.iso(nxt),
+                    'error': "This week's weekly check is done. The next one opens on Monday at 12:00 am "
+                             f'({wait_text((nxt - SK.now_utc()).total_seconds())} from now).'}
+        return self._start_routine('weekly', list(P.WEEKLY_TASKS))
+
+    # ------------------------------------------------------------------ time zone and streak
+    def tz_key(self):
+        """The Windows time zone the daily check's day is counted in."""
+        return TZ.resolve(self.settings.get('time_zone') or '')
+
+    def tz_info(self):
+        setting = self.settings.get('time_zone') or ''
+        win = TZ.windows_key()
+        key = self.tz_key()
+        return {'setting': setting, 'chosen': bool(setting), 'auto': setting in ('', TZ.AUTO), 'key': key,
+                'display': TZ.display(key), 'windows_key': win, 'windows_display': TZ.display(win)}
+
+    def list_time_zones(self):
+        return {'ok': True, 'zones': TZ.zone_list(), 'windows_key': TZ.windows_key()}
+
+    def streak_status(self):
+        """Days in a row with a counted daily check (streak.py decides what counts)."""
+        if not self.ledger:
+            return {'days': 0, 'done_today': False, 'best': 0, 'tier': '', 'next_tier': 10, 'locked': False,
+                    'next_open': None, 'clock_ok': True, 'clock_why': '', 'last_why': '',
+                    'notes': ['The streak record could not be opened, so streaks are not counted right now.']}
+        return self.ledger.status()
+
+    CLOCK_LOOK_EVERY = 10 * 60
+
+    def _observe_clock(self):
+        """Reads Windows' log of clock changes (wevtutil, about 60 ms) at start-up and every 10 minutes after."""
+        if not self.ledger:
+            return
+        try:
+            self.ledger.observe()
+        except Exception:
+            log_crash('clock look')
+
+    # ------------------------------------------------------------------ the shared runner
+    def _routine_worker(self, kind, tasks):
+        labels = self.DAILY_LABELS if kind == 'daily' else self.WEEKLY_LABELS
+        status = self.daily_status if kind == 'daily' else self.weekly_status
+        t0, lines, problems, updates, complete, ran = time.time(), [], 0, 0, True, []
+        tz = self.tz_key()
+        started = SK.now_utc()
+        tok = None
+        try:
+            if kind == 'daily' and self.ledger:
+                try:
+                    tok = self.ledger.begin(tz, started)
+                except Exception:
+                    log_crash('streak begin')
+            for i, key in enumerate(tasks):
+                label = labels[key]
+                self.emit(kind, state='running', step=i + 1, steps=len(tasks), name=label, status=status())
+                try:
+                    if key in ('threat', 'quick', 'full'):
+                        r = self.start_scan(key) or {}
+                        if not r.get('ok'):
+                            lines.append(f'{label}: not run ({r.get("error")})')
+                            complete = False
+                            continue
+                        ran.append(key)
+                        self._daily_wait_until(lambda: not self.scan_busy, 24 * 3600 if key == 'full' else 6 * 3600)
+                        ls = self.state.get('last_scan') or {}
+                        c = ls.get('counts') or {}
+                        n = sum(c.get(k, 0) for k in ('critical', 'high', 'medium'))
+                        problems += n
+                        if ls.get('stopped') or self.scan_busy:
+                            complete = False
+                        lines.append(f'{label}: ' + (f'{n} risky file{"s" if n != 1 else ""}' if n else 'nothing risky')
+                                     + (' (stopped early)' if ls.get('stopped') else ''))
+                    elif key == 'check':
+                        r = self.run_check('all') or {}
+                        if not r.get('ok'):
+                            lines.append(f'{label}: not run ({r.get("error")})')
+                            complete = False
+                            continue
+                        ran.append(key)
+                        self._daily_wait_until(lambda: not self.checking)
+                        c = self.last_check_counts
+                        n = c.get('critical', 0) + c.get('high', 0)
+                        problems += n
+                        lines.append(f'{label}: ' + (f'{n} serious finding{"s" if n != 1 else ""}' if n else 'no serious findings')
+                                     + (f', {c["medium"]} to review' if c.get('medium') else ''))
+                    elif key == 'intel':
+                        if not self.settings.get('mb_key'):
+                            lines.append(f'{label}: skipped (add your free abuse.ch key in Settings)')
+                            continue
+                        r = E.intel_update(self.settings.get('mb_key')) or {}
+                        if r.get('ok'):
+                            lines.append(f'{label}: ' + ('already up to date' if r.get('skipped') else
+                                         f'{r["hashes"]:,} malware fingerprints and {r["urls"]:,} bad links on file'))
+                        else:
+                            lines.append(f'{label}: failed ({r.get("error")})')
+                    elif key == 'updates':
+                        r = self.tools.updates_scan() or {}
+                        if not r.get('ok'):
+                            lines.append(f'{label}: not run ({r.get("error")})')
+                            complete = False
+                            continue
+                        self._daily_wait_until(lambda: not self.tools.updates_busy, 600)
+                        updates = len(getattr(self.tools, 'last_updates', {}) or {})
+                        lines.append(f'{label}: ' + (f'{updates} update{"s" if updates != 1 else ""} available' if updates else 'everything is up to date'))
+                    elif key == 'restore':
+                        r = self.tools.restore_point() or {}
+                        if not r.get('ok'):
+                            lines.append(f'{label}: not made ({r.get("error")})')
+                            continue
+                        self._daily_wait_until(lambda: not self.tools.restore_busy, 16 * 60)
+                        ev = getattr(self.tools, 'last_restore', None) or {}
+                        st = ev.get('state')
+                        lines.append(f'{label}: ' + ('made' if ev.get('ok') and st != 'limited'
+                                     else 'skipped, Windows already made one in the last 24 hours' if st == 'limited'
+                                     else 'not made, the admin prompt was cancelled' if st == 'cancelled'
+                                     else 'not made' + (f' ({ev.get("message")})' if ev.get('message') else '')))
+                    elif key == 'temp':
+                        r = self.tools.temp_clean() or {}
+                        if not r.get('ok'):
+                            lines.append(f'{label}: not run ({r.get("error")})')
+                            continue
+                        lines.append(f'{label}: freed {size_text(r.get("freed", 0))}'
+                                     + (f', {r["skipped"]:,} in use or too new were left' if r.get('skipped') else ''))
+                except Exception as e:
+                    log_crash(f'{kind} {key}')
+                    lines.append(f'{label}: failed ({e.__class__.__name__})')
+                    complete = False
+                if self.quitting:
+                    complete = False
+                    break
+        finally:
+            try:
+                day = TZ.day_of(started, tz)
+            except OSError:
+                day = datetime.date.today().isoformat()
+            rec = {'date': day, 'when': now_iso(), 'utc': SK.iso(started), 'tz': tz, 'tasks': list(tasks), 'lines': lines,
+                   'problems': problems, 'updates': updates, 'seconds': round(time.time() - t0), 'complete': complete}
+            name = 'Daily check' if kind == 'daily' else 'Weekly check'
+            if tok:
+                try:
+                    e = self.ledger.finish(tok, complete, ran)
+                    rec['counted'] = bool(e.get('counted'))
+                    rec['why'] = e.get('why', '')
+                except Exception:
+                    log_crash('streak finish')
+            with self.lock:
+                if kind == 'daily':
+                    self.daily_running = False
+                    self.state.pop('last_daily', None)
+                    self.state.pop('daily_from_ts', None)
+                    self.state.pop('daily_streak', None)        # the old, unsigned streak
+                    self.state['daily_history'] = (self.daily_history() + [rec])[-self.DAILY_KEEP:]
+                else:
+                    self.weekly_running = False
+                    self.state['weekly_history'] = (self.weekly_history() + [rec])[-self.WEEKLY_KEEP:]
+            self._save_state()
+            P.log_event('warning' if problems else 'info', f'{name}: ' + '; '.join(lines))
+            self.emit(kind, state='done', last=rec, status=status(), streak=self.streak_status())
+            if self.settings.get('notify', True) and (problems or updates) and not self.window_visible():
+                head = (f'{problems} thing{"s" if problems != 1 else ""} to look at' if problems
+                        else f'{updates} app update{"s" if updates != 1 else ""} available')
+                try:
+                    P.toast(f'Ellis {name.lower()}: ' + head, ' · '.join(lines)[:240])
+                except Exception:
+                    pass
+        return rec
+
+    # ------------------------------------------------------------------ reminders
+    REMIND_AFTER = 15 * 60                      # never during sign-in: the first reminder waits until Ellis has run a while
+    REMIND_HOURS = (9, 22)                      # local hours when a reminder may pop up
+
+    def _remind(self):
+        """One Windows notification a day at most for each check that is due, only while the Ellis window is not open
+        (the window shows the same reminder on Home). Quiet mode holds it while a full-screen app runs."""
+        s = self.settings
+        if not s.get('check_reminders', True) or not s.get('notify', True) or s.get('first_run', True):
+            return
+        if self.daily_running or self.weekly_running or self.scan_busy or self.window_visible():
+            return
+        try:
+            now = TZ.to_local(SK.now_utc(), self.tz_key())
+        except OSError:
+            now = datetime.datetime.now()
+        if not self.REMIND_HOURS[0] <= now.hour < self.REMIND_HOURS[1]:
+            return
+        try:
+            if time.time() - datetime.datetime.fromisoformat(self.started).timestamp() < self.REMIND_AFTER:
+                return
+        except ValueError:
+            pass
+        today = now.date().isoformat()
+        sent = self.state.get('reminded') if isinstance(self.state.get('reminded'), dict) else {}
+        d = self.daily_status()
+        if not d.get('locked') and not d.get('running') and sent.get('daily') != today:
+            last = d.get('last')
+            streak = self.streak_status()['days']
+            P.toast('Do your daily check',
+                    (f'Keep your {streak}-day streak going. ' if streak else '')
+                    + ('Last daily check: ' + day_text(last.get('when')) + '. ' if last else 'No daily check yet. ')
+                    + 'Open Ellis and press Daily check to make sure your PC is protected.')
+            sent['daily'] = today
+        w = self.weekly_status()
+        if w.get('due') and sent.get('weekly') != today:
+            last = w.get('last')
+            P.toast('Do your weekly check',
+                    ('Last weekly check: ' + day_text(last.get('when')) + '. ' if last else 'No weekly check yet. ')
+                    + 'Open Ellis and press Weekly check for a full scan, clean-up and restore point.')
+            sent['weekly'] = today
+        if sent != self.state.get('reminded'):
+            with self.lock:
+                self.state['reminded'] = sent
+            self._save_state()
+
+    # ------------------------------------------------------------------ system check
+    def run_check(self, which):
+        if which != 'all' and which not in CHECKS:
+            return {'ok': False, 'error': f'unknown check: {which}'}
+        with self.lock:
+            if self.checking:
+                return {'ok': False, 'error': 'A system check is already running.'}
+            self.checking = True
+        steps = list(CHECKS) if which == 'all' else [which]
+        label = 'System check' if which == 'all' else CHECKS[which][0]
+
+        def work():
+            fs = []
+            try:
+                for i, key in enumerate(steps):
+                    name, fn = CHECKS[key]
+                    self.emit('check_progress', step=i + 1, steps=len(steps), name=name)
+                    try:
+                        res = fn()
+                        if isinstance(res, tuple):
+                            sc, res = res
+                            with self.lock:
+                                self.state['last_check'] = {'when': now_iso(), 'score': sc}
+                            self._save_state()
+                            self.emit('score', score=sc)
+                        fs += res
+                    except Exception as e:
+                        log_crash(f'check {key}')
+                        fs.append(S.finding(name, 'info', f'{name}: check failed', f'{e.__class__.__name__}: {e}'))
+            finally:
+                items = []
+                for f in sorted(fs, key=lambda f: LEVEL_ORDER.get(f.get('level'), 9)):
+                    it = {'area': f.get('area', ''), 'level': f.get('level', 'info'), 'title': f.get('title', ''),
+                          'detail': f.get('detail', '') or '', 'path': f.get('path', '') or '', 'fix': f.get('fix', '') or ''}
+                    it['id'] = self.register('finding', it, 'f')
+                    items.append(it)
+                with self.lock:
+                    self.last_check_counts = dict(collections.Counter(it['level'] for it in items))
+                    self.checking = False
+                self.emit('findings', label=label, items=items)
+                if 'posture' in steps:
+                    self.refresh_defender()
+
+        threading.Thread(target=work, name='check', daemon=True).start()
+        return {'ok': True}
+
+    # ------------------------------------------------------------------ item details and quarantine
+    def report(self, item_id):
+        it = self.get_item(item_id)
+        if not it:
+            return {'ok': False, 'error': 'That item is no longer in memory. Run the scan or check again.'}
+        d = it['data']
+        if it['kind'] == 'result':
+            return {'ok': True, 'text': E.report(d)}
+        if it['kind'] == 'finding':
+            t = f"{d['level'].upper()} - {d['area']}\n{d['title']}\n"
+            if d['detail']:
+                t += f"\n{d['detail']}\n"
+            if d['fix']:
+                t += f"\nWhat to do: {d['fix']}\n"
+            if d['path']:
+                t += f"\nPath: {d['path']}\n"
+            return {'ok': True, 'text': t}
+        t = f"{d['time']}  {d['level'].upper()}\n{d['title']}\n"
+        if d['path']:
+            t += f"\nPath: {d['path']}\n"
+        if d['detail']:
+            t += f"\n{d['detail']}\n"
+        return {'ok': True, 'text': t}
+
+    def _path_and_result(self, it):
+        d = it['data']
+        if it['kind'] == 'result':
+            return d['path'], d
+        if it['kind'] == 'event':
+            r = self.get_item(d.get('result_id'))
+            if r and r['kind'] == 'result':
+                return r['data']['path'], r['data']
+            return d.get('path'), None
+        return d.get('path'), None
+
+    def quarantine(self, item_ids):
+        if isinstance(item_ids, str):
+            item_ids = [item_ids]
+        if not isinstance(item_ids, (list, tuple)):
+            return {'ok': False, 'error': 'item_ids must be a list'}
+        out, done_paths = [], set()
+        for iid in list(item_ids)[:1000]:
+            it = self.get_item(iid)
+            if not it:
+                out.append({'id': iid, 'name': '', 'ok': False, 'info': 'unknown item'})
+                continue
+            path, r = self._path_and_result(it)
+            name = os.path.basename(path or '')
+            if path and path.lower() in done_paths:
+                out.append({'id': iid, 'name': name, 'ok': True, 'info': 'already quarantined above'})
+                continue
+            if not path or not os.path.isfile(path):
+                out.append({'id': iid, 'name': name, 'ok': False, 'info': 'file not found (already moved or deleted?)'})
+                continue
+            ok, info = P.quarantine(path, r)
+            if ok:
+                done_paths.add(path.lower())
+                if r is not None:
+                    r['_quarantined'] = True
+            res = {'id': iid, 'name': name, 'ok': bool(ok), 'info': info}
+            if not ok and 'in use' in str(info):
+                running = P.pids_running(path)
+                if running:
+                    res['running'] = [{'pid': pid, 'name': n} for pid, n in running]
+                    res['stop_refused'] = P.stop_refused(path)
+                    res['info'] = f'the program is running ({", ".join(f"{n}, PID {pid}" for pid, n in running[:3])})'
+            out.append(res)
+        return out
+
+    def quarantine_stop(self, item_ids):
+        """Ends the running program(s) started from each file, then quarantines the file. The UI asks first."""
+        if isinstance(item_ids, str):
+            item_ids = [item_ids]
+        if not isinstance(item_ids, (list, tuple)):
+            return {'ok': False, 'error': 'item_ids must be a list'}
+        for iid in list(item_ids)[:50]:
+            it = self.get_item(iid)
+            path = self._path_and_result(it)[0] if it else ''
+            why = P.stop_refused(path) if path else 'unknown item'
+            if why:
+                continue
+            running = P.pids_running(path)
+            if running:
+                gone = P.stop_pids([pid for pid, _ in running])
+                P.log_event('action', f'stopped {os.path.basename(path)} (PID {", ".join(map(str, gone))}) to quarantine it')
+                time.sleep(0.5)
+        return self.quarantine(item_ids)
+
+    # ------------------------------------------------------------------ allow list
+    def allow_item(self, item_id):
+        it = self.get_item(item_id)
+        if not it:
+            return {'ok': False, 'error': 'unknown item'}
+        path, r = self._path_and_result(it)
+        path = (path or '').split('!', 1)[0]
+        if not path or not os.path.isfile(path):
+            return {'ok': False, 'error': 'Only a file that still exists can be allowed.'}
+        sha = (r or {}).get('sha256') or ''
+        x = E.allow_add('file', path, sha, (r or {}).get('verdict', ''))
+        P.log_event('action', f'allowed {path} (sha256 {sha or "none"})')
+        if r is not None:
+            r['allowed'] = True
+        return {'ok': True, 'entry': x, 'allowed': E.allow_items()}
+
+    def allow_folder(self):
+        ps = self.pick(True)
+        if not ps:
+            return {'ok': False, 'error': 'cancelled'}
+        folder = os.path.normpath(ps[0])
+        if too_broad_to_allow(folder):
+            return {'ok': False, 'error': 'Pick a more specific folder: allowing a whole drive, Windows, your user folder or a '
+                                          'broad one like Program Files, AppData, Downloads or Desktop would hide real threats.'}
+        x = E.allow_add('folder', folder)
+        P.log_event('action', f'allowed folder {folder}')
+        return {'ok': True, 'entry': x, 'allowed': E.allow_items()}
+
+    def allow_remove(self, entry_id):
+        x = E.allow_remove(entry_id) if isinstance(entry_id, str) else None
+        if not x:
+            return {'ok': False, 'error': 'not on the list'}
+        P.log_event('action', f'removed from allow list: {x["path"]}')
+        return {'ok': True, 'allowed': E.allow_items()}
+
+    # ------------------------------------------------------------------ automatic threat-list updates
+    AUTO_INTEL_EVERY = 6 * 3600
+
+    def start_auto(self):
+        threading.Thread(target=self._auto_worker, name='auto-update', daemon=True).start()
+
+    def _auto_worker(self):
+        if self.auto_stop.wait(300):                 # first look 5 minutes after start, not during sign-in
+            return
+        while True:
+            try:
+                self._auto_intel()
+            except Exception:
+                log_crash('auto threat-list update')
+            if time.time() - getattr(self, '_clock_looked', 0) >= self.CLOCK_LOOK_EVERY:
+                self._clock_looked = time.time()
+                self._observe_clock()
+            try:
+                self._remind()
+            except Exception:
+                log_crash('check reminder')
+            if P.TOAST['held']:
+                P.flush_held_toasts()
+            if self.auto_stop.wait(120):
+                return
+
+    def _auto_intel(self):
+        s = self.settings
+        key = (s.get('mb_key') or '').strip()
+        if not s.get('auto_intel', True) or not key:
+            return
+        last = E.intel_status().get('checked')
+        try:
+            age = time.time() - datetime.datetime.fromisoformat(last).timestamp() if last else 1e9
+        except ValueError:
+            age = 1e9
+        if age < self.AUTO_INTEL_EVERY:
+            return
+        if P.quiet_now() or P.battery_saver_on() or self.scan_busy or self.daily_running or self.weekly_running:
+            return                                   # try again in 2 minutes
+        net = P.connection_state()
+        if net != 'ok':
+            if net == 'metered' and self.state.get('auto_intel_note') != 'metered':
+                P.log_event('info', 'automatic threat-list update waiting: the connection is metered')
+                self.state['auto_intel_note'] = 'metered'
+                self._save_state()
+            return
+        r = E.intel_update(key)
+        self.state['auto_intel_note'] = ''
+        self._save_state()
+        P.log_event('info' if r.get('ok') else 'error', 'automatic threat-list update: ' + (
+            f'{r.get("hashes", 0)} fingerprints, {r.get("urls", 0)} links' if r.get('ok') else r.get('error', '')))
+        self.emit('intel_state', intel=E.intel_status())
+
+    # ------------------------------------------------------------------ protection history
+    def history_recent(self):
+        out = []
+        for e in P.history_read(before=self.started):
+            out.append({'time': e.get('time', ''), 'level': e.get('level', 'info'), 'title': e.get('title', ''),
+                        'detail': e.get('detail', ''), 'path': e.get('path', ''), 'source': e.get('source', ''),
+                        'result_id': None, 'past': True})
+        return out
+
+    def history_export(self, fmt='csv'):
+        if fmt not in ('csv', 'html'):
+            return {'ok': False, 'error': 'unknown format'}
+        rows = P.history_read()
+        if not rows:
+            return {'ok': False, 'error': 'There is nothing in the last 30 days to export.'}
+        if not self.window:
+            return {'ok': False, 'error': 'no window'}
+        import webview
+        name = f'Ellis history {datetime.date.today().isoformat()}.{fmt}'
+        start = os.path.join(E.HOME, 'Documents')
+        res = self.window.create_file_dialog(webview.FileDialog.SAVE, directory=start if os.path.isdir(start) else E.HOME,
+                                             save_filename=name)
+        path = res[0] if isinstance(res, (list, tuple)) and res else res
+        if not path or not isinstance(path, str):
+            return {'ok': False, 'error': 'cancelled'}
+        if not path.lower().endswith('.' + fmt):
+            path += '.' + fmt
+        cols = ('time', 'level', 'source', 'title', 'path', 'detail')
+        try:
+            if fmt == 'csv':
+                import csv
+                with open(path, 'w', encoding='utf-8-sig', newline='') as f:     # BOM: Excel opens it as UTF-8
+                    w = csv.writer(f)
+                    w.writerow(cols)
+                    for e in reversed(rows):
+                        # a leading = + - @ (or a tab or carriage return before one) would make Excel treat the
+                        # cell as a formula
+                        w.writerow(["'" + v if v.startswith(('=', '+', '-', '@', '\t', '\r')) else v
+                                    for v in (str(e.get(c, '')) for c in cols)])
+            else:
+                import html
+                body = ''.join('<tr>' + ''.join(f'<td>{html.escape(str(e.get(c, "")))}</td>' for c in cols[:5]) + '</tr>'
+                               for e in reversed(rows))
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write('<!DOCTYPE html><meta charset="utf-8"><title>Ellis protection history</title>'
+                            '<style>body{font:14px system-ui;margin:24px}table{border-collapse:collapse}td,th{border:1px solid #ccc;'
+                            'padding:4px 8px;text-align:left;vertical-align:top}</style><h1>Ellis protection history</h1>'
+                            f'<p>Last {P.HISTORY_DAYS} days, newest first. Exported {html.escape(now_iso())}.</p><table><tr>'
+                            + ''.join(f'<th>{c.title()}</th>' for c in cols[:5]) + '</tr>' + body + '</table>')
+        except OSError as e:
+            return {'ok': False, 'error': f'Could not save the file: {e.strerror or e}'}
+        return {'ok': True, 'path': path, 'rows': len(rows)}
+
+    # ------------------------------------------------------------------ threat lists and links
+    def intel_update(self):
+        r = E.intel_update(self.settings.get('mb_key', ''), force=True)
+        P.log_event('info' if r.get('ok') else 'error', 'threat list update: ' + (
+            f'{r.get("hashes", 0)} fingerprints, {r.get("urls", 0)} links' if r.get('ok') else r.get('error', '')))
+        return r
+
+    def check_link(self, url):
+        if not isinstance(url, str):
+            return {'ok': False, 'error': 'Paste a web address to check.'}
+        return E.check_link(url)
+
+    # ------------------------------------------------------------------ Explorer "Scan with Ellis"
+    def scan_paths(self, paths):
+        ps = [os.path.normpath(p) for p in paths if isinstance(p, str) and os.path.exists(p)][:200]
+        if not ps:
+            return {'ok': False, 'error': 'nothing to scan'}
+        with self.lock:
+            if self.scan_busy:
+                return {'ok': False, 'error': 'A scan is already running. Try again when it has finished.'}
+            self.scan_busy = True
+        targets = [(p, 99 if os.path.isdir(p) else 1, False) for p in ps]
+        label = ps[0] if len(ps) == 1 else f'{len(ps)} items from File Explorer'
+        try:
+            r = self.start_scan_targets(targets, label, 'files' if all(os.path.isfile(p) for p in ps) else 'folder')
+        except Exception:
+            self.scan_busy = False
+            raise
+        self.emit('goto', view='scan')
+        return r
+
+    def take_requests(self, delay=0.4):
+        time.sleep(delay)                                   # Explorer starts one process per selected item: gather them
+        paths = take_scan_requests()
+        if not paths:
+            return
+        self.show_window()
+        r = self.scan_paths(paths)
+        if not r.get('ok'):
+            self.notice('medium', 'Could not start the scan: ' + str(r.get('error', '')))
+
+    def sync_explorer_menu(self):
+        try:
+            want = self.settings.get('explorer_menu', True)
+            cur = P.explorer_menu_command()
+            if want and cur != f'{scan_command()} --scan "%1"':
+                P.set_explorer_menu(True, scan_command(), f'{sys.executable},0')
+            elif not want and cur and os.path.normcase(sys.executable) in os.path.normcase(cur):
+                P.set_explorer_menu(False, '')
+        except OSError:
+            log_crash('explorer menu')
+
+    @staticmethod
+    def _qid_ok(qid):
+        return isinstance(qid, str) and bool(QID_RX.match(qid)) and os.path.isfile(os.path.join(E.QDIR, qid, 'meta.json'))
+
+    def quarantine_restore(self, qid):
+        if not self._qid_ok(qid):
+            return {'ok': False, 'error': 'not found in quarantine'}
+        try:
+            return {'ok': True, 'dest': P.quarantine_restore(qid)}
+        except ValueError as e:
+            return {'ok': False, 'error': f'not restored: {e}'}
+
+    def quarantine_delete(self, qid):
+        if not self._qid_ok(qid):
+            return {'ok': False, 'error': 'not found in quarantine'}
+        try:
+            P.quarantine_delete(qid)
+        except ValueError as e:
+            return {'ok': False, 'error': str(e)}
+        return {'ok': True}
+
+    # ------------------------------------------------------------------ hardening
+    @staticmethod
+    def harden_items():
+        return [{'key': k, 'label': label, 'default': bool(default)} for k, label, default, cmd in P.HARDEN_ITEMS]
+
+    @staticmethod
+    def harden_apply(choices):
+        if not isinstance(choices, dict):
+            return {'ok': False, 'error': 'choices must be an object'}
+        keys = {k for k, *_ in P.HARDEN_ITEMS}
+        ch = {k: bool(v) for k, v in choices.items() if k in keys}
+        if not any(ch.values()):
+            return {'ok': False, 'error': 'Nothing selected.'}
+        script = P.build_harden_script(ch, HARD_DIR)
+        P.write_reading_copy(HARD_DIR, 'harden.ps1', script)        # for reading only: Ellis runs it from memory
+        r = P.run_harden_script(script)
+        if r.get('ok'):
+            P.log_event('action', 'started Windows hardening: ' + ', '.join(k for k, v in ch.items() if v))
+        return r
+
+    @staticmethod
+    def harden_undo():
+        if not P.harden_backup_exists(HARD_DIR):
+            return {'ok': False, 'error': 'Nothing to undo yet.'}
+        script = P.build_undo_script(HARD_DIR)
+        P.write_reading_copy(HARD_DIR, 'undo-hardening.ps1', script)
+        r = P.run_harden_script(script)
+        if r.get('ok'):
+            P.log_event('action', 'started undoing Windows hardening')
+        return r
+
+    @staticmethod
+    def harden_status():
+        return {'backup_exists': P.harden_backup_exists(HARD_DIR), 'undo_exists': True,
+                'script_exists': os.path.isfile(os.path.join(HARD_DIR, 'harden.ps1')), 'folder': HARD_DIR}
+
+    # ------------------------------------------------------------------ helpers
+    @staticmethod
+    def show_in_folder(path):
+        if not isinstance(path, str) or not path or len(path) > 32767 or not os.path.isabs(path) or not os.path.exists(path):
+            return {'ok': False, 'error': 'That file is no longer there.'}
+        subprocess.Popen([V.sys_exe('explorer.exe'), '/select,', os.path.normpath(path)])
+        return {'ok': True}
+
+    @staticmethod
+    def open_folder(which):
+        targets = {'data': E.APP_DIR, 'quarantine': E.QDIR, 'hardening': HARD_DIR, 'log': P.LOG_FILE}
+        if which not in targets:
+            return {'ok': False, 'error': f'unknown folder: {which}'}
+        p = targets[which]
+        if which == 'log':
+            if not os.path.isfile(p):
+                P.log_event('info', 'event log created')
+            subprocess.Popen([V.sys_exe('explorer.exe'), '/select,', p])
+        else:
+            os.makedirs(p, exist_ok=True)
+            os.startfile(p)
+        return {'ok': True}
+
+    @staticmethod
+    def lookup_hash(sha256):
+        if not isinstance(sha256, str) or not SHA_RX.match(sha256.strip()):
+            return {'ok': False, 'error': 'not a SHA-256 hash'}
+        os.startfile('https://www.virustotal.com/gui/file/' + sha256.strip().lower())
+        return {'ok': True}
+
+    @staticmethod
+    def copy_text(text):
+        if not isinstance(text, str):
+            text = '' if text is None else str(text)
+        set_clipboard(text[:1_000_000])
+        return {'ok': True}
+
+    @staticmethod
+    def read_log(lines=200):
+        try:
+            n = max(1, min(int(lines or 200), 5000))
+        except (TypeError, ValueError):
+            n = 200
+        try:
+            with open(P.LOG_FILE, 'rb') as f:
+                f.seek(0, 2)
+                size = f.tell()
+                f.seek(max(0, size - n * 400))
+                data = f.read()
+        except OSError:
+            return []
+        out = data.decode('utf-8', 'replace').splitlines()
+        if size > n * 400 and out:
+            out = out[1:]                       # first line is probably cut
+        return out[-n:]
+
+    @staticmethod
+    def about():
+        rules = len(E.API_RULES) + len(E.STR_RULES) + len(E.SCRIPT_RULES) + len(E.JAR_RULES)
+        text = None
+        for p in (os.path.join(HERE, 'LICENSES.txt'), os.path.join(BUNDLE, 'LICENSES.txt')):
+            try:
+                with open(p, encoding='utf-8', errors='replace') as f:
+                    text = f.read(400_000)
+                break
+            except OSError:
+                pass
+        return {'version': VERSION, 'python': platform.python_version(), 'engine_rules': rules,
+                'known_bad_entries': sum(len(v) for v in E.IOCS.values()), 'licenses_text': text or BUILTIN_LICENSES}
+
+    # ------------------------------------------------------------------ window and tray
+    def show_window(self):
+        w = self.window
+        if not w:
+            return
+        try:
+            w.show()
+            hwnd = find_main_window()
+            if hwnd:
+                if _u32.IsIconic(hwnd):
+                    _u32.ShowWindow(hwnd, 9)        # SW_RESTORE (keeps a maximised window maximised otherwise)
+                _u32.SetForegroundWindow(hwnd)
+        except Exception:
+            log_crash('show window')
+
+    def window_visible(self):
+        """True while the Ellis window is on screen (not hidden to the tray and not minimised)."""
+        try:
+            hwnd = find_main_window()
+            return bool(hwnd and _u32.IsWindowVisible(hwnd) and not _u32.IsIconic(hwnd))
+        except Exception:
+            return False
+
+    def on_closing(self):
+        """pywebview 'closing' handler. Return False to keep the window (hide to tray)."""
+        if self.quitting or self.smoke:
+            return True
+        if self.realtime_on() and self.tray is not None:
+            threading.Thread(target=self.window.hide, name='hide', daemon=True).start()
+            if not self.settings.get('tray_notice_shown'):
+                with self.lock:
+                    self.settings['tray_notice_shown'] = True
+                self._save_settings()
+                try:
+                    self.tray.notify('Real-time watch is still on. Right-click the tray icon to open Ellis or quit.',
+                                     'Ellis is still running')
+                except Exception:
+                    pass
+            return False
+        self.quitting = True
+        return True
+
+    def quit(self):
+        self.quitting = True
+        self.auto_stop.set()
+        w = self.window
+        if w:
+            try:
+                w.destroy()
+                return
+            except Exception:
+                log_crash('destroy window')
+        os._exit(0)
+
+    def start_tray(self):
+        try:
+            import pystray
+        except Exception:
+            log_crash('pystray import')
+            return
+
+        def rt_text(item):
+            return 'Pause protection' if self.realtime_on() else 'Resume protection'
+
+        def toggle(icon, item):
+            self.set_realtime(not self.realtime_on())
+
+        menu = pystray.Menu(pystray.MenuItem('Open', lambda icon, item: self.show_window(), default=True),
+                            pystray.MenuItem(rt_text, toggle),
+                            pystray.Menu.SEPARATOR,
+                            pystray.MenuItem('Quit', lambda icon, item: self.quit()))
+        self.tray = pystray.Icon(APP_NAME, draw_mark(64, RUST if self.realtime_on() else GREY), self._tray_title(), menu)
+        threading.Thread(target=self._run_tray, name='tray', daemon=True).start()
+
+    def _run_tray(self):
+        try:
+            self.tray.run()
+        except Exception:
+            log_crash('tray')
+
+    def _tray_title(self):
+        return 'Ellis - real-time watch on' if self.realtime_on() else 'Ellis - real-time watch off'
+
+    def update_tray(self):
+        t = self.tray
+        if not t:
+            return
+        try:
+            t.icon = draw_mark(64, RUST if self.realtime_on() else GREY)
+            t.title = self._tray_title()
+            t.update_menu()
+        except Exception:
+            pass
+
+    def stop_tray(self):
+        if self.tray:
+            try:
+                self.tray.stop()
+            except Exception:
+                pass
+
+
+class Api:
+    """pywebview js_api. Only public methods are exposed to JavaScript; every one returns JSON data and never raises."""
+
+    def __init__(self, core):
+        self._c = core
+
+    def _guard(self, fn, *args):
+        try:
+            return fn(*args)
+        except Exception as e:
+            log_crash(f'api {getattr(fn, "__name__", "?")}')
+            return {'ok': False, 'error': f'{e.__class__.__name__}: {e}'}
+
+    # state
+    def get_state(self):
+        return self._guard(self._c.get_state)
+
+    def finish_onboarding(self, choices):
+        return self._guard(self._c.finish_onboarding, choices)
+
+    def poll(self):
+        return self._guard(self._c.poll)
+
+    # scanning
+    def start_scan(self, kind, show_clean=None):
+        return self._guard(self._c.start_scan, kind, show_clean)
+
+    def stop_scan(self):
+        return self._guard(self._c.stop_scan)
+
+    def pause_scan(self):
+        return self._guard(self._c.pause_scan)
+
+    def resume_scan(self):
+        return self._guard(self._c.resume_scan)
+
+    # system check
+    def run_check(self, which='all'):
+        return self._guard(self._c.run_check, which)
+
+    def quarantine_stop(self, item_ids):
+        return self._guard(self._c.quarantine_stop, item_ids)
+
+    # allow list, threat lists, links
+    def allow_item(self, item_id):
+        return self._guard(self._c.allow_item, item_id)
+
+    def allow_folder(self):
+        return self._guard(self._c.allow_folder)
+
+    def allow_remove(self, entry_id):
+        return self._guard(self._c.allow_remove, entry_id)
+
+    def intel_update(self):
+        return self._guard(self._c.intel_update)
+
+    def history_recent(self):
+        return self._guard(self._c.history_recent)
+
+    def history_export(self, fmt='csv'):
+        return self._guard(self._c.history_export, fmt)
+
+    def offline_scan(self):
+        return self._guard(self._c.tools.offline_scan)
+
+    def check_link(self, url):
+        return self._guard(self._c.check_link, url)
+
+    # daily check
+    def daily_run_now(self):
+        return self._guard(self._c.run_daily)
+
+    def daily_status(self):
+        return self._guard(self._c.daily_status)
+
+    def weekly_run_now(self):
+        return self._guard(self._c.run_weekly)
+
+    def weekly_status(self):
+        return self._guard(self._c.weekly_status)
+
+    def list_time_zones(self):
+        return self._guard(self._c.list_time_zones)
+
+    # real-time and settings
+    def set_realtime(self, on):
+        return self._guard(self._c.set_realtime, on)
+
+    def set_setting(self, key, value):
+        return self._guard(self._c.set_setting, key, value)
+
+    # items
+    def report(self, item_id):
+        return self._guard(self._c.report, item_id)
+
+    # quarantine
+    def quarantine(self, item_ids):
+        return self._guard(self._c.quarantine, item_ids)
+
+    def quarantine_list(self):
+        return self._guard(P.quarantine_list)
+
+    def quarantine_restore(self, qid):
+        return self._guard(self._c.quarantine_restore, qid)
+
+    def quarantine_delete(self, qid):
+        return self._guard(self._c.quarantine_delete, qid)
+
+    # hardening
+    def harden_items(self):
+        return self._guard(self._c.harden_items)
+
+    def harden_apply(self, choices):
+        return self._guard(self._c.harden_apply, choices)
+
+    def harden_undo(self):
+        return self._guard(self._c.harden_undo)
+
+    def harden_status(self):
+        return self._guard(self._c.harden_status)
+
+    # helpers
+    def show_in_folder(self, path):
+        return self._guard(self._c.show_in_folder, path)
+
+    def open_folder(self, which):
+        return self._guard(self._c.open_folder, which)
+
+    def lookup_hash(self, sha256):
+        return self._guard(self._c.lookup_hash, sha256)
+
+    def copy_text(self, text):
+        return self._guard(self._c.copy_text, text)
+
+    def read_log(self, lines=200):
+        return self._guard(self._c.read_log, lines)
+
+    def about(self):
+        return self._guard(self._c.about)
+
+    # "Other" page (tools.py). Slow work runs in threads and reports through poll() events.
+    def updates_scan(self):
+        return self._guard(self._c.tools.updates_scan)
+
+    def updates_install(self, ids):
+        return self._guard(self._c.tools.updates_install, ids)
+
+    def device_security(self, refresh=False):
+        return self._guard(self._c.tools.device_security, bool(refresh))
+
+    def wifi_check(self):
+        return self._guard(self._c.tools.wifi_check)
+
+    def temp_size(self):
+        return self._guard(self._c.tools.temp_size)
+
+    def temp_clean(self):
+        return self._guard(self._c.tools.temp_clean)
+
+    def restore_point(self):
+        return self._guard(self._c.tools.restore_point)
+
+    def open_settings(self, page):
+        return self._guard(self._c.tools.open_settings, page)
+
+    def security_picks(self):
+        return self._guard(self._c.tools.security_picks)
+
+    def open_pick(self, key, store=None):
+        return self._guard(self._c.tools.open_pick, key, store)
+
+
+# ============================================================================= single instance
+MUTEX_NAME = 'Local\\Ellis.SingleInstance'
+SHOW_EVENT_NAME = 'Local\\Ellis.ShowWindow'
+_k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+_u32 = ctypes.WinDLL('user32', use_last_error=True)
+_k32.CreateMutexW.restype = wintypes.HANDLE
+_k32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+_k32.CreateEventW.restype = wintypes.HANDLE
+_k32.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+_k32.OpenEventW.restype = wintypes.HANDLE
+_k32.OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+_k32.SetEvent.argtypes = [wintypes.HANDLE]
+_k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+_k32.WaitForSingleObject.restype = wintypes.DWORD
+_k32.CloseHandle.argtypes = [wintypes.HANDLE]
+_instance_handles = []
+
+
+def acquire_single_instance():
+    """True if this is the only running instance (the mutex is held until the process exits)."""
+    h = _k32.CreateMutexW(None, False, MUTEX_NAME)
+    err = ctypes.get_last_error()
+    if not h:
+        return True                     # can't tell; better to run than to refuse
+    _instance_handles.append(h)
+    return err != 183                   # ERROR_ALREADY_EXISTS
+
+
+def find_main_window():
+    """The first instance's top-level window: exact title and a WinForms window class (not, say, an Explorer
+    window that happens to show a folder called Ellis)."""
+    found = []
+    PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def cb(hwnd, lp):
+        buf = ctypes.create_unicode_buffer(256)
+        _u32.GetWindowTextW(hwnd, buf, 256)
+        if buf.value == WINDOW_TITLE:
+            cls = ctypes.create_unicode_buffer(256)
+            _u32.GetClassNameW(hwnd, cls, 256)
+            if cls.value.startswith('WindowsForms'):
+                found.append(hwnd)
+                return False
+        return True
+
+    _u32.EnumWindows(PROC(cb), 0)
+    return found[0] if found else None
+
+
+def signal_first_instance():
+    """Asks the running instance to show its window, and brings it to the front."""
+    try:
+        _u32.AllowSetForegroundWindow(wintypes.DWORD(0xFFFFFFFF))      # ASFW_ANY: let the first instance take focus
+    except Exception:
+        pass
+    h = _k32.OpenEventW(0x0002, False, SHOW_EVENT_NAME)                # EVENT_MODIFY_STATE
+    if h:
+        _k32.SetEvent(h)
+        _k32.CloseHandle(h)
+    for _ in range(20):                                                 # give it up to 2 s to un-hide
+        hwnd = find_main_window()
+        if hwnd and _u32.IsWindowVisible(hwnd):
+            if _u32.IsIconic(hwnd):
+                _u32.ShowWindow(hwnd, 9)                                # SW_RESTORE
+            _u32.SetForegroundWindow(hwnd)
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def listen_for_second_instance(core):
+    h = _k32.CreateEventW(None, False, False, SHOW_EVENT_NAME)          # auto-reset
+    if not h:
+        return
+    _instance_handles.append(h)
+
+    def loop():
+        while not core.quitting:
+            if _k32.WaitForSingleObject(h, 500) == 0:                   # WAIT_OBJECT_0
+                core.show_window()
+                threading.Thread(target=core.take_requests, name='scan-request', daemon=True).start()
+    threading.Thread(target=loop, name='single-instance', daemon=True).start()
+
+
+# ============================================================================= modes
+def write_text(path, text):
+    try:
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(text)
+    except OSError:
+        pass
+
+
+def out(text):
+    """print() that survives a windowed (no console) build."""
+    try:
+        if sys.stdout:
+            print(text, flush=True)
+    except Exception:
+        pass
+
+
+def run_selftest_mode():
+    import selftest
+
+    class Tee(io.StringIO):
+        def write(self, s):
+            try:
+                if sys.__stdout__:
+                    sys.__stdout__.write(s)
+            except Exception:
+                pass
+            return super().write(s)
+
+    buf = Tee()
+    old = sys.stdout
+    sys.stdout = buf
+    try:
+        ok = selftest.run()
+    except Exception:
+        ok = False
+        buf.write('\n' + traceback.format_exc())
+    finally:
+        sys.stdout = old
+    write_text(SELFTEST_FILE, f'Ellis {VERSION} self-test, {now_iso()}\n\n{buf.getvalue()}\nRESULT: {"PASS" if ok else "FAIL"}\n')
+    return 0 if ok else 1
+
+
+FALLBACK_HTML = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>Ellis</title>
+<style>body{font:14px "Segoe UI Variable Text","Segoe UI",system-ui;background:#f6f4ef;color:#1d1d1b;margin:32px}
+code{font-family:"Cascadia Mono",Consolas}</style></head><body><h1 style="font-weight:600;font-size:20px">Ellis</h1>
+<p>The window files (ui\\index.html) are missing. Reinstall Ellis.</p><p id="s"></p>
+<script>window.addEventListener('pywebviewready',function(){window.pywebview.api.get_state().then(function(s){
+document.getElementById('s').textContent='Backend '+s.version+' is running. Data folder: '+s.app_dir;});});</script>
+</body></html>"""
+
+
+def lock_window(window, html_fallback):
+    """Keeps the Ellis window on Ellis's own pages. pywebview gives every page that finishes loading in the window the
+    full Python API, so a file dropped on the window, or a link that navigates it, would otherwise get the same powers
+    as Ellis (quarantine, restore, settings). This cancels every navigation that is not to the page pywebview serves
+    from 127.0.0.1, refuses files dropped from outside, and opens only user-clicked https links, in the browser."""
+    import webview
+    from webview.platforms import edgechromium as EC
+    webview.settings['ALLOW_FILE_URLS'] = False
+
+    def allowed(uri):
+        prefix = getattr(window, '_url_prefix', None) or ''
+        if prefix and uri.startswith(prefix):
+            return True
+        return html_fallback and (uri == 'about:blank' or uri.startswith('data:text/html'))
+
+    orig_start, orig_done, orig_ready = (EC.EdgeChrome.on_navigation_start, EC.EdgeChrome.on_navigation_completed,
+                                         EC.EdgeChrome.on_webview_ready)
+
+    cancelled = set()
+
+    def on_navigation_start(self, sender, args):
+        uri = str(args.Uri)
+        if not allowed(uri):
+            args.Cancel = True
+            cancelled.add(int(args.NavigationId))
+            P.log_event('warning', f'Stopped the Ellis window from opening {uri[:200]}')
+            return
+        orig_start(self, sender, args)
+
+    def on_navigation_completed(self, sender, args):
+        if int(args.NavigationId) in cancelled:         # the page did not change: nothing to set up again
+            cancelled.discard(int(args.NavigationId))
+            return
+        if allowed(str(sender.Source)):                 # never hand the API to anything else
+            orig_done(self, sender, args)
+
+    def on_new_window_request(self, sender, args):
+        args.set_Handled(True)
+        uri = str(args.get_Uri())
+        if uri.lower().startswith('https://') and bool(args.IsUserInitiated):
+            os.startfile(uri)
+
+    def on_webview_ready(self, sender, args):
+        orig_ready(self, sender, args)
+        try:
+            self.webview.AllowExternalDrop = False
+        except Exception:
+            log_crash('AllowExternalDrop')
+
+    EC.EdgeChrome.on_navigation_start = on_navigation_start
+    EC.EdgeChrome.on_navigation_completed = on_navigation_completed
+    EC.EdgeChrome.on_new_window_request = on_new_window_request
+    EC.EdgeChrome.on_webview_ready = on_webview_ready
+
+
+def run_app(tray_mode=False, smoke=False):
+    import webview
+    core = Core(smoke=smoke, tray_mode=tray_mode)
+    api = Api(core)
+    if E.MIGRATED:
+        core.notice('info', f'Settings, quarantine and hardening backup from {os.path.basename(E.OLD_APP_DIR)} were copied to {E.APP_DIR}. '
+                            'The old folder was left untouched.')
+    if os.path.isfile(UI_INDEX):
+        src = {'url': UI_INDEX}
+    else:
+        src = {'html': FALLBACK_HTML}
+    width, height, where = 1240, 780, {}
+    try:                                                # open in the middle of the primary monitor
+        prim = next((sc for sc in webview.screens if sc.x == 0 and sc.y == 0), None)
+        if prim:
+            width, height = max(980, min(width, prim.width - 40)), max(620, min(height, prim.height - 80))
+            where = {'screen': prim}
+    except Exception:
+        pass
+    window = webview.create_window(WINDOW_TITLE, js_api=api, width=width, height=height, min_size=(980, 620), **where,
+                                   hidden=tray_mode and not smoke, background_color='#f6f4ef', text_select=True, **src)
+    lock_window(window, 'html' in src)
+    core.window = window
+    window.events.closing += core.on_closing
+    if not smoke:
+        listen_for_second_instance(core)
+        if FROZEN:
+            core.sync_explorer_menu()
+
+        def first_requests():
+            if window.events.loaded.wait(60):
+                core.take_requests(delay=0.8)
+        threading.Thread(target=first_requests, name='scan-request', daemon=True).start()
+        if P.start_with_windows_value() and not core.settings.get('start_with_windows'):
+            core.settings['start_with_windows'] = True          # the installer set it: show it as on
+            core._save_settings()
+        if FROZEN and core.settings.get('start_with_windows') and P.start_with_windows_value() != launcher_command():
+            try:
+                P.set_start_with_windows(True, launcher_command())      # keep the Run entry pointing at this install
+            except OSError:
+                pass
+        if tray_mode or core.settings.get('realtime'):
+            core.start_monitor()
+        core.start_auto()
+    core.start_tray()
+    core.refresh_defender()
+    result = {'code': 0}
+
+    def after_start():
+        if not smoke:
+            return
+        ok = window.events.loaded.wait(60)
+        bridge = None
+        if ok:
+            for _ in range(50):
+                try:
+                    bridge = window.evaluate_js('typeof window.pywebview === "object" && typeof window.pywebview.api.get_state')
+                except Exception:
+                    bridge = None
+                if bridge == 'function':
+                    break
+                time.sleep(0.2)
+        if ok and bridge == 'function':
+            out('SMOKE OK')
+            write_text(SMOKE_FILE, 'SMOKE OK\n')
+        else:
+            msg = f'SMOKE FAIL: page loaded={ok}, js bridge={bridge!r}'
+            out(msg)
+            write_text(SMOKE_FILE, msg + '\n')
+            result['code'] = 1
+        time.sleep(5)
+        core.quit()
+
+    try:
+        webview.start(after_start, private_mode=True, storage_path=os.path.join(E.APP_DIR, 'webview'),
+                      icon=window_icon_path())
+    finally:
+        core.quitting = True
+        core.stop_tray()
+        if core.monitor:
+            core.monitor.stop()
+        if core.scan_cancel:
+            core.scan_cancel.set()
+    return result['code']
+
+
+def main():
+    args = sys.argv[1:]
+    try:        # programs started by bare name also search the current folder: never let that be Downloads
+        os.chdir(E.APP_DIR if os.path.isdir(E.APP_DIR) else V.system_dir())
+    except OSError:
+        pass
+    be_gentle()
+    if '--selftest' in args:
+        return run_selftest_mode()
+    smoke = '--smoketest' in args
+    scan = args[args.index('--scan') + 1:] if '--scan' in args else []
+    if scan:
+        try:
+            queue_scan_request(scan)
+        except OSError:
+            log_crash('scan request')
+    if not smoke and not acquire_single_instance():
+        if '--tray' not in args:
+            signal_first_instance()
+        return 0
+    return run_app(tray_mode='--tray' in args, smoke=smoke)
+
+
+if __name__ == '__main__':
+    try:
+        code = main()
+    except SystemExit:
+        raise
+    except BaseException:
+        log_crash('fatal')
+        code = 2
+    try:
+        sys.stdout and sys.stdout.flush()
+    except Exception:
+        pass
+    os._exit(code or 0)

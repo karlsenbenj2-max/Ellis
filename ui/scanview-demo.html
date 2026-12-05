@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="modern">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ScanView demo</title>
+<link rel="stylesheet" href="scanview.css">
+<style>
+  /* A stand-in for the app's theme variables (style.css), so the module is tested the way it is used. */
+  :root[data-theme="modern"] {
+    --paper: #0e1012; --surface: #15181b; --raised: #1b1f23; --raised-2: #22272c;
+    --ink: #e4e8eb; --ink-2: #a3adb6; --ink-3: #7d8790;
+    --line: #2a3036; --line-2: #1f2428; --line-3: #3a424a;
+    --rust: #ff7a2f; --rust-hover: #ff9152; --on-rust: #0e1012;
+    --ok: #3fd68a; --critical: #ff5a52; --high: #ff9b3d; --medium: #f2c94c; --low: #3fd68a;
+    --f-mono: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+  }
+  :root[data-theme="legacy"] {
+    --paper: #f6f4ef; --surface: #fbfaf7; --ink: #1d1d1b; --ink-2: #5c5a55; --ink-3: #8a877f;
+    --line: #dcd8cf; --line-2: #e8e4dc; --rust: #b4471f; --rust-hover: #9a3b18; --on-rust: #fff;
+    --hover: #efece5; --sel: #ebe2d6; --critical: #b3261e; --high: #c2610c; --low: #4f6b4a;
+    --f-mono: "Cascadia Mono", Consolas, monospace;
+  }
+  html, body { margin: 0; background: var(--paper); color: var(--ink); }
+  body { font: 13px/1.4 "Segoe UI", system-ui, sans-serif; }
+  .demo-bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    padding: 10px 16px; border-bottom: 1px solid var(--line);
+    font: 11px/1 "Cascadia Mono", Consolas, monospace;
+  }
+  .demo-bar b { color: var(--ink-3); font-weight: 400; letter-spacing: .12em; text-transform: uppercase; margin-right: 8px; }
+  .demo-bar button {
+    height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: 2px;
+    background: transparent; color: var(--ink-2); font: inherit; cursor: pointer;
+  }
+  .demo-bar button:hover { color: var(--ink); border-color: var(--ink-3); }
+  .demo-bar .sep { width: 1px; height: 18px; background: var(--line); margin: 0 6px; }
+  #host { min-height: 470px; }
+  #log {
+    margin: 0 16px 16px; padding: 10px 12px; height: 140px; overflow: auto;
+    border: 1px solid var(--line); color: var(--ink-3);
+    font: 11px/1.5 "Cascadia Mono", Consolas, monospace; white-space: pre-wrap;
+  }
+</style>
+</head>
+<body>
+<div class="demo-bar">
+  <b>ScanView demo</b>
+  <button id="b-threat">Threat scan (1 detection)</button>
+  <button id="b-clean">Threat scan (clean)</button>
+  <button id="b-old">Old backend (no stages)</button>
+  <span class="sep"></span>
+  <button id="b-theme">Theme: modern</button>
+  <button id="b-vis">Hide</button>
+</div>
+<div id="host"></div>
+<pre id="log" aria-label="Event log"></pre>
+
+<script src="scanview.js"></script>
+<script>
+(function () {
+  'use strict';
+  const logEl = document.getElementById('log');
+  const log = (s) => { logEl.textContent = (new Date().toLocaleTimeString() + '  ' + s + '\n' + logEl.textContent).slice(0, 6000); };
+
+  /* ---- a fake backend: same event shapes as app.py, delivered through a 300 ms poll like app.js */
+  const queue = [];
+  const push = (e) => {
+    if (e.type === 'scan_progress') {            // progress events are coalesced, like the real poll()
+      const i = queue.findIndex((q) => q.type === 'scan_progress');
+      if (i >= 0) { queue[i] = e; return; }
+    }
+    queue.push(e);
+  };
+  setInterval(() => {
+    for (const e of queue.splice(0, 400)) {
+      if (e.type !== 'scan_progress') log(e.type + ' ' + JSON.stringify(e).slice(0, 160));
+      ScanView.onEvent(e);
+    }
+  }, 300);
+
+  const STAGES = [
+    { key: 'defs', label: 'Checking threat list', n: 0, ticks: 9 },
+    { key: 'programs', label: 'Scanning running programs', n: 146, ticks: 26 },
+    { key: 'startup', label: 'Scanning startup items', n: 58, ticks: 20 },
+    { key: 'files', label: 'Scanning file system', n: 3880, ticks: 95 },
+  ];
+  const PATHS = {
+    defs: ['iocs.json', 'hash allow list', 'hash deny list'],
+    programs: ['C:\\Windows\\explorer.exe', 'C:\\Program Files\\Mozilla Firefox\\firefox.exe', 'C:\\Windows\\System32\\svchost.exe', 'C:\\Program Files (x86)\\Steam\\steam.exe', 'C:\\Windows\\System32\\RuntimeBroker.exe'],
+    startup: ['C:\\Program Files\\Common Files\\Updater\\update.exe', 'C:\\Users\\Public\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\helper.lnk', 'C:\\Windows\\System32\\Tasks\\OneDrive Standalone Update Task'],
+    files: ['C:\\Users\\Public\\Downloads\\setup-2.4.1.exe', 'C:\\Users\\Public\\Desktop\\notes.txt', 'C:\\Users\\Public\\Downloads\\archive\\photos.zip', 'C:\\Users\\Public\\AppData\\Roaming\\.minecraft\\mods\\sodium-fabric-0.6.jar', 'C:\\Users\\Public\\Downloads\\invoice_0412.pdf'],
+  };
+
+  let timer = 0, paused = false, stopFn = null;
+  const running = () => !!timer;
+
+  function runThreat(withDetection) {
+    if (running()) return log('a scan is already running');
+    paused = false;
+    STAGES.forEach((s) => { s._last = 0; });
+    const t0 = Date.now();
+    let si = 0, tick = 0, scanned = 0, detections = 0, files = 0;
+    const st = STAGES.map((s) => ({ key: s.key, label: s.label, state: 'wait' }));
+    const emitStage = () => push({ type: 'scan_stage', stage: st[si] ? st[si].key : '', stages: st.map((s) => ({ ...s })) });
+    push({ type: 'scan_start', label: 'Threat scan', total: 0 });
+    st[0].state = 'run'; emitStage();
+    const finish = (stopped) => {
+      clearInterval(timer); timer = 0; paused = false;
+      const counts = { critical: 0, high: 0, medium: detections, low: Math.max(0, files - detections) };
+      push({ type: 'scan_done', kind: 'threat', counts, files, scanned, seconds: (Date.now() - t0) / 1000, stopped });
+    };
+    stopFn = () => finish(true);
+    timer = setInterval(() => {
+      if (paused) return;
+      const S = STAGES[si];
+      tick++;
+      const done = S.n ? Math.min(S.n, Math.round(S.n * tick / S.ticks)) : 0;
+      const step = done - (S._last || 0); S._last = done;
+      scanned += step; if (S.key !== 'defs') files += step;
+      if (withDetection && S.key === 'startup' && tick === 12 && !detections) detections = 1;
+      const list = PATHS[S.key];
+      push({ type: 'scan_progress', done, total: S.n, path: list[tick % list.length], scanned, detections });
+      if (tick >= S.ticks) {
+        S._last = 0; tick = 0;
+        st[si].state = 'done'; si++;
+        if (si >= STAGES.length) { emitStage(); return finish(false); }
+        st[si].state = 'run'; emitStage();
+      }
+    }, 120);
+  }
+
+  function runOld() {
+    if (running()) return log('a scan is already running');
+    paused = false;
+    const t0 = Date.now(), total = 3880; let done = 0;
+    push({ type: 'scan_start', label: 'Quick scan', total });
+    const finish = (stopped) => {
+      clearInterval(timer); timer = 0;
+      push({ type: 'scan_done', counts: { critical: 0, high: 1, medium: 0, low: done - 1 }, files: done, seconds: (Date.now() - t0) / 1000, stopped });
+    };
+    stopFn = () => finish(true);
+    timer = setInterval(() => {
+      done = Math.min(total, done + 61);
+      push({ type: 'scan_progress', done, total, path: PATHS.files[done % PATHS.files.length] });
+      if (done >= total) finish(false);
+    }, 120);
+  }
+
+  const api = {
+    pause_scan: () => new Promise((res) => setTimeout(() => {
+      if (!running()) return res({ ok: false, error: 'no scan is running' });
+      paused = true; push({ type: 'scan_paused', paused: true }); res({ ok: true, paused: true });
+    }, 40)),
+    resume_scan: () => new Promise((res) => setTimeout(() => {
+      if (!running()) return res({ ok: false, error: 'no scan is running' });
+      paused = false; push({ type: 'scan_paused', paused: false }); res({ ok: true, paused: false });
+    }, 40)),
+    stop_scan: () => new Promise((res) => setTimeout(() => { if (running() && stopFn) stopFn(); res({ ok: true }); }, 40)),
+  };
+
+  ScanView.mount(document.getElementById('host'), {
+    api,
+    onViewResults: (evt) => log('onViewResults(' + JSON.stringify(evt && evt.counts) + ')'),
+    onClose: () => log('onClose()'),
+  });
+
+  document.getElementById('b-threat').onclick = () => runThreat(true);
+  document.getElementById('b-clean').onclick = () => runThreat(false);
+  document.getElementById('b-old').onclick = runOld;
+  document.getElementById('b-theme').onclick = (e) => {
+    const t = document.documentElement.dataset.theme === 'modern' ? 'legacy' : 'modern';
+    document.documentElement.dataset.theme = t;
+    ScanView.setTheme(t);
+    e.target.textContent = 'Theme: ' + t;
+  };
+  document.getElementById('b-vis').onclick = (e) => {
+    const vis = ScanView.getState().visible;
+    if (vis) ScanView.hide(); else ScanView.show();
+    e.target.textContent = vis ? 'Show' : 'Hide';
+  };
+
+  // expose for scripted checks
+  window.demo = { runThreat, runOld, api, get paused() { return paused; } };
+  if (!/[?&]manual\b/.test(location.search)) runThreat(true);
+})();
+</script>
+</body>
+</html>
