@@ -286,7 +286,14 @@ def _intel_rows(raw, kind):
         import zipfile, io
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
             names = [n for n in z.namelist() if not n.endswith('/')]
-            raw = z.read(names[0])[:200 * MB] if names else b''
+            raw = b''
+            if names:
+                if z.getinfo(names[0]).file_size > 200 * MB:
+                    raise ValueError('the list is larger than expected')
+                with z.open(names[0]) as zf:            # read() with a limit: the size in the header can lie
+                    raw = zf.read(200 * MB + 1)
+                if len(raw) > 200 * MB:
+                    raise ValueError('the list is larger than expected')
     head = raw.lstrip()[:1]
     if head in (b'{', b'['):                               # an error message instead of a list
         try:
@@ -659,16 +666,24 @@ def _fcache():
     return _fc['data']
 
 
+def _cache_key(st):
+    """What must be unchanged for a cached fact about a file to be reused: size, modified time, and also the file's
+    own identity on the disk and its creation time. A different file moved into the same path with the same size and
+    a copied modified time (easy to do on purpose) no longer passes for the one checked earlier. Entries written by
+    earlier versions have the shorter key and are simply checked again once."""
+    return [st.st_size, st.st_mtime_ns, getattr(st, 'st_ino', 0), getattr(st, 'st_birthtime_ns', 0)]
+
+
 def cache_get(path, st, part):
     with _fc_lock:
         e = _fcache().get(path.lower())
-        if e and e.get('k') == [st.st_size, st.st_mtime_ns]:
+        if e and e.get('k') == _cache_key(st):
             return e.get(part)
     return None
 
 
 def cache_put(path, st, part, value):
-    key, k = path.lower(), [st.st_size, st.st_mtime_ns]
+    key, k = path.lower(), _cache_key(st)
     with _fc_lock:
         f = _fcache()
         e = f.pop(key, None)

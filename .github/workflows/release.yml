@@ -59,6 +59,11 @@ jobs:
           & '${{ steps.py.outputs.python-path }}' -m pip install --disable-pip-version-check --require-hashes -r requirements-build.txt
           if ($LASTEXITCODE -ne 0) { throw 'pip install failed' }
 
+      - name: Run the tests
+        run: |
+          & '${{ steps.py.outputs.python-path }}' -m unittest discover -s tests -t .
+          if ($LASTEXITCODE -ne 0) { throw 'The tests failed' }
+
       - name: Build the app and the installer
         run: |
           $env:ELLIS_PYTHON = '${{ steps.py.outputs.python-path }}'

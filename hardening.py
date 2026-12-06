@@ -185,13 +185,31 @@ def legacy_backup(folder):
     return {'s': s, 'asr': asr}
 
 
+LEGACY_NAME, LEGACY_DONE = 'hardening-backup.json', 'hardening-backup.imported.json'
+
+
 def _legacy_lines(folder):
+    """The line that feeds an old file backup to the script. Its values travel inside the script; the elevated script
+    never touches the file itself (see retire_legacy_backup)."""
     leg = legacy_backup(folder)
     if not leg:
         return [], []
-    path = os.path.join(folder, 'hardening-backup.json')
-    return ([f'try {{ Read-GBackup {V.ps_quote(json.dumps(leg))} }} catch {{ }}'],
-            [f'Remove-Item -LiteralPath {V.ps_quote(path)} -Force -ErrorAction SilentlyContinue'])
+    return [f'try {{ Read-GBackup {V.ps_quote(json.dumps(leg))} }} catch {{ }}'], []
+
+
+def retire_legacy_backup(folder):
+    """Call once a hardening or undo script that carried the old file backup has started: renames the file so it is
+    not offered again. Done as the user, by Ellis, not by the administrator script: an elevated delete in a folder
+    any program can redirect would delete whatever that program pointed it at. The renamed file is kept (a copy of
+    the settings as they were), and Ellis never reads it again."""
+    src, dst = os.path.join(folder, LEGACY_NAME), os.path.join(folder, LEGACY_DONE)
+    try:
+        if os.path.isfile(src) and not os.path.islink(src):
+            os.replace(src, dst)
+            return True
+    except OSError:
+        pass
+    return False
 
 
 def build_harden_script(choices, folder):

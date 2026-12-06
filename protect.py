@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
 """Ellis protection: settings, quarantine, real-time monitor, ransomware tripwire, Windows hardening script."""
-import os, re, json, time, ctypes, shutil, hashlib, threading, subprocess, datetime
+import os, re, json, time, ctypes, shutil, hashlib, threading, subprocess, datetime, collections
 from ctypes import wintypes
 import engine as E
 import syscheck as S
@@ -360,27 +360,58 @@ def should_auto_quarantine(r, settings):
             and E.user_writable(r.get('path') or '') and not quarantine_refused(r.get('path') or ''))
 
 
+class _Changed(Exception):
+    """The file is not the one that was scanned, or changed while it was being copied."""
+
+
+CHANGED_MSG = ('the file changed after it was scanned, so Ellis left it where it is. Scan it again, then decide.')
+
+
+def _write_synced(path, data):
+    """Writes a small file so that it is really on the disk before the caller goes on (a power cut right after
+    quarantine removes the original must not leave an empty copy behind)."""
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
 def quarantine(path, r=None):
-    """Moves a file into quarantine. Returns (ok, message)."""
+    """Moves a file into quarantine. Returns (ok, message).
+
+    The order is what keeps the file safe: copy it, force the copy and its record to disk, check that the copy is
+    complete and that the file is still the one that was scanned, and only then remove the original. Whatever goes
+    wrong before the last step (disk full, Ellis closed, power cut) leaves the original untouched."""
     if not os.path.isfile(path):
         return False, 'file not found'
     why = quarantine_refused(path)
     if why:
         log_event('info', f'did not quarantine {path}: part of Windows')
         return False, why
-    st = os.stat(path)
+    try:
+        st = os.stat(path)
+    except OSError as e:
+        return False, f'could not quarantine: {e}'
+    want = str((r or {}).get('sha256') or '').lower()
     h = hashlib.sha256()
     qid = datetime.datetime.now().strftime('%Y%m%d-%H%M%S-') + os.urandom(3).hex()
     d = os.path.join(E.QDIR, qid)
-    os.makedirs(d, exist_ok=True)
+    payload = os.path.join(d, 'payload.bin')
     try:
-        with open(path, 'rb') as fi, open(os.path.join(d, 'payload.bin'), 'wb') as fo:
+        os.makedirs(d, exist_ok=True)
+        with open(path, 'rb') as fi, open(payload, 'wb') as fo:
             while True:
                 c = fi.read(4 * E.MB)
                 if not c:
                     break
                 h.update(c)
                 fo.write(c.translate(XOR))
+            fo.flush()
+            os.fsync(fo.fileno())
+        if len(want) == 64 and h.hexdigest() != want:
+            raise _Changed()
         zone = ''
         try:
             with open(path + ':Zone.Identifier', encoding='utf-8', errors='replace') as f:
@@ -391,12 +422,16 @@ def quarantine(path, r=None):
                 'sha256': h.hexdigest(), 'quarantined_at': datetime.datetime.now().isoformat(timespec='seconds'),
                 'level': (r or {}).get('level', '?'), 'score': (r or {}).get('score', 0), 'verdict': (r or {}).get('verdict', ''),
                 'reasons': [t for p, t, x in sorted((r or {}).get('reasons', []), key=lambda z: -z[0])[:8]], 'zone': zone}
-        with open(os.path.join(d, 'meta.json'), 'w', encoding='utf-8') as f:
-            json.dump(meta, f, indent=1)
-        if os.path.getsize(os.path.join(d, 'payload.bin')) != st.st_size:
-            raise OSError('copy incomplete')
+        _write_synced(os.path.join(d, 'meta.json'), json.dumps(meta, indent=1))
+        now = os.stat(path)
+        if os.path.getsize(payload) != st.st_size or (now.st_size, now.st_mtime_ns) != (st.st_size, st.st_mtime_ns):
+            raise _Changed()                    # written to while it was being copied: the copy may be incomplete
         os.chmod(path, 0o666)
         os.remove(path)
+    except _Changed:
+        shutil.rmtree(d, ignore_errors=True)
+        log_event('info', f'did not quarantine {path}: it changed after the scan')
+        return False, CHANGED_MSG
     except PermissionError:
         shutil.rmtree(d, ignore_errors=True)
         return False, ('the file is in use or protected. Close the program using it (or end it in Task Manager), '
@@ -451,30 +486,72 @@ def _restore_target(meta):
     return dest
 
 
+def _free_name(dest):
+    """dest, or "name (restored).ext", "name (restored 2).ext"... : the first one that nothing is using."""
+    if not os.path.lexists(dest):
+        return dest
+    b, e = os.path.splitext(dest)
+    for i in range(1, 1000):
+        cand = f'{b} (restored){e}' if i == 1 else f'{b} (restored {i}){e}'
+        if not os.path.lexists(cand):
+            return cand
+    raise ValueError('there are too many restored copies of this file in that folder already')
+
+
 def quarantine_restore(qid):
+    """Puts a quarantined file back and returns where it went. Never overwrites a file: if the name is taken, the
+    restored copy gets "(restored)" added. The copy is written under a temporary name, forced to disk and checked
+    against the fingerprint taken when it was quarantined; only then does it get its real name, and only after that
+    is it removed from quarantine. A failure on the way leaves the item in quarantine and nothing half-written."""
     d = _qdir(qid)
     with open(os.path.join(d, 'meta.json'), encoding='utf-8') as f:
         meta = json.load(f)
     dest = _restore_target(meta)
-    if os.path.exists(dest):
-        b, e = os.path.splitext(dest)
-        dest = f'{b} (restored){e}'
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
-    with open(os.path.join(d, 'payload.bin'), 'rb') as fi, open(dest, 'wb') as fo:
-        while True:
-            c = fi.read(4 * E.MB)
-            if not c:
+    folder = os.path.dirname(dest)
+    os.makedirs(folder, exist_ok=True)
+    tmp = os.path.join(folder, f'.ellis-restore-{os.urandom(4).hex()}.tmp')
+    h, n = hashlib.sha256(), 0
+    try:
+        with open(os.path.join(d, 'payload.bin'), 'rb') as fi, open(tmp, 'xb') as fo:
+            while True:
+                c = fi.read(4 * E.MB)
+                if not c:
+                    break
+                c = c.translate(XOR)
+                h.update(c)
+                n += len(c)
+                fo.write(c)
+            fo.flush()
+            os.fsync(fo.fileno())
+        want, size = meta.get('sha256'), meta.get('size')
+        if (isinstance(want, str) and len(want) == 64 and h.hexdigest() != want.lower()) \
+                or (isinstance(size, int) and not isinstance(size, bool) and size != n):
+            raise ValueError('the copy in quarantine is damaged (it no longer matches the file that was quarantined), '
+                             'so it was not restored. It is still in quarantine')
+        for _ in range(50):
+            final = _free_name(dest)
+            try:
+                os.rename(tmp, final)           # on Windows this fails if the name was taken meanwhile: never overwrites
                 break
-            fo.write(c.translate(XOR))
+            except FileExistsError:
+                continue
+        else:
+            raise ValueError('could not find a free name for the restored file')
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
     if meta.get('zone'):
         try:
-            with open(dest + ':Zone.Identifier', 'w', encoding='utf-8') as f:
+            with open(final + ':Zone.Identifier', 'w', encoding='utf-8') as f:
                 f.write(meta['zone'])     # keep Windows' "downloaded from the internet" warning
         except OSError:
             pass
     shutil.rmtree(d, ignore_errors=True)
-    log_event('action', f'restored {qid} -> {dest}')
-    return dest
+    log_event('action', f'restored {qid} -> {final}')
+    return final
 
 
 def quarantine_delete(qid):
@@ -615,12 +692,31 @@ class DirWatcher(threading.Thread):
 class Monitor(threading.Thread):
     """Cheap checks in one loop: watched folders when Windows reports a change (and every 30 s anyway), new processes
     every 2 s, network every 10 s, start-up entries every minute, Defender status every 5 min. Calls emit(event_dict)
-    for anything notable."""
+    for anything notable.
+
+    Files are scanned on a second thread, fed through a bounded queue, so a folder that suddenly fills with thousands
+    of files cannot hold up the process, tripwire and Run-box checks. Every check records whether it last worked
+    (status()), which is what the "Protected" readout is built from."""
+
+    CHECKS = (('files', 'rt_files', 1), ('processes', 'rt_processes', 1), ('tripwire', 'tripwire', 1),
+              ('clickfix', 'rt_clickfix', 2), ('network', 'rt_network', 5), ('persistence', 'rt_persistence', 30),
+              ('defender', 'rt_defender', 150), ('drives', 'rt_usb', 2))        # name, setting, every N ticks of 2 s
+    SCAN_QUEUE_MAX = 2000                   # new files waiting to be scanned; more than this wait in the folder listing
+    RETRY_DELAYS = (5, 15, 45, 120)         # seconds between tries for a file that could not be read (still locked)
+    FAILS_TO_REPORT = 3                     # failures in a row before a check counts as not working
+    NET_SEEN_MAX = 20000
 
     def __init__(self, settings, emit):
-        super().__init__(daemon=True)
+        super().__init__(daemon=True, name='monitor')
         self.settings, self.emit = settings, emit
         self.stop_ev = threading.Event()
+        self.started_at = self.beat = time.time()
+        self.health = {}                    # check name -> {'ok_at': time, 'fails': in a row, 'error': last error}
+        self.start_error = ''
+        self.scan_q, self.scan_keys = collections.deque(), set()
+        self.scan_cv = threading.Condition()
+        self.retries, self.retry_due = {}, {}       # path key -> tries so far; path key -> (when, path, why)
+        self.scan_thread = None
         self.seen_files, self.pending = {}, {}
         self.known_pids, self.checked_exes, self.net_seen = set(), {}, set()
         self.auto, self.mru, self.trip = {}, {}, {}
@@ -630,6 +726,80 @@ class Monitor(threading.Thread):
 
     def stop(self):
         self.stop_ev.set()
+        with self.scan_cv:
+            self.scan_cv.notify_all()
+
+    def status(self):
+        """What is working right now: {'alive', 'beat_age' (seconds since the loop last went round), 'start_error',
+        'queued', 'checks': {name: {'enabled', 'ok', 'error'}}}. A check is not ok after FAILS_TO_REPORT failures in
+        a row."""
+        now = time.time()
+        checks = {}
+        for name, key, every in self.CHECKS:
+            h = self.health.get(name) or {}
+            checks[name] = {'enabled': bool(self.settings.get(key, True)),
+                            'ok': h.get('fails', 0) < self.FAILS_TO_REPORT, 'error': h.get('error', '')}
+        return {'alive': self.is_alive() and not self.stop_ev.is_set(), 'beat_age': now - self.beat,
+                'start_error': self.start_error, 'queued': len(self.scan_q), 'checks': checks}
+
+    # --- the file-scan queue
+    def queue_scan(self, path, why, urgent=False):
+        """Hands a file to the scan thread. False if the queue is full (the caller keeps the file as pending, so it
+        is offered again at the next folder listing: nothing is dropped). urgent: a program that just started."""
+        key = path.lower()
+        with self.scan_cv:
+            if key in self.scan_keys:
+                return True
+            if len(self.scan_q) >= self.SCAN_QUEUE_MAX and not urgent:
+                return False
+            if urgent:
+                self.scan_q.appendleft((path, why))
+            else:
+                self.scan_q.append((path, why))
+            self.scan_keys.add(key)
+            self.scan_cv.notify()
+        return True
+
+    def _scan_loop(self):
+        background_thread(True)
+        while not self.stop_ev.is_set():
+            with self.scan_cv:
+                while not self.scan_q and not self.stop_ev.is_set():
+                    self.scan_cv.wait(1.0)
+                if self.stop_ev.is_set():
+                    return
+                path, why = self.scan_q.popleft()
+                self.scan_keys.discard(path.lower())
+            try:
+                self.scan_one(path, why)
+            except Exception as e:
+                log_event('error', f'file scan: {e.__class__.__name__}: {e} [{path}]')
+                self._unreadable(path, why, f'scanner error: {e.__class__.__name__}')
+
+    def _unreadable(self, path, why, error):
+        """A new file could not be read (usually still locked by the program writing it). It is tried again a few
+        times; if it still cannot be read, that is said in the log instead of passing as checked."""
+        key = path.lower()
+        n = self.retries.get(key, 0)
+        if n < len(self.RETRY_DELAYS):
+            self.retries[key] = n + 1
+            self.retry_due[key] = (time.time() + self.RETRY_DELAYS[n], path, why)
+            return
+        self.retries.pop(key, None)
+        if os.path.exists(path):
+            self.say('info', f'Could not check {os.path.basename(path)}: {error}',
+                     'Ellis tried several times and could not read this file, so it has NOT been checked. '
+                     'Close the program using it, then scan it from the Scan page.', path)
+
+    def poll_retries(self):
+        now = time.time()
+        for key, (due, path, why) in list(self.retry_due.items()):
+            if due <= now:
+                del self.retry_due[key]
+                if os.path.exists(path):
+                    self.queue_scan(path, why)
+                else:
+                    self.retries.pop(key, None)
 
     def sync_watchers(self, roots):
         want = dict(roots)
@@ -663,6 +833,10 @@ class Monitor(threading.Thread):
         r = rs[0]
         if r.get('allowed'):
             return r
+        if r.get('error') and r['level'] == 'low':
+            self._unreadable(path, why, r['error'])
+            return r
+        self.retries.pop(path.lower(), None)
         if r['level'] == 'low':
             self.emit({'time': datetime.datetime.now().strftime('%H:%M:%S'), 'level': 'low',
                        'title': f'{why}: {r["name"]} - {r["verdict"]}', 'detail': '', 'path': path, 'result': r})
@@ -695,29 +869,49 @@ class Monitor(threading.Thread):
             if s.get('tripwire'):
                 self.trip = {p: file_sig(p) for p in tripwire_setup()}
         except Exception as e:
+            self.start_error = f'{e.__class__.__name__}: {e}'
             self.say('info', f'monitor start-up problem: {e}')
+        self.scan_thread = threading.Thread(target=self._scan_loop, name='monitor-scan', daemon=True)
+        self.scan_thread.start()
         self.say('info', 'Real-time protection started')
         tick = 0
-        while not self.stop_ev.wait(2.0):
-            tick += 1
-            for name, fn, every in (('files', self.poll_files, 1), ('processes', self.poll_processes, 1),
-                                    ('tripwire', self.poll_tripwire, 1), ('clickfix', self.poll_clickfix, 2),
-                                    ('network', self.poll_network, 5), ('persistence', self.poll_persistence, 30),
-                                    ('defender', self.poll_defender, 150), ('drives', self.poll_drives, 2)):
-                if tick % every:
-                    continue
-                key = {'files': 'rt_files', 'processes': 'rt_processes', 'tripwire': 'tripwire', 'clickfix': 'rt_clickfix',
-                       'network': 'rt_network', 'persistence': 'rt_persistence', 'defender': 'rt_defender', 'drives': 'rt_usb'}[name]
-                if not s.get(key, True):
-                    continue
+        try:
+            while not self.stop_ev.wait(2.0):
+                tick += 1
+                self.beat = time.time()
+                for name, key, every in self.CHECKS:
+                    if tick % every or not s.get(key, True):
+                        continue
+                    self.run_check(name)
                 try:
-                    fn()
+                    self.poll_retries()
+                    if tick % 5 == 0 and TOAST['held']:
+                        flush_held_toasts()
                 except Exception as e:
-                    log_event('error', f'{name} monitor: {e.__class__.__name__}: {e}')
-            if tick % 5 == 0 and TOAST['held']:
-                flush_held_toasts()
-        self.stop_watchers()
-        self.say('info', 'Real-time protection stopped')
+                    log_event('error', f'monitor: {e.__class__.__name__}: {e}')
+        finally:
+            self.stop_ev.set()                  # if the loop ever dies, say so: realtime_on() must not stay true
+            with self.scan_cv:
+                self.scan_cv.notify_all()
+            self.stop_watchers()
+            self.say('info', 'Real-time protection stopped')
+
+    def run_check(self, name):
+        """One check, with its result recorded for status(). The first failure of a run is logged, and so is the
+        recovery: a check that fails every 2 seconds must not fill the log."""
+        h = self.health.setdefault(name, {'ok_at': 0.0, 'fails': 0, 'error': ''})
+        try:
+            getattr(self, 'poll_' + name)()
+        except Exception as e:
+            h['fails'] += 1
+            h['error'] = f'{e.__class__.__name__}: {e}'[:200]
+            if h['fails'] in (1, self.FAILS_TO_REPORT):
+                log_event('error', f'{name} monitor: {h["error"]}')
+            return False
+        if h['fails'] >= self.FAILS_TO_REPORT:
+            log_event('info', f'{name} monitor: working again')
+        h['ok_at'], h['fails'], h['error'] = time.time(), 0, ''
+        return True
 
     # --- USB sticks and other removable drives
     def poll_drives(self):
@@ -770,10 +964,11 @@ class Monitor(threading.Thread):
                     continue
                 changed += self.seen_files.get(p) != sig
                 if self.pending.get(p) == real:         # unchanged for one full poll: download finished
-                    self.pending.pop(p, None)
-                    self.seen_files[p] = sig
                     where = 'Start-up folder' if '\\startup\\' in p.lower() else 'New file'
-                    self.scan_one(p, where)
+                    if self.queue_scan(p, where):
+                        self.pending.pop(p, None)
+                        self.seen_files[p] = sig
+                    # queue full: it stays pending and is offered again at the next listing
                 else:
                     self.pending[p] = real
         for p in list(self.seen_files):
@@ -820,11 +1015,14 @@ class Monitor(threading.Thread):
             path = p['path']
             if path and E.user_writable(path) and path.lower() not in self.checked_exes:
                 self.checked_exes[path.lower()] = True
-                self.scan_one(path, f'Program started (PID {p["pid"]})')
+                self.queue_scan(path, f'Program started (PID {p["pid"]})', urgent=True)
 
     # --- programs from user folders opening internet connections for the first time
     def poll_network(self):
-        fresh = [c for c in S.tcp_table() if c['state'] == 'ESTABLISHED' and not S.is_private(c['remote'])
+        table = S.tcp_table()
+        if len(self.net_seen) > self.NET_SEEN_MAX:          # weeks in the tray: keep only connections that still exist
+            self.net_seen &= {(c['pid'], c['remote']) for c in table}
+        fresh = [c for c in table if c['state'] == 'ESTABLISHED' and not S.is_private(c['remote'])
                  and (c['pid'], c['remote']) not in self.net_seen]
         if not fresh:
             return
@@ -891,10 +1089,52 @@ class Monitor(threading.Thread):
                      'If you did not turn it off, malware may have done it. Turn it back on in Windows Security.')
 
 
+# ----------------------------------------------------------------------------- is this PC protected right now?
+BEAT_LIMIT = 180                 # seconds without the monitor loop going round before it counts as stuck
+CHECK_WORDS = {'files': 'the check of new files', 'processes': 'the check of programs as they start',
+               'tripwire': 'the ransomware tripwire', 'clickfix': 'the Run-box (ClickFix) check',
+               'network': 'the network check', 'persistence': 'the start-up entry check',
+               'defender': 'the watch on Microsoft Defender', 'drives': 'the USB drive check'}
+CORE_CHECKS = ('files', 'processes')       # without these, real-time protection is not doing its main job
+
+
+def protection_summary(rt_on, mon, av_mode, av_pending=False):
+    """The one place that decides what the status readout says. Returns {'state', 'problems'} where state is
+    'protected', 'partial', 'checking' or 'off', and problems is plain text, most important first.
+
+    'protected' needs ALL of: the monitor running and its loop going round, the new-file and new-program checks
+    switched on, no enabled check failing repeatedly, and an antivirus (Defender or another) known to be active.
+    Anything Ellis cannot confirm counts against it: unknown is never shown as protected.
+    rt_on: the monitor thread is alive. mon: Monitor.status() or None. av_mode: 'active', 'passive', 'off' or
+    'unknown'. av_pending: the first antivirus query has not answered yet."""
+    if not rt_on or not mon or not mon.get('alive'):
+        return {'state': 'off', 'problems': ['Real-time protection is off.']}
+    problems = []
+    if mon.get('beat_age', 0) > BEAT_LIMIT:
+        problems.append('Real-time protection has stopped responding. Turn it off and on again, or restart Ellis.')
+    checks = mon.get('checks') or {}
+    for name in CORE_CHECKS:
+        if not (checks.get(name) or {}).get('enabled', True):
+            problems.append(f'{CHECK_WORDS[name][0].upper()}{CHECK_WORDS[name][1:]} is switched off in Settings.')
+    for name, c in checks.items():
+        if c.get('enabled') and not c.get('ok', True):
+            problems.append(f'{CHECK_WORDS.get(name, name)[0].upper()}{CHECK_WORDS.get(name, name)[1:]} keeps failing'
+                            + (f' ({c["error"]})' if c.get('error') else '') + '.')
+    if mon.get('start_error'):
+        problems.append('Real-time protection started with a problem: ' + mon['start_error'])
+    if av_mode == 'off':
+        problems.append('No antivirus is active: Microsoft Defender is off and no other antivirus was found.')
+    elif av_mode not in ('active', 'passive'):
+        if av_pending and not problems:
+            return {'state': 'checking', 'problems': ['Checking which antivirus is active.']}
+        problems.append('Ellis could not confirm that an antivirus is active.')
+    return {'state': 'partial' if problems else 'protected', 'problems': problems}
+
+
 # ----------------------------------------------------------------------------- hardening (hardening.py)
 from hardening import (ASR_RECOMMENDED, HARDEN_ITEMS, HARDEN_BACKUP, HARDEN_KEY, build_harden_script, build_undo_script,
                         write_reading_copy, harden_backup_exists, run_harden_script, legacy_backup,
-                        managed_pc)  # noqa: E402,F401
+                        managed_pc, retire_legacy_backup)  # noqa: E402,F401
 
 
 RUN_VALUE, OLD_RUN_VALUES = 'Ellis', ('Port' + 'cullis', 'Guardian')

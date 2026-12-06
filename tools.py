@@ -739,11 +739,19 @@ def temp_delete(root, min_age=TEMP_MIN_AGE, cancel=None):
 
 
 # ============================================================================= restore point
+# The two scripts below run as administrator, from memory (elevate.run_as_admin). They report back through their exit
+# code only. An earlier version had them write a result file into Ellis's data folder; any program running as the user
+# can turn that folder into a link, and the administrator's write would then have landed wherever the link pointed.
+# An elevated script must never write to, or delete from, a place an ordinary program controls.
+RESTORE_CODES = {0: ('created', 'Restore point created.'),
+                 10: ('limited', ''),
+                 11: ('failed', 'Windows did not create a restore point. System Protection may be off for the system drive.'),
+                 12: ('failed', 'Windows reported an error while making the restore point. System Protection may be off '
+                                'for the system drive (Control Panel > Recovery > Configure System Restore).')}
 RESTORE_PS = r'''
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$result = __RESULT__
-$r = [ordered]@{ ok = $false; state = 'failed'; message = '' }
+$code = 12
 try {
   $before = Get-Date
   $w = $null
@@ -751,36 +759,25 @@ try {
   $last = Get-ComputerRestorePoint -ErrorAction SilentlyContinue | Sort-Object SequenceNumber | Select-Object -Last 1
   $made = $false
   if ($last) { $made = ($last.Description -eq 'Ellis restore point') -and ($last.ConvertToDateTime($last.CreationTime) -ge $before.AddMinutes(-2)) }
-  if ($made) { $r.ok = $true; $r.state = 'created'; $r.message = 'Restore point created.' }
-  elseif ($w) { $r.state = 'limited'; $r.message = [string]($w | Select-Object -First 1) }
-  else { $r.state = 'failed'; $r.message = 'Windows did not create a restore point. System Protection may be off for the system drive.' }
+  if ($made) { $code = 0 } elseif ($w) { $code = 10 } else { $code = 11 }
 } catch {
-  $r.message = "$_"
+  $code = 12
 }
-$r | ConvertTo-Json -Compress | Set-Content -LiteralPath $result -Encoding UTF8
+Stop-G $code
 '''
-
 
 
 OFFLINE_PS = r'''
 $ErrorActionPreference = 'Stop'
-$result = __RESULT__
-$r = [ordered]@{ ok = $false; message = '' }
+$code = 1
 try {
-  $r | ConvertTo-Json -Compress | Set-Content -LiteralPath $result -Encoding UTF8
   Start-MpWDOScan
-  $r.ok = $true; $r.message = 'Windows is restarting into the Microsoft Defender Offline scan.'
+  $code = 0
 } catch {
-  $r.message = "$_"
+  $code = 1
 }
-$r | ConvertTo-Json -Compress | Set-Content -LiteralPath $result -Encoding UTF8
+Stop-G $code
 '''
-
-
-def admin_script(template, result_file):
-    """The script with its result file filled in. It is run from memory (elevate.run_as_admin), never saved, so no
-    other program can swap it before Windows runs it as administrator. Only the result comes back through a file."""
-    return template.replace('__RESULT__', V.ps_quote(result_file))
 
 
 # ---------------------------------------------------------------------- recommended add-ons
@@ -1106,40 +1103,29 @@ class Tools:
                 'folders': r['folders'], 'path': root}
 
     # ------------------------------------------------------------------ restore point
-    def result_path(self, name):
+    def drop_old_files(self):
+        """Removes what earlier versions left in the tools folder (scripts and result files). Done here, as the
+        user, never by an elevated script."""
         d = os.path.join(self.app_dir, 'tools')
-        os.makedirs(d, exist_ok=True)
-        for old in ('restore-point.ps1', 'offline-scan.ps1'):        # scripts older versions saved here
+        for old in ('restore-point.ps1', 'offline-scan.ps1', 'restore-point-result.json', 'offline-scan-result.json'):
             try:
                 os.remove(os.path.join(d, old))
             except OSError:
                 pass
-        p = os.path.join(d, name)
-        try:
-            os.remove(p)
-        except OSError:
-            pass
-        return p
 
     def restore_point(self):
         with self.lock:
             if self.restore_busy:
                 return {'ok': False, 'error': 'A restore point is already being made.'}
             self.restore_busy = True
-        try:
-            res_file = self.result_path('restore-point-result.json')
-            script = admin_script(RESTORE_PS, res_file)
-        except Exception:
-            with self.lock:
-                self.restore_busy = False
-            raise
-        threading.Thread(target=self._restore_worker, args=(script, res_file), name='restore-point', daemon=True).start()
+        self.drop_old_files()
+        threading.Thread(target=self._restore_worker, name='restore-point', daemon=True).start()
         return {'ok': True, 'note': RESTORE_NOTE}
 
-    def _restore_worker(self, script, res_file):
+    def _restore_worker(self, verb='runas'):
         ev = {'ok': False, 'state': 'failed', 'message': ''}
         try:
-            state, val = V.run_as_admin(script, wait=RESTORE_TIMEOUT)
+            state, val = V.run_as_admin(RESTORE_PS, wait=RESTORE_TIMEOUT, verb=verb)
             if state == 'cancelled':
                 ev.update(state='cancelled', message='The admin prompt was cancelled, so no restore point was made.')
                 return
@@ -1149,15 +1135,10 @@ class Tools:
             if state == 'error':
                 ev['message'] = f'Windows could not start PowerShell as administrator: {val}'
                 return
-            try:
-                with open(res_file, encoding='utf-8-sig') as f:
-                    r = json.load(f)
-            except (OSError, ValueError):
-                r = {}
-            if not r:
+            if state != 'done' or val not in RESTORE_CODES:
                 ev['message'] = 'The restore point script did not report back.'
                 return
-            ev.update(ok=bool(r.get('ok')), state=str(r.get('state') or 'failed'), message=str(r.get('message') or ''))
+            ev.update(ok=val == 0, state=RESTORE_CODES[val][0], message=RESTORE_CODES[val][1])
             if ev['state'] == 'limited':
                 ev['message'] = ('Windows skipped it: a restore point was already made in the last 24 hours, and Windows '
                                  'allows one per day by default. The existing one can still be used.')
@@ -1176,35 +1157,25 @@ class Tools:
             if getattr(self, 'offline_busy', False):
                 return {'ok': False, 'error': 'Already starting.'}
             self.offline_busy = True
-        try:
-            res_file = self.result_path('offline-scan-result.json')
-            p = admin_script(OFFLINE_PS, res_file)
-        except Exception:
-            with self.lock:
-                self.offline_busy = False
-            raise
-        threading.Thread(target=self._offline_worker, args=(p, res_file), name='offline-scan', daemon=True).start()
+        self.drop_old_files()
+        threading.Thread(target=self._offline_worker, name='offline-scan', daemon=True).start()
         return {'ok': True}
 
-    def _offline_worker(self, script, res_file):
+    def _offline_worker(self, verb='runas'):
         ev = {'ok': False, 'state': 'failed', 'message': ''}
         try:
-            state, val = V.run_as_admin(script, wait=300)
+            state, val = V.run_as_admin(OFFLINE_PS, wait=300, verb=verb)
             if state == 'cancelled':
                 ev.update(state='cancelled', message='The admin prompt was cancelled, so nothing changed.')
                 return
             if state == 'error':
                 ev['message'] = f'Windows could not start PowerShell as administrator: {val}'
                 return
-            try:
-                with open(res_file, encoding='utf-8-sig') as f:
-                    r = json.load(f)
-            except (OSError, ValueError):
-                r = {}
-            if r.get('ok'):
-                ev.update(ok=True, state='started', message=str(r.get('message') or ''))
+            if state == 'done' and val == 0:
+                ev.update(ok=True, state='started', message='Windows is restarting into the Microsoft Defender Offline scan.')
             else:
-                ev['message'] = str(r.get('message') or 'Windows did not start the offline scan.')
+                ev['message'] = ('Windows did not start the offline scan. Try it from Windows Security > Virus & threat '
+                                 'protection > Scan options > Microsoft Defender Antivirus (offline scan).')
         except Exception as e:
             ev['message'] = f'{e.__class__.__name__}: {e}'
         finally:

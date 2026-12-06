@@ -476,7 +476,12 @@ class Core:
         self.clean_sent = 0
         # cached facts
         self.admin = is_admin()
-        self.defender = {'mode': 'unknown', 'av_name': ''}
+        self.defender = {'mode': 'unknown', 'av_name': '', 'answered': False}
+        self.defender_busy = False
+        self.prot_last = None           # the protection summary last sent to the page and the tray
+        self.restarts = []              # times the watchdog restarted a monitor that died
+        self.gave_up = False
+        self.started_ts = time.time()
         self.quitting = False
         # "Other" page tools (updates, device security, Wi-Fi, temp files, restore point); they report through emit()
         self.tools = T.Tools(self.emit, E.APP_DIR)
@@ -592,7 +597,8 @@ class Core:
         od = os.environ.get('OneDrive')
         return {'version': VERSION, 'first_run': bool(self.settings.get('first_run', True)), 'settings': self.public_settings(),
                 'has_onedrive': bool(od and os.path.isdir(od)),
-                'realtime_on': self.realtime_on(), 'scanning': bool(self.scan_busy), 'checking': bool(self.checking),
+                'realtime_on': self.realtime_on(), 'protection': self.protection(),
+                'scanning': bool(self.scan_busy), 'checking': bool(self.checking),
                 'scan_paused': bool(self.scan_busy and not self.scan_run.is_set()),
                 'score': lc.get('score') if isinstance(lc, dict) else None, 'quarantine_count': self.quarantine_count(),
                 'is_admin': self.admin, 'defender_mode': self.defender['mode'], 'av_name': self.defender['av_name'],
@@ -616,7 +622,22 @@ ConvertTo-Json -Compress -InputObject $o
 '''
 
     def refresh_defender(self):
+        with self.lock:
+            if self.defender_busy:
+                return
+            self.defender_busy = True
+
         def work():
+            try:
+                query()
+            finally:
+                self.defender_busy = False
+                try:
+                    self.publish_protection()
+                except Exception:
+                    log_crash('protection status')
+
+        def query():
             try:
                 txt = E.run_ps_file(self.DEFENDER_PS, timeout=60)
                 d = json.loads(txt[txt.find('{'):]) if '{' in txt else {}
@@ -641,8 +662,89 @@ ConvertTo-Json -Compress -InputObject $o
             else:
                 dm = 'passive' if others else 'unknown'
             name = others[0] if others else ('Microsoft Defender Antivirus' if dm == 'active' else (prods[0][0] if prods else ''))
-            self.defender = {'mode': dm, 'av_name': name}
+            self.defender = {'mode': dm, 'av_name': name, 'answered': True}
         threading.Thread(target=work, name='defender-query', daemon=True).start()
+
+    # ------------------------------------------------------------------ "Protected": one summary, kept honest
+    WATCH_EVERY = 20                 # seconds between looks at the monitor
+    AV_REFRESH_EVERY = 300           # the antivirus state is asked again this often, so it cannot go stale
+    MAX_RESTARTS, RESTART_WINDOW = 3, 900
+
+    def protection(self):
+        """{'state', 'problems'} from protect.protection_summary: what the page and the tray show."""
+        m = self.monitor
+        on = self.realtime_on()
+        d = self.defender
+        pending = not d.get('answered') and time.time() - self.started_ts < 120
+        return P.protection_summary(on, m.status() if on and m else None, d.get('mode'), pending)
+
+    def publish_protection(self, quiet=False):
+        """Sends the summary to the page and the tray when it changed. A drop from Protected that the user did not
+        ask for is also logged and, with the window closed, shown as a notification."""
+        p = self.protection()
+        key = (p['state'], tuple(p['problems']))
+        with self.lock:
+            old, self.prot_last = self.prot_last, key
+        if old == key:
+            return p
+        self.emit('protection', protection=p, realtime_on=self.realtime_on(), defender_mode=self.defender['mode'],
+                  av_name=self.defender['av_name'])
+        self.update_tray()
+        if not quiet and old is not None and old[0] == 'protected' and p['state'] in ('partial', 'off') and not self.quitting:
+            why = p['problems'][0] if p['problems'] else ''
+            P.log_event('warning', 'no longer fully protected: ' + ' '.join(p['problems']))
+            if self.settings.get('notify', True) and not self.smoke and not self.window_visible():
+                try:
+                    P.toast('Ellis: no longer fully protected', why or 'Open Ellis to see why.')
+                except Exception:
+                    pass
+        return p
+
+    def start_watchdog(self):
+        threading.Thread(target=self._watchdog, name='watchdog', daemon=True).start()
+
+    def _watchdog(self):
+        last_av = time.time()
+        while not self.auto_stop.wait(self.WATCH_EVERY):
+            try:
+                self.watch_once()
+                if time.time() - last_av >= self.AV_REFRESH_EVERY:
+                    last_av = time.time()
+                    self.refresh_defender()
+            except Exception:
+                log_crash('watchdog')
+
+    def watch_once(self):
+        """Restarts real-time protection if it stopped without being asked to, then publishes the status.
+        After MAX_RESTARTS in RESTART_WINDOW seconds it stops trying and says so, rather than restart for ever."""
+        with self.lock:
+            m = self.monitor
+            dead = bool(m and self.settings.get('realtime') and not self.quitting
+                        and (not m.is_alive() or m.stop_ev.is_set()))
+            if dead:
+                self.monitor = None
+        if dead:
+            now = time.time()
+            self.restarts = [t for t in self.restarts if now - t < self.RESTART_WINDOW]
+            if len(self.restarts) < self.MAX_RESTARTS:
+                self.restarts.append(now)
+                P.log_event('error', 'real-time protection stopped unexpectedly; starting it again')
+                self.start_monitor()
+                self.notice('high', 'Real-time protection stopped unexpectedly and was started again.')
+            else:
+                self.emit('rt_state', on=False)
+                if not self.gave_up:
+                    self.gave_up = True
+                    P.log_event('error', 'real-time protection keeps stopping; it stays off until you turn it on again')
+                    self.notice('critical', 'Real-time protection keeps stopping and is now OFF. Turn it on again in '
+                                            'Real-time protection; if it stops again, restart Ellis.')
+                    if self.settings.get('notify', True) and not self.smoke:
+                        try:
+                            P.toast('Ellis: real-time protection is OFF', 'It kept stopping. Open Ellis to turn it on again.',
+                                    urgent=True)
+                        except Exception:
+                            pass
+        return self.publish_protection()
 
     # ------------------------------------------------------------------ settings
     def set_setting(self, key, value):
@@ -684,6 +786,8 @@ ConvertTo-Json -Compress -InputObject $o
             self._tripwire_changed(value)
         if key == 'quiet_mode':
             P.QUIET['enabled'] = value
+        if key.startswith('rt_'):
+            self.publish_protection(quiet=True)
         if key == 'show_clean' and value:
             self._send_unsent_clean()
         if key == 'time_zone' and old != value:
@@ -754,6 +858,7 @@ ConvertTo-Json -Compress -InputObject $o
             self.monitor.start()
         self.emit('rt_state', on=True)
         self.update_tray()
+        self.publish_protection(quiet=True)
         return True
 
     def stop_monitor(self):
@@ -763,9 +868,11 @@ ConvertTo-Json -Compress -InputObject $o
             m.stop()
         self.emit('rt_state', on=False)
         self.update_tray()
+        self.publish_protection(quiet=True)
 
     def set_realtime(self, on):
         on = bool(on)
+        self.restarts, self.gave_up = [], False
         with self.lock:
             self.settings['realtime'] = on
         self._save_settings()
@@ -839,13 +946,15 @@ ConvertTo-Json -Compress -InputObject $o
             t0 = time.time()
             counts = {'critical': 0, 'high': 0, 'medium': 0, 'low': 0}
             files = []
-            prog = {'scanned': 0}
+            prog = {'scanned': 0, 'errors': 0, 'failed': False}
 
             def detections():
                 return counts.get('medium', 0) + counts.get('high', 0) + counts.get('critical', 0)
 
             def handle(r):
                 counts[r['level']] = counts.get(r['level'], 0) + 1
+                if r.get('error') or r.get('incomplete'):
+                    prog['errors'] += 1             # opened but not (fully) read: never counted as checked and clean
                 if P.should_auto_quarantine(r, st):
                     ok, info = P.quarantine(r['path'], r)
                     r['verdict'] += ' - QUARANTINED' if ok else ' (quarantine failed)'
@@ -883,6 +992,7 @@ ConvertTo-Json -Compress -InputObject $o
                         handle(r)
             except Exception as e:
                 log_crash('scan worker')
+                prog['failed'] = True
                 self.notice('high', f'The scan stopped because of an error: {e.__class__.__name__}: {e}')
             finally:
                 with self.lock:
@@ -895,13 +1005,14 @@ ConvertTo-Json -Compress -InputObject $o
                     self.scan_busy = False
                     self.scan_cancel = None
                     self.state['last_scan'] = {'when': now_iso(), 'files': len(files), 'counts': counts, 'label': label,
-                                               'stopped': cancel.is_set()}
+                                               'stopped': cancel.is_set(), 'errors': prog['errors'],
+                                               'failed': prog['failed'], 'scanned': prog['scanned']}
                 self._save_state()
                 if was_paused:
                     self.emit('scan_paused', paused=False)
                 P.background_thread(False)
                 self.emit('scan_done', counts=counts, files=len(files), seconds=secs, stopped=cancel.is_set(),
-                          kind=kind, scanned=prog['scanned'])
+                          kind=kind, scanned=prog['scanned'], errors=prog['errors'], failed=prog['failed'])
 
         threading.Thread(target=work, name='scan', daemon=True).start()
         return {'ok': True}
@@ -967,9 +1078,12 @@ ConvertTo-Json -Compress -InputObject $o
                     if not cancel.is_set():
                         for r in E.scan_files(paths, st, progress=progress, cancel=cancel, total=len(paths)):
                             handle(r)
-            except Exception:
+            except Exception as e:
                 log_crash(f'threat scan stage {key}')
                 ok = False
+                prog['failed'] = True               # a stage that crashed was not done: the scan is not "clean"
+                self.notice('high', f'Threat scan: "{label}" stopped because of an error ({e.__class__.__name__}), '
+                                    'so that part was not checked.')
             stages[i]['state'] = 'done' if ok and not cancel.is_set() else 'skip'
         for x in stages:
             if x['state'] in ('wait', 'run'):
@@ -1224,10 +1338,13 @@ ConvertTo-Json -Compress -InputObject $o
                         c = ls.get('counts') or {}
                         n = sum(c.get(k, 0) for k in ('critical', 'high', 'medium'))
                         problems += n
-                        if ls.get('stopped') or self.scan_busy:
+                        if ls.get('stopped') or ls.get('failed') or self.scan_busy:
                             complete = False
+                        ne = int(ls.get('errors') or 0)
                         lines.append(f'{label}: ' + (f'{n} risky file{"s" if n != 1 else ""}' if n else 'nothing risky')
-                                     + (' (stopped early)' if ls.get('stopped') else ''))
+                                     + (' (stopped early)' if ls.get('stopped') else '')
+                                     + (' (did not finish: scanner error)' if ls.get('failed') else '')
+                                     + (f', {ne:,} could not be scanned' if ne else ''))
                     elif key == 'check':
                         r = self.run_check('all') or {}
                         if not r.get('ok'):
@@ -1708,6 +1825,8 @@ ConvertTo-Json -Compress -InputObject $o
             return {'ok': True, 'dest': P.quarantine_restore(qid)}
         except ValueError as e:
             return {'ok': False, 'error': f'not restored: {e}'}
+        except OSError as e:
+            return {'ok': False, 'error': f'not restored: {e.strerror or e}. The file is still in quarantine.'}
 
     def quarantine_delete(self, qid):
         if not self._qid_ok(qid):
@@ -1735,6 +1854,7 @@ ConvertTo-Json -Compress -InputObject $o
         P.write_reading_copy(HARD_DIR, 'harden.ps1', script)        # for reading only: Ellis runs it from memory
         r = P.run_harden_script(script)
         if r.get('ok'):
+            P.retire_legacy_backup(HARD_DIR)        # its values went into the script; see hardening.retire_legacy_backup
             P.log_event('action', 'started Windows hardening: ' + ', '.join(k for k, v in ch.items() if v))
         return r
 
@@ -1746,6 +1866,7 @@ ConvertTo-Json -Compress -InputObject $o
         P.write_reading_copy(HARD_DIR, 'undo-hardening.ps1', script)
         r = P.run_harden_script(script)
         if r.get('ok'):
+            P.retire_legacy_backup(HARD_DIR)
             P.log_event('action', 'started undoing Windows hardening')
         return r
 
@@ -1906,7 +2027,12 @@ ConvertTo-Json -Compress -InputObject $o
             log_crash('tray')
 
     def _tray_title(self):
-        return 'Ellis - real-time watch on' if self.realtime_on() else 'Ellis - real-time watch off'
+        try:
+            st = self.protection()['state']
+        except Exception:
+            st = 'protected' if self.realtime_on() else 'off'
+        return {'protected': 'Ellis - real-time watch on', 'checking': 'Ellis - checking protection',
+                'partial': 'Ellis - partly protected: open Ellis to see why'}.get(st, 'Ellis - real-time watch off')
 
     def update_tray(self):
         t = self.tray
@@ -2335,6 +2461,7 @@ def run_app(tray_mode=False, smoke=False):
         if tray_mode or core.settings.get('realtime'):
             core.start_monitor()
         core.start_auto()
+        core.start_watchdog()
     core.start_tray()
     core.refresh_defender()
     result = {'code': 0}

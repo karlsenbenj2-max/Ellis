@@ -21,6 +21,16 @@ First public release.
   - Keys that Windows can't encrypt aren't saved.
   - A content security policy is set on every page.
   - The uninstaller now checks every path it removes.
+- **Hardening review** (regression tests in `tests/`; run `python -m unittest discover -s tests -t .`):
+  - **Status:** "Protected" is shown only when real-time protection is running, its new-file and new-program checks are on, no check keeps failing, and an antivirus is confirmed active. Anything Ellis can't confirm shows as "Partly protected" or "Checking…", with the reason.
+  - Ellis re-reads the antivirus state every 5 minutes, restarts real-time protection if it stops unexpectedly, and says so. After three restarts in 15 minutes it stops trying and tells you protection is off.
+  - A scan that crashed, or that couldn't read some files, no longer reports "All clear". The summary says how many files could not be scanned, and a failed scan doesn't count as a completed daily or weekly check.
+  - A new file that is still locked is tried again several times. If it still can't be read, the log says it was not checked.
+  - **Quarantine:** a file is removed only after its copy is written to disk and matches what was scanned. A file that changed since the scan is left alone.
+  - **Restore:** never overwrites an existing file, never restores a damaged copy, leaves no partial file behind, and keeps the item in quarantine if anything fails.
+  - **Administrator scripts** (restore point, offline scan, hardening undo) no longer write or delete files in Ellis's data folder. They report through their exit code. The old `hardening-backup.json` is renamed by Ellis, not deleted by the script.
+  - Real-time file scans run on their own bounded queue, so a folder that fills with thousands of files can't hold up the other checks.
+  - The clean-result cache also checks the file's identity and creation time. A zipped threat list that expands past the size limit is refused.
 - **Legal and project files:**
   - [LICENSE](LICENSE) (GPL-3.0-or-later)
   - [LICENSES.txt](LICENSES.txt), with full licence texts in `licenses/`

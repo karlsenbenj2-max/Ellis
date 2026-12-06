@@ -103,6 +103,8 @@ def undo_hardening(folder):
     import elevate as V
     state, val = V.run_as_admin(H.build_undo_script(folder), wait=900)
     C.log('undo hardening', state, val)
+    if state == 'done':
+        H.retire_legacy_backup(folder)              # as the user: the elevated script never touches this folder
     return 1223 if state == 'cancelled' else val if state == 'done' else -1
 
 

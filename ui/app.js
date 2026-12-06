@@ -169,6 +169,8 @@ const S = {
   theme: document.documentElement.getAttribute('data-theme') || 'modern',
   reportCache: new Map(),
   lastStateAt: 0,
+  lastOkAt: 0,          // last time Ellis answered the page (poll or get_state)
+  lost: false,          // no answer for a while: the status on screen can no longer be trusted
   dirty: new Set(),
   raf: 0,
 };
@@ -191,6 +193,7 @@ async function refreshState() {
   const st = await call('get_state');
   if (!st || st.ok === false || typeof st !== 'object') return S.state;
   S.state = st;
+  heard();
   if (st.daily) S.daily = S.daily && S.daily.running && st.daily.running ? Object.assign({}, st.daily, { step: S.daily.step, steps: S.daily.steps, name: S.daily.name }) : st.daily;
   if (st.weekly) S.weekly = S.weekly && S.weekly.running && st.weekly.running ? Object.assign({}, st.weekly, { step: S.weekly.step, steps: S.weekly.steps, name: S.weekly.name }) : st.weekly;
   if (st.streak) S.streak = st.streak;
@@ -266,12 +269,30 @@ function setupAppearance() {
   }
 }
 
-/* protection mode, shared by the status bar and the Overview readout */
-function shieldMode(st) {
-  if (!st || !st.realtime_on) return 'off';
-  return st.defender_mode === 'off' ? 'partial' : 'armed';
+/* Protection status, shared by the status bar and the Overview readout. Ellis works it out (protect.py,
+   protection_summary) and the page only shows it. "Protected" needs real-time protection running with its file and
+   program checks working, and an antivirus confirmed active. Anything unknown is never shown as protected, and
+   neither is a status the page has stopped getting answers about. */
+const LOST_AFTER = 45000;
+function heard() {
+  S.lastOkAt = Date.now();
+  if (S.lost) { S.lost = false; mark('side', 'overview'); }
 }
-const SHIELD_WORDS = { armed: 'Protected', partial: 'Partly protected', off: 'Protection off' };
+function protectionOf(st) {
+  if (!st) return { state: 'checking', problems: [] };
+  if (S.lost) return { state: 'partial', problems: ['This window has stopped getting answers from Ellis, so the status may be out of date. Close Ellis from the tray icon and open it again.'] };
+  const p = st.protection;
+  if (p && typeof p.state === 'string' && Array.isArray(p.problems) && (p.state === 'off') === !st.realtime_on) return p;
+  if (!st.realtime_on) return { state: 'off', problems: ['Real-time protection is off.'] };
+  if (st.defender_mode === 'off') return { state: 'partial', problems: ['No antivirus is active: Microsoft Defender is off and no other antivirus was found.'] };
+  if (st.defender_mode !== 'active' && st.defender_mode !== 'passive') return { state: 'partial', problems: ['Ellis could not confirm that an antivirus is active.'] };
+  return { state: 'protected', problems: [] };
+}
+function shieldMode(st) {
+  const s = protectionOf(st).state;
+  return s === 'protected' ? 'armed' : s === 'off' ? 'off' : s === 'checking' ? 'checking' : 'partial';
+}
+const SHIELD_WORDS = { armed: 'Protected', partial: 'Partly protected', checking: 'Checking…', off: 'Protection off' };
 
 /* Modern only: the readout across the top of every screen (hidden by CSS in Legacy) */
 function renderStatusbar() {
@@ -279,7 +300,8 @@ function renderStatusbar() {
   if (!st) return;
   const mode = shieldMode(st);
   $('statusbar').dataset.mode = mode;
-  $('sb-text').textContent = mode === 'partial' ? 'No antivirus active' : SHIELD_WORDS[mode];
+  $('sb-text').textContent = SHIELD_WORDS[mode];
+  $('sb-state').title = protectionOf(st).problems.join(' ');
   const av = st.av_name || '';
   const isDef = !av || /defender/i.test(av);
   $('sb-av').textContent = st.defender_mode === 'active' ? (isDef ? 'Defender active' : av + ' active')
@@ -722,6 +744,22 @@ function attentionItems() {
   if (!st.realtime_on) {
     out.push({ level: 'high', text: 'Real-time protection is off', sub: 'New downloads, start-up changes and pasted commands are not being checked.', act: 'Turn on', fn: () => setRealtime(true) });
   }
+  const prot = protectionOf(st);
+  if (prot.state === 'partial') {
+    for (const p of prot.problems) {
+      if (/^No antivirus is active/.test(p) && out.length && out[0].level === 'critical') continue;   // already listed above
+      out.push({ level: 'high', text: 'Not fully protected', sub: p, act: 'Real-time settings', fn: () => go('realtime') });
+    }
+  }
+  const intel = st.intel;
+  if (intel && st.settings && st.settings.has_mb_key && !st.first_run) {
+    const days = intel.updated ? (Date.now() - Date.parse(intel.updated)) / 86400e3 : Infinity;
+    if (!(days <= 7)) {
+      out.push({ level: 'medium', text: 'Threat lists are out of date',
+        sub: (intel.updated ? 'Last updated ' + fmtWhen(intel.updated) + '.' : 'Not downloaded yet.') + (intel.error ? ' Last try: ' + intel.error : ''),
+        act: 'Settings', fn: () => go('settings') });
+    }
+  }
   const threats = [...S.results.values()].filter((r) => !r.quarantined && rank(r.level) >= 3);
   if (threats.length) {
     threats.sort((a, b) => rank(b.level) - rank(a.level) || b.score - a.score);
@@ -770,8 +808,13 @@ function renderOverview() {
   const st = S.state;
   const on = !!st.realtime_on;
   const defOff = st.defender_mode === 'off';
-  $('ov-status').querySelector('.sq').className = 'sq ' + (on && !defOff ? 'on' : 'off');
-  $('ov-status-text').textContent = on ? (defOff ? 'Real-time protection is on, but no antivirus is active.' : 'Protected. Real-time protection is on.') : 'Real-time protection is off.';
+  const prot = protectionOf(st);
+  $('ov-status').querySelector('.sq').className = 'sq ' + (prot.state === 'protected' ? 'on' : 'off');
+  $('ov-status-text').textContent = prot.state === 'protected' ? 'Protected. Real-time protection is on.'
+    : prot.state === 'checking' ? 'Checking which antivirus is active…'
+    : !on ? 'Real-time protection is off.'
+    : defOff ? 'Real-time protection is on, but no antivirus is active.'
+    : prot.problems[0] || 'Not fully protected.';
   $('ov-sub').textContent = S.scanning ? 'A scan is running. ' + avLine(st) : S.checking ? 'A system check is running. ' + avLine(st) : avLine(st);
 
   const score = typeof st.score === 'number' ? Math.round(st.score) : null;
@@ -812,7 +855,7 @@ function renderOverview() {
   last.replaceChildren();
   if (ls) {
     const parts = countLine(ls.counts);
-    last.append('Last scan ' + (ls.label ? '(' + ls.label + ') ' : ''), h('strong', null, fmtWhen(ls.when)), ' · ' + plural(ls.files || 0, 'file') + (ls.stopped ? ' (stopped early)' : '') + ' · ' + (parts.length ? parts.join(', ') : 'nothing risky found'));
+    last.append('Last scan ' + (ls.label ? '(' + ls.label + ') ' : ''), h('strong', null, fmtWhen(ls.when)), ' · ' + plural(ls.files || 0, 'file') + (ls.stopped ? ' (stopped early)' : '') + (ls.failed ? ' (did not finish: scanner error)' : '') + ' · ' + (parts.length ? parts.join(', ') : 'nothing risky found') + (ls.errors ? ' · ' + plural(ls.errors, 'file') + ' could not be scanned' : ''));
   }
   last.hidden = !ls;
 
@@ -953,8 +996,11 @@ function renderScan() {
   t.replaceChildren();
   if (S.results.size || S.scanDone) {
     for (const k of ['critical', 'high', 'medium']) if (c[k]) t.append(h('span', null, riskEl(k, num(c[k]) + ' ' + k)));
-    if (!c.critical && !c.high && !c.medium) t.append(h('span', null, S.scanning ? 'Nothing risky so far' : 'Nothing risky found'));
-    if (err) t.append(h('span', null, num(err) + ' unreadable'));
+    const failed = !S.scanning && S.scanDone && S.scanDone.failed;
+    if (!c.critical && !c.high && !c.medium) t.append(h('span', null, S.scanning ? 'Nothing risky so far' : failed ? 'Nothing risky in what was checked' : 'Nothing risky found'));
+    if (failed) t.append(h('span', null, riskEl('high', 'scan did not finish')));
+    const errN = Math.max(err, (!S.scanning && S.scanDone && S.scanDone.errors) || 0);
+    if (errN) t.append(h('span', null, num(errN) + ' could not be scanned'));
     if (q) t.append(h('span', null, num(q) + ' quarantined'));
   } else {
     t.textContent = 'Results';
@@ -2684,11 +2730,14 @@ function handleEvent(ev) {
       S.scanDone = ev;
       const parts = countLine(ev.counts);
       const secs = typeof ev.seconds === 'number' ? ' in ' + (ev.seconds < 90 ? Math.round(ev.seconds) + ' s' : Math.round(ev.seconds / 60) + ' min') : '';
-      setScanStatus((S.scanLabel || 'Scan') + (ev.stopped ? ' stopped after ' : ' finished' + secs + ': ') + plural(ev.files || 0, 'file') + (ev.stopped ? '. ' : ' checked. ') + (parts.length ? parts.join(', ') + '.' : 'Nothing risky found.'));
+      const unread = ev.errors || 0;
+      setScanStatus((S.scanLabel || 'Scan') + (ev.stopped ? ' stopped after ' : ev.failed ? ' did not finish (scanner error) after ' : ' finished' + secs + ': ') + plural(ev.files || 0, 'file') + (ev.stopped || ev.failed ? '. ' : ' checked. ') + (parts.length ? parts.join(', ') + '.' : ev.failed ? 'Nothing risky in what was checked.' : 'Nothing risky found.') + (unread ? ' ' + plural(unread, 'file') + ' could not be scanned.' : ''));
       mark('scan', 'scanprog', 'overview');
       const risky = (ev.counts && ((ev.counts.critical || 0) + (ev.counts.high || 0) + (ev.counts.medium || 0))) || 0;
       if (ev.stopped) buddySay('result', 'Scan stopped');
+      else if (ev.failed) buddySay('result', 'Scan did not finish');
       else if (risky) buddySay('result', 'Found ' + plural(risky, 'risky file'));
+      else if (unread) buddySay('result', plural(unread, 'file') + ' not scanned');
       else { buddySay('result', 'All clear'); buddyHop(); }
       buddyTick();
       refreshState();
@@ -2740,6 +2789,14 @@ function handleEvent(ev) {
       mark('rtlog', 'overview', 'navn');
       break;
     }
+    case 'protection':
+      if (S.state && ev.protection) {
+        S.state.protection = ev.protection;
+        if (typeof ev.realtime_on === 'boolean') S.state.realtime_on = ev.realtime_on;
+        if (ev.defender_mode) { S.state.defender_mode = ev.defender_mode; S.state.av_name = ev.av_name || ''; }
+        mark('realtime', 'side', 'overview');
+      }
+      break;
     case 'rt_state':
       if (S.state) S.state.realtime_on = !!ev.on;
       B.sayKey = '';
@@ -2787,6 +2844,7 @@ async function pollLoop() {
   try {
     while (document.visibilityState === 'visible' && S.api) {
       const evs = await call('poll');
+      if (Array.isArray(evs)) heard();
       if (Array.isArray(evs)) for (const e of evs) { try { handleEvent(e); } catch (err) { console.error(err); } }
       // the findings event ends a check; this is only a safety net if it never arrives.
       // Also refresh state now and then: antivirus facts arrive in the background.
@@ -3276,7 +3334,16 @@ function init() {
   $('ov-act-check').addEventListener('click', () => { go('check'); runCheck('all'); });
   $('ov-act-rt').addEventListener('click', () => (S.state && S.state.realtime_on ? go('realtime') : setRealtime(true)));
   window.addEventListener('hashchange', () => { const v = location.hash.slice(1); if (VIEWS.includes(v) && v !== S.view) go(v); });
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.api) pollLoop(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.api) { S.lastOkAt = Date.now(); pollLoop(); } });
+  // If Ellis stops answering, stop showing the last status as if it were current.
+  let lostTick = Date.now();
+  setInterval(() => {
+    const gap = Date.now() - lostTick;
+    lostTick = Date.now();
+    if (gap > 15000) S.lastOkAt = Date.now();          // timers were paused (sleep, hidden window): start counting again
+    if (!S.api || S.demo || document.visibilityState !== 'visible' || !S.lastOkAt || S.lost) return;
+    if (Date.now() - S.lastOkAt > LOST_AFTER) { S.lost = true; mark('side', 'overview'); }
+  }, 5000);
   // A file dropped on the window would otherwise be opened in it. Nothing in Ellis takes drops.
   for (const ev of ['dragenter', 'dragover', 'drop']) {
     document.addEventListener(ev, (e) => { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'; }, true);
