@@ -40,7 +40,9 @@ def payload_path(arg=None):
 def safe_member(name):
     """Zip member name -> safe relative path, or None if it would escape the folder."""
     rel = os.path.normpath(name.replace('/', os.sep))
-    if not rel or rel == '.' or os.path.isabs(rel) or rel.startswith('..') or ':' in rel:
+    # A leading slash is checked by hand: since Python 3.13 os.path.isabs('\\x') is False on Windows, yet joining
+    # such a name to a folder still gives the root of the drive.
+    if not rel or rel == '.' or rel[0] in '\\/' or os.path.isabs(rel) or rel.startswith('..') or ':' in rel:
         return None
     return rel
 
@@ -107,6 +109,13 @@ class Installer:
                 created = True
             if not C.can_write(folder):
                 raise RuntimeError('Setup cannot write to that folder. Choose a folder in your own user profile.')
+            # Outside your own profile a new folder inherits its permissions, and those usually let every account on
+            # the PC change files in it - the program files Ellis starts at sign-in. Close it to everyone else.
+            if not C.lock_down(folder):
+                C.log('could not restrict access to', folder)
+                if created:
+                    raise RuntimeError('Setup could not keep other accounts on this PC out of that folder. '
+                                       'Choose a folder in your own user profile.')
 
             # 1. unpack into a staging folder, so a failure leaves any existing install untouched
             if os.path.isdir(staging):
@@ -180,6 +189,8 @@ class Installer:
                 if rel is None:
                     raise RuntimeError(f'This copy of Setup is damaged (bad entry {info.filename!r}). Download it again.')
                 out = os.path.join(dest, rel)
+                if not C.is_inside(os.path.realpath(out), os.path.realpath(dest)):
+                    raise RuntimeError(f'This copy of Setup is damaged (bad entry {info.filename!r}). Download it again.')
                 if info.is_dir():
                     os.makedirs(out, exist_ok=True)
                     continue

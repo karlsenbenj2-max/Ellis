@@ -15,10 +15,10 @@ on:
         description: 'Release tag to build and attach to (for example v1.1.0)'
         required: true
 
+# Nothing in this workflow may write unless its job says so. The build job, which runs the build tools, the tests and
+# the freshly built app, can only read. A second job that runs none of that code holds the rights to sign and publish.
 permissions:
-  contents: write          # to attach files to the release
-  id-token: write          # to sign the build-provenance attestation
-  attestations: write      # to store it
+  contents: read
 
 concurrency:
   group: release-${{ github.event.release.tag_name || inputs.tag }}
@@ -30,28 +30,40 @@ jobs:
     timeout-minutes: 60
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      commit: ${{ steps.ver.outputs.commit }}
+      sha256: ${{ steps.sums.outputs.sha256 }}
     defaults:
       run:
         shell: pwsh
     steps:
       - name: Get the code at the release tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4 (a commit id cannot be moved; a tag can)
         with:
-          ref: ${{ env.TAG }}
+          ref: refs/tags/${{ env.TAG }}      # the tag, never a branch that happens to have the same name
+          persist-credentials: false         # the build has no token left on disk to find
 
       - name: Set up Python 3.13
         id: py
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065    # v5
         with:
           python-version: '3.13'
 
       - name: Check the tag matches the app version
+        id: ver
         run: |
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') { throw "The tag $env:TAG is not of the form v1.2.3." }
+          $head = (git rev-parse HEAD).Trim()
+          $tagged = (git rev-parse "refs/tags/$($env:TAG)^{commit}").Trim()
+          if ($head -ne $tagged) { throw "The code checked out ($head) is not the commit the tag $env:TAG points to ($tagged)." }
+          "commit=$head" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           $m = Select-String -Path app.py -Pattern "^VERSION = '([\d.]+)'" | Select-Object -First 1
           if (-not $m) { throw 'VERSION not found in app.py' }
           $version = $m.Matches[0].Groups[1].Value
           if ($env:TAG -ne "v$version") { throw "The tag $env:TAG does not match VERSION $version in app.py. Use the tag v$version." }
           "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Write-Host "Building Ellis $version"
 
       - name: Install the build tools
@@ -81,6 +93,7 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "The self-test failed (exit code $($p.ExitCode))" }
 
       - name: Name the downloads and write SHA256.txt
+        id: sums
         run: |
           Copy-Item "dist\Ellis-Setup-$env:VERSION.exe" 'dist\Ellis-Setup.exe'
           $lines = foreach ($f in "Ellis-Setup-$env:VERSION.exe", 'Ellis-Setup.exe') {
@@ -88,9 +101,56 @@ jobs:
           }
           [IO.File]::WriteAllText("$PWD\dist\SHA256.txt", ($lines -join "`r`n") + "`r`n")
           Get-Content dist\SHA256.txt
+          $hash = (Get-FileHash 'dist\Ellis-Setup.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Hand the installer to the publishing job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02    # v4
+        with:
+          name: installer
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            dist/Ellis-Setup.exe
+            dist/Ellis-Setup-${{ env.VERSION }}.exe
+            dist/SHA256.txt
+
+  # Signs the provenance and attaches the files. It runs no code from the repository, the build tools or the built
+  # app: it only checks that the installer it received is the one the build job hashed, then publishes it.
+  publish:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write          # to attach files to the release
+      id-token: write          # to sign the build-provenance attestation
+      attestations: write      # to store it
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      VERSION: ${{ needs.build.outputs.version }}
+      GH_REPO: ${{ github.repository }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Get the installer from the build job
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093    # v4
+        with:
+          name: installer
+          path: dist
+
+      - name: Check it is the file the build job made
+        env:
+          EXPECTED: ${{ needs.build.outputs.sha256 }}
+        run: |
+          if ($env:EXPECTED -notmatch '^[0-9a-f]{64}$') { throw 'The build job reported no SHA-256.' }
+          foreach ($f in 'Ellis-Setup.exe', "Ellis-Setup-$env:VERSION.exe") {
+            $got = (Get-FileHash "dist\$f" -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($got -ne $env:EXPECTED) { throw "$f has SHA-256 $got, the build job made $env:EXPECTED." }
+          }
 
       - name: Record signed build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be    # v2
         with:
           subject-path: |
             dist/Ellis-Setup.exe
@@ -110,7 +170,7 @@ jobs:
           $hash = (Get-FileHash 'dist\Ellis-Setup.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
           $url = '${{ github.server_url }}/${{ github.repository }}'
           $repo = '${{ github.repository }}'
-          $commit = (git rev-parse HEAD).Trim()
+          $commit = '${{ needs.build.outputs.commit }}'
           $body = (gh release view $env:TAG --json body --jq .body) -join "`n"
           $marker = '<!-- ellis-download -->'
           if ($body -match [regex]::Escape($marker)) { $body = ($body -split [regex]::Escape($marker))[0].TrimEnd() }

@@ -53,14 +53,17 @@ LEVELS = ['low', 'medium', 'high', 'critical']
 
 # ----------------------------------------------------------------------------- file-type groups
 EXEC = set('exe dll scr com pif cpl msi msp msix msixbundle appx appxbundle sys ocx drv efi xll'.split())
-SCRIPT = set('ps1 psm1 psd1 bat cmd vbs vbe js jse mjs wsf wsh hta py pyw reg jar scf inf sct chm '
+SCRIPT = set('ps1 psm1 psd1 bat cmd vbs vbe js jse mjs wsf wsh hta py pyw reg jar scf inf sct wsc chm '
              'appinstaller search-ms library-ms searchconnector-ms settingcontent-ms'.split())
+# Text files that open in a Windows tool and can make it run or fetch something. They are read by their own small
+# rules (analyze_launcher_file); they are not "dangerous" types, because an ordinary one is harmless.
+LAUNCHER = set('msc rdp iqy slk application appref-ms jnlp theme diagcab'.split())
 SHORTCUT = set('lnk url website'.split())
 ARCHIVE = set('zip gz tgz bz2 xz txz tar 7z rar cab iso img vhd vhdx one'.split())
 WEB = set('html htm shtml xhtml svg mht mhtml'.split())
 OFFICE = set('doc docm docx dot dotm xls xlsm xlsx xlsb xlt xltm ppt pptm pptx potm rtf'.split())
 DANGEROUS = EXEC | SCRIPT | SHORTCUT
-INTERESTING_EXT = DANGEROUS | ARCHIVE | WEB | OFFICE | {'pdf'}
+INTERESTING_EXT = DANGEROUS | ARCHIVE | WEB | OFFICE | LAUNCHER | {'pdf'}
 LOOKS_HARMLESS = set('pdf doc docx xls xlsx ppt pptx txt rtf jpg jpeg png gif bmp webp mp3 mp4 mov avi mkv wav csv'.split())
 PE_OK_EXT = set('exe dll sys scr com cpl ocx drv efi xll node pyd mui bin dat tmp ax tlb winmd api asi pak '
                 'acm tsp ime flt mun rll'.split())
@@ -857,7 +860,7 @@ def cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-07.2'          # bump whenever detection rules change
+RULES_REV = '2026-12-07.3'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -1512,10 +1515,12 @@ def analyze_script(r, data, name):
 
 def analyze_lnk(r, data):
     b = bytes(data[:2 * MB])
-    strs = [s.decode('utf-16-le', 'replace') for s in re.findall(rb'(?:[\x20-\x7e]\x00){4,}', b)]
-    strs += [s.decode('latin1') for s in re.findall(rb'[\x20-\x7e]{6,}', b)]
+    # tabs and line breaks count as part of a string: shortcuts in the wild pad their command with those, not only
+    # with spaces, and a string that stopped at the first one lost the command that follows the padding
+    strs = [s.decode('utf-16-le', 'replace') for s in re.findall(rb'(?:[\x09-\x0d\x20-\x7e]\x00){4,}', b)]
+    strs += [s.decode('latin1') for s in re.findall(rb'[\x09-\x0d\x20-\x7e]{6,}', b)]
     t = ' '.join(strs).lower()
-    r['details']['shortcut text'] = ' | '.join(s for s in strs if len(s) > 3)[:300]
+    r['details']['shortcut text'] = ' | '.join(' '.join(s.split()) for s in strs if len(s.strip()) > 3)[:300]
     if re.search(r'(powershell|pwsh|cmd(\.exe)?\s*/[ck]|mshta|wscript|cscript|rundll32|regsvr32|certutil|bitsadmin|'
                  r'curl(\.exe)?|msiexec|forfiles|conhost)', t):
         # "powershell -File C:\Scripts\backup.ps1" or "wscript C:\Scripts\logon.vbs" is how people make a shortcut to
@@ -1532,7 +1537,7 @@ def analyze_lnk(r, data):
     analyze_script_text(r, t, 'shortcut: ')
     if len(data) > 64 * KB:
         add(r, 12, f'unusually large shortcut ({human(len(data))}) - may carry a hidden payload')
-    if ' ' * 100 in t:
+    if re.search(r'\s{100}', t):
         add(r, 15, 'shortcut command padded with a long run of spaces, which pushes the real command out of view in Properties')
     if re.search(r'\\(appdata\\roaming|appdata\\local\\temp|temp|programdata)\\', t) and re.search(r'\.(exe|dll|vbs|js|bat|cmd|ps1)', t):
         add(r, 10, 'shortcut target is a program in a hidden user folder')
@@ -1557,8 +1562,11 @@ def analyze_web(r, data, name):
 
 def analyze_pdf(r, data):
     b = bytes(data[:16 * MB])
-    js = b.count(b'/JavaScript') + b.count(b'/JS ') + b.count(b'/JS(') + b.count(b'/JS<')
-    oa = b.count(b'/OpenAction') + b.count(b'/AA ')
+    b += pdf_object_streams(b)
+    if b'#' in b:               # a name may spell any of its letters as #xx: /J#61vaScript is /JavaScript
+        b = re.sub(rb'#([0-9a-fA-F]{2})', lambda m: bytes([int(m.group(1), 16)]), b)
+    js = len(re.findall(rb'/JavaScript(?![A-Za-z])|/JS(?=[\s(<\[])', b))
+    oa = len(re.findall(rb'/OpenAction(?![A-Za-z])|/AA(?=[\s<\[])', b))
     if js and oa:
         add(r, 20, 'PDF runs JavaScript automatically when opened')
     elif js:
@@ -1569,6 +1577,67 @@ def analyze_pdf(r, data):
         add(r, 25, 'PDF has an embedded program or script file')
     if b'/URI' in b and b'/OpenAction' in b and b'/URI' in b[:200000]:
         add(r, 4, 'PDF opens a web link automatically')
+
+
+def pdf_object_streams(b, limit=8 * MB):
+    """The unpacked text of a PDF's compressed object streams (/ObjStm), where newer PDFs keep most of their objects -
+    including the ones that say "run this script when opened". At most 300 streams, 1 MB each and `limit` in all."""
+    import zlib
+    out, total = [], 0
+    for n, m in enumerate(re.finditer(rb'/ObjStm(?![A-Za-z])', b)):
+        if n >= 300 or total >= limit:
+            break
+        s = b.find(b'stream', m.end(), m.end() + 2000)
+        back = b.rfind(b'obj', max(0, m.start() - 2000), m.start())
+        if s < 0:                                   # /Type /ObjStm may come last in the dictionary
+            s = b.find(b'stream', m.end(), m.end() + 4000)
+        if s < 0 or back < 0 or b'FlateDecode' not in b[back:s]:
+            continue
+        s += 6
+        s += 2 if b[s:s + 2] == b'\r\n' else 1 if b[s:s + 1] in (b'\n', b'\r') else 0
+        e = b.find(b'endstream', s, s + 4 * MB)
+        try:
+            d = zlib.decompressobj().decompress(b[s:e if e > 0 else s + 4 * MB], min(1 * MB, limit - total))
+        except zlib.error:
+            continue
+        out.append(d)
+        total += len(d)
+    return b'\n' + b'\n'.join(out) if out else b''
+
+
+def analyze_launcher_file(r, data, ext):
+    """Small text files that make a Windows tool do something when double-clicked."""
+    t = get_text(data, 4 * MB)
+    if ext == 'msc':
+        r['details']['type'] = 'management console file'
+        if re.search(r'apds\.dll|transformnode|activexobject|wscript\.shell|javascript:\s{0,5}eval|<script', t):
+            add(r, 35, 'management console file (.msc) that carries script: it opens like a settings window but '
+                       'runs code')
+        # the general script rules are not run here: Windows' own console files trip them by chance
+    elif ext == 'rdp':
+        r['details']['type'] = 'remote desktop connection file'
+        m = re.search(r'^\s*drivestoredirect:s:(\S.*)$', t, re.M)
+        if m and 'signature:s:' not in t:
+            add(r, 15, 'remote desktop file that shares this PC\'s drives with the computer it connects to, and is '
+                       'not signed - sent by email, a way to copy files off your PC')
+        if re.search(r'^\s*(remoteapplicationprogram|alternate shell):s:\S', t, re.M) and m:
+            add(r, 8, 'remote desktop file that also starts a program on connecting')
+    elif ext == 'iqy':
+        if re.search(r'https?://', t):
+            add(r, 12, 'Excel web query: makes Excel fetch content from a website into a spreadsheet')
+    elif ext == 'slk':
+        if re.search(r'eexec\s*\(|=\s*(cmd|msexcel|powershell)\s*\|', t):
+            add(r, 30, 'spreadsheet (.slk) that tells Excel to run a command')
+        analyze_script_text(r, t)
+    elif ext in ('application', 'appref-ms', 'jnlp'):
+        if re.search(r'https?://', t):
+            add(r, 10, 'installs or starts a program from a website when opened')
+    elif ext == 'theme':
+        if re.search(r'=\s*\\\\[^\\\s]{1,255}\\', t):
+            add(r, 20, 'theme file that loads a file from a network share, which can send your Windows sign-in to '
+                       'that computer')
+    elif ext == 'diagcab':
+        add(r, 8, 'troubleshooting pack: runs its own scripts when opened')
 
 
 def analyze_ole(r, data, name):
@@ -2359,6 +2428,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         t = get_text(data, 1 * MB)
         if rule_hit(CLICKFIX_RULE, t):    # ClickFix instructions saved as text
             add(r, 20, 'text tells you to paste a command into Win+R or a terminal (ClickFix scam)')
+    if ext in LAUNCHER and kind not in ('pe', 'zip'):
+        analyze_launcher_file(r, data, ext)
     # Windows runs a script by its extension whatever its first bytes are, so a script that starts like a PDF or an
     # archive is still read as a script.
     if ext in DRESSED_EXT and kind not in ('script', 'urlfile', 'web'):
@@ -2386,7 +2457,12 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     # cannot hide them). No-op when yara-python is not installed.
     try:
         import yararules
-        for _y in yararules.scan(data, name):
+        _ys = {}
+        _ym = yararules.scan(data, name, _ys)
+        if _ys.get('error'):
+            r['incomplete'] = True
+            r['details']['named rules'] = 'could not finish on this file'
+        for _y in _ym:
             if _y.get('overlaps') and any(t == _y['overlaps'] for p, t, h in r['reasons']):
                 r['details']['also matched'] = _y['rule']    # same finding as an Ellis check: not counted twice
                 continue
@@ -2644,15 +2720,22 @@ def online_checks(r, settings):
     st, j = http_json(f'https://hashlookup.circl.lu/lookup/sha256/{r["sha256"]}')
     if st == 200 and j:
         src = j.get('ProductName') or j.get('FileName') or 'public software database'
-        add(r, -15, f'known legitimate file (CIRCL hashlookup: {str(src)[:60]})')
+        # "Known" is not "safe": the database also lists remote-control and password tools. It never offsets a
+        # definite finding.
+        if not any(h and p > 0 for p, t, h in r['reasons']):
+            add(r, -15, f'known file (CIRCL hashlookup: {str(src)[:60]})')
+        else:
+            r['details']['CIRCL hashlookup'] = f'listed ({str(src)[:60]})'
+
     try:
         p = subprocess.run([V.sys_exe('nslookup.exe'), '-type=TXT', f'{r["md5"]}.malware.hash.cymru.com'], capture_output=True,
                            text=True, timeout=10, creationflags=NOWIN)
         m = re.search(r'"(\d+) (\d+)"', p.stdout)
         if m and int(m.group(2)) >= 5:
             # This answer comes over ordinary DNS, which anyone on the network could fake. It still flags the file, but
-            # on its own it never marks it as known malware, so it can't make Ellis quarantine anything by itself.
-            add(r, 80, f'known malware: {m.group(2)}% of antivirus engines detect it (Team Cymru)', True)
+            # on its own it never marks it as known malware, so it can't make Ellis quarantine anything by itself,
+            # and its 60 points alone stop at High, never Critical.
+            add(r, 60, f'known malware: {m.group(2)}% of antivirus engines detect it (Team Cymru)', True)
     except Exception:
         pass
     vt = (settings.get('vt_key') or '').strip()

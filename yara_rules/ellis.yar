@@ -25,7 +25,11 @@ private rule TextLike {
     // strings below are "ascii wide" so they match in it.
     condition:
         filesize < 4MB and uint16(0) != 0x5A4D and
-        (uint16(0) == 0xFEFF or not (filesize >= 64 and for any i in (0..63) : (uint8(i) == 0)))
+        (uint16(0) == 0xFEFF or filesize < 64 or
+         // UTF-16 saved without a byte-order mark: every second byte is zero from the start
+         (uint8(0) != 0 and uint8(1) == 0 and uint8(2) != 0 and uint8(3) == 0 and uint8(4) != 0 and uint8(5) == 0) or
+         // a stray zero byte or two does not make a script a binary; four or more in the first 64 bytes do
+         not for 4 i in (0..63) : (uint8(i) == 0))
 }
 
 rule PowerShell_Download_And_Execute

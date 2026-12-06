@@ -93,8 +93,9 @@ def _load():
         return _rules
 
 
-def scan(data, name=''):
-    """Return a list of match dicts for `data` (bytes-like). Never raises."""
+def scan(data, name='', status=None):
+    """Return a list of match dicts for `data` (bytes-like). Never raises. When the rules could not be run to the end
+    (a time-out or an error inside YARA), status['error'] is set, so the caller does not take "no match" for "clean"."""
     try:
         rules = _load()
         if rules is None or data is None or not len(data):
@@ -102,8 +103,13 @@ def scan(data, name=''):
         buf = data if isinstance(data, (bytes, bytearray)) else bytes(data)
         if len(buf) > _MAX_SCAN:
             buf = buf[:_MAX_SCAN]
+    except Exception:
+        return []
+    try:
         matches = rules.match(data=buf, timeout=_MATCH_TIMEOUT)
     except Exception:
+        if status is not None:
+            status['error'] = True
         return []
     out = []
     for m in matches:

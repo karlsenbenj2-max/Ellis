@@ -28,6 +28,17 @@ Fixes from the security review of 1.1.0 (tests in `tests/test_bypasses.py`).
   - Data placed inside a program's signature block, where the signature doesn't cover it, is reported. A valid signature doesn't discount that reason.
   - The content check and the signature check must be about the same, unchanged file. A file replaced or rewritten between the two gets no signature credit, is marked as partly checked, and is not remembered as clean.
   - Remembered results (clean, hash, signature, Defender) are also tied to the file's NTFS change number, which Windows raises on every write and a program cannot set back. A file rewritten in place with its size kept and its modified time put back is checked again. Results remembered by 1.1.0 are checked again once after the update.
+- **Setup and releases** (tests in `tests/test_hardening_lows.py`):
+  - Installing outside your own user profile: Setup gives the new folder permissions of its own (you, SYSTEM and Administrators), so another account on the PC can't replace the program files. It refuses a new install on a drive that has no permissions (FAT, exFAT). An existing install there can still be upgraded.
+  - Setup refuses a packaged file name that starts at the root of the drive, which Python 3.13 no longer treats as an absolute path.
+  - The release workflow is split in two. The job that runs the build tools, the tests and the built app can only read. A second job, which runs none of that, checks the installer's SHA-256 and then signs the provenance and attaches the files. Every action is pinned to a commit, and the code is checked out from the tag itself.
+  - Software updates are installed from the source winget listed them under.
+- **Smaller detection fixes:**
+  - A shortcut whose command is padded with tabs or line breaks, not only spaces, is flagged, and the command after the padding is read.
+  - New file types: `.msc` console files that carry script, `.rdp` files that share your drives, `.slk` and `.iqy` spreadsheet files that run or fetch something, `.theme` files that load from a network share, ClickOnce and Java Web Start launchers, `.diagcab` and `.wsc`. They are also looked at inside archives.
+  - PDFs: names written with `#xx` escapes (`/J#61vaScript`) are read, compressed object streams are unpacked (up to 8 MB), and `/AA<<` counts as an automatic action.
+  - Online look-ups: a Team Cymru answer, which arrives over ordinary DNS, now rates a file High at most without other findings. A CIRCL listing no longer lowers the score of a file that has a definite finding.
+  - If the named-rule (YARA) check fails or times out on a file, the result is marked as partly checked. The text rules also apply to UTF-16 text without a byte-order mark and to text with a stray zero byte.
 
 ## 1.1.0
 

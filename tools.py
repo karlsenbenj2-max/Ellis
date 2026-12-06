@@ -1094,6 +1094,10 @@ class Tools:
                 self.emit('update_progress', id=pid, state='running', message=f'Updating {it["name"]}...')
                 args = [wg, 'upgrade', '--id', pid, '--exact', '--silent', '--accept-source-agreements',
                         '--accept-package-agreements', '--disable-interactivity']
+                if str(it.get('source') or '').lower() in ('winget', 'msstore'):
+                    # only from the source the update was listed under: another configured source that offers a
+                    # package with the same id must not be the one that gets installed
+                    args += ['--source', str(it['source']).lower()]
                 if str(it.get('current', '')).lower() == 'unknown':
                     args.append('--include-unknown')          # winget skips packages with an unknown version otherwise
                 try:

@@ -233,6 +233,11 @@ def install_dir_problem(path):
         return 'That folder overlaps the Ellis data folder. Choose another one.'
     if os.path.isfile(path):
         return 'A file with that name already exists.'
+    has_ellis = os.path.isfile(os.path.join(path, EXE_NAME)) or os.path.isfile(os.path.join(path, MANIFEST))
+    if not in_own_profile(path) and not has_ellis and not volume_has_permissions(path):
+        # FAT and exFAT drives have no permissions at all: every account could replace the program files
+        return ('That drive cannot keep other accounts on this PC from changing the program files. '
+                'Choose a folder in your own user profile.')
     if os.path.isdir(path):
         entries = [e for e in os.listdir(path) if e.lower() not in (STAGING, OLD_FILES)]
         # MANIFEST: an install an earlier Setup left half-removed can be repaired by installing over it
@@ -257,6 +262,54 @@ def free_bytes(path):
         return shutil.disk_usage(p).free if p else 0
     except OSError:
         return 0
+
+
+def in_own_profile(path):
+    home = norm(os.path.expanduser('~'))
+    return len(home) > 3 and norm(path).startswith(home + os.sep)
+
+
+def volume_has_permissions(path):
+    """True when the drive keeps per-file permissions (NTFS, ReFS)."""
+    flags = wintypes.DWORD(0)
+    k32.GetVolumeInformationW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD, ctypes.c_void_p,
+                                          ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD), wintypes.LPWSTR, wintypes.DWORD]
+    if not k32.GetVolumeInformationW(os.path.splitdrive(os.path.abspath(path))[0] + '\\', None, 0, None, None,
+                                     ctypes.byref(flags), None, 0):
+        return False
+    return bool(flags.value & 0x8)                              # FILE_PERSISTENT_ACLS
+
+
+def _sys32(name):
+    return os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', name)
+
+
+def current_user_sid():
+    try:
+        out = subprocess.run([_sys32('whoami.exe'), '/user', '/fo', 'csv', '/nh'], capture_output=True, text=True,
+                             timeout=20, creationflags=0x08000000).stdout
+        m = re.search(r'"(S-1-5-[\d-]+)"', out)
+        return m.group(1) if m else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def lock_down(folder):
+    """Gives an install folder outside the user's profile permissions of its own: full control for this user, SYSTEM
+    and Administrators, nothing inherited from the folder above. Inside the profile nothing is changed (Windows
+    already keeps other accounts out). Returns False when the folder could not be protected."""
+    if in_own_profile(folder):
+        return True
+    sid = current_user_sid()
+    if not sid or not volume_has_permissions(folder):
+        return False
+    try:
+        p = subprocess.run([_sys32('icacls.exe'), folder, '/inheritance:r', '/grant:r', f'*{sid}:(OI)(CI)F',
+                            '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F'], capture_output=True, text=True,
+                           timeout=60, creationflags=0x08000000)
+        return p.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def can_write(path):
@@ -310,7 +363,7 @@ def read_manifest(folder):
         if not ln or ln.startswith('#'):
             continue
         rel = os.path.normpath(ln)
-        if os.path.isabs(rel) or rel.startswith('..') or ':' in rel:
+        if rel[0] in '\\/' or os.path.isabs(rel) or rel.startswith('..') or ':' in rel:
             continue                    # never follow a path that leaves the install folder
         rels.append(rel)
     return ver, rels
