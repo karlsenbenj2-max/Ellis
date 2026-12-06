@@ -84,7 +84,8 @@ class Parsers(unittest.TestCase):
         self.assertTrue(any('long run of spaces' in t for _, t, _ in r['reasons']))
 
     def test_script_longer_than_the_read_limit_is_not_reported_clean(self):
-        r = scan(write(os.path.join(self.d, 'padded.ps1'), b'#' + b'A' * (4 * MB) + b'\r\n' + BAD.encode()))
+        # scripts are read in windows up to 32 MB; past that the result says it is partly checked
+        r = scan(write(os.path.join(self.d, 'padded.ps1'), b'#' + b'A' * (33 * MB) + b'\r\n' + BAD.encode()))
         self.assertTrue(r.get('incomplete'))
         self.assertTrue(any('only the first' in t for _, t, _ in r['reasons']))
 

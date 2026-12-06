@@ -176,11 +176,11 @@ rule Office_Remote_Template_Injection
         mitre       = "T1221"
         reference   = "Ellis engine.py analyze_zip .rels check"
     strings:
-        $ext  = "TargetMode=\"External\"" nocase ascii wide
-        // the template/object relationship itself points at a web address ("http" alone is in every xmlns line,
-        // and a template on the same PC or the office share is normal)
-        $rel1 = /(attachedTemplate|oleObject)"[^>]{0,400}Target="https?:\/\// nocase ascii wide
-        $rel2 = /Target="https?:\/\/[^>]{0,600}(attachedTemplate|oleObject)"/ nocase ascii wide
+        $ext  = /TargetMode\s{0,5}=\s{0,5}["']External["']/ nocase ascii wide
+        // the template/object relationship itself points at a web address or a network share ("http" alone is in
+        // every xmlns line, and a template on a local drive is normal); either kind of quote, spaces round "="
+        $rel1 = /(attachedTemplate|oleObject)["'][^>]{0,400}Target\s{0,5}=\s{0,5}["'](https?:\/\/|ftp:\/\/|\\\\|file:\/\/[^\/])/ nocase ascii wide
+        $rel2 = /Target\s{0,5}=\s{0,5}["'](https?:\/\/|ftp:\/\/|\\\\|file:\/\/[^\/])[^>]{0,600}(attachedTemplate|oleObject)["']/ nocase ascii wide
     condition:
         TextLike and $ext and ($rel1 or $rel2)
 }

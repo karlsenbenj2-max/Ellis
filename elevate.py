@@ -79,10 +79,12 @@ def encoded_command(script, keep_open=False):
     """-EncodedCommand text that unpacks the script in memory and runs it. Arguments, if any, come in as JSON in the
     ELLIS_ARGS environment variable (they are data, never code)."""
     packed = base64.b64encode(gzip.compress(script.encode('utf-8'), 9)).decode('ascii')
-    # First statement, before any command runs: load modules only from the two folders that need administrator rights
-    # to change. The default search path starts in the user's Documents folder, where any program could leave a
-    # module that replaces a command these scripts call, and it would then run with the script's rights.
-    stub = ("$env:PSModulePath=\"$env:ProgramFiles\\WindowsPowerShell\\Modules;$PSHOME\\Modules\";"
+    # First statement, before any command runs: load modules only from PowerShell's own folder under System32, which
+    # needs administrator rights to change. The default search path starts in the user's Documents folder, where any
+    # program could leave a module that replaces a command these scripts call, and it would then run with the
+    # script's rights. $PSHOME is worked out by PowerShell from where it is installed; no environment variable is
+    # used here, because a program can set one for the user (HKCU\Environment) and an elevated process may inherit it.
+    stub = ("$env:PSModulePath=\"$PSHOME\\Modules\";"
             "$global:EllisCode=0;$ProgressPreference='SilentlyContinue';" + STOP_FN +
             "$z=New-Object IO.Compression.GZipStream((New-Object IO.MemoryStream(,[Convert]::FromBase64String('"
             + packed + "'))),([IO.Compression.CompressionMode]::Decompress));"

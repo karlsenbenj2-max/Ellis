@@ -323,7 +323,7 @@ def check_process(p, procs):
                                f'Real {p["name"]} lives in Windows\\System32. This copy runs from {p["path"]} (PID {p["pid"]}).',
                                p['path'], 'Quarantine the file and run a full Defender scan.'))
     for real in SYS_HOME:
-        if lev1(name, real) and name not in SYS_HOME and path and not path.startswith(WINDIR):
+        if lev1(name, real) and name not in SYS_HOME and path and not path.startswith(WINDIR.rstrip('\\') + '\\'):
             out.append(finding('Programs running', 'high', f'"{p["name"]}" imitates the name of {real}',
                                f'Path: {p["path"]} (PID {p["pid"]})', p['path']))
             break
@@ -784,8 +784,18 @@ def audit_extensions():
                         pts += 15
                         why.append(f'updates from a private server ({upd[:60]})')
                     if eid in GOOD_EXT:
-                        pts = min(pts, 10)
-                        name = GOOD_EXT[eid]
+                        # An extension's ID comes from a key inside it, and those keys are public, so a copy loaded
+                        # from a folder can carry any well-known ID. The ID is trusted only on an extension that
+                        # came from the store and updates from it.
+                        official = not upd or re.match(r'https://(clients2\.google\.com|edge\.microsoft\.com|'
+                                                       r'extension-updates\.opera\.com)/', upd)
+                        if loc == 1 and official:
+                            pts = min(pts, 10)
+                            name = GOOD_EXT[eid]
+                        else:
+                            pts += 25
+                            why.insert(0, f'uses the ID of a well-known extension ({GOOD_EXT[eid]}) but did not come '
+                                          'from the store - a way to pass as the real one')
                     if s.get('state') == 0 and not s.get('disable_reasons'):
                         pass
                     disabled = bool(s.get('disable_reasons')) or s.get('state') == 0

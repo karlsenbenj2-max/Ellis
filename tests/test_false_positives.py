@@ -111,7 +111,7 @@ class NarrowedRulesStillFire(unittest.TestCase):
     def test_only_microsofts_own_signature_clears_a_windows_program_name(self):
         def result(signer):
             r = E.new_result(r'C:\Users\me\Downloads\notepad.exe')
-            r['kind'] = 'pe'
+            r['kind'], r['original_name'] = 'pe', 'NOTEPAD.EXE'
             E.add(r, 45, E.SYSTEM_IMPOSTER + ' (notepad.exe) but lives outside Windows', True)
             E.apply_signature(r, 'Valid' if signer else 'NotSigned', signer or '')
             return any(t.startswith(E.SYSTEM_IMPOSTER) for _, t, _ in r['reasons'])
