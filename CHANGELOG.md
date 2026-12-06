@@ -12,7 +12,7 @@ Fixes from the security review of 1.1.0 (tests in `tests/test_bypasses.py`).
   - Disk images: the long-name (Joliet) file list is read as well as the plain one, and an image whose two lists differ is flagged. Folders are followed 16 levels down, not 2. An image with a UDF file list, which Ellis doesn't read, is marked as partly checked.
   - Scripts are read to the end in 4 MB steps, up to 32 MB, so a payload after megabytes of padding is found.
 - **Commands spelled to slip past the rules:**
-  - Rules also run on a copy of the text with cmd carets, PowerShell backticks and empty `""` removed (`po^wer^shell`, `i``ex`).
+  - Rules also run on a copy of the text with cmd carets, PowerShell backticks and empty `""` removed, such as `po^wer^shell`.
   - Every short form of `-EncodedCommand` and `-WindowStyle Hidden` is recognised, with `/` or a typographic dash, a quoted value, or `-WindowStyle 1`.
   - `Set-ExecutionPolicy Bypass` with `-Scope Process` only in a trailing comment counts again.
 - **Trust given too easily:**
