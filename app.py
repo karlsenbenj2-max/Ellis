@@ -770,6 +770,8 @@ ConvertTo-Json -Compress -InputObject $o
                 return {'ok': False, 'error': 'Choose at least one of: ' + ', '.join(P.DAILY_TASKS)}
             if key == 'time_zone':
                 return {'ok': False, 'error': 'Pick a time zone from the list.'}
+            if key == 'trusted_launchers':
+                return {'ok': False, 'error': 'List up to 10 signer names, separated by ";", each under 100 characters.'}
             return {'ok': False, 'error': f'{key} must be one of: {", ".join(P.CHOICES[key])}'}
         if key == 'explorer_menu':
             try:
@@ -787,6 +789,8 @@ ConvertTo-Json -Compress -InputObject $o
             old = self.settings.get(key)
             self.settings[key] = value
         self._save_settings()
+        if key == 'trusted_launchers':
+            S.set_trusted_launchers(value)
         if key == 'tripwire' and old != value:
             self._tripwire_changed(value)
         if key == 'quiet_mode':

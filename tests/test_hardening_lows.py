@@ -261,9 +261,16 @@ if __name__ == '__main__':
 
 
 class TrustedLauncher(unittest.TestCase):
-    """L1: a command started by a trusted developer tool is lowered from Medium to Info, but never when it does
-    something no developer tool has a reason to do."""
-    def level(self, cmd, signer='Anthropic, PBC'):
+    """L1: a command started by a launcher the user trusts is lowered from Medium to Info, but never when it does
+    something no developer tool has a reason to do. Ellis trusts no launcher unless the user lists it."""
+    SIGNER = 'Example Tools, Inc.'
+
+    def setUp(self):
+        import syscheck as S
+        self.addCleanup(S.set_trusted_launchers, '')
+        S.set_trusted_launchers(self.SIGNER)
+
+    def level(self, cmd, signer=SIGNER):
         import syscheck as S
         p = {'pid': 4242, 'ppid': 4000, 'name': 'powershell.exe', 'cmd': cmd,
              'path': r'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'}
@@ -276,7 +283,28 @@ class TrustedLauncher(unittest.TestCase):
     def test_ordinary_developer_command_is_still_lowered(self):
         cmd = 'powershell -NoProfile -WindowStyle Hidden -EncodedCommand ' + 'QQBCAEMARABFAEYARwBIAEkASgBLAEwATQBOAE8AUABRAFIAUwBUAA=='
         self.assertEqual(self.level(cmd), 'info')
+        self.assertEqual(self.level(cmd, signer='example tools, inc.'), 'info')     # Windows' case may differ
         self.assertEqual(self.level(cmd, signer='Somebody Else Ltd'), 'medium')
+        self.assertEqual(self.level(cmd, signer='Example Tools, Inc. Fake'), 'medium')
+        self.assertEqual(self.level(cmd, signer=''), 'medium')
+
+    def test_no_launcher_is_trusted_by_default(self):
+        import syscheck as S
+        import protect as P
+        self.assertEqual(P.DEFAULTS['trusted_launchers'], '')
+        S.set_trusted_launchers(P.DEFAULTS['trusted_launchers'])
+        cmd = 'powershell -NoProfile -WindowStyle Hidden -EncodedCommand ' + 'QQBCAEMARABFAEYARwBIAEkASgBLAEwATQBOAE8AUABRAFIAUwBUAA=='
+        for signer in ('Anthropic, PBC', 'Microsoft Corporation', self.SIGNER):
+            self.assertEqual(self.level(cmd, signer=signer), 'medium', signer)
+
+    def test_setting_is_checked(self):
+        import syscheck as S
+        import protect as P
+        self.assertEqual(S.parse_launchers('A, Inc.; B Ltd\nC'), ['A, Inc.', 'B Ltd', 'C'])
+        self.assertTrue(P.valid_choice('trusted_launchers', ''))
+        self.assertTrue(P.valid_choice('trusted_launchers', 'Example Tools, Inc.'))
+        for bad in (None, 5, 'x' * 101, ';'.join('n%d' % i for i in range(11)), 'bad\x07name', 'y' * 513):
+            self.assertFalse(P.valid_choice('trusted_launchers', bad), repr(bad)[:40])
 
     def test_antivirus_tampering_and_the_like_keep_their_level(self):
         for cmd in ('powershell -c "Set-MpPreference -DisableRealtimeMonitoring $true"',

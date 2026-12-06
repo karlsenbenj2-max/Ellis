@@ -292,7 +292,7 @@ function shieldMode(st) {
   const s = protectionOf(st).state;
   return s === 'protected' ? 'armed' : s === 'off' ? 'off' : s === 'checking' ? 'checking' : 'partial';
 }
-const SHIELD_WORDS = { armed: 'Protected', partial: 'Partly protected', checking: 'Checking…', off: 'Protection off' };
+const SHIELD_WORDS = { armed: 'Protection on', partial: 'Partly protected', checking: 'Checking…', off: 'Protection off' };
 
 /* Modern only: the readout across the top of every screen (hidden by CSS in Legacy) */
 function renderStatusbar() {
@@ -810,7 +810,7 @@ function renderOverview() {
   const defOff = st.defender_mode === 'off';
   const prot = protectionOf(st);
   $('ov-status').querySelector('.sq').className = 'sq ' + (prot.state === 'protected' ? 'on' : 'off');
-  $('ov-status-text').textContent = prot.state === 'protected' ? 'Protected. Real-time protection is on.'
+  $('ov-status-text').textContent = prot.state === 'protected' ? 'Real-time protection is on.'
     : prot.state === 'checking' ? 'Checking which antivirus is active…'
     : !on ? 'Real-time protection is off.'
     : defOff ? 'Real-time protection is on, but no antivirus is active.'
@@ -2777,7 +2777,7 @@ function handleEvent(ev) {
       else if (ev.failed) buddySay('result', 'Scan did not finish');
       else if (risky) buddySay('result', 'Found ' + plural(risky, 'risky file'));
       else if (unread) buddySay('result', plural(unread, 'file') + ' not scanned');
-      else { buddySay('result', 'All clear'); buddyHop(); }
+      else { buddySay('result', 'No problems found'); buddyHop(); }
       buddyTick();
       refreshState();
       break;
@@ -2812,7 +2812,7 @@ function handleEvent(ev) {
       {
         const serious = [...S.findings.values()].filter((f) => rank(f.level) >= 3).length;
         if ([...S.findings.values()].some((f) => rank(f.level) >= 4)) buddyAlarm();
-        buddySay('result', serious ? plural(serious, 'thing') + ' to look at' : 'All clear');
+        buddySay('result', serious ? plural(serious, 'thing') + ' to look at' : 'No problems found');
         buddyTick();
       }
       break;
@@ -3100,7 +3100,7 @@ function buddyIdleSay() {
   const st = S.state;
   if (!st) return;
   if (S.scanning || S.checking) return;
-  if (B.sayKey === 'result') return;              // keep "All clear" / "Found ..." until something else happens
+  if (B.sayKey === 'result') return;              // keep "No problems found" / "Found ..." until something else happens
   if (st.realtime_on) buddySay('watch', 'Watching your downloads');
   else buddySay('off', 'Real-time protection is off');
 }
@@ -3417,7 +3417,7 @@ function makeDemoApi(mode) {
   // preview: ?demo=1&theme=legacy picks the theme; otherwise the last one used in this browser
   let theme0 = new URLSearchParams(location.search).get('theme');
   if (!THEMES.includes(theme0)) { try { theme0 = localStorage.getItem('ellis.theme'); } catch (e) { theme0 = null; } }
-  const settings = { defender: true, online: false, vt_key: '', mb_key: '', auto_quarantine: true, rt_files: true, rt_processes: true, rt_network: true, rt_persistence: true, rt_clickfix: true, rt_defender: true, tripwire: false, notify: true, start_with_windows: !first, show_clean: false, realtime: !first, ui_theme: THEMES.includes(theme0) ? theme0 : 'modern', daily_tasks: 'threat,check', rt_usb: true, explorer_menu: true, watch_folders: 'downloads,desktop', auto_intel: true, quiet_mode: true, check_reminders: true, time_zone: first ? '' : 'auto' };
+  const settings = { defender: true, online: false, vt_key: '', mb_key: '', auto_quarantine: true, rt_files: true, rt_processes: true, rt_network: true, rt_persistence: true, rt_clickfix: true, rt_defender: true, tripwire: false, notify: true, start_with_windows: !first, show_clean: false, realtime: !first, ui_theme: THEMES.includes(theme0) ? theme0 : 'modern', daily_tasks: 'threat,check', rt_usb: true, explorer_menu: true, watch_folders: 'downloads,desktop', auto_intel: true, quiet_mode: true, check_reminders: true, time_zone: first ? '' : 'auto', trusted_launchers: '' };
   const ZONES = [['Dateline Standard Time', '(UTC-12:00) International Date Line West'], ['Hawaiian Standard Time', '(UTC-10:00) Hawaii'],
     ['Pacific Standard Time', '(UTC-08:00) Pacific Time (US & Canada)'], ['Eastern Standard Time', '(UTC-05:00) Eastern Time (US & Canada)'],
     ['GMT Standard Time', '(UTC+00:00) Dublin, Edinburgh, Lisbon, London'], ['W. Europe Standard Time', '(UTC+01:00) Amsterdam, Berlin, Bern, Rome, Stockholm, Vienna'],

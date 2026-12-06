@@ -19,6 +19,8 @@ The green **Code** button on this page downloads the source code, not the app. T
 >
 > Setup asks you to accept these terms before it installs anything.
 
+This repository contains no live malware or working exploits. Detection rules and test files are harmless text written to recognise threats. Some antivirus products may flag rule files because they contain strings that describe malware. Ellis is for defensive use on computers you own or manage.
+
 ## What it does
 
 - **Scans files and folders** (Downloads, Desktop, start-up folders, or anything you pick) and rates each one, with the reasons.

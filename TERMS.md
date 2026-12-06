@@ -7,6 +7,8 @@ By downloading, installing, running or using Ellis, you confirm that you have re
 
 "Ellis" means the Ellis software, its installer, its uninstaller and its documentation. "The authors" means Riza Karlsen and everyone who has contributed to Ellis.
 
+Ellis is published by an individual in Australia. There is no company behind it. To contact the publisher, use the Ellis repository on GitHub: open an issue, or, for anything private (security problems, fake copies, legal notices), use Security > Report a vulnerability. See SECURITY.md.
+
 The documents these terms refer to (PRIVACY, DETECTIONS, TRADEMARKS and SUPPORT) are in the source code as .md files, and in the install folder as .txt files.
 
 
@@ -105,6 +107,8 @@ Ellis is a volunteer project. The authors have no obligation to provide support,
 Some countries and states do not allow some warranties to be excluded, or some liability to be limited. Consumer-protection laws are an example. Where that is the case:
 - These terms apply to the fullest extent the law allows.
 - Nothing in them limits any liability that cannot lawfully be limited.
+
+Nothing in these terms excludes, restricts or modifies any right, remedy or guarantee (including under the Australian Consumer Law) that cannot lawfully be excluded or limited.
 
 If any part of these terms cannot be enforced, the rest still applies.
 

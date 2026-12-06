@@ -35,6 +35,18 @@ The rules are in the source code (`engine.py`, `syscheck.py` and `yara_rules/`),
 - **No labels by name.** Ellis has no lists of companies or products marked "bad". Reasons describe behaviour. Some checks recognise well-known file-sharing sites or remote-access tools, and those reasons are worded neutrally. Remote-access tools, for example, are described as legitimate.
 - **No hidden rules.** Every rule that affects a rating is in the public source code.
 - **Same rules for everyone.** A rating changes only when a rule changes, and that rule change applies to every file it matches.
+- **No built-in trusted publishers.** Ellis doesn't go easier on any company's programs by itself. You can choose your own, as below.
+
+### Trusted command launchers (your choice)
+
+Programs such as coding assistants and build tools often run hidden or encoded PowerShell commands. Ellis rates those Medium. If you use such a program, you can list its signer name in **Settings > Allowed files and folders > Trusted command launchers**, exactly as Windows shows it (separate names with `;`). The list is empty unless you fill it in.
+
+When a command was started by a program signed by a name on your list:
+- A Medium "suspicious command" alert is shown as Info, with the launcher and its signer named.
+- Commands that tamper with antivirus, delete backups or restore points, read saved logins or sessions, send data to a chat bot, add a user, clear event logs, or are heavily disguised are always shown at their real level.
+- Alerts rated High or Critical, and alerts about where a program runs from or a look-alike name, are never lowered.
+
+The launcher is found by walking the process's parent chain and checking the signature of the first program that isn't a shell. A parent can be faked, which is why the list only lowers Medium alerts.
 
 ## Think a rating is wrong?
 

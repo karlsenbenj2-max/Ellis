@@ -347,7 +347,7 @@
           </div>
           <div class="row" id="intel-row">
             <div class="row-label"><span class="lbl">Threat lists</span>
-              <p class="hint">The newest malware fingerprints (MalwareBazaar) and malware links (URLhaus). Scans and Check a link use them. Only the lists are downloaded; nothing about this PC is sent.</p></div>
+              <p class="hint">The newest malware fingerprints (MalwareBazaar) and malware links (URLhaus). Scans and Check a link use them. Only the lists are downloaded. abuse.ch sees your key and internet address; nothing about your files is sent.</p></div>
             <div class="row-ctl stack">
               <p class="daily-status" id="intel-status" aria-live="polite"></p>
               <span class="btns"><button type="button" class="btn small" id="intel-update">Update now</button></span>
@@ -374,6 +374,11 @@
               <ul class="allow-list" id="allow-list"></ul>
               <span class="btns"><button type="button" class="btn small" id="allow-folder">Allow a folder…</button></span>
             </div>
+          </div>
+          <div class="row">
+            <div class="row-label"><label for="set-launchers">Trusted command launchers</label>
+              <p class="hint">Optional. Signer names of programs you trust to run commands, such as a coding assistant you use, exactly as Windows shows them, separated by ";". A Medium "suspicious command" alert from them shows as Info instead. Commands that tamper with antivirus, delete backups, read saved logins, add a user or clear logs are always shown at their real level. Empty by default.</p></div>
+            <div class="row-ctl"><input type="text" id="set-launchers" data-setting="trusted_launchers" autocomplete="off" spellcheck="false" maxlength="512" placeholder="Example, Inc."></div>
           </div>
         </div>
 
@@ -586,7 +591,7 @@
         <ol class="w-points">
           <li><span class="w-n">01</span><div><h2>It looks where trouble lands</h2><p>Quick scan checks Downloads, Desktop and start-up folders. Every result comes with its reasons, so you can judge for yourself.</p></div></li>
           <li><span class="w-n">02</span><div><h2>It watches quietly</h2><p>Real-time protection checks new downloads, programs as they start, new start-up entries and commands pasted into Win+R. It runs at low priority.</p></div></li>
-          <li><span class="w-n">03</span><div><h2>Nothing leaves this PC</h2><p>Risky files go to quarantine, where you can restore them. Online look-ups are off unless you turn them on, and then only a file's fingerprint is sent.</p></div></li>
+          <li><span class="w-n">03</span><div><h2>Your files stay on this PC</h2><p>Risky files go to quarantine, where you can restore them. Online look-ups are off until you turn them on, and then send only fingerprints.</p></div></li>
         </ol>
         <div class="w-side">
           <fieldset class="w-choices">
@@ -620,7 +625,7 @@
       <div class="w-keys">
         <div class="w-key">
           <label for="w-mb"><strong>abuse.ch Auth-Key</strong></label>
-          <p class="w-sub">Downloads the newest malware fingerprints (MalwareBazaar) and malware links (URLhaus) and checks against them on this PC. Ellis keeps the lists up to date every 6 hours. Only the lists are downloaded: nothing about this PC is sent.</p>
+          <p class="w-sub">Downloads the newest malware fingerprints (MalwareBazaar) and malware links (URLhaus) and checks against them on this PC. Ellis keeps the lists up to date every 6 hours. Only the lists are downloaded. abuse.ch sees your key and internet address; nothing about your files is sent.</p>
           <div class="ctl"><input type="password" id="w-mb" autocomplete="off" spellcheck="false" placeholder="Paste your abuse.ch Auth-Key"><button type="button" class="btn small" data-wreveal="w-mb" aria-pressed="false">Show</button><button type="button" class="link" data-keylink="abusech">Get a free key</button></div>
         </div>
         <div class="w-key">

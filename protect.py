@@ -19,7 +19,8 @@ DEFAULTS = {'defender': True, 'online': False, 'vt_key': '', 'mb_key': '', 'auto
             'auto_intel': True,                         # update the abuse.ch threat lists by themselves every 6 hours
             'quiet_mode': True,                         # hold notifications while a full-screen game, video or slideshow runs
             'check_reminders': True,                    # remind (in the app and by notification) to do the daily and weekly checks
-            'time_zone': ''}                            # the daily check's day: '' not chosen yet, 'auto' = Windows' zone, or a Windows zone key
+            'time_zone': '',                            # the daily check's day: '' not chosen yet, 'auto' = Windows' zone, or a Windows zone key
+            'trusted_launchers': ''}                    # signer names whose medium "suspicious command" alerts show as info (DETECTIONS.md)
 CHOICES = {'ui_theme': ('modern', 'legacy')}            # settings that only take one of a fixed set of values
 DAILY_TASKS = ('intel', 'threat', 'quick', 'check', 'updates')
 WEEKLY_TASKS = ('intel', 'restore', 'temp', 'full', 'check', 'updates')   # fixed order: lists first, restore point before clean-up
@@ -34,6 +35,8 @@ def valid_choice(key, value):
     if key == 'time_zone':
         import tzday
         return isinstance(value, str) and tzday.valid(value)
+    if key == 'trusted_launchers':
+        return S.parse_launchers(value) is not None
     if key == 'watch_folders':                     # may be empty: start-up folders are always watched
         parts = value.split(',') if isinstance(value, str) and value else []
         return all(p in WATCH_CHOICES for p in parts) and len(set(parts)) == len(parts)
@@ -93,9 +96,10 @@ def load_settings():
     plain = [k for k in SECRET_SETTINGS if isinstance(s.get(k), str) and s[k] and not s[k].startswith(SECRET_PREFIX)]
     for k in SECRET_SETTINGS:
         s[k] = unprotect_secret(s.get(k))
-    for k in list(CHOICES) + ['daily_tasks', 'time_zone']:
+    for k in list(CHOICES) + ['daily_tasks', 'time_zone', 'trusted_launchers']:
         if not valid_choice(k, s.get(k)):
             s[k] = DEFAULTS[k]
+    S.set_trusted_launchers(s['trusted_launchers'])
     if plain:                                   # saved in plain text by an older version: encrypt them now
         try:
             save_settings(s)

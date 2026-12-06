@@ -227,7 +227,8 @@ def apply_allow(r):
 
 # ----------------------------------------------------------------------------- threat lists from abuse.ch (optional)
 # MalwareBazaar (malware file fingerprints) and URLhaus (links that serve malware). Both need the user's free
-# abuse.ch Auth-Key. Only the lists are downloaded: nothing about this PC is sent.
+# abuse.ch Auth-Key. Only the lists are downloaded. abuse.ch sees the key and the internet address; nothing
+# about the files on this PC is sent.
 INTEL_FILE = os.path.join(APP_DIR, 'threat-lists.json')
 INTEL_FEEDS = (('sha256', 'https://mb-api.abuse.ch/v2/files/exports/{key}/recent.csv', 'MalwareBazaar'),
                ('urls', 'https://urlhaus-api.abuse.ch/v2/files/exports/{key}/recent.csv', 'URLhaus'))

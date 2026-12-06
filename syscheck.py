@@ -185,9 +185,26 @@ def lev1(a, b):
 # ----------------------------------------------------------------------------- where did a process come from?
 # Walks the parent chain (guarding against Windows reusing the PID of a parent that has exited) and checks the
 # Authenticode signature of the program that really started it, skipping shells in between (cmd -> powershell).
-# Programs signed by a publisher in TRUSTED_LAUNCH_SIGNERS lower a "suspicious command" alert from medium to info.
+# Programs signed by a publisher the user lists in the trusted_launchers setting lower a "suspicious command" alert
+# from medium to info. The list is empty unless the user fills it in: Ellis trusts no launcher by itself.
 # Path-based alerts (wrong place, look-alike names) and anything rated high or critical are never lowered.
-TRUSTED_LAUNCH_SIGNERS = {'Anthropic, PBC': 'Claude'}
+TRUSTED_LAUNCH_SIGNERS = frozenset()            # casefolded signer names, set by set_trusted_launchers()
+
+
+def parse_launchers(text):
+    """Signer names from the trusted_launchers setting: one per line, or separated by ';' (a signer name can contain
+    a comma, as in "Example, Inc."). Returns None if the text isn't a valid list."""
+    if not isinstance(text, str) or len(text) > 512:
+        return None
+    names = [n.strip() for n in re.split(r'[;\r\n]+', text) if n.strip()]
+    if len(names) > 10 or any(len(n) > 100 or not n.isprintable() for n in names):
+        return None
+    return names
+
+
+def set_trusted_launchers(text):
+    global TRUSTED_LAUNCH_SIGNERS
+    TRUSTED_LAUNCH_SIGNERS = frozenset(n.casefold() for n in (parse_launchers(text) or ()))
 # What the exemption above never covers, whoever the launcher appears to be. The parent of a process can be faked,
 # and an AI assistant can be talked into running something by text it reads, so "started by a trusted developer
 # tool" only excuses what developer tools ordinarily do (fetch and run an installer, run an encoded or hidden
@@ -347,10 +364,10 @@ def check_process(p, procs):
                 return out                                  # a helper Ellis started itself (its Windows notifications)
             who, chain = launcher(p, procs)
             level, title = t['level'], f'{p["name"]} is running a suspicious command (PID {p["pid"]})'
-            trusted = who and TRUSTED_LAUNCH_SIGNERS.get(who['signer'])
+            trusted = bool(who and who['signer'] and who['signer'].casefold() in TRUSTED_LAUNCH_SIGNERS)
             serious = any(x[1].startswith(NEVER_LOWERED) for x in t['reasons'])
             if trusted and level == 'medium' and not serious:
-                level, title = 'info', f'{p["name"]} command from {trusted} ({who["name"]}, signed by {who["signer"]})'
+                level, title = 'info', f'{p["name"]} command from {who["name"]} (signed by {who["signer"]}, a launcher you trust)'
             out.append(finding('Programs running', level, title,
                                f'Launch chain: {chain}\n\nCommand: {cmd[:800]}\n\nWhy it was flagged: '
                                + '; '.join(x[1] for x in t['reasons'] if x[0] > 0), p['path']))

@@ -41,3 +41,5 @@ The same private channel (**Security > Report a vulnerability**) is also for:
 ## Safe harbour
 
 Good-faith research on your own PC, following this policy, is welcome. Please don't test against other people's computers or data, and give a reasonable time for a fix before you publish details.
+
+If you research in good faith and follow this policy, the author will not take legal action against you or ask anyone else to. This can't bind third parties or authorities.

@@ -106,7 +106,8 @@
   }
 
   function status(t) { $('status').textContent = t || ''; }
-  function accepted() { return $('o-accept').checked; }
+  let termsShown = false;           // acceptance means nothing if the terms were not there to read
+  function accepted() { return termsShown && $('o-accept').checked; }
 
   const hopped = {};
   function hopOnce(id) {            // one hop the first time a page with a buddy appears
@@ -266,7 +267,12 @@
     if (window.Buddy) { Buddy.mount(); Buddy.start(); }
     info = await api.info();
     try { $('terms-text').textContent = (api.terms && await api.terms()) || ''; } catch (e) { /* shown below */ }
-    if (!$('terms-text').textContent) $('terms-text').textContent = 'The terms of use could not be loaded. They are in TERMS.md with Ellis on GitHub.';
+    termsShown = !!$('terms-text').textContent.trim();
+    if (!termsShown) {
+      $('terms-text').textContent = 'The terms of use could not be loaded, so Ellis can\'t be installed from this copy of Setup. Download Setup again from the Releases page of Ellis on GitHub.';
+      $('o-accept').checked = false;
+      $('o-accept').disabled = true;
+    }
     setText('version', info.version);
     setText('need', info.need);
     setText('dir', info.dir);
