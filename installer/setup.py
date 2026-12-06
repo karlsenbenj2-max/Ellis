@@ -2,8 +2,8 @@
 # Copyright (C) 2026 Riza Karlsen
 """Ellis Setup: a per-user installer with a pywebview wizard.
 
-    Ellis-Setup-1.1.0.exe                       wizard
-    Ellis-Setup-1.1.0.exe --silent --accept-terms [--dir PATH] [--no-shortcuts] [--no-register]
+    Ellis-Setup-1.1.1.exe                       wizard
+    Ellis-Setup-1.1.1.exe --silent --accept-terms [--dir PATH] [--no-shortcuts] [--no-register]
                                [--desktop-shortcut] [--autostart] [--launch]
 
 The wizard installs only after the user ticks that they accept TERMS.md (terms of use and disclaimer). A silent install

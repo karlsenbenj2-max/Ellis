@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.1.1
 
 Fixes from the security review of 1.1.0 (tests in `tests/test_bypasses.py`).
 
