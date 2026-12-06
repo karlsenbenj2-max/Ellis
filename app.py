@@ -760,6 +760,9 @@ ConvertTo-Json -Compress -InputObject $o
             if not isinstance(value, str) or len(value) > 512:
                 return {'ok': False, 'error': f'{key} must be text'}
             value = value.strip()
+        secret = key in P.SECRET_SETTINGS
+        if secret and not re.fullmatch(r'[!-~]{0,256}', value):
+            return {'ok': False, 'error': 'That does not look like an API key (no spaces or special characters).'}
         if not P.valid_choice(key, value):
             if key == 'watch_folders':
                 return {'ok': False, 'error': 'watch_folders takes: ' + ', '.join(P.WATCH_CHOICES)}
@@ -795,7 +798,7 @@ ConvertTo-Json -Compress -InputObject $o
         if key == 'time_zone' and old != value:
             P.log_event('action', f'daily check time zone: {TZ.display(self.tz_key()) if value else "not chosen"}'
                                   + (' (follows Windows)' if value == TZ.AUTO else ''))
-        return {'ok': True, 'key': key, 'value': value}
+        return {'ok': True, 'key': key, 'value': '' if secret else value}       # a key is never sent back to the page
 
     def _tripwire_changed(self, on):
         def work():

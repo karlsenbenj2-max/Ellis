@@ -114,8 +114,9 @@ def save_settings(s):
                 out[k] = ''
                 log_event('warning', f'Windows could not encrypt the {"VirusTotal" if k == "vt_key" else "MalwareBazaar"} '
                                      'key, so it was not saved. It works until Ellis closes; add it again after that.')
-    with open(SETTINGS_FILE, 'w', encoding='utf-8') as f:
-        json.dump(out, f, indent=1)
+    # written whole and then swapped in: a crash or a full disk mid-write must not leave half a file, which would
+    # read back as "no settings" and lose both keys along with everything else
+    _write_synced(SETTINGS_FILE, json.dumps(out, indent=1))
 
 
 LOG_MAX = 2 * 1024 * 1024                      # events.log is renamed to events.old.log past 2 MB, so it never grows forever

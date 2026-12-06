@@ -3253,6 +3253,8 @@ async function wFinish(skipped) {
   W.busy = false;
   $('w-next').disabled = false;
   $('w-skip').disabled = false;
+  for (const id of ['w-mb', 'w-vt']) { $(id).value = ''; $(id).type = 'password'; }      // typed keys do not stay in the page
+  for (const b of document.querySelectorAll('#welcome [data-wreveal]')) { b.textContent = 'Show'; b.setAttribute('aria-pressed', 'false'); }
   if (errs.length) notice('high', 'Some choices could not be saved: ' + errs.join('; ') + '. You can set them in Settings.');
   wClose();
   await refreshState();
@@ -4149,7 +4151,13 @@ function renderKeyRow(k) {
   const inp = document.querySelector('#view-settings input[data-setting="' + k + '"]');
   if (!inp) return;
   const removing = pend().has(k) && !pend().get(k);
-  if (document.activeElement !== inp) inp.value = (pend().has(k) && pend().get(k)) || '';
+  const staged = (pend().has(k) && pend().get(k)) || '';
+  if (document.activeElement !== inp || !staged) inp.value = staged;       // once applied, the key leaves the box even if it has focus
+  if (!staged && inp.type !== 'password') {
+    inp.type = 'password';
+    const rv = document.querySelector('[data-reveal="' + inp.id + '"]');
+    if (rv) { rv.textContent = 'Show'; rv.setAttribute('aria-pressed', 'false'); }
+  }
   inp.placeholder = removing ? 'Will be removed when you apply' : hasKey(k) ? 'Saved and hidden. Type a new key to replace it.' : '';
   const rm = document.querySelector('[data-forget="' + k + '"]');
   if (rm) rm.hidden = !hasKey(k) || removing;

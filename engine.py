@@ -332,8 +332,35 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_open_https = urllib.request.build_opener(_SafeRedirect(False)).open        # feed downloads: https only
-_open_same_host = urllib.request.build_opener(_SafeRedirect(True)).open     # requests carrying a key: same host only
+def _tls_context():
+    """Certificate and host-name checks on, from Windows' own certificate store, and no TLS key log. Python's default
+    context writes every connection's session keys to the file named in the SSLKEYLOGFILE environment variable when
+    that is set (people set it to debug browsers and forget it). With that file and a network capture, the requests
+    that carry an API key could be read."""
+    import ssl
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)           # verify_mode CERT_REQUIRED and check_hostname by default
+    ctx.load_default_certs()
+    return ctx
+
+
+def _opener(same_host):
+    return urllib.request.build_opener(urllib.request.HTTPSHandler(context=_tls_context()), _SafeRedirect(same_host))
+
+
+_open_https = _opener(False).open           # feed downloads: https only
+_open_same_host = _opener(True).open        # requests carrying a key: same host only
+
+
+def scrub_secret(text, *secrets):
+    """text with every secret (and its URL-quoted form) replaced by "(key hidden)". The abuse.ch list addresses carry
+    the key in the address itself, so nothing derived from such a request is shown or stored without this."""
+    text = str(text)
+    for s in secrets:
+        s = (s or '').strip()
+        if len(s) >= 6:
+            for form in {s, urllib.parse.quote(s, safe='')}:
+                text = text.replace(form, '(key hidden)')
+    return text
 
 
 def _fetch(url, limit=120 * MB):
@@ -366,7 +393,7 @@ def intel_update(key, force=False):
                 errs.append(f'{name}: ' + ('the key was not accepted' if ex.code in (401, 403) else f'server said {ex.code}'))
                 continue
             except Exception as ex:
-                errs.append(f'{name}: {str(ex)[:120] or ex.__class__.__name__}')
+                errs.append(f'{name}: {scrub_secret(ex, key)[:120] or ex.__class__.__name__}')
                 continue
             before = len(d[kind])
             for x in rows:

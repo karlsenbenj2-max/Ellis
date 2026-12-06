@@ -35,6 +35,12 @@ First public release.
   - A file you restore is not moved back to quarantine by itself. Ellis still warns about it. Quarantining it again yourself ends that.
   - The tray icon turns amber when real-time protection is running but Ellis is only partly protecting.
   - **Setup:** an upgrade now moves the old version aside and puts it back if anything fails. Before, a file in use during an upgrade could leave a folder without `Ellis.exe` that neither Setup nor the uninstaller would touch. Setup can now repair such a folder. The uninstaller checks again that Ellis is closed before removing files.
+- **API keys** (VirusTotal and abuse.ch):
+  - Error messages from a threat-list update can no longer contain the abuse.ch key. abuse.ch puts the key in the download address, and a failed download could copy that address into the message shown in Settings and saved with the lists.
+  - Ellis no longer writes TLS session keys to the file named in the `SSLKEYLOGFILE` environment variable, which Python does by default. Certificates and host names are still checked.
+  - Saving a key no longer sends it back to the window, and typed keys are cleared from the input boxes once saved.
+  - A key with spaces, line breaks or other odd characters is refused.
+  - `settings.json` is written whole and then swapped in, so a failed save can't wipe your settings and keys.
 - **Settings file:** Settings > Data can export your settings to a file and import them on another PC. API keys and the allow list are never included. Import shows every change first and warns if the file switches a protection off.
 - **Legal and project files:**
   - [LICENSE](LICENSE) (GPL-3.0-or-later)
