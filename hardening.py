@@ -159,7 +159,7 @@ def _ps_lit(v):
 
 def legacy_backup(folder):
     """The backup older versions of Ellis kept in a file, converted to the current format, or None.
-    Its values are only used after Undo has checked each one against HARDEN_BACKUP."""
+    Kept only so the file can be recognised and described: Ellis no longer acts on it (see _legacy_lines)."""
     try:
         with open(os.path.join(folder, 'hardening-backup.json'), encoding='utf-8-sig') as f:
             old = json.load(f)
@@ -189,12 +189,12 @@ LEGACY_NAME, LEGACY_DONE = 'hardening-backup.json', 'hardening-backup.imported.j
 
 
 def _legacy_lines(folder):
-    """The line that feeds an old file backup to the script. Its values travel inside the script; the elevated script
-    never touches the file itself (see retire_legacy_backup)."""
-    leg = legacy_backup(folder)
-    if not leg:
-        return [], []
-    return [f'try {{ Read-GBackup {V.ps_quote(json.dumps(leg))} }} catch {{ }}'], []
+    """Always empty. Early versions kept the backup of the original settings in a file in Ellis's data folder, and
+    Undo used to feed that file to the administrator script. Any program running as the user can write that file,
+    so it could choose which settings an Undo would put "back". The backup Ellis trusts is the one in
+    HKLM\SOFTWARE\Ellis\Hardening, which only an administrator can write. The old file is never read into a script
+    again; retire_legacy_backup renames it so it is kept for the user to look at."""
+    return [], []
 
 
 def retire_legacy_backup(folder):
@@ -324,7 +324,7 @@ def harden_backup_exists(folder):
                 return True
     except OSError:
         pass
-    return legacy_backup(folder) is not None
+    return False                    # the old file backup does not count: see _legacy_lines
 
 
 def managed_pc():

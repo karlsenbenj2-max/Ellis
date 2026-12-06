@@ -42,12 +42,18 @@ class Scripts(unittest.TestCase):
     def legacy(self):
         d = _env.work_dir('hard')
         with open(os.path.join(d, H.LEGACY_NAME), 'w', encoding='utf-8') as f:
-            json.dump({'AsrIds': [], 'AsrActions': [], 'reg': []}, f)
+            json.dump({'AsrIds': [], 'AsrActions': [], 'reg': [], 'DisableRealtimeMonitoring': True,
+                       'EnableControlledFolderAccess': 0, 'PUAProtection': 0}, f)
         return d
 
     def test_hardening_scripts_never_touch_the_user_folder(self):
         d = self.legacy()
         self.assertIsNotNone(H.legacy_backup(d))
+        # the old file backup is writable by any program, so it must not reach a script or count as a backup
+        self.assertEqual(H.build_undo_script(d), H.build_undo_script(_env.work_dir('empty')))
+        self.assertEqual(H._legacy_lines(d), ([], []))
+        with mock.patch('winreg.OpenKey', side_effect=OSError):
+            self.assertFalse(H.harden_backup_exists(d))
         scripts = [H.build_undo_script(d)]
         try:
             scripts.append(H.build_harden_script({hid: True for hid in H.HARDEN_ITEMS}, d))

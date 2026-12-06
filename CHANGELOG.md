@@ -28,7 +28,7 @@ First public release.
   - A new file that is still locked is tried again several times. If it still can't be read, the log says it was not checked.
   - **Quarantine:** a file is removed only after its copy is written to disk and matches what was scanned. A file that changed since the scan is left alone.
   - **Restore:** never overwrites an existing file, never restores a damaged copy, leaves no partial file behind, and keeps the item in quarantine if anything fails.
-  - **Administrator scripts** (restore point, offline scan, hardening undo) no longer write or delete files in Ellis's data folder. They report through their exit code. The old `hardening-backup.json` is renamed by Ellis, not deleted by the script.
+  - **Administrator scripts** (restore point, offline scan, hardening undo) no longer write or delete files in Ellis's data folder. They report through their exit code. Undo uses only the backup kept in the registry under `HKLM`, which needs administrator rights to change. The `hardening-backup.json` file that early versions kept in the data folder is no longer used, because any program could have edited it: Ellis renames it to `hardening-backup.imported.json` and leaves it for you to read. If you hardened Windows with one of those early versions and never since, use Windows Security to change those settings back.
   - Real-time file scans run on their own bounded queue, so a folder that fills with thousands of files can't hold up the other checks.
   - The clean-result cache also checks the file's identity and creation time. A zipped threat list that expands past the size limit is refused.
 - **Legal and project files:**
