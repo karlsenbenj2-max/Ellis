@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 The Ellis authors
+# Copyright (C) 2026 Riza Karlsen
 """Ellis scanning engine.
 
 Judges files by reading them. It never runs, opens with an app, or extracts anything to disk.

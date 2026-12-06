@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   Copyright (C) 2026 The Ellis authors */
+   Copyright (C) 2026 Riza Karlsen */
 /* Ellis Setup wizard. Talks to installer/setup.py through window.pywebview.api.
    Opened directly in a browser (no pywebview) it runs against a demo API so the pages can be
    reviewed: setup.html?page=location&theme=dark&existing=1&running=1&error=1 */

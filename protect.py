@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 The Ellis authors
+# Copyright (C) 2026 Riza Karlsen
 """Ellis protection: settings, quarantine, real-time monitor, ransomware tripwire, Windows hardening script."""
 import os, re, json, time, ctypes, shutil, hashlib, threading, subprocess, datetime
 from ctypes import wintypes

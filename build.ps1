@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 The Ellis authors
+# Copyright (C) 2026 Riza Karlsen
 <#
   Ellis build: app (onedir) -> uninstall.exe -> payload.zip -> Ellis-Setup-1.1.0.exe -> SHA-256.
 

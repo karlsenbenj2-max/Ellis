@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 The Ellis authors
+# Copyright (C) 2026 Riza Karlsen
 # Ellis build hook for pystray (LGPL-3.0).
 # pystray is collected as plain .py source files in _internal\pystray\ instead of inside the
 # compiled archive, so anyone can swap in their own modified pystray, as the LGPL expects.

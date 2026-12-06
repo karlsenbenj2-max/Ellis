@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 The Ellis authors
+# Copyright (C) 2026 Riza Karlsen
 """Shared helpers for Ellis Setup and the uninstaller (Windows only, standard library only).
 
 Everything here is per-user: HKCU registry, %LOCALAPPDATA%, the user's Start menu. Nothing needs
@@ -18,7 +18,7 @@ from ctypes import wintypes
 
 APP_NAME = 'Ellis'
 VERSION = '1.1.0'
-PUBLISHER = 'The Ellis authors'
+PUBLISHER = 'Riza Karlsen'
 EXE_NAME = 'Ellis.exe'
 UNINSTALLER = 'uninstall.exe'
 MANIFEST = 'installed-files.txt'

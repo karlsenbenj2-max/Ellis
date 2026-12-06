@@ -3,7 +3,7 @@ Ellis 1.1.0 - licences and notices
 
 ELLIS
 ----------
-Copyright (C) 2026 The Ellis authors
+Copyright (C) 2026 Riza Karlsen
 
 Ellis is free software: you can redistribute it and/or modify it under the
 terms of the GNU General Public License as published by the Free Software

@@ -5,7 +5,7 @@ Please read these terms before you download, install or use Ellis.
 
 By downloading, installing, running or using Ellis, you confirm that you have read these terms, understand them and accept them. If you do not accept them, do not download, install or use Ellis.
 
-"Ellis" means the Ellis software, its installer, its uninstaller and its documentation. "The authors" means The Ellis authors and everyone who has contributed to Ellis.
+"Ellis" means the Ellis software, its installer, its uninstaller and its documentation. "The authors" means Riza Karlsen and everyone who has contributed to Ellis.
 
 The documents these terms refer to (PRIVACY, DETECTIONS, TRADEMARKS and SUPPORT) are in the source code as .md files, and in the install folder as .txt files.
 
@@ -122,4 +122,4 @@ Ellis is free and open-source software, developed and supplied outside the cours
 New versions of Ellis may come with updated terms. The terms that apply to a copy of Ellis are the ones included with that copy, as TERMS.txt in the install folder.
 
 
-Copyright (C) 2026 The Ellis authors.
+Copyright (C) 2026 Riza Karlsen.

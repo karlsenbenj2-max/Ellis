@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 The Ellis authors
+# Copyright (C) 2026 Riza Karlsen
 """Builds harmless imitation attack files and checks Ellis rates each one correctly. Nothing here can run."""
 import os, io, gzip, zlib, struct, shutil, zipfile, time
 import engine as E

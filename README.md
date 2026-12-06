@@ -111,7 +111,7 @@ In Ellis, choose **Allow** on a file you trust. To get a rule fixed for everyone
 
 ## Licence
 
-Copyright (C) 2026 The Ellis authors.
+Copyright (C) 2026 Riza Karlsen.
 
 Ellis is free software under the [GNU General Public License v3.0 or later](LICENSE). In short:
 - You may use, study, share and change it.

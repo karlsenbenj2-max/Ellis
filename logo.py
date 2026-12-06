@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 The Ellis authors
+# Copyright (C) 2026 Riza Karlsen
 """The Ellis logo: a smooth shield with a tick, drawn from one set of shapes.
 
 The same geometry is written out as SVG for the window (ui/mark.svg, the sidebar, the installer) and drawn here

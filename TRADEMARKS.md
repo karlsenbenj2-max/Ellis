@@ -2,7 +2,7 @@
 
 The code is free under the GPL. The name and logo are kept separate. That way people can always tell an official Ellis release from someone else's copy, which matters a lot for security software, where a fake copy can do real harm.
 
-"Ellis" (as the name of this software), the shield logo and the Pixel mascot are used by The Ellis authors to identify official releases. They aren't registered trademarks. The GPL licence doesn't grant any right to use them as a brand, as section 7(e) of the GPL allows, and as section 6 of [TERMS.md](TERMS.md) states.
+"Ellis" (as the name of this software), the shield logo and the Pixel mascot are used by Riza Karlsen to identify official releases. They aren't registered trademarks. The GPL licence doesn't grant any right to use them as a brand, as section 7(e) of the GPL allows, and as section 6 of [TERMS.md](TERMS.md) states.
 
 ## You may, without asking
 

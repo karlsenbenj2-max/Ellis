@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   Copyright (C) 2026 The Ellis authors */
+   Copyright (C) 2026 Riza Karlsen */
 /* Ellis front-end. Vanilla JS, no dependencies, no network.
    Talks to the Python backend through window.pywebview.api (see SPEC.md).
    Every string that comes from the backend (file names, paths, reasons) is

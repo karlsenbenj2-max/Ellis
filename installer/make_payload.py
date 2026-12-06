@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 The Ellis authors
+# Copyright (C) 2026 Riza Karlsen
 r"""Zips a folder (dist\Ellis) into the Setup payload, reproducibly.
 
     python installer/make_payload.py <folder> <out.zip>

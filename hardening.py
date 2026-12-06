@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 The Ellis authors
+# Copyright (C) 2026 Riza Karlsen
 """Windows hardening: the settings Ellis can tighten, the script that applies them, and the undo script.
 
 Both scripts run as administrator from memory (see elevate.py). Before changing anything, the hardening script saves the

@@ -15,11 +15,11 @@ VSVersionInfo(
     StringFileInfo([
       StringTable(
         u'040904B0',
-        [StringStruct(u'CompanyName', u'The Ellis authors'),
+        [StringStruct(u'CompanyName', u'Riza Karlsen'),
          StringStruct(u'FileDescription', u'Ellis Setup'),
          StringStruct(u'FileVersion', u'1.1.0.0'),
          StringStruct(u'InternalName', u'Ellis-Setup'),
-         StringStruct(u'LegalCopyright', u'Copyright (C) 2026 The Ellis authors. GPL-3.0-or-later.'),
+         StringStruct(u'LegalCopyright', u'Copyright (C) 2026 Riza Karlsen. GPL-3.0-or-later.'),
          StringStruct(u'OriginalFilename', u'Ellis-Setup-1.1.0.exe'),
          StringStruct(u'ProductName', u'Ellis'),
          StringStruct(u'ProductVersion', u'1.1.0')])

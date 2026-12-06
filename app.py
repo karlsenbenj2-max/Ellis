@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 The Ellis authors
+# Copyright (C) 2026 Riza Karlsen
 """Ellis - file-risk scanner, system checker and real-time watchdog for Windows 10/11.
 
 Desktop shell: a pywebview window (ui/index.html) plus a pystray tray icon, on top of engine.py, syscheck.py
@@ -126,7 +126,7 @@ CHECKS = {  # which -> (label, function)
 }
 
 BUILTIN_LICENSES = f"""Ellis {VERSION}
-Copyright (C) 2026 The Ellis authors
+Copyright (C) 2026 Riza Karlsen
 
 Ellis is free software under the GNU General Public License v3.0 or later, and comes with NO WARRANTY.
 See https://www.gnu.org/licenses/gpl-3.0.html. It is a second opinion: keep Microsoft Defender switched on.

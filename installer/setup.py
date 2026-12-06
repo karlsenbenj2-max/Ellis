@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 The Ellis authors
+# Copyright (C) 2026 Riza Karlsen
 """Ellis Setup: a per-user installer with a pywebview wizard.
 
     Ellis-Setup-1.1.0.exe                       wizard

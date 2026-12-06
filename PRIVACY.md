@@ -2,7 +2,7 @@
 
 Ellis runs entirely on your PC.
 
-- **The Ellis authors run no servers and collect nothing.** No account, no telemetry, no crash reports, no analytics, no advertising.
+- **The maker of Ellis runs no servers and collects nothing.** No account, no telemetry, no crash reports, no analytics, no advertising.
 - **Ellis never uploads your files.** It reads files only to check them.
 
 ## What stays on your PC
@@ -20,7 +20,7 @@ You can delete any of it at any time: close Ellis (including from the tray), the
 
 ## Downloading Ellis
 
-Ellis is downloaded from GitHub, which logs downloads and visits under the [GitHub privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement). The Ellis authors don't get those logs, apart from GitHub's anonymous download counts.
+Ellis is downloaded from GitHub, which logs downloads and visits under the [GitHub privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement). The maker of Ellis doesn't get those logs, apart from GitHub's anonymous download counts.
 
 If you post a log or a screenshot in an issue, remove your Windows user name and personal folder names first. Issues are public.
 
@@ -43,7 +43,7 @@ Each of these services is run by its own operator, under its own privacy policy:
 - [VirusTotal (Google)](https://docs.virustotal.com/docs/privacy-policy)
 - [abuse.ch](https://abuse.ch/privacy-policy/)
 
-As with any internet connection, the services see your IP address, and your network sees which services you contact. The Ellis authors never receive any of this.
+As with any internet connection, the services see your IP address, and your network sees which services you contact. The maker of Ellis never receives any of this.
 
 ### Other connections, only when you ask
 

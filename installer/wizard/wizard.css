@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   Copyright (C) 2026 The Ellis authors */
+   Copyright (C) 2026 Riza Karlsen */
 /* Ellis Setup / Uninstall. Same design language as the app: paper, ink, hairlines, one rust accent. */
 :root {
   --paper: #f6f4ef; --surface: #fbfaf7; --ink: #1d1d1b; --ink2: #5c5a55; --ink3: #736f68;

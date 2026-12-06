@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 The Ellis authors
+# Copyright (C) 2026 Riza Karlsen
 """Time zones and day boundaries for the daily check, from Windows' own time zone database.
 
 A day runs from 12:00 am to 11:59:59 pm in the chosen time zone, daylight saving included. Zones are named by their

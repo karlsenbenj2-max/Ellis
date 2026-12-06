@@ -1,6 +1,6 @@
 /*
     SPDX-License-Identifier: GPL-3.0-or-later
-    Copyright (C) 2026 The Ellis authors
+    Copyright (C) 2026 Riza Karlsen
 
     ellis.yar  -  Ellis's file-based detection rules
 

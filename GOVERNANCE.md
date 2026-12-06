@@ -2,7 +2,7 @@
 
 ## Who runs Ellis
 
-Ellis is maintained by its volunteer authors ("The Ellis authors"). The maintainers decide what is merged and released. They use the project's GitHub account, and don't publish personal contact details. Project contact goes through GitHub: issues, and private vulnerability reporting for security problems.
+Ellis is created and maintained by Riza Karlsen, with contributions from others. The maintainer decides what is merged and released. Project contact goes through GitHub: issues, and private vulnerability reporting for security problems.
 
 ## Funding and commercial status
 
@@ -30,4 +30,4 @@ These rules keep Ellis what it is: a free community tool, with no commercial int
 
 ## If the project stops
 
-If the maintainers stop working on Ellis, they will say so in the README and archive the repository. They won't hand the name, the repository or the release channel to anyone without announcing it publicly first. Existing releases keep working, and the GPL lets anyone continue the code under a different name (see [TRADEMARKS.md](TRADEMARKS.md)).
+If the maintainer stops working on Ellis, they will say so in the README and archive the repository. They won't hand the name, the repository or the release channel to anyone without announcing it publicly first. Existing releases keep working, and the GPL lets anyone continue the code under a different name (see [TRADEMARKS.md](TRADEMARKS.md)).

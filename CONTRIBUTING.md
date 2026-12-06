@@ -42,5 +42,5 @@ New source files start with these two lines (as a comment in that file's languag
 
 ```
 SPDX-License-Identifier: GPL-3.0-or-later
-Copyright (C) 2026 The Ellis authors
+Copyright (C) 2026 Riza Karlsen
 ```

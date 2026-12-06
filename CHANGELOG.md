@@ -27,4 +27,4 @@ First public release.
   - [TERMS.md](TERMS.md), [PRIVACY.md](PRIVACY.md), [SECURITY.md](SECURITY.md)
   - [DETECTIONS.md](DETECTIONS.md), [TRADEMARKS.md](TRADEMARKS.md), [GOVERNANCE.md](GOVERNANCE.md)
   - [CONTRIBUTING.md](CONTRIBUTING.md) (sign-off required), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SUPPORT.md](SUPPORT.md)
-- Publisher is now "The Ellis authors".
+- Publisher is now "Riza Karlsen".

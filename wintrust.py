@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 The Ellis authors
+# Copyright (C) 2026 Riza Karlsen
 """Authenticode checks in-process with WinVerifyTrust: embedded signatures first, then Windows catalog signatures.
 
 Replaces one PowerShell Get-AuthenticodeSignature call per batch, which cost about 2-3 s per file mostly because it

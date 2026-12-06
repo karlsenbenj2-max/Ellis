@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 The Ellis authors
+# Copyright (C) 2026 Riza Karlsen
 """Ellis system checks: what is running, what is talking to the internet, what starts automatically,
 browser extensions, drivers, ClickFix traces and Windows security settings. Read-only."""
 import os, re, json, glob, ctypes, socket, struct, subprocess, winreg

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   Copyright (C) 2026 The Ellis authors */
+   Copyright (C) 2026 Riza Karlsen */
 /* The Ellis logo in the installer: the smooth shield with a tick (the same shapes as logo.py and ui/mark.svg).
    Usage: <span class="buddy" data-scale="5"></span>, then Buddy.mount() once and Buddy.hop(el) when wanted.
    Reduced motion: no hop. */
