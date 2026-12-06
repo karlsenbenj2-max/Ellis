@@ -2,8 +2,6 @@
 
 A free, open-source security scanner for Windows 10 and 11. It scans files, checks Windows for weak settings and for anything suspicious that starts automatically, and explains in plain words what it found and why.
 
-*designed by Claude Code*
-
 ## Download
 
 ### [⬇ Download Ellis for Windows](../../releases/latest/download/Ellis-Setup.exe)
@@ -20,8 +18,6 @@ The green **Code** button on this page downloads the source code, not the app. T
 > - Use it only on computers you own or are allowed to manage.
 >
 > Setup asks you to accept these terms before it installs anything.
-
-Ellis is an independent project and is not made or endorsed by Anthropic.
 
 ## What it does
 
@@ -127,6 +123,6 @@ Ellis includes third-party software under its own licences: Python, pywebview, p
 
 - **Name, logo and mascot:** the Ellis name, the shield logo and Pixel the gatekeeper are original to this project. The licence covers the code, not the right to use them as the name or brand of a modified version. See [TRADEMARKS.md](TRADEMARKS.md).
 - **Trademarks:** Microsoft, Windows and Microsoft Defender are trademarks of the Microsoft group of companies. Other names belong to their owners and are used only to identify their products.
-- **AI assistance:** Ellis was designed and written with the help of an AI coding assistant, Claude Code. Copyright is claimed only as far as the law allows. Ellis is not made or endorsed by Anthropic.
+- **AI assistance:** Ellis was designed and written with the help of an AI coding assistant. Copyright is claimed only as far as the law allows.
 
 Ellis is named after James Ellis, the British engineer who worked out public-key encryption in secret in 1970. The project has no connection to him or his family.

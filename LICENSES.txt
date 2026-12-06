@@ -4,7 +4,6 @@ Ellis 1.1.0 - licences and notices
 ELLIS
 ----------
 Copyright (C) 2026 The Ellis authors
-designed by Claude Code
 
 Ellis is free software: you can redistribute it and/or modify it under the
 terms of the GNU General Public License as published by the Free Software
@@ -28,7 +27,6 @@ hardening Windows and the other actions it offers change your PC; they ask
 first and can be undone, but you use them at your own risk. Ellis is not
 certified or tested by any antivirus testing lab.
 
-Ellis is an independent project and is not made or endorsed by Anthropic.
 The little buddy in the app's sidebar, on the scan screen and in the opening
 animation is Pixel the gatekeeper, an original character made for Ellis.
 The Ellis name, the shield logo and Pixel are original to this project. The
@@ -278,7 +276,7 @@ TRADEMARKS
 ----------
 Microsoft, Windows, Microsoft Defender and Microsoft Edge are trademarks of
 the Microsoft group of companies. VirusTotal, abuse.ch, MalwareBazaar,
-URLhaus, CIRCL, Team Cymru, Claude, Claude Code, Anthropic and the other
+URLhaus, CIRCL, Team Cymru, Claude, Anthropic and the other
 product and company names mentioned in Ellis belong to their respective
 owners. They are used only to name those products and services, and their use
 does not imply any affiliation with or endorsement by them.

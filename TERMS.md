@@ -122,4 +122,4 @@ Ellis is free and open-source software, developed and supplied outside the cours
 New versions of Ellis may come with updated terms. The terms that apply to a copy of Ellis are the ones included with that copy, as TERMS.txt in the install folder.
 
 
-Copyright (C) 2026 The Ellis authors. Ellis is an independent project and is not made or endorsed by Anthropic.
+Copyright (C) 2026 The Ellis authors.

@@ -110,8 +110,6 @@ body:not(.booting) .boot-msg { display: none; }
 .brand { display: grid; grid-template-columns: auto 1fr; align-items: end; column-gap: 10px; row-gap: 6px; padding: 0 12px 18px 16px; }
 .brand-mark { display: block; line-height: 0; }
 .brand-name { font: 600 var(--t17)/1 var(--f-display); letter-spacing: .01em; padding-bottom: 3px; }
-.brand-credit { grid-column: 1 / -1; }
-.credit { font-family: "Cascadia Mono", "Cascadia Code", Consolas, monospace; font-size: 11px; line-height: 1.2; color: var(--ink-2); white-space: nowrap; }
 
 /* pixel shield logo: SVG rects, crisp, integer scale */
 svg.mark { display: block; overflow: visible; }
@@ -498,7 +496,6 @@ select:disabled { opacity: .55; }
 .logview { margin: 12px 0 0; padding: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 2px; max-height: 280px; overflow: auto; white-space: pre; font-size: var(--t12); line-height: 1.5; }
 .about-h { margin-top: 32px; }
 .about { max-width: 520px; }
-.about-credit { margin: 0 0 4px; font-size: var(--t12); }
 .indep { font-size: var(--t12); color: var(--ink-2); margin-bottom: 14px; max-width: 520px; }
 .lic summary { cursor: pointer; font-size: var(--t13); color: var(--rust); text-decoration: underline; text-underline-offset: 3px; width: max-content; }
 .lic pre { margin: 10px 0 0; padding: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 2px; max-height: 320px; overflow: auto; white-space: pre-wrap; font-size: var(--t12); }
