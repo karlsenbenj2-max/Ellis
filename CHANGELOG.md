@@ -58,6 +58,12 @@ First public release.
   - A copy of a real Windows program with Microsoft's signature intact isn't called an imposter.
   - The remote-template check needs the template relationship itself to point at a web address.
   - YARA: the Discord/Telegram, ClickFix, mshta, script-dropper and remote-template rules need the whole pattern, not two words in one file. A Telegram or Discord address alone is 15 points, not 20.
+- **New checks** in file types Ellis already reads, each tested with a harmless trigger and an everyday near-miss:
+  - A script that loads a program straight into memory from bytes (`Assembly::Load`), so there is no file to check.
+  - A script that clears Windows event logs.
+  - A batch file or shortcut whose commands are split with carets (`p^o^w^e^r...`).
+  - A shortcut whose command is padded with a long run of spaces.
+  - A web page that opens a Windows tool through an `ms-msdt:`, `search-ms:`, `ms-officecmd:`, `ms-search:` or `ms-appinstaller:` link.
 - **Settings file:** Settings > Data can export your settings to a file and import them on another PC. API keys and the allow list are never included. Import shows every change first and warns if the file switches a protection off.
 - **Legal and project files:**
   - [LICENSE](LICENSE) (GPL-3.0-or-later)

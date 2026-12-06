@@ -744,7 +744,7 @@ def cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-06.2'          # bump whenever detection rules change
+RULES_REV = '2026-12-06.3'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -1288,6 +1288,12 @@ SCRIPT_RULES = [
         r'net\s+user\s+\S{1,64}\s+\S{1,128}\s+/add|net\s+localgroup\s+administrators\s+\S{1,64}\s+/add|'
         r'fdenytsconnections[^\n]{0,20}\b0\b|enable-psremoting|screenconnect|ngrok\s+tcp',
         Near(r'anydesk', L, r'--install'))),
+    # Assembly.Load given bytes (decoded, downloaded or held in a variable) runs a program that never exists as a
+    # file. Loading a named library - Load("System.Windows.Forms, ..."), LoadWithPartialName, Add-Type - is not that.
+    (15, 'loads a program straight into memory, so there is no file to check',
+     r'assembly\]::load\s*\(\s*(\$|\(|\[(system\.)?convert\]|\[byte|\[(system\.)?io\.file\])'),
+    (15, 'clears Windows event logs (hides what was done)',
+     r'(wevtutil(\.exe)?\s+(cl|clear-log)\s|clear-eventlog\s|remove-eventlog\s|\.clearlog\s*\(\s*\))'),
 ]
 CLICKFIX_RULE = SCRIPT_RULES[12][2]
 
@@ -1308,6 +1314,10 @@ def obfuscation_checks(r, t, prefix=''):
         hits.append('chr() strings')
     if len(re.findall(r'%[a-z_0-9]+:~-?\d+,\d+%', t)) >= 15:
         hits.append('batch substring tricks')
+    # p^o^w^e^r^s^h^e^l^l: cmd.exe drops the carets, a search for the word does not find it. Three letters in a row
+    # each split by a caret is not how anyone writes a line continuation or escapes an ampersand.
+    if (prefix or ext_of(r.get('name') or r.get('path') or '') in ('bat', 'cmd')) and len(re.findall(r'[a-z]\^[a-z]\^[a-z]', t)) >= 3:
+        hits.append('caret-split commands')
     if len(re.findall(r'\w`\w', t)) >= 20 and \
             ext_of(r.get('name') or r.get('path') or '') not in ('js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'html', 'htm', 'vue'):
         hits.append('PowerShell backtick tricks')      # (backticks are ordinary string quotes in JavaScript)
@@ -1384,6 +1394,8 @@ def analyze_lnk(r, data):
     analyze_script_text(r, t, 'shortcut: ')
     if len(data) > 64 * KB:
         add(r, 12, f'unusually large shortcut ({human(len(data))}) - may carry a hidden payload')
+    if ' ' * 100 in t:
+        add(r, 15, 'shortcut command padded with a long run of spaces, which pushes the real command out of view in Properties')
     if re.search(r'\\(appdata\\roaming|appdata\\local\\temp|temp|programdata)\\', t) and re.search(r'\.(exe|dll|vbs|js|bat|cmd|ps1)', t):
         add(r, 10, 'shortcut target is a program in a hidden user folder')
 
@@ -1393,6 +1405,10 @@ def analyze_web(r, data, name):
     analyze_script_text(r, t)
     if longest_b64_run(t) >= 50000 and re.search(r'(createobjecturl|mssaveoropenblob|\.download\s*=|\bdownload\s*=)', t):
         add(r, 35, 'HTML smuggling: builds a file from hidden data and makes the browser save it')
+    m = re.search(r'(?:href|src|url|location(?:\.href)?|window\.open)\s{0,5}[=(]\s{0,5}["\']?\s{0,5}'
+                  r'(ms-msdt|search-ms|ms-officecmd|ms-search|ms-appinstaller)\s{0,3}:', t)
+    if m:
+        add(r, 30, f'web page opens a Windows tool through a "{m.group(1)}:" link - used to run or disguise malware')
     if ext_of(name) == 'svg' and re.search(r'<script|onload\s*=|javascript:', t):
         add(r, 20, 'picture (.svg) that contains script code')
     if '<input' in t and re.search(r'type\s*=\s*["\']?password', t) and re.search(r'action\s*=\s*["\']https?:', t):
