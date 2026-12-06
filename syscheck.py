@@ -84,9 +84,9 @@ def target_of(cmd):
 
 
 def lolbin_cmd(cmd):
-    c = (cmd or '').lower()
+    c = (cmd or '')[:8192].lower()
     return bool(re.search(r'(powershell|pwsh|mshta|wscript|cscript|rundll32|regsvr32|cmd(\.exe)?\s*/c|certutil|bitsadmin|'
-                          r'curl(\.exe)?\s|msiexec[^\n]*https?:)', c))
+                          r'curl(\.exe)?\s|msiexec[^\n]{0,400}https?:)', c))
 
 
 # ----------------------------------------------------------------------------- processes (pure ctypes, no PowerShell)
@@ -336,9 +336,9 @@ def check_process(p, procs):
         E.analyze_script_text(t, cmd.lower())
         E.finalize(t)
         if t['score'] >= 20:
+            if E.V.own_child(p['pid']):
+                return out                                  # a helper Ellis started itself (its Windows notifications)
             who, chain = launcher(p, procs)
-            if who and who['is_self']:
-                return out                                  # Ellis's own helper (its Windows notifications)
             level, title = t['level'], f'{p["name"]} is running a suspicious command (PID {p["pid"]})'
             trusted = who and TRUSTED_LAUNCH_SIGNERS.get(who['signer'])
             if trusted and level == 'medium':
@@ -412,8 +412,16 @@ BAD_PORTS = {4444: 'Metasploit default', 1337: 'hacker port', 6667: 'IRC (old bo
 
 
 def is_private(ip):
-    return ip.startswith(('10.', '192.168.', '127.', '169.254.', '::1', 'fe80', '0.0.0.0', '::')) or \
-        re.match(r'^172\.(1[6-9]|2\d|3[01])\.', ip) is not None or ip.startswith('100.') and 64 <= int(ip.split('.')[1]) <= 127
+    """True for addresses that are not on the internet (this PC, the home network, link-local, carrier NAT). An IPv4
+    address written inside an IPv6 one (::ffff:8.8.8.8) is judged as the IPv4 address it is."""
+    import ipaddress
+    try:
+        a = ipaddress.ip_address(ip.split('%', 1)[0])
+    except ValueError:
+        return False
+    a = getattr(a, 'ipv4_mapped', None) or a
+    return a.is_private or a.is_loopback or a.is_link_local or a.is_unspecified \
+        or a.version == 4 and a in ipaddress.ip_network('100.64.0.0/10')
 
 
 def audit_network():
@@ -570,7 +578,8 @@ def audit_persistence(progress=None):
             if E.user_writable(tp) or (tp and not os.path.exists(tp) and where == 'Driver' and False):
                 targets.setdefault(tp, []).append((where, name, cmd))
             continue
-        if where.startswith('Scheduled task') and (name.startswith('\\Microsoft\\') and not E.user_writable(target_of(cmd))):
+        if where.startswith('Scheduled task') and (name.startswith('\\Microsoft\\') and not E.user_writable(target_of(cmd))) \
+                and not re.search(r'(powershell|pwsh|mshta|wscript|cscript|certutil|bitsadmin)', (cmd or '')[:8192].lower()):
             continue
         tp = target_of(cmd)
         if where == 'Startup folder':
@@ -724,92 +733,98 @@ def audit_extensions():
                 try:
                     with open(os.path.join(prof, pf), encoding='utf-8', errors='replace') as f:
                         settings.update(json.load(f).get('extensions', {}).get('settings', {}))
-                except (OSError, ValueError):
-                    pass
+                except (OSError, ValueError, AttributeError, TypeError, RecursionError):
+                    pass                                # unreadable or oddly shaped file: the other profiles still count
             pname = os.path.basename(prof)
             for eid, s in settings.items():
-                loc = s.get('location', 0)
-                if loc in (5, 10):
-                    continue
-                man = s.get('manifest') or {}
-                d = os.path.join(prof, 'Extensions', eid)
-                if not man and os.path.isdir(d):
-                    vers = sorted(os.listdir(d))
-                    if vers:
-                        try:
-                            with open(os.path.join(d, vers[-1], 'manifest.json'), encoding='utf-8-sig') as f:
-                                man = json.load(f)
-                            d = os.path.join(d, vers[-1])
-                        except (OSError, ValueError):
-                            pass
-                if loc == 4:
-                    d = s.get('path', d)
-                if not man:
-                    continue
-                name = ext_name(d, man)
-                perms = [p for p in man.get('permissions', []) + man.get('optional_permissions', []) if isinstance(p, str)]
-                hosts = man.get('host_permissions', []) + [p for p in perms if '://' in p or p == '<all_urls>']
-                for cs in man.get('content_scripts', []):
-                    hosts += cs.get('matches', [])
-                all_sites = any(h in ('<all_urls>', '*://*/*', 'http://*/*', 'https://*/*') for h in hosts)
-                pts, why = 0, []
-                for p in perms:
-                    if p in RISKY_PERMS:
-                        pts += RISKY_PERMS[p]
-                        why.append(p)
-                if all_sites:
-                    pts += 10
-                    why.append('can read and change ALL websites')
-                if loc == 4:
-                    pts += 30
-                    why.insert(0, 'installed by "load unpacked" (developer mode) - a common way info-stealers add spy extensions')
-                elif loc in (7, 9):
-                    pts += 15
-                    why.insert(0, 'forced in by a policy')
-                elif loc in (2, 3, 6, 8):
-                    pts += 12
-                    why.insert(0, f'installed from outside the store ({LOCATIONS.get(loc)})')
-                upd = man.get('update_url', '')
-                if upd and 'google.com' not in upd and 'microsoft.com' not in upd and 'opera.com' not in upd:
-                    pts += 15
-                    why.append(f'updates from a private server ({upd[:60]})')
-                if eid in GOOD_EXT:
-                    pts = min(pts, 10)
-                    name = GOOD_EXT[eid]
-                if s.get('state') == 0 and not s.get('disable_reasons'):
-                    pass
-                disabled = bool(s.get('disable_reasons')) or s.get('state') == 0
-                lvl = 'high' if pts >= 45 else 'medium' if pts >= 25 else 'low'
-                if disabled and lvl != 'low':
-                    lvl = 'low'
-                out.append(finding('Browser extensions', lvl, f'{br} ({pname}): {name}{" [disabled]" if disabled else ""}',
-                                   f'ID: {eid}\nVersion: {man.get("version")}\nSource: {LOCATIONS.get(loc, loc)}\n'
-                                   f'Permissions: {", ".join(perms[:25])}\nSites: {", ".join(hosts[:10])}\n\n'
-                                   + ('Why it is flagged: ' + '; '.join(why) if why else 'Nothing unusual.'),
-                                   d, 'Remove extensions you do not recognise or no longer use.'))
+                try:
+                    loc = s.get('location', 0)
+                    if loc in (5, 10):
+                        continue
+                    man = s.get('manifest') or {}
+                    d = os.path.join(prof, 'Extensions', eid)
+                    if not man and os.path.isdir(d):
+                        vers = sorted(os.listdir(d))
+                        if vers:
+                            try:
+                                with open(os.path.join(d, vers[-1], 'manifest.json'), encoding='utf-8-sig') as f:
+                                    man = json.load(f)
+                                d = os.path.join(d, vers[-1])
+                            except (OSError, ValueError):
+                                pass
+                    if loc == 4:
+                        d = s.get('path', d)
+                    if not man:
+                        continue
+                    name = ext_name(d, man)
+                    perms = [p for p in man.get('permissions', []) + man.get('optional_permissions', []) if isinstance(p, str)]
+                    hosts = man.get('host_permissions', []) + [p for p in perms if '://' in p or p == '<all_urls>']
+                    for cs in man.get('content_scripts', []):
+                        hosts += cs.get('matches', [])
+                    all_sites = any(h in ('<all_urls>', '*://*/*', 'http://*/*', 'https://*/*') for h in hosts)
+                    pts, why = 0, []
+                    for p in perms:
+                        if p in RISKY_PERMS:
+                            pts += RISKY_PERMS[p]
+                            why.append(p)
+                    if all_sites:
+                        pts += 10
+                        why.append('can read and change ALL websites')
+                    if loc == 4:
+                        pts += 30
+                        why.insert(0, 'installed by "load unpacked" (developer mode) - a common way info-stealers add spy extensions')
+                    elif loc in (7, 9):
+                        pts += 15
+                        why.insert(0, 'forced in by a policy')
+                    elif loc in (2, 3, 6, 8):
+                        pts += 12
+                        why.insert(0, f'installed from outside the store ({LOCATIONS.get(loc)})')
+                    upd = man.get('update_url', '')
+                    if upd and 'google.com' not in upd and 'microsoft.com' not in upd and 'opera.com' not in upd:
+                        pts += 15
+                        why.append(f'updates from a private server ({upd[:60]})')
+                    if eid in GOOD_EXT:
+                        pts = min(pts, 10)
+                        name = GOOD_EXT[eid]
+                    if s.get('state') == 0 and not s.get('disable_reasons'):
+                        pass
+                    disabled = bool(s.get('disable_reasons')) or s.get('state') == 0
+                    lvl = 'high' if pts >= 45 else 'medium' if pts >= 25 else 'low'
+                    if disabled and lvl != 'low':
+                        lvl = 'low'
+                    out.append(finding('Browser extensions', lvl, f'{br} ({pname}): {name}{" [disabled]" if disabled else ""}',
+                                       f'ID: {eid}\nVersion: {man.get("version")}\nSource: {LOCATIONS.get(loc, loc)}\n'
+                                       f'Permissions: {", ".join(perms[:25])}\nSites: {", ".join(hosts[:10])}\n\n'
+                                       + ('Why it is flagged: ' + '; '.join(why) if why else 'Nothing unusual.'),
+                                       d, 'Remove extensions you do not recognise or no longer use.'))
+                except Exception:
+                    continue        # one oddly shaped entry must not end the whole check
     # Firefox
     for prof in glob.glob(os.path.join(APPDATA, r'Mozilla\Firefox\Profiles\*')):
         try:
             with open(os.path.join(prof, 'extensions.json'), encoding='utf-8') as f:
                 addons = json.load(f).get('addons', [])
-        except (OSError, ValueError):
+        except (OSError, ValueError, AttributeError, RecursionError):
             continue
-        for a in addons:
-            if a.get('location') in ('app-builtin', 'app-system-defaults', 'app-system-addons', 'app-builtin-addons') \
-                    or a.get('type') != 'extension' or str(a.get('id', '')).endswith(('@mozilla.org', '@mozilla.com')):
+        for a in addons if isinstance(addons, list) else []:
+            try:
+                if a.get('location') in ('app-builtin', 'app-system-defaults', 'app-system-addons', 'app-builtin-addons') \
+                        or a.get('type') != 'extension' or str(a.get('id', '')).endswith(('@mozilla.org', '@mozilla.com')):
+                    continue
+                nm = (a.get('defaultLocale') or {}).get('name', a.get('id'))
+                perms = (a.get('userPermissions') or {}).get('permissions', [])
+                origins = (a.get('userPermissions') or {}).get('origins', [])
+                pts = sum(RISKY_PERMS.get(p, 0) for p in perms) + (10 if '<all_urls>' in origins else 0)
+                if not isinstance(a.get('signedState', 2), int) or a.get('signedState', 2) < 1:
+                    pts += 30
+                if a.get('location') != 'app-profile':
+                    pts += 10
+                lvl = 'high' if pts >= 45 else 'medium' if pts >= 25 else 'low'
+                out.append(finding('Browser extensions', lvl, f'Firefox: {nm}',
+                                   f'ID: {a.get("id")}\nLocation: {a.get("location")}\nSigned: {a.get("signedState")}\n'
+                                   f'Permissions: {", ".join(perms)}\nSites: {", ".join(origins[:10])}', a.get('path', '')))
+            except Exception:
                 continue
-            nm = (a.get('defaultLocale') or {}).get('name', a.get('id'))
-            perms = (a.get('userPermissions') or {}).get('permissions', [])
-            origins = (a.get('userPermissions') or {}).get('origins', [])
-            pts = sum(RISKY_PERMS.get(p, 0) for p in perms) + (10 if '<all_urls>' in origins else 0)
-            if a.get('signedState', 2) < 1:
-                pts += 30
-            if a.get('location') != 'app-profile':
-                pts += 10
-            lvl = 'high' if pts >= 45 else 'medium' if pts >= 25 else 'low'
-            out.append(finding('Browser extensions', lvl, f'Firefox: {nm}',
-                               f'ID: {a.get("id")}\nLocation: {a.get("location")}\nSigned: {a.get("signedState")}\n'
-                               f'Permissions: {", ".join(perms)}\nSites: {", ".join(origins[:10])}', a.get('path', '')))
     return out
 
 

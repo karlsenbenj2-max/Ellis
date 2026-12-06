@@ -84,10 +84,10 @@ def _load():
             _rules = None
             return None
         try:
-            _rules = yara.compile(filepaths=srcs)
+            _rules = yara.compile(filepaths=srcs, includes=False)
         except Exception:               # a broken user rule must not break scanning
             try:
-                _rules = yara.compile(filepaths={'ellis': bundled}) if os.path.isfile(bundled) else None
+                _rules = yara.compile(filepaths={'ellis': bundled}, includes=False) if os.path.isfile(bundled) else None
             except Exception:
                 _rules = None
         return _rules

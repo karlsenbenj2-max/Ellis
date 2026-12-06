@@ -744,7 +744,7 @@ def cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-05.1'          # bump whenever detection rules change
+RULES_REV = '2026-12-06.1'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -812,7 +812,7 @@ def name_checks(r, name, prefix=''):
     if re.search(r'\.(pdf|docx?|xlsx?|pptx?|txt|rtf|jpe?g|png|gif|mp[34]|mov|avi|zip|rar|html?)[\s_.\-]*\.'
                  r'(exe|scr|com|pif|bat|cmd|js|jse|vbs|vbe|wsf|hta|lnk|msi|ps1|cpl)$', base, re.I):
         add(r, 35, prefix + f'double extension "{base}": looks like a document or picture but is a program')
-    if re.search(r'\s{6,}\S', base):
+    if re.search(r'\s{6}\S', base[-1024:]):      # same matches as \s{6,}\S, without the quadratic search on a huge name
         add(r, 15, prefix + 'long run of spaces in the name, used to push the real extension out of view')
 
 
@@ -1358,7 +1358,7 @@ def analyze_web(r, data, name):
         add(r, 20, 'picture (.svg) that contains script code')
     if '<input' in t and re.search(r'type\s*=\s*["\']?password', t) and re.search(r'action\s*=\s*["\']https?:', t):
         add(r, 20, 'local web page with a password form that sends to a website (phishing)')
-    for u in re.findall(r'(?:http-equiv=["\']refresh["\'][^>]*url=|window\.location(?:\.href)?\s*=\s*["\'])(https?://[^"\'>\s]+)', t)[:5]:
+    for u in re.findall(r'(?:http-equiv=["\']refresh["\'][^>]{0,300}url=|window\.location(?:\.href)?\s{0,20}=\s{0,20}["\'])(https?://[^"\'>\s]{1,2000})', t)[:5]:
         judge_url(r, u, 'redirects to', True)
 
 
@@ -1432,24 +1432,29 @@ JAR_RULES = [
 
 
 def check_jar_classes(r, zf, infos, ctx):
-    blob, n = [], 0
+    wanted = {x for _, _, needles, _, _ in JAR_RULES for x in needles} | {b'accesstoken', b'discord.com/api/webhooks',
+                                                                         b'http', b'session', b'post'}
+    b, n = set(), 0                     # the needles seen in any class, not the classes themselves (memory)
     for zi in infos:
         nm = zi.filename.lower()
         if not (nm.endswith('.class') or nm.endswith('.json') or nm.endswith('.txt') or nm.endswith('.properties')):
             continue
-        if zi.file_size > 4 * MB or zi.flag_bits & 1:
+        if zi.flag_bits & 1:
             continue
         n += 1
-        if n > 3000 or ctx_expired(ctx):
+        if n > 20000 or ctx_expired(ctx):
+            incomplete(r, 'not every class in this Java archive was read (time/size limit)')
             break
         try:
             with zf.open(zi) as fh:
                 c = fh.read(4 * MB)
             ctx['budget'] -= len(c)
-            blob.append(c.lower())
+            if zi.file_size > len(c) and nm.endswith('.class'):
+                incomplete(r, 'a very large class in this Java archive was only partly read')
+            c = c.lower()
+            b.update(x for x in wanted if x in c)
         except Exception:
             continue
-    b = b'\n'.join(blob)
     for pts, text, needles, need, hard in JAR_RULES:
         hits = [x.decode() for x in needles if x in b]
         if len(hits) >= need:
@@ -1543,6 +1548,7 @@ def analyze_zip(r, src, name, ctx, depth):
         infos = zf.infolist()
     except Exception as e:
         add(r, 10, f'damaged or unusual archive ({e.__class__.__name__}) - antivirus may not see inside')
+        _incomplete(r, 'the archive could not be opened, so its contents were not checked')
         return
     ext = ext_of(name)
     n = len(infos)
@@ -1578,10 +1584,14 @@ def analyze_zip(r, src, name, ctx, depth):
     if ext in OFFICE or 'word/document.xml' in names_low or 'xl/workbook.xml' in names_low:
         for zi in infos:
             if zi.filename.lower().endswith('.rels') and zi.file_size < 1 * MB:
+                if ctx_expired(ctx):
+                    incomplete(r, 'not every relationship file in this document was read (time/size limit)')
+                    break
                 try:
                     t = zf.read(zi).decode('utf-8', 'replace').lower()
                 except Exception:
                     continue
+                ctx['budget'] -= len(t)
                 if 'targetmode="external"' in t and re.search(r'(attachedtemplate|oleobject|frame)', t) and 'http' in t:
                     add(r, 30, 'Office document loads a remote template/object from the internet when opened')
                     break
@@ -1801,9 +1811,17 @@ def analyze_tar(r, fobj, ctx, depth, partial=False):
                         analyze_blob(sub, ti.name, data, ctx, depth + 1, size=ti.size)
                         finalize(sub)
                         members.append(sub)
+            else:
+                # tarfile stops without an error at a damaged block; other unpackers skip it and carry on, so
+                # whatever follows was not checked.
+                if not partial:
+                    fobj.seek(tf.offset)
+                    if fobj.read(1 * MB).strip(b'\0'):
+                        incomplete(r, 'the tar archive has more data after a damaged block, which was not checked')
     except Exception as e:
         if not partial:
             add(r, 6, f'tar archive is damaged ({e.__class__.__name__})')
+            _incomplete(r, 'the tar archive is damaged, so not all of it was checked')
     if skipped:
         incomplete(r, f'{skipped:,} more programs or scripts inside were not opened (limit of 200)')
     if declared > 20 * GB:
@@ -2021,6 +2039,11 @@ def analyze_iso(r, data, ctx, depth):
 MAX_NEST = 4                    # archives inside archives: zip, gz/bz2/xz, tar and ISO alike
 
 
+DRESSED_EXT = (SCRIPT | WEB | {'url', 'website'}) - {'jar', 'chm'}
+READ_CAPS = {'script': 4 * MB, 'urlfile': 4 * MB, 'class': 4 * MB, 'lnk': 2 * MB, 'web': 16 * MB, 'pdf': 16 * MB,
+             'chm': 16 * MB, 'ole': 32 * MB, 'onenote': 64 * MB}
+
+
 def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     size = len(data) if size is None else size
     kind = kind or sniff(data, name)
@@ -2084,6 +2107,15 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         t = get_text(data, 1 * MB)
         if rule_hit(CLICKFIX_RULE, t):    # ClickFix instructions saved as text
             add(r, 20, 'text tells you to paste a command into Win+R or a terminal (ClickFix scam)')
+    # Windows runs a script by its extension whatever its first bytes are, so a script that starts like a PDF or an
+    # archive is still read as a script.
+    if ext in DRESSED_EXT and kind not in ('script', 'urlfile', 'web'):
+        add(r, 15, f'.{ext} file whose content is dressed up as another kind of file ({kind})')
+        (analyze_web if ext in WEB else analyze_script)(r, data, name)
+    # These kinds are read up to a fixed size. Anything beyond it was not checked, and the result says so.
+    cap = READ_CAPS.get('script' if ext in DRESSED_EXT and ext not in WEB else kind)
+    if cap and (size > cap or (truncated and kind != 'pe')):
+        incomplete(r, f'only the first {human(cap)} of this file was read')
     # YARA named-rule detections (optional layer; hard points, so a valid signature
     # cannot hide them). No-op when yara-python is not installed.
     try:

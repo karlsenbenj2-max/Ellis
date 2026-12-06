@@ -3391,7 +3391,9 @@ function init() {
   }
 
   const params = new URLSearchParams(location.search);
-  if (params.has('demo')) { start(makeDemoApi(params.get('demo')), true); return; }
+  // The demo (made-up data, for previewing the page in a browser) never starts inside the real Ellis window, where
+  // window.chrome.webview exists: an address ending in ?demo must not be able to show invented results as real.
+  if (params.has('demo') && !(window.chrome && window.chrome.webview)) { start(makeDemoApi(params.get('demo')), true); return; }
   // Only the real engine from here on: never fall back to the demo, which would show made-up results as if real.
   const real = () => window.pywebview && window.pywebview.api && typeof window.pywebview.api.get_state === 'function';
   window.addEventListener('pywebviewready', () => start(window.pywebview.api, false));

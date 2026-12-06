@@ -41,6 +41,15 @@ First public release.
   - Saving a key no longer sends it back to the window, and typed keys are cleared from the input boxes once saved.
   - A key with spaces, line breaks or other odd characters is refused.
   - `settings.json` is written whole and then swapped in, so a failed save can't wipe your settings and keys.
+- **Scanner and system-check review:**
+  - A script that starts with the first bytes of a PDF or an archive is still read as a script. Before, it was read only as the other type and came out clean.
+  - A file larger than what Ellis reads of it (4 MB for scripts, 16 MB for web pages and PDFs) is marked as partly checked, not as clean. The same goes for a zip or tar that can't be opened, a tar with data after a damaged block, and a Java archive whose classes weren't all read. The class limit went from 3,000 to 20,000.
+  - Three patterns that took minutes on a crafted web page, archive entry name or start-up command now run in linear time.
+  - The scripts Ellis runs as administrator load PowerShell modules only from the two system folders, not from your Documents folder.
+  - The temporary-file clean-up deletes through an open handle and checks where that handle really is, so a folder swapped for a link mid-way can't redirect it. It refuses a %TEMP% that points into Program Files, ProgramData, or your user folder outside AppData\Local. As administrator it accepts only the standard folder.
+  - "Stop and quarantine" checks that the process is still the same program before ending it. Allowing a file always records its SHA-256. "Show in folder" takes only local drive paths. The window compares its own address part by part. `?demo` does nothing in the real window.
+  - The system check knows Ellis's own helpers by process ID, not by parent. An IPv4 address written as IPv6 is no longer treated as private. A scheduled task under `\Microsoft\` that runs a script host is checked. One malformed browser profile no longer ends the whole extension check.
+  - YARA text rules also match UTF-16 scripts, and rule files can't include other files.
 - **Settings file:** Settings > Data can export your settings to a file and import them on another PC. API keys and the allow list are never included. Import shows every change first and warns if the file switches a protection off.
 - **Legal and project files:**
   - [LICENSE](LICENSE) (GPL-3.0-or-later)

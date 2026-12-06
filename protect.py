@@ -169,7 +169,7 @@ def history_read(days=HISTORY_DAYS, before=None):
     for ln in lines:
         try:
             e = json.loads(ln)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(e, dict) and str(e.get('time', '')) >= cutoff and (before is None or str(e.get('time', '')) < before):
             out.append(e)
@@ -320,8 +320,9 @@ def toast(title, text, urgent=False):
           "$x.Item(1).AppendChild($t.CreateTextNode($env:G_M)) > $null;"
           "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:G_A).Show([Windows.UI.Notifications.ToastNotification]::new($t))")
     try:
-        subprocess.Popen([V.powershell_exe(), '-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps],
-                         env=dict(os.environ, G_T=title[:120], G_M=text[:240], G_A=TOAST['aumid']), creationflags=E.NOWIN)
+        V.OWN_CHILDREN.add(subprocess.Popen(
+            [V.powershell_exe(), '-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps],
+            env=dict(os.environ, G_T=title[:120], G_M=text[:240], G_A=TOAST['aumid']), creationflags=E.NOWIN))
     except OSError:
         pass
 
@@ -1425,14 +1426,30 @@ def stop_refused(path):
     return ''
 
 
-def stop_pids(pids):
-    """Ends the given processes. Returns the PIDs that are gone afterwards."""
+def stop_pids(pids, path=None):
+    """Ends the given processes. With `path`, a process is only ended if the handle Ellis holds is still the program
+    at that path: a PID can be handed to a different program between the look-up and the stop.
+    Returns the PIDs that are gone afterwards."""
     import ctypes
-    k32 = ctypes.windll.kernel32
+    from ctypes import wintypes as W
+    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    k32.OpenProcess.restype = W.HANDLE
+    k32.OpenProcess.argtypes = [W.DWORD, W.BOOL, W.DWORD]
+    k32.QueryFullProcessImageNameW.argtypes = [W.HANDLE, W.DWORD, W.LPWSTR, ctypes.POINTER(W.DWORD)]
+    k32.TerminateProcess.argtypes = [W.HANDLE, ctypes.c_uint]
+    k32.WaitForSingleObject.argtypes = [W.HANDLE, W.DWORD]
+    k32.CloseHandle.argtypes = [W.HANDLE]
+    want = os.path.normcase(os.path.normpath(path)) if path else None
     for pid in pids:
-        h = k32.OpenProcess(0x0001 | 0x100000, False, int(pid))         # PROCESS_TERMINATE | SYNCHRONIZE
+        # PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+        h = k32.OpenProcess(0x0001 | 0x100000 | 0x1000, False, int(pid))
         if h:
             try:
+                if want is not None:
+                    buf, n = ctypes.create_unicode_buffer(32768), W.DWORD(32768)
+                    if not k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)) \
+                            or os.path.normcase(os.path.normpath(buf.value)) != want:
+                        continue
                 k32.TerminateProcess(h, 1)
                 k32.WaitForSingleObject(h, 3000)
             finally:

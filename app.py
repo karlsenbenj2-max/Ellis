@@ -346,7 +346,7 @@ def take_scan_requests():
                 with open(p, encoding='utf-8') as f:
                     d = json.load(f)
                 out += [x for x in d if isinstance(x, str)] if isinstance(d, list) else []
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             pass
         try:
             os.remove(p)
@@ -1620,7 +1620,7 @@ ConvertTo-Json -Compress -InputObject $o
                 continue
             running = P.pids_running(path)
             if running:
-                gone = P.stop_pids([pid for pid, _ in running])
+                gone = P.stop_pids([pid for pid, _ in running], path)
                 P.log_event('action', f'stopped {os.path.basename(path)} (PID {", ".join(map(str, gone))}) to quarantine it')
                 time.sleep(0.5)
         return self.quarantine(item_ids)
@@ -1635,6 +1635,18 @@ ConvertTo-Json -Compress -InputObject $o
         if not path or not os.path.isfile(path):
             return {'ok': False, 'error': 'Only a file that still exists can be allowed.'}
         sha = (r or {}).get('sha256') or ''
+        if not sha:
+            # No scan result to take the hash from: work it out now, so the entry allows this content only and not
+            # whatever is later saved under the same name.
+            try:
+                import hashlib
+                h = hashlib.sha256()
+                with open(path, 'rb') as f:
+                    for chunk in iter(lambda: f.read(1024 * 1024), b''):
+                        h.update(chunk)
+                sha = h.hexdigest()
+            except OSError as e:
+                return {'ok': False, 'error': f'Could not read the file to allow it: {e.strerror or e}'}
         x = E.allow_add('file', path, sha, (r or {}).get('verdict', ''))
         P.log_event('action', f'allowed {path} (sha256 {sha or "none"})')
         if r is not None:
@@ -1966,7 +1978,10 @@ ConvertTo-Json -Compress -InputObject $o
     # ------------------------------------------------------------------ helpers
     @staticmethod
     def show_in_folder(path):
-        if not isinstance(path, str) or not path or len(path) > 32767 or not os.path.isabs(path) or not os.path.exists(path):
+        # Only a path on a local drive letter: a network (\\server\share) or device path would make Windows connect to
+        # that server just to see whether the file exists.
+        if not isinstance(path, str) or len(path) > 32767 or not re.match(r'^[A-Za-z]:[\\/][^:]*$', path) \
+                or not os.path.exists(path):
             return {'ok': False, 'error': 'That file is no longer there.'}
         subprocess.Popen([V.sys_exe('explorer.exe'), '/select,', os.path.normpath(path)])
         return {'ok': True}
@@ -2466,6 +2481,20 @@ document.getElementById('s').textContent='Backend '+s.version+' is running. Data
 </body></html>"""
 
 
+def same_origin(uri, prefix):
+    """True if uri is a page under prefix (the address pywebview serves Ellis from): same scheme, host and port, no
+    user name, and a path under the prefix. Compared part by part, so an address that merely starts with the same
+    characters (http://127.0.0.1:1234@other.example/) is not accepted."""
+    from urllib.parse import urlsplit
+    try:
+        u, p = urlsplit(uri), urlsplit(prefix)
+        return bool(p.scheme and p.hostname and u.scheme == p.scheme and u.hostname == p.hostname and u.port == p.port
+                    and u.username is None and u.password is None
+                    and u.path.startswith(p.path if p.path.endswith('/') else p.path + '/'))
+    except ValueError:
+        return False
+
+
 def lock_window(window, html_fallback):
     """Keeps the Ellis window on Ellis's own pages. pywebview gives every page that finishes loading in the window the
     full Python API, so a file dropped on the window, or a link that navigates it, would otherwise get the same powers
@@ -2477,7 +2506,7 @@ def lock_window(window, html_fallback):
 
     def allowed(uri):
         prefix = getattr(window, '_url_prefix', None) or ''
-        if prefix and uri.startswith(prefix):
+        if prefix and same_origin(uri, prefix):
             return True
         return html_fallback and (uri == 'about:blank' or uri.startswith('data:text/html'))
 

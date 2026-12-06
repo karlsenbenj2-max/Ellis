@@ -21,9 +21,11 @@
 private rule TextLike {
     // cheap gate: the text/script rules only look at small TEXT files - never at programs (MZ) or other
     // binaries (a zero byte early on), where these words turn up by chance inside libraries
+    // UTF-16 text with its byte-order mark (how Windows PowerShell and Notepad save "Unicode") is text too; the
+    // strings below are "ascii wide" so they match in it.
     condition:
         filesize < 4MB and uint16(0) != 0x5A4D and
-        not (filesize >= 64 and for any i in (0..63) : (uint8(i) == 0))
+        (uint16(0) == 0xFEFF or not (filesize >= 64 and for any i in (0..63) : (uint8(i) == 0)))
 }
 
 rule PowerShell_Download_And_Execute
@@ -36,9 +38,9 @@ rule PowerShell_Download_And_Execute
         overlaps    = "downloads something from the internet and runs it"   // Ellis check with the same meaning
     strings:
         // IEX (...download...)  /  Invoke-Expression (...download...): the download is wrapped in the call
-        $run_dl = /\b(iex|invoke-expression)\s*\(\s*[^\n]{0,200}(downloadstring|downloaddata|downloadfile|invoke-webrequest|invoke-restmethod|\biwr\b|\birm\b|net\.webclient)/ nocase
+        $run_dl = /\b(iex|invoke-expression)\s*\(\s*[^\n]{0,200}(downloadstring|downloaddata|downloadfile|invoke-webrequest|invoke-restmethod|\biwr\b|\birm\b|net\.webclient)/ nocase ascii wide
         // download ... | iex, on one line
-        $dl_run = /(downloadstring|downloaddata|invoke-webrequest|invoke-restmethod|\biwr\b|\birm\b|net\.webclient)[^\n]{0,300}\|\s*(iex|invoke-expression)\b/ nocase
+        $dl_run = /(downloadstring|downloaddata|invoke-webrequest|invoke-restmethod|\biwr\b|\birm\b|net\.webclient)[^\n]{0,300}\|\s*(iex|invoke-expression)\b/ nocase ascii wide
     condition:
         TextLike and any of them
 }
@@ -51,9 +53,9 @@ rule Encoded_PowerShell_Command
         mitre       = "T1027, T1059.001"
     strings:
         // -e / -enc / -encodedcommand (abbreviation-tolerant) followed by base64
-        $enc = /-[eE][nNcCoOdDeEmMaA]{0,15}\s+[A-Za-z0-9+\/]{40,}={0,2}/
-        $ps  = "powershell" nocase
-        $ps2 = "pwsh" nocase
+        $enc = /-[eE][nNcCoOdDeEmMaA]{0,15}\s+[A-Za-z0-9+\/]{40,}={0,2}/ ascii wide
+        $ps  = "powershell" nocase ascii wide
+        $ps2 = "pwsh" nocase ascii wide
     condition:
         TextLike and ($ps or $ps2) and $enc
 }
@@ -65,11 +67,11 @@ rule Certutil_LOLBin_Download
         severity    = "high"
         mitre       = "T1105, T1140"
     strings:
-        $c   = "certutil" nocase
-        $u1  = "-urlcache" nocase
-        $u2  = "-urlfetch" nocase
-        $u3  = "/urlcache" nocase
-        $f   = "http"
+        $c   = "certutil" nocase ascii wide
+        $u1  = "-urlcache" nocase ascii wide
+        $u2  = "-urlfetch" nocase ascii wide
+        $u3  = "/urlcache" nocase ascii wide
+        $f   = "http" ascii wide
     condition:
         TextLike and $c and any of ($u*) and $f
 }
@@ -81,10 +83,10 @@ rule BITSAdmin_Download
         severity    = "high"
         mitre       = "T1105, T1197"
     strings:
-        $b  = "bitsadmin" nocase
-        $t1 = "/transfer" nocase
-        $t2 = "/addfile" nocase
-        $h  = "http"
+        $b  = "bitsadmin" nocase ascii wide
+        $t1 = "/transfer" nocase ascii wide
+        $t2 = "/addfile" nocase ascii wide
+        $h  = "http" ascii wide
     condition:
         TextLike and $b and any of ($t*) and $h
 }
@@ -97,13 +99,13 @@ rule ClickFix_RunMRU_Lure
         mitre       = "T1204, T1059"
         reference   = "Ellis engine.py ClickFix heuristic"
     strings:
-        $win_r  = "Win+R" nocase
-        $win_r2 = "Windows+R" nocase
-        $paste1 = /press\s+ctrl\s*\+\s*v/ nocase
-        $paste2 = "paste the command" nocase
-        $verify = "I'm not a robot" nocase
-        $run    = "Run dialog" nocase
-        $hotkey = "#{Win}{r}" nocase
+        $win_r  = "Win+R" nocase ascii wide
+        $win_r2 = "Windows+R" nocase ascii wide
+        $paste1 = /press\s+ctrl\s*\+\s*v/ nocase ascii wide
+        $paste2 = "paste the command" nocase ascii wide
+        $verify = "I'm not a robot" nocase ascii wide
+        $run    = "Run dialog" nocase ascii wide
+        $hotkey = "#{Win}{r}" nocase ascii wide
     condition:
         TextLike and 2 of them
 }
@@ -116,14 +118,14 @@ rule Discord_Webhook_Exfil
         mitre       = "T1567, T1555"
         reference   = "Ellis engine.py check_jar_classes webhook check"
     strings:
-        $wh1 = "discord.com/api/webhooks/" nocase
-        $wh2 = "discordapp.com/api/webhooks/" nocase
-        $wh3 = "api.telegram.org/bot" nocase
-        $t1  = "token" nocase
-        $t2  = "localStorage" nocase
-        $t3  = "passwords" nocase
-        $t4  = "Login Data" nocase
-        $t5  = "cookies" nocase
+        $wh1 = "discord.com/api/webhooks/" nocase ascii wide
+        $wh2 = "discordapp.com/api/webhooks/" nocase ascii wide
+        $wh3 = "api.telegram.org/bot" nocase ascii wide
+        $t1  = "token" nocase ascii wide
+        $t2  = "localStorage" nocase ascii wide
+        $t3  = "passwords" nocase ascii wide
+        $t4  = "Login Data" nocase ascii wide
+        $t5  = "cookies" nocase ascii wide
     condition:
         TextLike and any of ($wh*) and any of ($t*)
 }
@@ -135,10 +137,10 @@ rule MSHTA_Remote_Script
         severity    = "high"
         mitre       = "T1218.005"
     strings:
-        $m = "mshta" nocase
-        $h = "http"
-        $v = "vbscript:" nocase
-        $j = "javascript:" nocase
+        $m = "mshta" nocase ascii wide
+        $h = "http" ascii wide
+        $v = "vbscript:" nocase ascii wide
+        $j = "javascript:" nocase ascii wide
     condition:
         TextLike and $m and ($h or $v or $j)
 }
@@ -150,13 +152,13 @@ rule WScript_Stream_Dropper
         severity    = "high"
         mitre       = "T1059.005, T1059.007, T1105"
     strings:
-        $s1 = "WScript.Shell" nocase
-        $s2 = "ADODB.Stream" nocase
-        $s3 = "MSXML2.XMLHTTP" nocase
-        $s4 = "WinHttp.WinHttpRequest" nocase
-        $r1 = ".Run" nocase
-        $r2 = ".Exec" nocase
-        $r3 = "SaveToFile" nocase
+        $s1 = "WScript.Shell" nocase ascii wide
+        $s2 = "ADODB.Stream" nocase ascii wide
+        $s3 = "MSXML2.XMLHTTP" nocase ascii wide
+        $s4 = "WinHttp.WinHttpRequest" nocase ascii wide
+        $r1 = ".Run" nocase ascii wide
+        $r2 = ".Exec" nocase ascii wide
+        $r3 = "SaveToFile" nocase ascii wide
     condition:
         TextLike and 2 of ($s*) and any of ($r*)
 }
@@ -169,11 +171,11 @@ rule Office_Remote_Template_Injection
         mitre       = "T1221"
         reference   = "Ellis engine.py analyze_zip .rels check"
     strings:
-        $ext  = "TargetMode=\"External\"" nocase
-        $http = "http"
-        $o1   = "attachedTemplate" nocase
-        $o2   = "oleObject" nocase
-        $o3   = "frame" nocase
+        $ext  = "TargetMode=\"External\"" nocase ascii wide
+        $http = "http" ascii wide
+        $o1   = "attachedTemplate" nocase ascii wide
+        $o2   = "oleObject" nocase ascii wide
+        $o3   = "frame" nocase ascii wide
     condition:
         TextLike and $ext and $http and any of ($o*)
 }

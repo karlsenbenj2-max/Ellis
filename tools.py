@@ -610,7 +610,83 @@ def temp_root(path=None):
     for w in {windir, _norm(r'C:\Windows')}:
         if n.startswith(w + '\\') and not (n == w + '\\temp' or n.startswith(w + '\\temp\\')):
             raise ValueError(f'Refusing to clean {root}: it is inside the Windows folder.')
+    # %TEMP% is only an environment variable, and any program running as the user can change it. So the folder must
+    # also not be somewhere that is never a temporary folder: inside Program Files or ProgramData, or inside the user
+    # folder anywhere but AppData\Local (Documents, Desktop, OneDrive...).
+    def under(base):
+        return bool(base) and n.startswith(base.rstrip('\\') + '\\')
+    for v in ('ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'ProgramData', 'PUBLIC'):
+        if os.environ.get(v) and under(_norm(os.path.realpath(os.environ[v]))):
+            raise ValueError(f'Refusing to clean {root}: it is inside {os.environ[v]}.')
+    local = {_norm(os.path.realpath(x)) for x in (os.environ.get('LOCALAPPDATA'), _shell_local_appdata()) if x}
+    home = _norm(os.path.realpath(os.path.expanduser('~')))
+    if under(home) and not any(under(x) for x in local):
+        raise ValueError(f'Refusing to clean {root}: it is inside your user folder but not a temporary folder.')
+    # As administrator a wrong folder would cost far more, so only the standard one is accepted.
+    if path is None and _is_elevated():
+        std = _norm(os.path.realpath(os.path.join(_shell_local_appdata() or '', 'Temp')))
+        if not _shell_local_appdata() or n != std:
+            raise ValueError(f'Refusing to clean {root}: Ellis is running as administrator and this is not the '
+                             'standard temporary folder.')
     return root
+
+
+def _shell_local_appdata():
+    """AppData\\Local as Windows itself reports it (not from the environment, which a program can change)."""
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(260)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 0x1C, None, 0, buf) == 0:      # CSIDL_LOCAL_APPDATA
+            return buf.value
+    except Exception:
+        pass
+    return ''
+
+
+def _is_elevated():
+    try:
+        import ctypes
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def _delete_checked(path, rootn, is_dir=False):
+    """Deletes one file, or one empty folder, through an open handle, after asking Windows where that handle really
+    is. Checking the path and then deleting by path leaves a moment in which the folder above it can be swapped for a
+    link to somewhere else; a handle cannot be redirected. Raises PermissionError if it is a link or outside rootn."""
+    import ctypes
+    from ctypes import wintypes as W
+    k = ctypes.WinDLL('kernel32', use_last_error=True)
+    k.CreateFileW.restype = W.HANDLE
+    k.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, ctypes.c_void_p, W.DWORD, W.DWORD, W.HANDLE]
+    k.GetFinalPathNameByHandleW.argtypes = [W.HANDLE, W.LPWSTR, W.DWORD, W.DWORD]
+    k.GetFileInformationByHandle.argtypes = [W.HANDLE, ctypes.c_void_p]
+    k.SetFileInformationByHandle.argtypes = [W.HANDLE, ctypes.c_int, ctypes.c_void_p, W.DWORD]
+    k.CloseHandle.argtypes = [W.HANDLE]
+    p = path if path.startswith('\\\\') or len(path) < 240 else '\\\\?\\' + path
+    # DELETE | FILE_READ_ATTRIBUTES; share everything; OPEN_EXISTING; BACKUP_SEMANTICS | OPEN_REPARSE_POINT
+    h = k.CreateFileW(p, 0x10000 | 0x80, 7, None, 3, 0x02000000 | 0x00200000, None)
+    if h is None or h == W.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        info = (W.DWORD * 13)()                                   # BY_HANDLE_FILE_INFORMATION; [0] is the attributes
+        if not k.GetFileInformationByHandle(h, info):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if info[0] & FILE_ATTRIBUTE_REPARSE_POINT or bool(info[0] & 0x10) != bool(is_dir):
+            raise PermissionError(13, 'changed while Ellis was looking at it', path)
+        buf = ctypes.create_unicode_buffer(32768)
+        if not k.GetFinalPathNameByHandleW(h, buf, 32768, 0):
+            raise ctypes.WinError(ctypes.get_last_error())
+        real = buf.value
+        real = '\\\\' + real[8:] if real.startswith('\\\\?\\UNC\\') else real[4:] if real.startswith('\\\\?\\') else real
+        if not _norm(real).startswith(rootn):
+            raise PermissionError(13, 'is no longer inside the temporary folder', path)
+        flag = ctypes.c_ubyte(1)
+        if not k.SetFileInformationByHandle(h, 4, ctypes.byref(flag), 1):       # FileDispositionInfo: delete on close
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        k.CloseHandle(h)
 
 
 def _recent(st, cutoff):
@@ -700,7 +776,7 @@ def temp_delete(root, min_age=TEMP_MIN_AGE, cancel=None):
                     continue
                 if walk(e.path, depth + 1):
                     try:
-                        os.rmdir(e.path)
+                        _delete_checked(e.path, rootn, is_dir=True)
                         res['folders'] += 1
                     except OSError:
                         empty = False
@@ -712,12 +788,12 @@ def temp_delete(root, min_age=TEMP_MIN_AGE, cancel=None):
                 empty = False
                 continue
             try:
-                os.remove(e.path)
+                _delete_checked(e.path, rootn)
             except PermissionError:
                 try:                                    # read-only file: clear the flag and try once more
                     if st.st_file_attributes & stat.FILE_ATTRIBUTE_READONLY:
                         os.chmod(e.path, stat.S_IWRITE | stat.S_IREAD)
-                        os.remove(e.path)
+                        _delete_checked(e.path, rootn)
                     else:
                         raise PermissionError
                 except OSError:
@@ -885,10 +961,12 @@ def security_picks():
             try:
                 with open(os.path.join(prof, 'extensions.json'), encoding='utf-8') as f:
                     addons = json.load(f).get('addons', [])
-            except (OSError, ValueError):
+            except (OSError, ValueError, AttributeError, RecursionError):
                 continue
-            names = {str((a.get('defaultLocale') or {}).get('name', '')).lower() for a in addons
-                     if a.get('type') == 'extension' and a.get('active', True)}
+            names = {str((a.get('defaultLocale') or {}).get('name', '')).lower()
+                     for a in (addons if isinstance(addons, list) else [])
+                     if isinstance(a, dict) and isinstance(a.get('defaultLocale') or {}, dict)
+                     and a.get('type') == 'extension' and a.get('active', True)}
             for e in PICK_EXTENSIONS:
                 if 'Firefox' not in found[e['key']] and any(n.startswith(w) for n in names for w in e['ff_names']):
                     found[e['key']].append('Firefox')

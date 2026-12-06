@@ -79,7 +79,11 @@ def encoded_command(script, keep_open=False):
     """-EncodedCommand text that unpacks the script in memory and runs it. Arguments, if any, come in as JSON in the
     ELLIS_ARGS environment variable (they are data, never code)."""
     packed = base64.b64encode(gzip.compress(script.encode('utf-8'), 9)).decode('ascii')
-    stub = ("$global:EllisCode=0;$ProgressPreference='SilentlyContinue';" + STOP_FN +
+    # First statement, before any command runs: load modules only from the two folders that need administrator rights
+    # to change. The default search path starts in the user's Documents folder, where any program could leave a
+    # module that replaces a command these scripts call, and it would then run with the script's rights.
+    stub = ("$env:PSModulePath=\"$env:ProgramFiles\\WindowsPowerShell\\Modules;$PSHOME\\Modules\";"
+            "$global:EllisCode=0;$ProgressPreference='SilentlyContinue';" + STOP_FN +
             "$z=New-Object IO.Compression.GZipStream((New-Object IO.MemoryStream(,[Convert]::FromBase64String('"
             + packed + "'))),([IO.Compression.CompressionMode]::Decompress));"
             "$t=(New-Object IO.StreamReader($z,[Text.Encoding]::UTF8)).ReadToEnd();"
@@ -134,6 +138,18 @@ def run_as_admin(script, visible=False, keep_open=False, wait=None, verb='runas'
             _ole32.CoUninitialize()
 
 
+OWN_CHILDREN = set()        # helper processes Ellis itself started and that are still running (Popen objects)
+
+
+def own_child(pid):
+    """True if `pid` is a helper Ellis started itself and that has not ended yet. The system check uses this rather
+    than "its parent is Ellis", because a program can start a process with any parent it likes."""
+    for p in list(OWN_CHILDREN):
+        if p.poll() is not None:
+            OWN_CHILDREN.discard(p)
+    return any(p.pid == pid for p in list(OWN_CHILDREN))
+
+
 def run_ps_hidden(script, args=(), timeout=600, env=None, flags=0x08000000):
     """Runs a PowerShell script hidden, as the current user, from memory (no .ps1 file in %TEMP% that another program
     could swap while Ellis runs it, which matters most when Ellis itself runs as administrator).
@@ -147,6 +163,7 @@ def run_ps_hidden(script, args=(), timeout=600, env=None, flags=0x08000000):
            '-EncodedCommand', encoded_command(script)]
     p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          creationflags=flags, env=e, cwd=system_dir())
+    OWN_CHILDREN.add(p)
     try:
         out, err = p.communicate(timeout=timeout)
         return p.returncode, out or b'', err or b''
