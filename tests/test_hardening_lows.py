@@ -58,8 +58,13 @@ class InstallFolder(unittest.TestCase):
 
     def test_folder_inside_the_profile_is_left_alone(self):
         d = _env.work_dir('inst3')
-        with mock.patch.object(subprocess, 'run', side_effect=AssertionError('nothing should be run')):
+        # (the test folder itself is outside the profile on some build machines, so "inside" is stated, not assumed)
+        with mock.patch.object(C, 'in_own_profile', return_value=True), \
+                mock.patch.object(subprocess, 'run', side_effect=AssertionError('nothing should be run')):
             self.assertTrue(C.lock_down(d))
+        home = os.path.expanduser('~')
+        self.assertTrue(C.in_own_profile(os.path.join(home, 'AppData', 'Local', 'Programs', 'Ellis')))
+        self.assertFalse(C.in_own_profile(os.path.splitdrive(home)[0] + '\\Ellis'))
 
     def test_folder_outside_the_profile_gets_permissions_of_its_own(self):
         d = os.path.join(_env.work_dir('inst4'), 'Ellis')
@@ -72,7 +77,13 @@ class InstallFolder(unittest.TestCase):
         with open(os.path.join(d, 'acl.txt'), 'rb') as f:
             sddl = f.read().decode('utf-16-le', 'replace')
         aces = re.findall(r'\(A;[^;]*;[^;]*;;;([^)]+)\)', sddl)
-        self.assertEqual(sorted(set(aces)), sorted({'SY', 'BA', C.current_user_sid()}), sddl)
+        # Windows writes some accounts as two letters: SY SYSTEM, BA Administrators, LA the built-in Administrator
+        # account (what a build machine runs as), OW "whoever owns the file". None of those is another user.
+        me = C.current_user_sid()
+        self.assertTrue({'SY', 'BA'} <= set(aces), sddl)
+        self.assertTrue(me in aces or (me.endswith('-500') and 'LA' in aces), sddl)
+        self.assertFalse(set(aces) - {'SY', 'BA', 'LA', 'OW', me}, sddl)   # no Users, Everyone or Authenticated Users
+        self.assertNotIn('ID', ''.join(re.findall(r'\(A;([^;]*);', sddl)))  # and no entry is an inherited one
         write(os.path.join(d, 'still-mine.txt'), b'ok')              # the user keeps full control
 
     def test_unprotectable_folder_reports_failure(self):
