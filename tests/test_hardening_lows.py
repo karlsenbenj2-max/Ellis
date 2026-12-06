@@ -258,3 +258,29 @@ class NamedRules(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TrustedLauncher(unittest.TestCase):
+    """L1: a command started by a trusted developer tool is lowered from Medium to Info, but never when it does
+    something no developer tool has a reason to do."""
+    def level(self, cmd, signer='Anthropic, PBC'):
+        import syscheck as S
+        p = {'pid': 4242, 'ppid': 4000, 'name': 'powershell.exe', 'cmd': cmd,
+             'path': r'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'}
+        who = {'pid': 4000, 'name': 'claude.exe', 'path': r'C:\Users\me\AppData\Local\claude\claude.exe', 'signer': signer}
+        with mock.patch.object(S, 'launcher', return_value=(who, 'claude.exe -> powershell.exe')), \
+                mock.patch.object(E.V, 'own_child', return_value=False):
+            out = [f for f in S.check_process(p, {4242: p}) if 'command' in f['title']]
+        return out[0]['level'] if out else None
+
+    def test_ordinary_developer_command_is_still_lowered(self):
+        cmd = 'powershell -NoProfile -WindowStyle Hidden -EncodedCommand ' + 'QQBCAEMARABFAEYARwBIAEkASgBLAEwATQBOAE8AUABRAFIAUwBUAA=='
+        self.assertEqual(self.level(cmd), 'info')
+        self.assertEqual(self.level(cmd, signer='Somebody Else Ltd'), 'medium')
+
+    def test_antivirus_tampering_and_the_like_keep_their_level(self):
+        for cmd in ('powershell -c "Set-MpPreference -DisableRealtimeMonitoring $true"',
+                    'cmd /c vssadmin delete shadows /all /quiet',
+                    'powershell -w hidden -c "wevtutil cl Security; wevtutil cl System"'):
+            lv = self.level(cmd)
+            self.assertIn(lv, ('medium', 'high', 'critical'), cmd)

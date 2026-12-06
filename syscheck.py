@@ -188,6 +188,13 @@ def lev1(a, b):
 # Programs signed by a publisher in TRUSTED_LAUNCH_SIGNERS lower a "suspicious command" alert from medium to info.
 # Path-based alerts (wrong place, look-alike names) and anything rated high or critical are never lowered.
 TRUSTED_LAUNCH_SIGNERS = {'Anthropic, PBC': 'Claude'}
+# What the exemption above never covers, whoever the launcher appears to be. The parent of a process can be faked,
+# and an AI assistant can be talked into running something by text it reads, so "started by a trusted developer
+# tool" only excuses what developer tools ordinarily do (fetch and run an installer, run an encoded or hidden
+# command, register a task). A command that tampers with antivirus, deletes backups, goes after saved logins or
+# sessions, sends data to a chat bot, adds a user or wipes event logs is shown at its real level.
+NEVER_LOWERED = tuple(E.SCRIPT_RULES[i][1] for i in (2, 4, 6, 7, 8, 12, 13, 15)) + (
+    'the disguise hides commands', 'heavily disguised code')
 PASS_THROUGH = {'cmd.exe', 'powershell.exe', 'pwsh.exe', 'conhost.exe', 'bash.exe', 'sh.exe', 'wsl.exe', 'openconsole.exe'}
 
 
@@ -341,7 +348,8 @@ def check_process(p, procs):
             who, chain = launcher(p, procs)
             level, title = t['level'], f'{p["name"]} is running a suspicious command (PID {p["pid"]})'
             trusted = who and TRUSTED_LAUNCH_SIGNERS.get(who['signer'])
-            if trusted and level == 'medium':
+            serious = any(x[1].startswith(NEVER_LOWERED) for x in t['reasons'])
+            if trusted and level == 'medium' and not serious:
                 level, title = 'info', f'{p["name"]} command from {trusted} ({who["name"]}, signed by {who["signer"]})'
             out.append(finding('Programs running', level, title,
                                f'Launch chain: {chain}\n\nCommand: {cmd[:800]}\n\nWhy it was flagged: '

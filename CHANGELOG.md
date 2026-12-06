@@ -2,6 +2,10 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **Commands started by Claude:** a Medium "suspicious command" alert is still lowered to Info when the command was started by Claude, but no longer when the command tampers with antivirus, deletes backups or restore points, goes after saved logins or sessions, sends data to a chat bot, adds a user, clears event logs, or is heavily disguised. Those are shown at their real level whoever started them (test in `tests/test_hardening_lows.py`).
+
 ## 1.1.1
 
 Fixes from the security review of 1.1.0 (tests in `tests/test_bypasses.py`).
