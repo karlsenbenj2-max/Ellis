@@ -5,10 +5,15 @@
 Replaces one PowerShell Get-AuthenticodeSignature call per batch, which cost about 2-3 s per file mostly because it
 fetched revocation lists online. Here every URL retrieval is cache-only, so nothing leaves the PC: revocation is
 checked against what Windows already has cached, and a file whose revocation status is simply not cached counts as
-validly signed (the same answer Windows gives offline).
+validly signed (the same answer Windows gives offline), but the answer says so.
 
-verify(path) -> (status, signer, type) with the statuses Get-AuthenticodeSignature uses:
+verify(path) -> (status, signer, type, flags) with the statuses Get-AuthenticodeSignature uses:
     'Valid', 'NotSigned', 'HashMismatch', 'NotTrusted', 'UnknownError'; type is 'Authenticode', 'Catalog' or ''.
+flags is a string of letters, for a valid signature only:
+    'r'  revocation was checked: the certificates are not on any revocation list Windows has cached. Without it the
+         signature is valid but nobody can say here whether the certificate has been withdrawn since.
+    'm'  the certificate chain ends in one of Microsoft's own root certificates. The signer's NAME proves nothing by
+         itself: a root certificate a program added for the current user can vouch for any name.
 """
 import ctypes
 from ctypes import wintypes
@@ -50,6 +55,26 @@ class _WTDATA(ctypes.Structure):
                 ('pUnion', ctypes.c_void_p), ('dwStateAction', wintypes.DWORD), ('hWVTStateData', wintypes.HANDLE),
                 ('pwszURLReference', wintypes.LPWSTR), ('dwProvFlags', wintypes.DWORD), ('dwUIContext', wintypes.DWORD),
                 ('pSignatureSettings', ctypes.c_void_p)]
+
+
+class _POLICY_PARA(ctypes.Structure):
+    _fields_ = [('cbSize', wintypes.DWORD), ('dwFlags', wintypes.DWORD), ('pvExtraPolicyPara', ctypes.c_void_p)]
+
+
+class _POLICY_STATUS(ctypes.Structure):
+    _fields_ = [('cbSize', wintypes.DWORD), ('dwError', wintypes.DWORD), ('lChainIndex', ctypes.c_long),
+                ('lElementIndex', ctypes.c_long), ('pvExtraPolicyStatus', ctypes.c_void_p)]
+
+
+class _PROV_SGNR(ctypes.Structure):                       # CRYPT_PROVIDER_SGNR, up to the field needed
+    _fields_ = [('cbStruct', wintypes.DWORD), ('sftVerifyAsOf', wintypes.FILETIME), ('csCertChain', wintypes.DWORD),
+                ('pasCertChain', ctypes.c_void_p), ('dwSignerType', wintypes.DWORD), ('psSigner', ctypes.c_void_p),
+                ('dwError', wintypes.DWORD), ('csCounterSigners', wintypes.DWORD), ('pasCounterSigners', ctypes.c_void_p),
+                ('pChainContext', ctypes.c_void_p)]
+
+
+CERT_CHAIN_POLICY_MICROSOFT_ROOT = 7
+MS_ROOT_CHECK_APPLICATION_ROOT = 0x00020000              # also the roots Microsoft uses for its applications
 
 
 class _CATALOG_INFO(ctypes.Structure):
@@ -94,6 +119,9 @@ def _load():
     wt.CryptCATAdminReleaseContext.argtypes = [wintypes.HANDLE, wintypes.DWORD]
     c32.CertGetNameStringW.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.LPWSTR,
                                        wintypes.DWORD]
+    c32.CertVerifyCertificateChainPolicy.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(_POLICY_PARA),
+                                                     ctypes.POINTER(_POLICY_STATUS)]
+    c32.CertVerifyCertificateChainPolicy.restype = wintypes.BOOL
     k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
                                 wintypes.DWORD, wintypes.HANDLE]
     k32.CreateFileW.restype = wintypes.HANDLE
@@ -108,34 +136,52 @@ def _signer(wt, c32, state):
     pc = wt.WTHelperGetProvCertFromChain(sg, 0) if sg else None
     cert = ctypes.c_void_p.from_address(pc + ctypes.sizeof(ctypes.c_void_p)).value if pc else None
     if not cert:
-        return ''
+        return '', False
     buf = ctypes.create_unicode_buffer(512)
     c32.CertGetNameStringW(cert, 4, 0, None, buf, 512)                     # CERT_NAME_SIMPLE_DISPLAY_TYPE
-    return buf.value
+    return buf.value, _ms_root(c32, sg)
+
+
+def _ms_root(c32, sg):
+    """True when the signer's certificate chain ends in a Microsoft root (Windows' own policy check, no name match)."""
+    try:
+        s = _PROV_SGNR.from_address(sg)
+        if s.cbStruct < _PROV_SGNR.pChainContext.offset + ctypes.sizeof(ctypes.c_void_p) or not s.pChainContext:
+            return False
+        for flags in (0, MS_ROOT_CHECK_APPLICATION_ROOT):
+            para = _POLICY_PARA(ctypes.sizeof(_POLICY_PARA), flags, None)
+            stat = _POLICY_STATUS(ctypes.sizeof(_POLICY_STATUS), 0, 0, 0, None)
+            if c32.CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_MICROSOFT_ROOT, s.pChainContext,
+                                                    ctypes.byref(para), ctypes.byref(stat)) and stat.dwError == 0:
+                return True
+    except Exception:
+        pass
+    return False
 
 
 def _trust(choice, union_ptr):
     """One WinVerifyTrust round: cache-only revocation first; if the revocation status simply is not cached,
-    verify again without revocation. Returns (hresult as unsigned, signer)."""
+    verify again without revocation. Returns (hresult as unsigned, signer, flags); see the module text for flags."""
     wt, c32, _ = _load()
-    for revoke, flags in ((WTD_REVOKE_WHOLECHAIN, WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT),
-                          (WTD_REVOKE_NONE, WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE)):
+    for rnd, (revoke, flags) in enumerate( ((WTD_REVOKE_WHOLECHAIN, WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT),
+                          (WTD_REVOKE_NONE, WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE))):
         wd = _WTDATA()
         wd.cbStruct = ctypes.sizeof(_WTDATA)
         wd.dwUIChoice, wd.fdwRevocationChecks, wd.dwUnionChoice = WTD_UI_NONE, revoke, choice
         wd.pUnion = union_ptr
         wd.dwStateAction, wd.dwProvFlags = WTD_STATEACTION_VERIFY, flags
         hr = wt.WinVerifyTrust(None, ctypes.byref(VERIFY_V2), ctypes.byref(wd)) & 0xFFFFFFFF
-        name = ''
+        name, fl = '', ''
         try:
             if hr == 0:
-                name = _signer(wt, c32, wd.hWVTStateData)
+                name, ms = _signer(wt, c32, wd.hWVTStateData)
+                fl = ('r' if rnd == 0 else '') + ('m' if ms else '')
         finally:
             wd.dwStateAction = WTD_STATEACTION_CLOSE
             wt.WinVerifyTrust(None, ctypes.byref(VERIFY_V2), ctypes.byref(wd))
         if hr not in REVOCATION_UNKNOWN:
-            return hr, name
-    return hr, name
+            return hr, name, fl
+    return hr, name, fl
 
 
 def _status(hr):
@@ -151,7 +197,7 @@ def _status(hr):
 
 
 def _catalog(path):
-    """(status, signer) from a Windows catalog that lists this file's hash, or None if no catalog does."""
+    """(status, signer, flags) from a Windows catalog that lists this file's hash, or None if no catalog does."""
     wt, c32, k32 = _load()
     h = k32.CreateFileW(path, 0x80000000, 0x7, None, 3, 0x80, None)      # GENERIC_READ, share all, OPEN_EXISTING
     if not h or h == wintypes.HANDLE(-1).value:
@@ -184,8 +230,8 @@ def _catalog(path):
                     wc.hMemberFile = h
                     wc.pbCalculatedFileHash, wc.cbCalculatedFileHash = ctypes.cast(buf, ctypes.c_void_p), n.value
                     wc.hCatAdmin = adm
-                    hr, name = _trust(WTD_CHOICE_CATALOG, ctypes.cast(ctypes.pointer(wc), ctypes.c_void_p))
-                    return _status(hr), name
+                    hr, name, fl = _trust(WTD_CHOICE_CATALOG, ctypes.cast(ctypes.pointer(wc), ctypes.c_void_p))
+                    return _status(hr), name, fl
                 finally:
                     wt.CryptCATAdminReleaseCatalogContext(adm, cat, 0)
             finally:
@@ -196,16 +242,17 @@ def _catalog(path):
 
 
 def verify(path):
-    """(status, signer, type) for one file. Never raises; an unexpected failure gives ('UnknownError', '', '')."""
+    """(status, signer, type, flags) for one file. Never raises; an unexpected failure gives
+    ('UnknownError', '', '', '')."""
     try:
         fi = _WTFILE(ctypes.sizeof(_WTFILE), path, None, None)
-        hr, name = _trust(WTD_CHOICE_FILE, ctypes.cast(ctypes.pointer(fi), ctypes.c_void_p))
+        hr, name, fl = _trust(WTD_CHOICE_FILE, ctypes.cast(ctypes.pointer(fi), ctypes.c_void_p))
         st = _status(hr)
         if st != 'NotSigned':
-            return st, name, 'Authenticode'
+            return st, name, 'Authenticode', fl
         cat = _catalog(path)
         if cat:
-            return cat[0], cat[1], 'Catalog'
-        return 'NotSigned', '', ''
+            return cat[0], cat[1], 'Catalog', cat[2]
+        return 'NotSigned', '', '', ''
     except Exception:
-        return 'UnknownError', '', ''
+        return 'UnknownError', '', '', ''

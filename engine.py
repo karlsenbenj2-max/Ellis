@@ -566,6 +566,33 @@ def ctx_expired(ctx):
     return ctx['budget'] <= 0 or time.time() > ctx['deadline'] or (ctx.get('cancel') and ctx['cancel'].is_set())
 
 
+def cert_table_extra(m, off, sz):
+    """Bytes in a program's certificate table that belong to no signature. Each entry is a length, a type and one
+    signature (DER); Windows does not hash this table and by default accepts an entry longer than its signature, so
+    anything can ride there under a still-valid signature (CVE-2013-3900). Up to 8 bytes per entry is alignment."""
+    extra, pos, end = 0, off, min(off + sz, len(m))
+    for _ in range(16):
+        if pos + 8 > end:
+            break
+        ln, _rev, typ = struct.unpack_from('<IHH', m, pos)
+        if ln < 8 or pos + ln > end:
+            break
+        if typ == 2 and ln >= 12 and m[pos + 8] == 0x30:        # WIN_CERT_TYPE_PKCS_SIGNED_DATA: a DER SEQUENCE
+            b = m[pos + 9]
+            if b < 0x80:
+                der = 2 + b
+            elif 0x81 <= b <= 0x84 and pos + 10 + (b & 0x7f) <= end:
+                der = 2 + (b & 0x7f) + int.from_bytes(m[pos + 10:pos + 10 + (b & 0x7f)], 'big')
+            else:
+                der = 0                                          # indefinite length: cannot be measured here
+            if der and ln - 8 - der > 8:
+                extra += ln - 8 - der
+        pos += (ln + 7) & ~7
+    if end - pos > 8:
+        extra += end - pos
+    return extra
+
+
 def level_of(score):
     return 'critical' if score >= 75 else 'high' if score >= 45 else 'medium' if score >= 20 else 'low'
 
@@ -574,7 +601,9 @@ def finalize(r):
     hard = sum(p for p, t, h in r['reasons'] if h)
     heur = sum(p for p, t, h in r['reasons'] if not h and p > 0)
     neg = sum(p for p, t, h in r['reasons'] if p < 0)
-    if r['signed_valid']:          # signed: heuristics count less, most for the big known publishers
+    # signed: heuristics count less, most for the big known publishers - but only when the certificate could be
+    # checked against a revocation list (apply_signature clears 'sig_discount' when it could not)
+    if r['signed_valid'] and r.get('sig_discount', True):
         heur *= 0.4 if r.get('trusted_signer') else 0.6
     s = int(max(0, min(100, round(hard + heur + neg))))
     lvl = level_of(s)
@@ -724,24 +753,77 @@ def _fcache():
     return _fc['data']
 
 
-def _cache_key(st):
-    """What must be unchanged for a cached fact about a file to be reused: size, modified time, and also the file's
-    own identity on the disk and its creation time. A different file moved into the same path with the same size and
-    a copied modified time (easy to do on purpose) no longer passes for the one checked earlier. Entries written by
-    earlier versions have the shorter key and are simply checked again once."""
+_usn_api = []
+
+
+def file_usn(path):
+    """The file's NTFS change number (USN): Windows raises it whenever the file's data, times or attributes change,
+    and a program cannot set it back. 0 when it cannot be read (FAT/exFAT drives, some network shares)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        if not _usn_api:
+            k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+            k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+            k32.CreateFileW.restype = wintypes.HANDLE
+            k32.DeviceIoControl.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                            ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+                                            ctypes.c_void_p]
+            k32.DeviceIoControl.restype = wintypes.BOOL
+            k32.CloseHandle.argtypes = [wintypes.HANDLE]
+            _usn_api.append(k32)
+        k32 = _usn_api[0]
+        p = os.path.abspath(path)
+        if not p.startswith('\\\\'):
+            p = '\\\\?\\' + p
+        # FILE_READ_ATTRIBUTES only, share everything, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS: reads nothing
+        h = k32.CreateFileW(p, 0x80, 0x7, None, 3, 0x02000000, None)
+        if not h or h == wintypes.HANDLE(-1).value:
+            return 0
+        try:
+            buf = ctypes.create_string_buffer(1024)
+            n = wintypes.DWORD(0)
+            if not k32.DeviceIoControl(h, 0x000900EB, None, 0, buf, 1024, ctypes.byref(n), None) or n.value < 32:
+                return 0                                        # FSCTL_READ_FILE_USN_DATA
+            major = struct.unpack_from('<H', buf.raw, 4)[0]
+            off = 24 if major == 2 else 40 if major == 3 else 0     # USN_RECORD_V2 / V3
+            return struct.unpack_from('<q', buf.raw, off)[0] if off and n.value >= off + 8 else 0
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        return 0
+
+
+def _stat_key(st):
     return [st.st_size, st.st_mtime_ns, getattr(st, 'st_ino', 0), getattr(st, 'st_birthtime_ns', 0)]
+
+
+def _cache_key(st, path):
+    """What must be unchanged for a cached fact about a file to be reused: size, modified time, the file's own
+    identity on the disk, its creation time, and its NTFS change number. A different file moved into the same path
+    with the same size and a copied modified time no longer passes for the one checked earlier, and neither does the
+    same file rewritten in place with its size kept and its modified time put back: Windows raises the change number
+    on every write and a program cannot lower it. On drives without one (FAT, exFAT) the number is 0 and only the
+    first four count. Entries written by earlier versions have a shorter key and are simply checked again once."""
+    return _stat_key(st) + [file_usn(path)]
 
 
 def cache_get(path, st, part):
     with _fc_lock:
         e = _fcache().get(path.lower())
-        if e and e.get('k') == _cache_key(st):
-            return e.get(part)
-    return None
+        k = e.get('k') if e else None
+        if not isinstance(k, list) or len(k) != 5 or k[:4] != _stat_key(st):
+            return None                                     # cheap parts first: no file is opened for a miss
+        v = e.get(part)
+    return v if v is not None and k[4] == file_usn(path) else None
 
 
-def cache_put(path, st, part, value):
-    key, k = path.lower(), _cache_key(st)
+def cache_put(path, st, part, value, key=None):
+    """`key` is the file's _cache_key taken BEFORE the fact was worked out. Callers that read the file pass it, so a
+    file that changed while it was being read is stored under the old key and never matches again."""
+    k = key or _cache_key(st, path)
+    key = path.lower()
     with _fc_lock:
         f = _fcache()
         e = f.pop(key, None)
@@ -775,7 +857,7 @@ def cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-07.1'          # bump whenever detection rules change
+RULES_REV = '2026-12-07.2'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -810,7 +892,7 @@ def clean_result_cached(path, gen):
     return r, st
 
 
-def remember_clean(r, st, gen):
+def remember_clean(r, st, gen, key=None):
     if st is None or r.get('allowed') or r['error'] or r.get('incomplete') or r['level'] != 'low' or r['score'] >= 20 or r['known_malware'] \
             or r['bomb'] or r['kind'] in ('cloud', '?'):
         return
@@ -819,7 +901,7 @@ def remember_clean(r, st, gen):
     v['reasons'] = [list(x) for x in sorted(r['reasons'], key=lambda x: -abs(x[0]))[:4]]
     v['details'] = {k: d for k, d in list(r['details'].items())[:4] if isinstance(d, str) and len(d) < 200}
     v['g'], v['t'] = gen, datetime.date.today().isoformat()
-    cache_put(r['path'], st, 'v', v)
+    cache_put(r['path'], st, 'v', v, key)
 
 
 def get_text(data, cap=4 * MB):
@@ -1097,6 +1179,12 @@ def analyze_pe(r, m, size, truncated=False):
         overlay = size - end_img
         if cert_sz and cert_off >= end_img:
             overlay -= cert_sz
+            extra = cert_table_extra(m, cert_off, cert_sz)
+            if extra > 0:
+                # hard points: a valid signature must not discount them, the signature is what is being abused
+                d['outside the signature'] = human(extra)
+                add(r, 15, f'has {human(extra)} of data tucked inside its signature block that the signature does '
+                           'not cover - a known way to add to a signed program without breaking the signature', True)
         if overlay > 1 * MB:
             oe = entropy(sample(m, end_img, overlay, 512 * KB))
             d['appended data'] = human(overlay)
@@ -2335,8 +2423,9 @@ def analyze_file(path, ctx=None):
                         if hc and len(hc) == 3:
                             r['sha256'], r['sha1'], r['md5'] = hc
                         else:
+                            k0 = _cache_key(st, path)           # before reading: see cache_put
                             hash_all(r, m)
-                            cache_put(path, st, 'h', [r['sha256'], r['sha1'], r['md5']])
+                            cache_put(path, st, 'h', [r['sha256'], r['sha1'], r['md5']], k0)
                     analyze_blob(r, os.path.basename(path), m, ctx, 0, path=path, size=size, kind=kind)
                 finally:
                     m.close()
@@ -2378,8 +2467,10 @@ def run_ps_file(script, args=(), timeout=600):
 
 
 def check_signatures(paths):
-    """{path: (status, signer, type)}. Uses the per-file cache, then WinVerifyTrust in-process (offline, cache-only
-    revocation); PowerShell's Get-AuthenticodeSignature only if that is unavailable."""
+    """{path: (status, signer, type, flags)}. Uses the per-file cache, then WinVerifyTrust in-process (offline,
+    cache-only revocation); PowerShell's Get-AuthenticodeSignature only if that is unavailable. flags is described in
+    wintrust.py; None means "not known" (the PowerShell fallback). A file that changed while its signature was being
+    checked gets no answer at all."""
     res, todo = {}, []
     now = time.time()
     for p in paths:
@@ -2388,18 +2479,24 @@ def check_signatures(paths):
         except OSError:
             continue
         c = cache_get(p, st, 's')
-        if c and len(c) == 4 and now - c[3] < SIG_CACHE_DAYS * 86400:
-            res[p] = tuple(c[:3])
+        if c and len(c) == 5 and now - c[3] < SIG_CACHE_DAYS * 86400:
+            res[p] = (c[0], c[1], c[2], c[4])
         else:
             todo.append((p, st))
     if WT is not None:
         for p, st in todo:
+            k0 = _cache_key(st, p)
             v = WT.verify(p)
+            try:
+                if _cache_key(os.stat(p), p) != k0:
+                    continue                        # not the file that was there a moment ago: no verdict, no cache
+            except OSError:
+                continue
             res[p] = v
             if v[0] != 'UnknownError':
-                cache_put(p, st, 's', [v[0], v[1], v[2], now])
+                cache_put(p, st, 's', [v[0], v[1], v[2], now, v[3]], k0)
         return res
-    return dict(res, **_ps_signatures([p for p, _ in todo]))
+    return dict(res, **{p: v + (None,) for p, v in _ps_signatures([p for p, _ in todo]).items()})
 
 
 def _ps_signatures(paths):
@@ -2432,21 +2529,38 @@ SYSTEM_IMPOSTER = 'uses the name of a Windows system program'
 WINDOWS_SIGNERS = {'Microsoft Windows', 'Microsoft Windows Publisher', 'Microsoft Corporation'}
 
 
-def apply_signature(r, st, cn, typ=''):
+def apply_signature(r, st, cn, typ='', flags=None):
+    """flags: see wintrust.py ('r' revocation checked, 'm' chain ends in a Microsoft root); None = not known, which
+    is treated as checked (the PowerShell fallback, which has no way to tell)."""
     r['sig_status'], r['signer'] = st, cn
     prog = r['kind'] in ('pe', 'ole')
     if st == 'Valid':
         r['signed_valid'] = True
-        if (cn or '').lower() in BROWSER_SIGNERS.get((r.get('name') or '').lower(), ()):
+        revoc_ok = flags is None or 'r' in flags
+        # The name on a certificate is whatever its issuer wrote. For Microsoft's names the chain must also end in a
+        # Microsoft root, which Windows checks by the root's key and no added root certificate can imitate.
+        ms_name = (cn or '').lower().startswith('microsoft')
+        fake_ms = ms_name and flags is not None and 'm' not in flags
+        if fake_ms:
+            add(r, 40, f'signed in the name "{cn}" with a certificate that does not come from Microsoft', True)
+        trust = revoc_ok and not fake_ms
+        if trust and (cn or '').lower() in BROWSER_SIGNERS.get((r.get('name') or '').lower(), ()):
             r['reasons'] = [x for x in r['reasons'] if not x[1].startswith(BROWSER_IMPOSTER)]   # the real browser
         orig = (r.get('original_name') or '').lower()
-        if cn in WINDOWS_SIGNERS and orig and (r.get('name') or '').lower() in (orig, orig.removesuffix('.mui')):
+        if trust and cn in WINDOWS_SIGNERS and orig and (r.get('name') or '').lower() in (orig, orig.removesuffix('.mui')):
             # A copy of the real Windows program: Microsoft's signature is intact AND the name it was built with is
             # the name it has now. A different Microsoft-signed program renamed to svchost.exe keeps the reason.
             r['reasons'] = [x for x in r['reasons'] if not x[1].startswith(SYSTEM_IMPOSTER)]
         r['details']['signed by'] = cn + (' (Windows catalog)' if typ == 'Catalog' else '')
-        r['trusted_signer'] = trusted_signer(cn)
-        add(r, -25 if r['trusted_signer'] else -15, f'digitally signed by {cn}')
+        r['trusted_signer'] = trust and trusted_signer(cn)
+        r['sig_discount'] = trust
+        if trust:
+            add(r, -25 if r['trusted_signer'] else -15, f'digitally signed by {cn}')
+        elif not revoc_ok:
+            # Valid as far as this PC can tell, but no revocation list for it is cached here, so a certificate
+            # that was stolen and has since been withdrawn would look the same. Shown, but it lowers nothing.
+            r['details']['signed by'] += ' - could not check whether this certificate has been withdrawn'
+
     elif st == 'HashMismatch':
         add(r, 45, 'its digital signature is broken - the file was changed after it was signed', True)
     elif st in ('NotTrusted', 'UnknownError') and prog:
@@ -2487,9 +2601,10 @@ def defender_scan_cached(path):
     c = cache_get(path, st, 'd')
     if c and len(c) == 2 and c[0] == 'clean' and time.time() - c[1] < DEFENDER_CACHE_HOURS * 3600:
         return ('clean', [])
+    k0 = _cache_key(st, path)
     status, names = defender_scan(path)
     if status == 'clean':
-        cache_put(path, st, 'd', ['clean', time.time()])
+        cache_put(path, st, 'd', ['clean', time.time()], k0)
     return status, names
 
 
@@ -2605,7 +2720,7 @@ def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40
     batch_items = []
     done = 0
     gen = verdict_gen(settings)
-    stats = {}
+    stats, keys = {}, {}
 
     def flush(items):
         fresh = [r for r in items if not r.get('_cached')]
@@ -2615,7 +2730,19 @@ def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40
             if r.pop('_cached', False):
                 apply_allow(r)
                 continue
-            if r['path'] in sigs:
+            # The content was read a moment ago and the signature is checked by path afterwards. Both must be about
+            # the same, unchanged file: otherwise a harmful file could be read, then replaced with a signed one before
+            # the signature check, and the two answers merged. The key was taken before the file was read.
+            k0 = keys.pop(r['path'], None)
+            same = True
+            if k0 is not None and not r['error'] and r['kind'] != 'cloud':
+                try:
+                    same = _cache_key(os.stat(r['path']), r['path']) == k0
+                except OSError:
+                    same = False
+            if not same:
+                incomplete(r, 'this file changed while it was being checked - scan it again')
+            elif r['path'] in sigs:
                 apply_signature(r, *sigs[r['path']])
             finalize(r)
             risky_kind = r['kind'] not in ('other', 'empty', 'cloud', '?')
@@ -2631,7 +2758,7 @@ def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40
                 online_checks(r, settings)
             finalize(r)
             apply_allow(r)
-            remember_clean(r, stats.pop(r['path'], None), gen)
+            remember_clean(r, stats.pop(r['path'], None), gen, k0)
         return items
 
     for p in files:
@@ -2643,6 +2770,7 @@ def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40
             r, st = clean_result_cached(p, gen)
             if r is None:
                 stats[p] = st
+                keys[p] = _cache_key(st, p) if st is not None else None
                 r = analyze_file(p, ctx)
         except (RecursionError, MemoryError) as e:
             r = new_result(p)                   # nested or expanded so far the scanner ran out: never "low risk"

@@ -22,6 +22,12 @@ Fixes from the security review of 1.1.0 (tests in `tests/test_bypasses.py`).
   - Folders created at the top of the Windows drive (`C:\Games`, `C:\Intel`) count as user-writable, so programs there are checked when they start.
   - Allowing a folder no longer hides a file in it that is listed as known malware.
   - The remote-template check reads either kind of quote, spaces and character references, has no size or count cut-off, and flags network shares again.
+- **Signatures and earlier results trusted too far** (tests in `tests/test_trust.py`):
+  - A valid signature lowers a file's score only when Windows could check the certificate against a revocation list it has cached. When it could not, the file is still shown as signed, with a note, but nothing is lowered. Before, a stolen certificate that had since been withdrawn gave the same discount as any other.
+  - A signature in Microsoft's name counts as Microsoft's only when its certificate chain ends in a Microsoft root. A certificate that merely carries the name is flagged.
+  - Data placed inside a program's signature block, where the signature doesn't cover it, is reported. A valid signature doesn't discount that reason.
+  - The content check and the signature check must be about the same, unchanged file. A file replaced or rewritten between the two gets no signature credit, is marked as partly checked, and is not remembered as clean.
+  - Remembered results (clean, hash, signature, Defender) are also tied to the file's NTFS change number, which Windows raises on every write and a program cannot set back. A file rewritten in place with its size kept and its modified time put back is checked again. Results remembered by 1.1.0 are checked again once after the update.
 
 ## 1.1.0
 
