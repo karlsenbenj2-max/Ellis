@@ -106,8 +106,9 @@ rule ClickFix_RunMRU_Lure
         $verify = "I'm not a robot" nocase ascii wide
         $run    = "Run dialog" nocase ascii wide
         $hotkey = "#{Win}{r}" nocase ascii wide
+    // A help page that only says "press Win+R to open the Run dialog" is not a lure: the scam also tells you to paste.
     condition:
-        TextLike and 2 of them
+        TextLike and (any of ($paste*) or $verify) and (any of ($win_r*) or $run or $hotkey)
 }
 
 rule Discord_Webhook_Exfil
@@ -121,13 +122,18 @@ rule Discord_Webhook_Exfil
         $wh1 = "discord.com/api/webhooks/" nocase ascii wide
         $wh2 = "discordapp.com/api/webhooks/" nocase ascii wide
         $wh3 = "api.telegram.org/bot" nocase ascii wide
-        $t1  = "token" nocase ascii wide
+        // Two different signs of reading stored logins. The words "token" and "cookies" alone are in every bot and
+        // CI script that posts to a webhook with its own token, so they do not count.
         $t2  = "localStorage" nocase ascii wide
         $t3  = "passwords" nocase ascii wide
         $t4  = "Login Data" nocase ascii wide
-        $t5  = "cookies" nocase ascii wide
+        $t5  = "cookies.sqlite" nocase ascii wide
+        $t6  = "leveldb" nocase ascii wide
+        $t7  = "Local State" nocase ascii wide
+        $t8  = "wallet.dat" nocase ascii wide
+        $t9  = "logins.json" nocase ascii wide
     condition:
-        TextLike and any of ($wh*) and any of ($t*)
+        TextLike and any of ($wh*) and 2 of ($t*)
 }
 
 rule MSHTA_Remote_Script
@@ -137,12 +143,10 @@ rule MSHTA_Remote_Script
         severity    = "high"
         mitre       = "T1218.005"
     strings:
-        $m = "mshta" nocase ascii wide
-        $h = "http" ascii wide
-        $v = "vbscript:" nocase ascii wide
-        $j = "javascript:" nocase ascii wide
+        // mshta followed directly by what it should fetch or run (not the two words anywhere in one file)
+        $cmd = /mshta(\.exe)?["']?\s+["']?(https?:|vbscript:|javascript:)/ nocase ascii wide
     condition:
-        TextLike and $m and ($h or $v or $j)
+        TextLike and $cmd
 }
 
 rule WScript_Stream_Dropper
@@ -159,8 +163,9 @@ rule WScript_Stream_Dropper
         $r1 = ".Run" nocase ascii wide
         $r2 = ".Exec" nocase ascii wide
         $r3 = "SaveToFile" nocase ascii wide
+    // the whole chain: fetch (XMLHTTP/WinHttp), save with ADODB.Stream, run through WScript.Shell
     condition:
-        TextLike and 2 of ($s*) and any of ($r*)
+        TextLike and $s1 and $s2 and ($s3 or $s4) and $r3 and ($r1 or $r2)
 }
 
 rule Office_Remote_Template_Injection
@@ -172,12 +177,12 @@ rule Office_Remote_Template_Injection
         reference   = "Ellis engine.py analyze_zip .rels check"
     strings:
         $ext  = "TargetMode=\"External\"" nocase ascii wide
-        $http = "http" ascii wide
-        $o1   = "attachedTemplate" nocase ascii wide
-        $o2   = "oleObject" nocase ascii wide
-        $o3   = "frame" nocase ascii wide
+        // the template/object relationship itself points at a web address ("http" alone is in every xmlns line,
+        // and a template on the same PC or the office share is normal)
+        $rel1 = /(attachedTemplate|oleObject)"[^>]{0,400}Target="https?:\/\// nocase ascii wide
+        $rel2 = /Target="https?:\/\/[^>]{0,600}(attachedTemplate|oleObject)"/ nocase ascii wide
     condition:
-        TextLike and $ext and $http and any of ($o*)
+        TextLike and $ext and ($rel1 or $rel2)
 }
 
 rule Double_Extension_Executable

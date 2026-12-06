@@ -50,6 +50,14 @@ First public release.
   - "Stop and quarantine" checks that the process is still the same program before ending it. Allowing a file always records its SHA-256. "Show in folder" takes only local drive paths. The window compares its own address part by part. `?demo` does nothing in the real window.
   - The system check knows Ellis's own helpers by process ID, not by parent. An IPv4 address written as IPv6 is no longer treated as private. A scheduled task under `\Microsoft\` that runs a script host is checked. One malformed browser profile no longer ends the whole extension check.
   - YARA text rules also match UTF-16 scripts, and rule files can't include other files.
+- **Fewer false alarms.** A set of 38 harmless files that look like everyday software (admin scripts, build scripts, minified JavaScript, Office files, a game mod, copies of signed programs) is now part of the tests. 12 were rated Medium or above; 3 still are, on purpose, because they really download a program and run it.
+  - "Downloads something from the internet and runs it" needs the download and the run tied together: run from memory, a downloaded program or script that is then started, or a Windows tool that has no everyday reason to download. A script that only downloads in one place and starts a program in another gets a smaller, separate reason.
+  - Decoded text counts as "hidden or encoded" only when the decoded value itself is run.
+  - `Set-ExecutionPolicy Bypass -Scope Process` no longer counts as weakening Windows security.
+  - A shortcut to `powershell -File <script>` or `wscript <script>` with nothing else is rated as a shortcut to a script file.
+  - A copy of a real Windows program with Microsoft's signature intact isn't called an imposter.
+  - The remote-template check needs the template relationship itself to point at a web address.
+  - YARA: the Discord/Telegram, ClickFix, mshta, script-dropper and remote-template rules need the whole pattern, not two words in one file. A Telegram or Discord address alone is 15 points, not 20.
 - **Settings file:** Settings > Data can export your settings to a file and import them on another PC. API keys and the allow list are never included. Import shows every change first and warns if the file switches a protection off.
 - **Legal and project files:**
   - [LICENSE](LICENSE) (GPL-3.0-or-later)

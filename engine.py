@@ -744,7 +744,7 @@ def cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-06.1'          # bump whenever detection rules change
+RULES_REV = '2026-12-06.2'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -837,7 +837,7 @@ def location_checks(r, path):
         if r['name'].lower() in BROWSER_SIGNERS:
             add(r, 45, BROWSER_IMPOSTER + f' ({r["name"]}) but is not signed by its maker', True)
         elif r['name'].lower() in SYSTEM_PROC_NAMES:
-            add(r, 45, f'uses the name of a Windows system program ({r["name"]}) but lives outside Windows', True)
+            add(r, 45, SYSTEM_IMPOSTER + f' ({r["name"]}) but lives outside Windows', True)
         base = os.path.splitext(r['name'].lower())[0]
         if ext_of(path) == 'dll' and base in SIDELOAD_NAMES:
             folder = os.path.dirname(path)
@@ -1199,22 +1199,47 @@ def rule_hit(rx, t):
 L, A = (300, 'line'), (600, 'any')
 _RUNS = (r'\biex\b|invoke-expression|start-process|\.run\b|shellexecute|rundll32|regsvr32|msiexec|\.exe\b|\bexec\s*\(|'
          r'subprocess|os\.system|child_process|\|\s{0,20}(iex|sh|bash|cmd)')
+_DL = (r'downloadstring|downloadfile|downloaddata|invoke-webrequest|invoke-restmethod|\biwr\b|\birm\b|net\.webclient|'
+       r'start-bitstransfer')
+_DL_ANY = _DL + r'|curl(\.exe)?\s|wget\s|urllib\.request|requests\.get|urlretrieve'
+_PROG_EXT = r'\.(exe|msi|ps1|bat|cmd|vbs|hta|dll|scr)\b'
+_PROG_URL = r'https?://[^\s"\'<>]{1,300}' + _PROG_EXT
+# A script that only contains a download somewhere and starts a program somewhere else (a build script that fetches a
+# zip and later runs the compiler, a data loader that calls a tool) is everyday code. It gets a few points, not the
+# 25 of the rule below, which wants the download and the run tied together.
+DOWNLOAD_AND_STARTS = (10, 'downloads from the internet and also starts programs', (
+    Near(_DL + r'|bitsadmin[^\n]{0,30}/transfer|certutil[^\n]{0,40}-urlcache|msxml2\.(server)?xmlhttp|'
+         r'winhttp\.winhttprequest|urllib\.request|requests\.get', A, _RUNS),
+    Near(r'curl(\.exe)?\s', L, r'https?:', A, _RUNS),
+    Near(r'wget\s', L, r'https?:', A, _RUNS)))
 # Each rule is (points, reason, pattern); a pattern is a regex, or a tuple of regexes and Near chains (any one hits).
 SCRIPT_RULES = [
     (25, 'downloads something from the internet and runs it', (
-        Near(r'downloadstring|downloadfile|downloaddata|invoke-webrequest|invoke-restmethod|\biwr\b|\birm\b|net\.webclient|'
-             r'start-bitstransfer|bitsadmin[^\n]{0,30}/transfer|certutil[^\n]{0,40}-urlcache|msxml2\.(server)?xmlhttp|'
-             r'winhttp\.winhttprequest|urllib\.request|requests\.get', A, _RUNS),
-        Near(r'curl(\.exe)?\s', L, r'https?:', A, _RUNS),
-        Near(r'wget\s', L, r'https?:', A, _RUNS))),
+        # the download is run straight from memory: iex (...download...)  /  download ... | iex
+        Near(r'\biex\b|invoke-expression', L, _DL),
+        Near(_DL, L, r'\|\s{0,20}(iex|invoke-expression)\b'),
+        Near(_DL, (300, 'any'), r'\biex\b|invoke-expression'),        # kept in a variable, run a line or two later
+        Near(r'curl(\.exe)?\s|wget\s', L, r'https?:', L, r'\|\s{0,20}(iex|sh|bash|cmd|powershell|pwsh|python)\b'),
+        # what is downloaded is a program or script, and something is run afterwards
+        Near(_DL_ANY, L, _PROG_EXT, A, _RUNS),
+        Near(_DL_ANY, A, _PROG_URL, A, _RUNS),
+        Near(_PROG_URL, A, _DL_ANY, A, _RUNS),
+        # Windows tools that have no everyday reason to download in a script
+        Near(r'bitsadmin[^\n]{0,30}/transfer|certutil[^\n]{0,40}-urlcache|msxml2\.(server)?xmlhttp|'
+             r'winhttp\.winhttprequest', A, _RUNS),
+        # Python that runs what it fetched
+        Near(r'\bexec\s*\(|\beval\s*\(', L, r'urlopen\(|requests\.get\(|urllib\.request'),
+        Near(r'urlopen\(|requests\.get\(', (300, 'any'), r'\bexec\s*\(|\beval\s*\('))),
     (15, 'runs hidden or encoded commands', (
         r'-e(nc|ncodedcommand)?\s+[a-z0-9+/=]{40,}|-w(indowstyle)?\s+h(idden|id)?\b|frombase64string|'
         r'\[convert\]::frombase64',
         # decoding is everyday code in JavaScript and Python; it counts only when the decoded text is run
         Near(r'\beval\s*\(|\bexec\s*\(|new\s+function\s*\(', (80, 'line'),
              r'\batob\(|base64\.b64decode|buffer\.from\([^)]{0,200}base64'),
-        Near(r'\batob\(|base64\.b64decode|buffer\.from\([^)]{0,200}base64', (200, 'line'),
-             r'\beval\s*\(|\bexec\s*\(|new\s+function\s*\('))),
+        # ...or stored in a name first and that name is then run. A decode and an unrelated "new Function" close
+        # together (any minified library) is not that.
+        r'\b([a-z_$][\w$]{0,40})\s*=\s*(?:window\.|self\.|globalthis\.)?(?:atob\(|base64\.b64decode\(|buffer\.from\()'
+        r'[\s\S]{0,300}?(?:\beval|\bexec|new\s+function)\s*\(\s*\1\b')),
     (25, 'tries to switch off or blind antivirus', (
         r'amsiutils|amsiinitfailed|amsiscanbuffer|disableantispyware|disablerealtimemonitoring\s+(\$true|1)',
         Near(r'add-mppreference|set-mppreference', L, r'-exclusion'),
@@ -1240,11 +1265,11 @@ SCRIPT_RULES = [
     (20, 'reads browser passwords, cookies or crypto wallets',
      r'(login data|cookies\.sqlite|logins\.json|key4\.db|wallet\.dat|local state|browser_cookie3|'
      r'cryptunprotectdata|win32crypt)'),
-    (20, 'sends data to a Telegram bot or Discord webhook', r'(api\.telegram\.org/bot|discord(app)?\.com/api/webhooks)'),
+    (15, 'sends data to a Telegram bot or Discord webhook', r'(api\.telegram\.org/bot|discord(app)?\.com/api/webhooks)'),
     (12, 'goes after Discord, Steam or Telegram sessions',
      r'(discord[^\n]{0,40}(local storage|leveldb)|\\steam\\config\\loginusers|tdata[\\/]|ssfn\d)'),
     (12, 'weakens Windows security settings', (
-        r'enablelua[^\n]{0,20}\b0\b|consentpromptbehavioradmin|set-executionpolicy\s+(bypass|unrestricted)',
+        r'enablelua[^\n]{0,20}\b0\b|consentpromptbehavioradmin|set-executionpolicy\s+(bypass|unrestricted)(?![^\n]{0,80}-scope\s+process)',
         Near(r'netsh\s+(adv)?firewall\s+set', L, r'off|disable'),
         Near(r'set-netfirewallprofile', L, r'-enabled\s+(false|\$false)'),
         Near(r'reg(\.exe)?\s+add', L, r'\\run\b|image file execution|winlogon'))),
@@ -1295,9 +1320,13 @@ def obfuscation_checks(r, t, prefix=''):
 
 
 def analyze_script_text(r, t, prefix=''):
+    hits = set()
     for pts, text, rx in SCRIPT_RULES:
         if rule_hit(rx, t):
+            hits.add(text)
             add(r, pts, prefix + text)
+    if SCRIPT_RULES[0][1] not in hits and rule_hit(DOWNLOAD_AND_STARTS[2], t):
+        add(r, DOWNLOAD_AND_STARTS[0], prefix + DOWNLOAD_AND_STARTS[1])
     obfuscation_checks(r, t, prefix)
     for s in IOCS['strings'] | IOCS['domains']:
         if s in t:
@@ -1341,7 +1370,17 @@ def analyze_lnk(r, data):
     r['details']['shortcut text'] = ' | '.join(s for s in strs if len(s) > 3)[:300]
     if re.search(r'(powershell|pwsh|cmd(\.exe)?\s*/[ck]|mshta|wscript|cscript|rundll32|regsvr32|certutil|bitsadmin|'
                  r'curl(\.exe)?|msiexec|forfiles|conhost)', t):
-        add(r, 35, 'shortcut that runs a command line instead of opening a file')
+        # "powershell -File C:\Scripts\backup.ps1" or "wscript C:\Scripts\logon.vbs" is how people make a shortcut to
+        # their own script. It runs a file that Ellis rates by itself; nothing is hidden in the shortcut.
+        plain = re.search(r'(powershell|pwsh)(\.exe)?\b[^|&;]{0,200}\s-file\s+"?[a-z]:\\[^|&;"]{1,260}\.ps1\b', t) \
+            or re.search(r'(wscript|cscript)(\.exe)?"?\s+(//\w+\s+){0,3}"?[a-z]:\\[^|&;"]{1,260}\.(vbs|js|wsf)\b', t)
+        tricks = re.search(r'\s-e(nc|ncodedcommand)?\s|\s-c(ommand)?\s|-w(indowstyle)?\s+h|\biex\b|invoke-|https?:|'
+                           r'frombase64|downloadstring|mshta|rundll32|regsvr32|certutil|bitsadmin|curl|msiexec|forfiles|'
+                           r'conhost|cmd(\.exe)?\s*/[ck]|[|&;]', t)
+        if plain and not tricks:
+            add(r, 10, 'shortcut that runs a script file')
+        else:
+            add(r, 35, 'shortcut that runs a command line instead of opening a file')
     analyze_script_text(r, t, 'shortcut: ')
     if len(data) > 64 * KB:
         add(r, 12, f'unusually large shortcut ({human(len(data))}) - may carry a hidden payload')
@@ -1592,7 +1631,11 @@ def analyze_zip(r, src, name, ctx, depth):
                 except Exception:
                     continue
                 ctx['budget'] -= len(t)
-                if 'targetmode="external"' in t and re.search(r'(attachedtemplate|oleobject|frame)', t) and 'http' in t:
+                # One relationship that is a template, object or frame AND points at a web address. "http" somewhere
+                # in the file is not enough: every relationship type is itself an http://schemas... name.
+                if any('targetmode="external"' in el and re.search(r'target="https?://', el)
+                       and re.search(r'type="[^"]{0,200}/(attachedtemplate|oleobject|frame)"', el)
+                       for el in re.findall(r'<relationship\b[^>]{0,2000}>', t)[:2000]):
                     add(r, 30, 'Office document loads a remote template/object from the internet when opened')
                     break
     if ext == 'jar' or any(x.endswith('.class') for x in names_low[:400]) or 'meta-inf/mods.toml' in names_low \
@@ -2250,6 +2293,10 @@ def _ps_signatures(paths):
     return res
 
 
+SYSTEM_IMPOSTER = 'uses the name of a Windows system program'
+WINDOWS_SIGNERS = {'Microsoft Windows', 'Microsoft Windows Publisher', 'Microsoft Corporation'}
+
+
 def apply_signature(r, st, cn, typ=''):
     r['sig_status'], r['signer'] = st, cn
     prog = r['kind'] in ('pe', 'ole')
@@ -2257,6 +2304,9 @@ def apply_signature(r, st, cn, typ=''):
         r['signed_valid'] = True
         if (cn or '').lower() in BROWSER_SIGNERS.get((r.get('name') or '').lower(), ()):
             r['reasons'] = [x for x in r['reasons'] if not x[1].startswith(BROWSER_IMPOSTER)]   # the real browser
+        if cn in WINDOWS_SIGNERS:
+            # a copy of the real Windows program (its signature is intact): not an imposter using the name
+            r['reasons'] = [x for x in r['reasons'] if not x[1].startswith(SYSTEM_IMPOSTER)]
         r['details']['signed by'] = cn + (' (Windows catalog)' if typ == 'Catalog' else '')
         r['trusted_signer'] = trusted_signer(cn)
         add(r, -25 if r['trusted_signer'] else -15, f'digitally signed by {cn}')
