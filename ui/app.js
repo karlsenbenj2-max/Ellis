@@ -1385,6 +1385,8 @@ function setupRealtime() {
   $('rt-switch').addEventListener('click', () => setRealtime(!(S.state && S.state.realtime_on)));
   $('rt-clear').addEventListener('click', () => { S.events = []; G.rt.clear(); rtDetail([]); mark('rtlog', 'overview'); });
   $('rt-export-csv').addEventListener('click', () => exportHistory('csv'));
+  $('set-export').addEventListener('click', exportSettings);
+  $('set-import').addEventListener('click', importSettings);
   $('rt-export-html').addEventListener('click', () => exportHistory('html'));
   G.rt = new Grid($('rt-grid'), {
     label: 'Real-time event log',
@@ -1465,6 +1467,43 @@ async function loadHistory() {
   hs.forEach((e, i) => { e.level = String(e.level || 'info').toLowerCase(); e._seq = i - hs.length; });
   S.events.unshift(...hs);
   mark('rtlog', 'overview');
+}
+
+async function exportSettings() {
+  const r = await call('settings_export');
+  if (isOk(r)) notice('info', 'Settings saved to ' + r.path + '. API keys and the allow list are not in the file.');
+  else if (!r || r.error !== 'cancelled') notice('medium', errText(r));
+}
+
+function settingWord(v) {
+  return v === true ? 'on' : v === false ? 'off' : v === '' ? '(empty)' : String(v);
+}
+
+async function importSettings() {
+  const r = await call('settings_import_pick');
+  if (!isOk(r)) { if (!r || r.error !== 'cancelled') notice('medium', errText(r)); return; }
+  const changes = Array.isArray(r.changes) ? r.changes : [];
+  const skipped = Array.isArray(r.skipped) ? r.skipped : [];
+  if (!changes.length) { notice('info', 'That file has the same settings you already use, so nothing was changed.'); return; }
+  const weaker = changes.filter((c) => c[2] === false && /^(realtime|rt_|defender|auto_quarantine|tripwire|notify|auto_intel)/.test(c[0]));
+  const ok = await confirmSheet({
+    title: 'Change ' + plural(changes.length, 'setting') + ' from this file?',
+    body: [
+      weaker.length ? h('p', { class: 'warn' }, 'This file switches ' + plural(weaker.length, 'protection') + ' off. Only go on if that is what you want.') : null,
+      h('ul', { class: 'multi-list' }, changes.slice(0, 40).map((c) => h('li', null, h('span', { class: 'nm' }, String(c[0])), h('span', null, ' ' + settingWord(c[1]) + ' \u2192 ' + settingWord(c[2]))))),
+      skipped.length ? h('p', { class: 'mut' }, plural(skipped.length, 'entry', 'entries') + ' in the file will be ignored (not a setting this version knows, or not a valid value).') : null,
+    ],
+    ok: 'Change settings',
+    danger: weaker.length > 0,
+    focusCancel: true,
+  });
+  if (!ok) return;
+  const a = await call('settings_import_apply');
+  if (!isOk(a)) { notice('medium', errText(a)); return; }
+  await refreshState();
+  mark('settings', 'realtime', 'side', 'overview');
+  const failed = Array.isArray(a.failed) ? a.failed : [];
+  notice(failed.length ? 'medium' : 'info', plural((a.applied || []).length, 'setting') + ' changed.' + (failed.length ? ' Not changed: ' + failed.join(', ') + '.' : ''));
 }
 
 async function exportHistory(fmt) {
@@ -1568,7 +1607,7 @@ function qDetail(sel) {
   pane.append(
     h('h2', { class: 'd-title' }, m.name || ''),
     h('p', { class: 'd-path', title: m.original_path }, m.original_path || ''),
-    h('p', { class: 'd-verdict' }, riskEl(m.level), m.score != null ? h('span', { class: 'score' }, num(m.score) + ' / 100') : null, h('span', null, m.verdict || '')),
+    h('p', { class: 'd-verdict' }, riskEl(m.level, m.damaged ? 'Details lost' : undefined), m.score != null ? h('span', { class: 'score' }, num(m.score) + ' / 100') : null, h('span', null, m.verdict || '')),
     h('div', { class: 'd-btns' },
       h('button', { type: 'button', class: 'btn', onclick: () => restoreFlow([m]) }, 'Restore'),
       h('button', { type: 'button', class: 'btn danger', onclick: () => deleteFlow([m]) }, 'Delete permanently'),
@@ -3899,6 +3938,9 @@ function makeDemoApi(mode) {
       { time: iso(now - 864e5), level: 'medium', title: 'Threat scan: invoice_0423.pdf.lnk - suspicious shortcut (38/100)', detail: 'The shortcut runs PowerShell.', path: U + '\\Desktop\\invoice_0423.pdf.lnk', source: 'scan', result_id: null, past: true },
     ]),
     history_export: (fmt) => later(() => ({ ok: true, rows: 3, path: U + '\\Documents\\Ellis history.' + fmt })),
+    settings_export: () => later(() => ({ ok: true, path: U + '\\Documents\\Ellis settings.json' })),
+    settings_import_pick: () => later(() => ({ ok: true, changes: [['rt_network', true, false], ['watch_folders', 'downloads,desktop', 'downloads,desktop,documents']], skipped: ['old_option'] })),
+    settings_import_apply: () => later(() => { settings.rt_network = false; settings.watch_folders = 'downloads,desktop,documents'; return { ok: true, applied: ['rt_network', 'watch_folders'], failed: [] }; }),
     security_picks: () => later(() => ({ ok: true, browsers: ['Chrome', 'Edge'],
       extensions: [
         { key: 'ubol', name: 'uBlock Origin Lite', what: 'Blocks ads, trackers and many malicious sites. Light, and needs no access to your browsing data.', installed_in: ['Chrome'], stores: ['chrome', 'edge'] },

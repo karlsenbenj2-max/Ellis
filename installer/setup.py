@@ -114,13 +114,10 @@ class Installer:
             os.makedirs(staging)
             rels = self._extract(staging)
 
-            # 2. swap: remove the previous version's files, move the new ones in
-            self._remove_previous(folder)
-            for entry in os.listdir(staging):
-                dst = os.path.join(folder, entry)
-                if os.path.lexists(dst):
-                    _remove(dst)
-                _retry(lambda e=entry, d=dst: os.replace(os.path.join(staging, e), d))
+            # 2. swap: the previous version is moved aside, the new one moved in, and only then is the old one deleted
+            if C.find_running(folder) and not C.terminate_running(folder):      # it may have been started again meanwhile
+                raise RuntimeError('Ellis started again and could not be closed. Quit it from its tray icon and try again.')
+            swap_in(folder, staging)
             os.rmdir(staging)
             C.write_manifest(folder, rels)
             size_kb = sum(_size(os.path.join(folder, r)) for r in rels) // 1024
@@ -204,18 +201,64 @@ class Installer:
                     self.p['files'] += 1
         return rels
 
-    def _remove_previous(self, folder):
-        if not os.path.isfile(os.path.join(folder, C.EXE_NAME)):
-            return
-        _ver, rels = C.read_manifest(folder)
-        for rel in rels or []:
-            p = os.path.join(folder, rel)
-            if C.is_inside(p, folder) and os.path.isfile(p):
-                _remove(p)
-        for name in ('_internal', C.EXE_NAME, C.UNINSTALLER, C.MANIFEST):
-            p = os.path.join(folder, name)
-            if os.path.lexists(p):
-                _remove(p)
+
+def previous_names(folder, staging):
+    """The top-level names in the install folder that belong to the version being replaced: the fixed ones, the
+    first part of each path in its file list, and anything the new version is about to put in the same place.
+    Only plain names inside the folder: a file list is never trusted to point anywhere else."""
+    names = set(os.listdir(staging))
+    if os.path.isfile(os.path.join(folder, C.EXE_NAME)) or os.path.isfile(os.path.join(folder, C.MANIFEST)):
+        names |= {'_internal', C.EXE_NAME, C.UNINSTALLER, C.MANIFEST}
+        for rel in C.read_manifest(folder)[1] or []:
+            names.add(rel.replace('/', os.sep).split(os.sep)[0])
+    skip = (C.STAGING, C.OLD_FILES)
+    return sorted(n for n in names if n and n not in ('.', '..') and ':' not in n and os.sep not in n and '/' not in n
+                  and n.lower() not in skip and os.path.lexists(os.path.join(folder, n)))
+
+
+def swap_in(folder, staging):
+    """Replaces the installed version with the one unpacked in `staging`, or changes nothing.
+
+    The old version used to be deleted first; if one of its files was still in use (an antivirus reading it, Ellis
+    started again), Setup stopped with Ellis.exe already gone, leaving a folder that neither Setup nor the
+    uninstaller would touch. Now the old files are moved into a holding folder (a move of a folder fails as a whole
+    if anything inside is in use), the new ones are moved in, and the old ones are deleted last. Any failure puts
+    everything back as it was."""
+    old = os.path.join(folder, C.OLD_FILES)
+    if os.path.lexists(old):
+        _remove(old)
+    os.makedirs(old)
+    names = previous_names(folder, staging)
+    names.sort(key=lambda n: n.lower() == C.EXE_NAME.lower())          # Ellis.exe leaves last and comes back first
+    moved, placed = [], []
+    try:
+        for n in names:
+            _retry(lambda n=n: os.replace(os.path.join(folder, n), os.path.join(old, n)))
+            moved.append(n)
+        for e in os.listdir(staging):
+            _retry(lambda e=e: os.replace(os.path.join(staging, e), os.path.join(folder, e)))
+            placed.append(e)
+    except BaseException:
+        C.log('swap failed; putting the previous version back')
+        for e in placed:
+            try:
+                _retry(lambda e=e: os.replace(os.path.join(folder, e), os.path.join(staging, e)))
+            except OSError as x:
+                C.log('could not take back', e, x)
+        for n in reversed(moved):
+            try:
+                _retry(lambda n=n: os.replace(os.path.join(old, n), os.path.join(folder, n)))
+            except OSError as x:
+                C.log('could not put back', n, x)
+        try:
+            os.rmdir(old)
+        except OSError:
+            pass
+        raise
+    try:
+        _remove(old)
+    except OSError as x:                    # the new version is in place; a leftover holding folder is removed next time
+        C.log('old files not fully removed:', x)
 
 
 def _size(p):

@@ -413,6 +413,7 @@ def set_clipboard(text):
 
 # ----------------------------------------------------------------------------- logo mark (logo.py), for the tray
 RUST, GREY = (0xd9, 0x53, 0x2c, 255), (0x8a, 0x87, 0x80, 255)
+AMBER = (0xe6, 0xb8, 0x2e, 255)            # tray: real-time protection is running, but Ellis is not fully protecting
 
 
 def draw_mark(size=64, colour=RUST):
@@ -579,7 +580,8 @@ class Core:
 
     def quarantine_count(self):
         try:
-            return sum(1 for d in os.listdir(E.QDIR) if os.path.isfile(os.path.join(E.QDIR, d, 'meta.json')))
+            return sum(1 for d in os.listdir(E.QDIR) if QID_RX.match(d) and (
+                os.path.isfile(os.path.join(E.QDIR, d, 'meta.json')) or os.path.isfile(os.path.join(E.QDIR, d, 'payload.bin'))))
         except OSError:
             return 0
 
@@ -1718,6 +1720,87 @@ ConvertTo-Json -Compress -InputObject $o
                         'result_id': None, 'past': True})
         return out
 
+    # ------------------------------------------------------------------ settings to and from a file
+    SETTINGS_SKIP = ('first_run',) + tuple(P.SECRET_SETTINGS)       # never exported, never imported
+    SETTINGS_FILE_MAX = 64 * 1024
+
+    def settings_for_export(self):
+        with self.lock:
+            return {k: self.settings.get(k, v) for k, v in P.DEFAULTS.items() if k not in self.SETTINGS_SKIP}
+
+    def settings_export(self):
+        """Saves the settings as a JSON file. API keys, the allow list and the threat lists are not included."""
+        if not self.window:
+            return {'ok': False, 'error': 'no window'}
+        import webview
+        start = os.path.join(E.HOME, 'Documents')
+        res = self.window.create_file_dialog(webview.FileDialog.SAVE, directory=start if os.path.isdir(start) else E.HOME,
+                                             save_filename=f'Ellis settings {datetime.date.today().isoformat()}.json')
+        path = res[0] if isinstance(res, (list, tuple)) and res else res
+        if not path or not isinstance(path, str):
+            return {'ok': False, 'error': 'cancelled'}
+        if not path.lower().endswith('.json'):
+            path += '.json'
+        try:
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump({'ellis_settings': 1, 'version': VERSION, 'settings': self.settings_for_export()}, f, indent=1)
+        except OSError as e:
+            return {'ok': False, 'error': f'Could not save the file: {e.strerror or e}'}
+        P.log_event('action', f'exported settings to {path}')
+        return {'ok': True, 'path': path}
+
+    def settings_read_file(self, path):
+        """The settings in an exported file that differ from the current ones: {'ok', 'changes': [[key, old, new]],
+        'skipped': [key]}. Nothing is changed. Unknown keys, keys of the wrong type and API keys are skipped."""
+        try:
+            if os.path.getsize(path) > self.SETTINGS_FILE_MAX:
+                return {'ok': False, 'error': 'That file is too large to be an Ellis settings file.'}
+            with open(path, encoding='utf-8-sig') as f:
+                doc = json.load(f)
+        except (OSError, ValueError):
+            return {'ok': False, 'error': 'That file could not be read as an Ellis settings file.'}
+        s = doc.get('settings') if isinstance(doc, dict) and doc.get('ellis_settings') == 1 else None
+        if not isinstance(s, dict):
+            return {'ok': False, 'error': 'That is not an Ellis settings file.'}
+        cur, changes, skipped = self.settings_for_export(), [], []
+        for k, v in s.items():
+            if k not in cur or type(v) is not type(P.DEFAULTS[k]) or not P.valid_choice(k, v) \
+                    or (isinstance(v, str) and len(v) > 512):
+                skipped.append(str(k)[:60])
+            elif cur[k] != v:
+                changes.append([k, cur[k], v])
+        return {'ok': True, 'changes': changes, 'skipped': skipped[:50]}
+
+    def settings_import_pick(self):
+        """Asks for a file and reports what it would change. The page shows that and asks before settings_import_apply."""
+        if not self.window:
+            return {'ok': False, 'error': 'no window'}
+        import webview
+        start = os.path.join(E.HOME, 'Documents')
+        res = self.window.create_file_dialog(webview.FileDialog.OPEN, directory=start if os.path.isdir(start) else E.HOME,
+                                             allow_multiple=False, file_types=('Ellis settings (*.json)',))
+        path = res[0] if isinstance(res, (list, tuple)) and res else res
+        if not path or not isinstance(path, str):
+            return {'ok': False, 'error': 'cancelled'}
+        r = self.settings_read_file(path)
+        if r.get('ok'):
+            self.import_pending = {'path': path, 'changes': r['changes']}
+        return r
+
+    def settings_import_apply(self):
+        """Applies the changes last shown by settings_import_pick, each through set_setting (the same checks as the
+        Settings page). The page cannot name a file here: only the one the user picked is used."""
+        pend, self.import_pending = getattr(self, 'import_pending', None), None
+        if not pend:
+            return {'ok': False, 'error': 'Choose a settings file first.'}
+        done, failed = [], []
+        for k, old, new in pend['changes']:
+            r = self.set_setting(k, new)
+            (done if isinstance(r, dict) and r.get('ok') else failed).append(k)
+        P.log_event('action', f'imported settings from {pend["path"]}: ' + (', '.join(done) or 'nothing changed')
+                    + (f'; not applied: {", ".join(failed)}' if failed else ''))
+        return {'ok': True, 'applied': done, 'failed': failed}
+
     def history_export(self, fmt='csv'):
         if fmt not in ('csv', 'html'):
             return {'ok': False, 'error': 'unknown format'}
@@ -1816,7 +1899,8 @@ ConvertTo-Json -Compress -InputObject $o
 
     @staticmethod
     def _qid_ok(qid):
-        return isinstance(qid, str) and bool(QID_RX.match(qid)) and os.path.isfile(os.path.join(E.QDIR, qid, 'meta.json'))
+        return isinstance(qid, str) and bool(QID_RX.match(qid)) and (
+            os.path.isfile(os.path.join(E.QDIR, qid, 'meta.json')) or os.path.isfile(os.path.join(E.QDIR, qid, 'payload.bin')))
 
     def quarantine_restore(self, qid):
         if not self._qid_ok(qid):
@@ -2017,7 +2101,7 @@ ConvertTo-Json -Compress -InputObject $o
                             pystray.MenuItem(rt_text, toggle),
                             pystray.Menu.SEPARATOR,
                             pystray.MenuItem('Quit', lambda icon, item: self.quit()))
-        self.tray = pystray.Icon(APP_NAME, draw_mark(64, RUST if self.realtime_on() else GREY), self._tray_title(), menu)
+        self.tray = pystray.Icon(APP_NAME, draw_mark(64, self._tray_colour()), self._tray_title(), menu)
         threading.Thread(target=self._run_tray, name='tray', daemon=True).start()
 
     def _run_tray(self):
@@ -2025,6 +2109,14 @@ ConvertTo-Json -Compress -InputObject $o
             self.tray.run()
         except Exception:
             log_crash('tray')
+
+    def _tray_colour(self):
+        """Rust: protected. Amber: running, but something is wrong or not confirmed. Grey: off."""
+        try:
+            st = self.protection()['state']
+        except Exception:
+            st = 'protected' if self.realtime_on() else 'off'
+        return {'protected': RUST, 'off': GREY}.get(st, AMBER)
 
     def _tray_title(self):
         try:
@@ -2039,7 +2131,7 @@ ConvertTo-Json -Compress -InputObject $o
         if not t:
             return
         try:
-            t.icon = draw_mark(64, RUST if self.realtime_on() else GREY)
+            t.icon = draw_mark(64, self._tray_colour())
             t.title = self._tray_title()
             t.update_menu()
         except Exception:
@@ -2114,6 +2206,15 @@ class Api:
 
     def history_export(self, fmt='csv'):
         return self._guard(self._c.history_export, fmt)
+
+    def settings_export(self):
+        return self._guard(self._c.settings_export)
+
+    def settings_import_pick(self):
+        return self._guard(self._c.settings_import_pick)
+
+    def settings_import_apply(self):
+        return self._guard(self._c.settings_import_apply)
 
     def offline_scan(self):
         return self._guard(self._c.tools.offline_scan)

@@ -23,6 +23,7 @@ EXE_NAME = 'Ellis.exe'
 UNINSTALLER = 'uninstall.exe'
 MANIFEST = 'installed-files.txt'
 STAGING = '.setup-staging'
+OLD_FILES = '.setup-old'          # the previous version, held here during an upgrade until the new one is in place
 UNINSTALL_KEY = r'Software\Microsoft\Windows\CurrentVersion\Uninstall\Ellis'
 RUN_KEY = r'Software\Microsoft\Windows\CurrentVersion\Run'
 RUN_VALUE = 'Ellis'
@@ -233,8 +234,9 @@ def install_dir_problem(path):
     if os.path.isfile(path):
         return 'A file with that name already exists.'
     if os.path.isdir(path):
-        entries = [e for e in os.listdir(path) if e.lower() != STAGING]
-        if entries and not os.path.isfile(os.path.join(path, EXE_NAME)):
+        entries = [e for e in os.listdir(path) if e.lower() not in (STAGING, OLD_FILES)]
+        # MANIFEST: an install an earlier Setup left half-removed can be repaired by installing over it
+        if entries and not os.path.isfile(os.path.join(path, EXE_NAME)) and not os.path.isfile(os.path.join(path, MANIFEST)):
             return 'That folder already has other files in it. Choose an empty or new folder.'
     return None
 

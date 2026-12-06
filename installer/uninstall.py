@@ -223,6 +223,8 @@ class Uninstaller:
             self.task('files', 'run')
             if self.parent_pid:
                 C.wait_for_pid(self.parent_pid, 15000)        # the original uninstall.exe must be gone
+            if C.find_running(f) and not C.terminate_running(f):          # started again while the admin prompt was up
+                raise RuntimeError('Ellis is still running and could not be closed. Quit it from its tray icon and try again.')
             leftovers = self._remove_files()
             exe_gone = not os.path.exists(os.path.join(f, C.EXE_NAME))
             self.task('files', 'ok' if exe_gone else 'bad')
@@ -289,7 +291,7 @@ class Uninstaller:
             while C.is_inside(d, f):
                 dirs.add(d)
                 d = os.path.dirname(d)
-        for name in ('_internal', C.STAGING):
+        for name in ('_internal', C.STAGING, C.OLD_FILES):
             p = os.path.join(f, name)
             if os.path.isdir(p) and not os.path.islink(p) and not _is_junction(p) and C.is_inside(p, f):
                 _rm_tree(p)
@@ -363,7 +365,8 @@ def schedule_self_delete():
     C.log('scheduling removal of', d)
     comspec = os.path.join(C.system32(), 'cmd.exe')
     # one raw command line (cmd does its own parsing); the path travels in an environment variable
-    cmdline = f'"{comspec}" /d /c ping -n 5 127.0.0.1 >nul & rmdir /s /q "%PC_TMPDIR%"'
+    ping = os.path.join(C.system32(), 'PING.EXE')
+    cmdline = f'"{comspec}" /d /c "{ping}" -n 5 127.0.0.1 >nul & rmdir /s /q "%PC_TMPDIR%"'
     subprocess.Popen(cmdline, env=C.clean_env({'PC_TMPDIR': d}), cwd=os.environ.get('SystemRoot', 'C:\\'),
                      creationflags=C.NOWIN | 0x00000200, close_fds=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

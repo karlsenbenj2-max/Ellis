@@ -31,6 +31,11 @@ First public release.
   - **Administrator scripts** (restore point, offline scan, hardening undo) no longer write or delete files in Ellis's data folder. They report through their exit code. Undo uses only the backup kept in the registry under `HKLM`, which needs administrator rights to change. The `hardening-backup.json` file that early versions kept in the data folder is no longer used, because any program could have edited it: Ellis renames it to `hardening-backup.imported.json` and leaves it for you to read. If you hardened Windows with one of those early versions and never since, use Windows Security to change those settings back.
   - Real-time file scans run on their own bounded queue, so a folder that fills with thousands of files can't hold up the other checks.
   - The clean-result cache also checks the file's identity and creation time. A zipped threat list that expands past the size limit is refused.
+  - A quarantined file whose details can't be read is now listed as "Details lost" and can be deleted or restored. It is restored to `Documents\Ellis recovered` with the ending `.quarantined`, so it can't run by accident.
+  - A file you restore is not moved back to quarantine by itself. Ellis still warns about it. Quarantining it again yourself ends that.
+  - The tray icon turns amber when real-time protection is running but Ellis is only partly protecting.
+  - **Setup:** an upgrade now moves the old version aside and puts it back if anything fails. Before, a file in use during an upgrade could leave a folder without `Ellis.exe` that neither Setup nor the uninstaller would touch. Setup can now repair such a folder. The uninstaller checks again that Ellis is closed before removing files.
+- **Settings file:** Settings > Data can export your settings to a file and import them on another PC. API keys and the allow list are never included. Import shows every change first and warns if the file switches a protection off.
 - **Legal and project files:**
   - [LICENSE](LICENSE) (GPL-3.0-or-later)
   - [LICENSES.txt](LICENSES.txt), with full licence texts in `licenses/`

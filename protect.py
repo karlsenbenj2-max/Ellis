@@ -357,7 +357,55 @@ def should_auto_quarantine(r, settings):
     """The one rule for moving a file without asking, used by scans and real-time protection alike: Critical, matched
     to known malware (a threat list, Defender or an online lookup), in a user folder, and not part of Windows."""
     return (r.get('level') == 'critical' and bool(r.get('known_malware')) and bool(settings.get('auto_quarantine'))
-            and E.user_writable(r.get('path') or '') and not quarantine_refused(r.get('path') or ''))
+            and E.user_writable(r.get('path') or '') and not quarantine_refused(r.get('path') or '')
+            and not was_restored(r.get('sha256')))
+
+
+# Files the user restored from quarantine. Ellis still warns about them, but does not move them again by itself:
+# without this, real-time protection would see the restored file as new and put it straight back.
+RESTORED_MAX = 500
+_restored_lock = threading.Lock()
+
+
+def _restored_path():
+    return os.path.join(E.APP_DIR, 'restored.json')
+
+
+def _restored_load():
+    try:
+        with open(_restored_path(), encoding='utf-8') as f:
+            d = json.load(f)
+        return {k: v for k, v in d.items() if isinstance(k, str) and len(k) == 64} if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _restored_save(d):
+    keep = dict(sorted(d.items(), key=lambda kv: str(kv[1]))[-RESTORED_MAX:])
+    try:
+        os.makedirs(E.APP_DIR, exist_ok=True)
+        _write_synced(_restored_path(), json.dumps(keep))
+    except OSError:
+        pass
+
+
+def was_restored(sha256):
+    return isinstance(sha256, str) and len(sha256) == 64 and sha256.lower() in _restored_load()
+
+
+def restored_add(sha256):
+    with _restored_lock:
+        d = _restored_load()
+        d[sha256.lower()] = datetime.datetime.now().isoformat(timespec='seconds')
+        _restored_save(d)
+
+
+def restored_discard(sha256):
+    """Quarantining a file again on purpose ends its exemption."""
+    with _restored_lock:
+        d = _restored_load()
+        if d.pop(str(sha256).lower(), None) is not None:
+            _restored_save(d)
 
 
 class _Changed(Exception):
@@ -440,24 +488,56 @@ def quarantine(path, r=None):
         shutil.rmtree(d, ignore_errors=True)
         return False, f'could not quarantine: {e}'
     log_event('action', f'quarantined {path} -> {qid}')
+    restored_discard(h.hexdigest())
     return True, qid
+
+
+QID_RX = re.compile(r'^\d{8}-\d{6}-[0-9a-f]{6}$')
+RECOVERED_DIR = 'Ellis recovered'
+
+
+def _read_meta(qid):
+    """The saved details of one item, or None if they are missing or unreadable."""
+    try:
+        with open(os.path.join(E.QDIR, qid, 'meta.json'), encoding='utf-8') as f:
+            m = json.load(f)
+        return m if isinstance(m, dict) and m.get('id') == qid else None
+    except (OSError, ValueError):
+        return None
+
+
+def _damaged_item(qid):
+    """An entry for a quarantined file whose details are lost but whose contents are still there. It used to be
+    hidden, which left a file the user could neither see, restore nor delete."""
+    try:
+        size = os.path.getsize(os.path.join(E.QDIR, qid, 'payload.bin'))
+    except OSError:
+        return None
+    try:
+        when = datetime.datetime.strptime(qid[:15], '%Y%m%d-%H%M%S').isoformat(timespec='seconds')
+    except ValueError:
+        when = ''
+    return {'id': qid, 'damaged': True, 'name': f'Damaged item {qid}', 'original_path': '', 'size': size, 'sha256': '',
+            'quarantined_at': when, 'level': 'unknown', 'score': None,
+            'verdict': 'The details of this item (its name and where it came from) could not be read. The file itself '
+                       f'is still here. Restore saves it in Documents\\{RECOVERED_DIR} with the ending .quarantined, '
+                       'so it cannot run by accident.',
+            'reasons': [], 'zone': ''}
 
 
 def quarantine_list():
     items = []
     try:
-        for qid in sorted(os.listdir(E.QDIR), reverse=True):
-            try:
-                with open(os.path.join(E.QDIR, qid, 'meta.json'), encoding='utf-8') as f:
-                    items.append(json.load(f))
-            except (OSError, ValueError):
-                pass
+        names = sorted(os.listdir(E.QDIR), reverse=True)
     except OSError:
-        pass
+        return items
+    for qid in names:
+        if not QID_RX.match(qid):
+            continue
+        m = _read_meta(qid) or _damaged_item(qid)
+        if m:
+            items.append(m)
     return items
-
-
-QID_RX = re.compile(r'^\d{8}-\d{6}-[0-9a-f]{6}$')
 
 
 def _qdir(qid):
@@ -467,7 +547,8 @@ def _qdir(qid):
         raise ValueError('not a quarantine id')
     root = os.path.normcase(os.path.realpath(E.QDIR))
     d = os.path.realpath(os.path.join(E.QDIR, qid))
-    if os.path.normcase(os.path.dirname(d)) != root or not os.path.isfile(os.path.join(d, 'meta.json')):
+    if os.path.normcase(os.path.dirname(d)) != root or not (
+            os.path.isfile(os.path.join(d, 'meta.json')) or os.path.isfile(os.path.join(d, 'payload.bin'))):
         raise ValueError('no such quarantined item')
     return d
 
@@ -504,9 +585,14 @@ def quarantine_restore(qid):
     against the fingerprint taken when it was quarantined; only then does it get its real name, and only after that
     is it removed from quarantine. A failure on the way leaves the item in quarantine and nothing half-written."""
     d = _qdir(qid)
-    with open(os.path.join(d, 'meta.json'), encoding='utf-8') as f:
-        meta = json.load(f)
-    dest = _restore_target(meta)
+    meta = _read_meta(qid)
+    if meta is None:                    # details lost: the contents go to a fixed, harmless place and name
+        if not os.path.isfile(os.path.join(d, 'payload.bin')):
+            raise ValueError('nothing is left of this item in quarantine')
+        meta = {}
+        dest = os.path.join(E.HOME, 'Documents', RECOVERED_DIR, f'recovered-{qid}.quarantined')
+    else:
+        dest = _restore_target(meta)
     folder = os.path.dirname(dest)
     os.makedirs(folder, exist_ok=True)
     tmp = os.path.join(folder, f'.ellis-restore-{os.urandom(4).hex()}.tmp')
@@ -550,6 +636,7 @@ def quarantine_restore(qid):
         except OSError:
             pass
     shutil.rmtree(d, ignore_errors=True)
+    restored_add(h.hexdigest())
     log_event('action', f'restored {qid} -> {final}')
     return final
 
