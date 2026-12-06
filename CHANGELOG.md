@@ -39,6 +39,12 @@ Fixes from the security review of 1.1.0 (tests in `tests/test_bypasses.py`).
   - PDFs: names written with `#xx` escapes (`/J#61vaScript`) are read, compressed object streams are unpacked (up to 8 MB), and `/AA<<` counts as an automatic action.
   - Online look-ups: a Team Cymru answer, which arrives over ordinary DNS, now rates a file High at most without other findings. A CIRCL listing no longer lowers the score of a file that has a definite finding.
   - If the named-rule (YARA) check fails or times out on a file, the result is marked as partly checked. The text rules also apply to UTF-16 text without a byte-order mark and to text with a stray zero byte.
+- **Disguised droppers that rated Low** (found by testing 1.1.0 with inert samples; tests in `tests/test_disguise.py`):
+  - Office macros: macro source is stored compressed, so words such as `Document_Open` and `Shell` were not in the file as written. Ellis now unpacks the macro source before checking it, and runs the script rules on it too.
+  - Scripts that assemble their commands at run time: before the rules run, a copy of the text has the usual tricks undone. These are strings split into pieces (`'MS'+'XM'+'L2'`), `Chr()` and `[char]` codes, `String.fromCharCode`, the PowerShell `-f` format operator, backticks, and `iex` picked out of a system variable. When the disguise was hiding a download or a command that starts something, that is a reason of its own.
+  - PowerShell started hidden with an encoded command is flagged in scripts and in MSI installer actions.
+  - Program checks recognise both spellings of a Windows function (`...A` and `...W`).
+  - Microsoft Defender is asked about a file named like a program whose content isn't a program Ellis recognises.
 
 ## 1.1.0
 

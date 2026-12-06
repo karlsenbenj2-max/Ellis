@@ -860,7 +860,7 @@ def cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-07.3'          # bump whenever detection rules change
+RULES_REV = '2026-12-07.4'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -1053,21 +1053,20 @@ API_RULES = [
      {'virtualallocex', 'writeprocessmemory', 'createremotethread', 'ntwritevirtualmemory', 'queueuserapc',
       'setthreadcontext', 'ntunmapviewofsection', 'zwunmapviewofsection', 'rtlcreateuserthread',
       'ntcreatethreadex', 'ntqueueapcthread', 'nwritevirtualmemory'}, 2),
-    (10, 'can record keystrokes', {'setwindowshookexa', 'setwindowshookexw', 'getasynckeystate',
+    (10, 'can record keystrokes', {'setwindowshookex', 'getasynckeystate',
                                    'getkeyboardstate', 'registerrawinputdevices', 'getrawinputdata'}, 2),
     (12, 'can decrypt passwords Windows has saved (DPAPI)', {'cryptunprotectdata'}, 1),
     (6, 'checks whether it is being watched by analysis tools', {'isdebuggerpresent', 'checkremotedebuggerpresent',
-                                                                 'ntqueryinformationprocess', 'outputdebugstringa'}, 3),
-    (10, 'downloads files from the internet', {'urldownloadtofilea', 'urldownloadtofilew', 'internetopenurla',
-                                               'internetopenurlw', 'internetreadfile'}, 1),
+                                                                 'ntqueryinformationprocess', 'outputdebugstring'}, 3),
+    (10, 'downloads files from the internet', {'urldownloadtofile', 'internetopenurl', 'internetreadfile'}, 1),
     (8, 'can take screenshots and read the clipboard', {'bitblt', 'getclipboarddata', 'createcompatiblebitmap',
                                                        'getdesktopwindow'}, 4),
-    (8, 'can change its own privileges (debug / token tricks)', {'adjusttokenprivileges', 'lookupprivilegevaluea',
+    (8, 'can change its own privileges (debug / token tricks)', {'adjusttokenprivileges', 'lookupprivilegevalue',
                                                                  'openprocesstoken', 'duplicatetokenex',
                                                                  'impersonateloggedonuser'}, 4),
     (10, 'can encrypt files using Windows crypto in bulk (ransomware-style)', {'cryptencrypt', 'bcryptencrypt',
-                                                                             'findfirstfilew', 'findnextfilew',
-                                                                             'movefileexw'}, 5),
+                                                                             'findfirstfile', 'findnextfile',
+                                                                             'movefileex'}, 5),
 ]
 
 STR_RULES = [
@@ -1241,8 +1240,10 @@ def analyze_pe(r, m, size, truncated=False):
     d['imports'] = f'{len(dlls)} libraries, {len(funcs)} functions'
     if not dotnet and not driver and len(funcs) < 8 and (hi or packed or wx):
         add(r, 15, 'imports almost nothing and hides its real code - typical of packed malware')
+    # Windows has two spellings of most functions (...A for ANSI text, ...W for Unicode); the rules name them once
+    anyform = funcs | {f[:-1] for f in funcs if len(f) > 6 and f[-1] in 'aw'}
     for pts, text, names, need in API_RULES:
-        if len(funcs & names) >= need:
+        if len(anyform & names) >= need:
             add(r, pts, text)
     # strings
     blob = bytes(m[:min(str_end, 48 * MB)]).lower()
@@ -1454,8 +1455,64 @@ def obfuscation_checks(r, t, prefix=''):
         hits.append('large hidden base64 block')
     if len(re.findall(r'["\']\s*\+\s*["\']', t)) >= 60:
         hits.append('strings chopped into pieces')
+    elif len(re.findall(r'["\'][a-z0-9.]{1,4}["\']\s*[+&]\s*(?=["\'][a-z0-9.]{1,4}["\'])', t)) >= 12:
+        hits.append('words chopped into pieces of a few letters')
+    if len(re.findall(r'["\'](?:\{\d\}){2,}["\']\s*-f\s', t)) >= 1 and re.search(r'[&.]\s*\(\s*["\'(]', t):
+        hits.append('command name assembled with the format operator')
+    if _IEX_ALIAS.search(t):
+        hits.append('command name picked out of a system variable')
+    if len(re.findall(r'\[char\]\s*\(?\s*(?:0x[0-9a-f]+|\d+)', t)) + 3 * len(re.findall(r'\[char\[\]\]', t)) >= 15 \
+            and 'character-code strings' not in hits:
+        hits.append('character-code strings')
+    if len(re.findall(r'fromcharcode\(', t)) >= 8 or re.search(r'fromcharcode\((?:\s*\d+\s*,){30}', t):
+        hits.append('character-code strings (JavaScript)')
     if hits:
         add(r, 12 + 4 * (len(hits) - 1), prefix + 'heavily disguised code (' + ', '.join(hits) + ')')
+
+
+_CONCAT = re.compile(r"""'\s*\+\s*'|"\s*[+&]\s*\"""")
+_FORMAT = re.compile(r"""["']((?:\{\d\})+)["']\s*-f\s*((?:["'][^"'\n]{0,200}["']\s*,\s*){0,9}["'][^"'\n]{0,200}["'])""")
+_IEX_ALIAS = re.compile(r"""\$env:comspec\[\s*4\s*,\s*(?:15|24|26)\s*,\s*25\s*\]\s*-join\s*(?:''|"")|"""
+                        r"""\$pshome\[\s*(?:4|21)\s*\]\s*\+\s*\$pshome\[\s*(?:30|34)\s*\]\s*\+\s*["']x["']|"""
+                        r"""\$shellid\[\s*1\s*\]\s*\+\s*\$shellid\[\s*13\s*\]\s*\+\s*["']x["']|"""
+                        r"""\$verbosepreference\.tostring\(\)\[\s*1\s*,\s*3\s*\]\s*\+\s*["']x["']\s*-join\s*(?:''|"")""")
+
+
+def _chr(n):
+    try:
+        c = chr(int(n, 0) if n.startswith('0x') else int(n))
+    except (ValueError, OverflowError):
+        return ' '
+    return c.lower() if ' ' <= c <= '~' and c not in '"\'' else ' '
+
+
+def unbuild_strings(t, js=False):
+    """A copy of a script's text with the usual ways of assembling a word at run time undone, so that the rules can
+    read 'MS'+'XM'+'L2', Chr(112) & Chr(111), [char]105+[char]101, ("{1}{0}" -f 'ex','i') and the like as the words
+    they become. Nothing is run: only these fixed, harmless rewrites are applied. `t` is lower case."""
+    if not js:
+        t = t.replace('`', '')
+    t = t.replace('^', '')
+    # character codes -> quoted characters, which the joining step below then glues together
+    t = re.sub(r'\[char\[\]\]\s*\(?\s*((?:(?:0x[0-9a-f]{1,4}|\d{1,5})\s*,\s*){1,2000}(?:0x[0-9a-f]{1,4}|\d{1,5}))\s*\)?',
+               lambda m: "'" + ''.join(_chr(x.strip()) for x in m.group(1).split(',')) + "'", t)
+    t = re.sub(r'string\.fromcharcode\(\s*((?:(?:0x[0-9a-f]{1,4}|\d{1,5})\s*,\s*){0,2000}(?:0x[0-9a-f]{1,4}|\d{1,5}))\s*\)',
+               lambda m: "'" + ''.join(_chr(x.strip()) for x in m.group(1).split(',')) + "'", t)
+    t = re.sub(r'\[char\]\s*\(?\s*(0x[0-9a-f]{1,4}|\d{1,5})\)?', lambda m: "'" + _chr(m.group(1)) + "'", t)
+    t = re.sub(r'\bchr[w$]?\s*\(\s*(&h[0-9a-f]{1,4}|\d{1,5})\s*\)',
+               lambda m: '"' + _chr(m.group(1).replace('&h', '0x')) + '"', t)
+    t = _IEX_ALIAS.sub(' iex ', t)
+
+    def fmt(m):
+        args = re.findall(r"""["']([^"'\n]{0,200})["']""", m.group(2))
+        try:
+            return "'" + ''.join(args[int(i)] for i in re.findall(r'\{(\d)\}', m.group(1))) + "'"
+        except IndexError:
+            return m.group(0)
+    t = _FORMAT.sub(fmt, t)
+    t = _CONCAT.sub('', t)
+    t = _CONCAT.sub('', t)                       # 'a'+''+'b' leaves one more join after the first pass
+    return t.replace('""', '')
 
 
 def analyze_script_text(r, t, prefix=''):
@@ -1466,14 +1523,28 @@ def analyze_script_text(r, t, prefix=''):
     plain = t.replace('^', '').replace('""', '')
     if not js:
         plain = plain.replace('`', '')          # (backticks are ordinary string quotes in JavaScript)
-    for text_in in (t, plain) if plain != t else (t,):
+    built = unbuild_strings(t, js)
+    texts = [t] + [x for x in dict.fromkeys((plain, built)) if x != t]
+    for text_in in texts:
         for pts, text, rx in SCRIPT_RULES:
             if text not in hits and rule_hit(rx, text_in):
                 hits.add(text)
                 add(r, pts, prefix + text)
-    if SCRIPT_RULES[0][1] not in hits and (rule_hit(DOWNLOAD_AND_STARTS[2], t) or plain != t and rule_hit(DOWNLOAD_AND_STARTS[2], plain)):
+    if SCRIPT_RULES[0][1] not in hits and any(rule_hit(DOWNLOAD_AND_STARTS[2], x) for x in texts):
         add(r, DOWNLOAD_AND_STARTS[0], prefix + DOWNLOAD_AND_STARTS[1])
+    if re.search(_PS_HIDDEN_ENC, built):
+        add(r, 20, prefix + 'starts PowerShell hidden with an encoded command, so what it does cannot be read')
     obfuscation_checks(r, t, prefix)
+    # Disguise is not harmful by itself (minified and packed code is everywhere), and neither is a download or
+    # starting a program. Words that only appear once the disguise is undone, and that download or run something,
+    # are the combination a dropper has and ordinary code does not.
+    if built != plain and any(x[1].startswith(prefix + 'heavily disguised code') for x in r['reasons']):
+        prim = r'(?:' + _DL_ANY + r'|\biex\b|invoke-expression|wscript\.shell|shell\.application|msxml2\.|' \
+               r'winhttp\.|adodb\.stream|scripting\.filesystemobject|powershell|cmd(?:\.exe)?\s*/c|\.run\b|shellexecute)'
+        now, was = ({m.group(0) for m in re.finditer(prim, x)} for x in (built, plain))
+        if now - was:
+            add(r, 22, prefix + 'the disguise hides commands that download or start something ('
+                + ', '.join(sorted(x.strip() for x in now - was)[:3]) + ')')
     for s in IOCS['strings'] | IOCS['domains']:
         if s in t:
             add(r, 45, prefix + f'contains a known malware marker ({s})', True)
@@ -1640,6 +1711,65 @@ def analyze_launcher_file(r, data, ext):
         add(r, 8, 'troubleshooting pack: runs its own scripts when opened')
 
 
+_VBA_START = re.compile(rb'\x01[\x00-\xff][\x30-\x3f\xb0-\xbf]\x00[Aa]ttribut')
+
+
+def vba_decompress(b, start, limit=4 * MB):
+    """The text of one compressed VBA container (MS-OVBA 2.4.1) that begins at b[start]. Office never stores macro
+    source as plain text: repeated text becomes a pointer back to its first use, so a word such as Document_Open is
+    not in the file as one run of letters. Stops quietly at the first chunk that is not valid."""
+    out, p, n = bytearray(), start + 1, len(b)
+    while p + 2 <= n and len(out) < limit:
+        hdr = b[p] | b[p + 1] << 8
+        if hdr >> 12 & 7 != 3:
+            break
+        end, p, cstart = min(p + (hdr & 0xFFF) + 3, n), p + 2, len(out)
+        if not hdr & 0x8000:                                    # a chunk stored as it is
+            out += b[p:min(p + 4096, end)]
+            p = end
+            continue
+        while p < end:
+            flag = b[p]
+            p += 1
+            for bit in range(8):
+                if p >= end:
+                    break
+                if flag >> bit & 1:
+                    if p + 2 > end:
+                        return bytes(out)
+                    tok = b[p] | b[p + 1] << 8
+                    p += 2
+                    d = len(out) - cstart
+                    bc = max((d - 1).bit_length(), 4)
+                    off, ln = (tok >> (16 - bc)) + 1, (tok & (0xFFFF >> bc)) + 3
+                    if off > d:
+                        return bytes(out)                       # points before the chunk: damaged
+                    for _ in range(ln):
+                        out.append(out[-off])
+                else:
+                    out.append(b[p])
+                    p += 1
+    return bytes(out)
+
+
+def vba_source(b, limit=16 * MB):
+    """All macro source found in an Office file's bytes, lower case. Every VBA module begins "Attribute VB_Name",
+    which gives each compressed module a recognisable first few bytes."""
+    out, total = [], 0
+    for n, m in enumerate(_VBA_START.finditer(b)):
+        if n >= 300 or total >= limit:
+            break
+        s = vba_decompress(b, m.start(), min(4 * MB, limit - total))
+        out.append(s)
+        total += len(s)
+    return b'\n'.join(out).decode('latin1').lower()
+
+
+_PS_HIDDEN_ENC = (r'(?:powershell|pwsh)[^\r\n\x00]{0,300}?(?:' + _WIN_ARG + r'\s+["\']?(?:h[a-z]*|1)\b[^\r\n\x00]{0,200}?' +
+                  _ENC_ARG + r'\s+["\']?[a-z0-9+/=]{40}|' + _ENC_ARG + r'\s+["\']?[a-z0-9+/=]{40,20000}["\']?'
+                  r'[^\r\n\x00]{0,200}?' + _WIN_ARG + r'\s+["\']?(?:h[a-z]*|1)\b)')
+
+
 def analyze_ole(r, data, name):
     b = bytes(data[:32 * MB])
     ext = ext_of(name)
@@ -1647,17 +1777,27 @@ def analyze_ole(r, data, name):
         r['details']['type'] = 'Windows installer package'
         if re.search(rb'(powershell|mshta|cmd\.exe /c|frombase64string)', b, re.I):
             add(r, 15, 'installer contains script command lines')
+            low = b.lower()
+            t = low.decode('latin1')
+            if b'p\x00o\x00w\x00e\x00r\x00s\x00h\x00e\x00l\x00l' in low:
+                t += '\n' + low.replace(b'\x00', b'').decode('latin1')
+            if re.search(_PS_HIDDEN_ENC, t):
+                add(r, 25, 'installer runs PowerShell hidden with an encoded command, so what it does cannot be read')
         return
     vba = u16_variant(b'_VBA_PROJECT') in b or b'_VBA_PROJECT' in b or u16_variant(b'VBA') in b
     if vba:
         add(r, 18, 'Office document with macros')
-        low = b.lower()
+        src = vba_source(b)
+        low = b.lower() + b'\n' + src.encode('latin1')
+        if src:
+            r['details']['macro code'] = f'{human(len(src))} read'
+            analyze_script_text(r, src, 'macro: ')
         auto = [x for x in (b'autoopen', b'auto_open', b'document_open', b'workbook_open', b'autoexec', b'auto_close')
                 if x in low]
         act = [x for x in (b'shell', b'createobject', b'urldownloadtofile', b'powershell', b'wscript', b'xmlhttp',
                            b'adodb.stream', b'callbyname', b'environ') if x in low]
         if auto and act:
-            add(r, 25, f'macro runs by itself when opened and can launch programs or download ({", ".join(a.decode() for a in act[:3])})')
+            add(r, 30, f'macro runs by itself when opened and can launch programs or download ({", ".join(a.decode() for a in act[:3])})')
     if b'Excel 4.0' in b or b'\x85\x00' in b[:4096] and b'Macro' in b:
         add(r, 10, 'may contain old Excel 4.0 (XLM) macros')
     if u16_variant(b'Ole10Native') in b and re.search(rb'\.(exe|scr|js|vbs|hta|bat|cmd|lnk)\x00', b, re.I):
@@ -2829,8 +2969,11 @@ def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40
                 apply_signature(r, *sigs[r['path']])
             finalize(r)
             risky_kind = r['kind'] not in ('other', 'empty', 'cloud', '?')
-            if settings.get('defender', True) and risky_kind and not r['error'] and \
-                    (r['score'] >= 20 or r['downloaded'] or (total or 99) <= 5):
+            # A file named like a program whose content Ellis does not recognise as one has had none of the program
+            # checks. It is rare in a folder of ordinary files, so Defender is asked about it without further reason.
+            odd_program = r['kind'] == 'other' and ext_of(r['path']) in EXEC
+            if settings.get('defender', True) and not r['error'] and \
+                    (odd_program or risky_kind and (r['score'] >= 20 or r['downloaded'] or (total or 99) <= 5)):
                 status, names = defender_scan_cached(r['path'])
                 r['details']['Microsoft Defender'] = {'threat': 'DETECTED ' + ', '.join(names), 'clean': 'nothing found',
                                                       'error': 'could not run (' + (names[0] if names else '') + ')'}[status]
