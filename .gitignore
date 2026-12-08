@@ -12,3 +12,19 @@ _private/
 .impeccable/
 *.log
 .env
+
+# Aegis training is private: tools, downloaded feature sets and intermediate files never go in this repository.
+# Only aegis.py (the scorer) and the exported aegis_model.json are published. tests/test_repo_hygiene.py enforces it.
+aegis-train/
+dl-src/
+*.npy
+*.npz
+*.parquet
+*.feather
+*.pkl
+*.pickle
+*.joblib
+*.h5
+*.lgb
+*.ubj
+*.arrow
