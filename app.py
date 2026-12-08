@@ -2007,6 +2007,18 @@ ConvertTo-Json -Compress -InputObject $o
             os.startfile(p)
         return {'ok': True}
 
+    def when_rules_agreed(self, fn):
+        """Runs fn now if the rules are agreed, otherwise once they are (see rules_now_agreed)."""
+        if self.rules_agreed():
+            fn()
+        else:
+            self._after_agreement = fn
+
+    def rules_now_agreed(self):
+        fn, self._after_agreement = getattr(self, '_after_agreement', None), None
+        if fn:
+            threading.Thread(target=fn, name='after-agreement', daemon=True).start()
+
     @staticmethod
     def rules_agreed():
         """True once the rules in agreement.py (this terms version) were agreed on this PC. Kept in agreement.txt in
@@ -2214,7 +2226,12 @@ class Api:
         return self._guard(self._c.finish_onboarding, choices)
 
     def agree_rules(self):
-        return self._guard(lambda: {'ok': bool(self._c.agree_rules())})
+        def agree():
+            ok = bool(self._c.agree_rules())
+            if ok:
+                self._c.rules_now_agreed()
+            return {'ok': ok}
+        return self._guard(agree)
 
     def decline_rules(self):
         """The rules were not agreed: Ellis closes, changing nothing."""
@@ -2616,24 +2633,29 @@ def run_app(tray_mode=False, smoke=False):
     window.events.closing += core.on_closing
     if not smoke:
         listen_for_second_instance(core)
-        if FROZEN:
-            core.sync_explorer_menu()
 
-        def first_requests():
-            if window.events.loaded.wait(60):
-                core.take_requests(delay=0.8)
-        threading.Thread(target=first_requests, name='scan-request', daemon=True).start()
-        if P.start_with_windows_value() and not core.settings.get('start_with_windows'):
-            core.settings['start_with_windows'] = True          # the installer set it: show it as on
-            core._save_settings()
-        if FROZEN and core.settings.get('start_with_windows') and P.start_with_windows_value() != launcher_command():
-            try:
-                P.set_start_with_windows(True, launcher_command())      # keep the Run entry pointing at this install
-            except OSError:
-                pass
-        if tray_mode or core.settings.get('realtime'):
-            core.start_monitor()
-        core.start_auto()
+        def start_background():
+            """Everything Ellis does on its own. It runs only once the rules are agreed on this PC (now, or when the
+            user agrees on the "Do you agree to these rules?" screen); until then Ellis watches and changes nothing."""
+            if FROZEN:
+                core.sync_explorer_menu()
+
+            def first_requests():
+                if window.events.loaded.wait(60):
+                    core.take_requests(delay=0.8)
+            threading.Thread(target=first_requests, name='scan-request', daemon=True).start()
+            if P.start_with_windows_value() and not core.settings.get('start_with_windows'):
+                core.settings['start_with_windows'] = True          # the installer set it: show it as on
+                core._save_settings()
+            if FROZEN and core.settings.get('start_with_windows') and P.start_with_windows_value() != launcher_command():
+                try:
+                    P.set_start_with_windows(True, launcher_command())      # keep the Run entry pointing at this install
+                except OSError:
+                    pass
+            if tray_mode or core.settings.get('realtime'):
+                core.start_monitor()
+            core.start_auto()
+        core.when_rules_agreed(start_background)
         core.start_watchdog()
     core.start_tray()
     core.refresh_defender()

@@ -407,10 +407,10 @@ class Api:
     def install(self, opts):
         if opts.get('accepted') is not True:            # the page also checks; this is the gate that counts
             return {'ok': False, 'error': 'Please read and accept the terms of use first.'}
-        C.log('terms of use accepted in the wizard:', terms_stamp(read_terms()))
-        record_rules('Setup wizard')
         if self._thread and self._thread.is_alive():
             return {'ok': False, 'error': 'Setup is already running.'}
+        C.log('terms of use accepted in the wizard:', terms_stamp(read_terms()))
+        record_rules('Setup wizard')
         self._thread = threading.Thread(target=self._inst.run, daemon=True, kwargs=dict(
             folder=opts.get('dir', ''), start_menu=bool(opts.get('start_menu')), desktop=bool(opts.get('desktop')),
             autostart=bool(opts.get('autostart')), register=True))

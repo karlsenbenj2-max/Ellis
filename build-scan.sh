@@ -35,6 +35,8 @@ nothing leaves this computer, and it never changes, moves or deletes a file.
 
 Exit codes: 0 nothing rated Medium or above, 1 something was, 2 error, 3 the rules were not agreed.
 
+Linux: to look inside 7z, RAR and CAB archives, install bsdtar (Debian/Ubuntu: sudo apt install libarchive-tools).
+
 macOS: this build is not signed by Apple. The first time, macOS may say it "cannot be opened". Open
 System Settings > Privacy & Security and choose "Allow Anyway" for ellis-scan, then run it again. Or, in Terminal:
   xattr -d com.apple.quarantine ./ellis-scan

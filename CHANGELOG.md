@@ -2,6 +2,21 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+Fixes from a full review of 1.2:
+- **ellis-scan on Linux and macOS:**
+  - Programs no longer get a false "signed with a certificate Windows does not trust" reason (+15). Signatures can't be checked there, so none is given.
+  - It no longer copies a folder named `~/Guardian` or `~/Portcullis` into its data folder. Those were old Windows data-folder names.
+  - A folder containing a named pipe no longer makes it wait for ever: pipes, sockets and devices are skipped.
+  - The "Type yes" prompt goes to the screen (stderr), never into `--json` output.
+  - A data folder it can't write, or any other failure, now exits with 2 (error), never 1 (found). Files it couldn't read also give 2 when nothing was found.
+  - Without `bsdtar` on Linux, 7z, RAR and CAB contents can't be checked, and the reason now says so. The README explains how to install it.
+- **The app does nothing on its own until the rules are agreed:** no real-time watch, scheduled checks, Explorer scans or start-up changes. It starts them as soon as you agree, even if the data folder was deleted.
+- The agreement screen shows its messages (such as "could not save") on the screen itself, and moves focus to the app once you agree.
+- Setup: no stray blank space above the rules, and agreeing is recorded once.
+- Tests never touch your real data folder on Linux or macOS. The repository check catches more names, formats and key patterns, with fewer false alarms. The release build runs these tests on Linux and macOS too.
+
 ## 1.2.1
 
 - **No second agreement after installing:** agreeing to the rules in Setup (or installing with `--accept-terms`) now counts for the app too. The app asks only if you haven't agreed to this version of the rules on this PC.

@@ -157,7 +157,7 @@ jobs:
       - name: Run the tests that apply off Windows
         run: |
           export ELLIS_DATA_DIR="$RUNNER_TEMP/ellis-tests"
-          "${{ steps.py.outputs.python-path }}" -m unittest tests.test_agreement.Scan tests.test_agreement.Rules -v
+          "${{ steps.py.outputs.python-path }}" -m unittest tests.test_agreement.Scan tests.test_agreement.Rules tests.test_agreement.ReviewFixes tests.test_repo_hygiene -v
 
       - name: Build ellis-scan
         run: ELLIS_PYTHON='${{ steps.py.outputs.python-path }}' bash build-scan.sh
@@ -220,7 +220,10 @@ jobs:
           merge-multiple: true
           path: dist
 
-      - name: Check ellis-scan is what its build jobs made, and add it to SHA256.txt
+      # download-artifact (v5 and later) refuses an artifact whose digest doesn't match what the build job uploaded, so
+      # the files can't change between jobs. This step re-hashes each tarball against the hash its build job wrote,
+      # and lists it in SHA256.txt.
+      - name: Check ellis-scan's hashes and add them to SHA256.txt
         run: |
           $files = Get-ChildItem dist -Filter 'ellis-scan-*.tar.gz'
           if ($files.Count -ne 2) { throw "Expected 2 ellis-scan downloads, found $($files.Count)." }

@@ -94,6 +94,8 @@ The full app is for Windows. On Linux and macOS there is **ellis-scan**, a comma
 
 **macOS:** ellis-scan isn't signed by Apple, so macOS will probably refuse to open it the first time. If you choose to continue, open **System Settings > Privacy & Security**, choose **Allow Anyway** for ellis-scan, and run it again. Or, in Terminal, `xattr -d com.apple.quarantine ./ellis-scan`. As with Windows SmartScreen, continuing is your decision.
 
+**Linux:** to look inside 7z, RAR and CAB archives, ellis-scan needs `bsdtar` (on Debian and Ubuntu: `sudo apt install libarchive-tools`). Without it those archives are still flagged, but their contents aren't checked. macOS includes it.
+
 `--json` prints one line per file, and `--all` lists Low files too. Exit codes: 0 means nothing was rated Medium or above, 1 means something was, 2 means an error, and 3 means the rules weren't agreed. From source, with Python 3.13 or later: `python3 ellis_scan.py <files or folders>`. The source version works without YARA; install `yara-python` to add the YARA rules.
 
 ## Privacy

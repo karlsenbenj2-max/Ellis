@@ -18,6 +18,9 @@ if 'ELLIS_TEST_DIR' not in os.environ:
     os.environ['ELLIS_TEST_DIR'] = _tmp
     os.environ['LOCALAPPDATA'] = os.path.join(_tmp, 'localappdata')
     os.makedirs(os.environ['LOCALAPPDATA'], exist_ok=True)
+    # The engine's data folder on every platform (on Linux and macOS it ignores LOCALAPPDATA), so tests never touch
+    # the real ~/.local/share/ellis or ~/Library/Application Support/Ellis. On Windows this is the same folder as before.
+    os.environ['ELLIS_DATA_DIR'] = os.path.join(os.environ['LOCALAPPDATA'], 'Ellis')
     atexit.register(shutil.rmtree, _tmp, True)
 TMP = os.environ['ELLIS_TEST_DIR']
 if ROOT not in sys.path:

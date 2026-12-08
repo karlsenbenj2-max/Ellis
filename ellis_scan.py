@@ -47,10 +47,13 @@ def ask_agreement(data_dir, assume_yes, interactive):
     if not interactive:
         err('To agree without a prompt, run again with --accept-terms.')
         return False
+    sys.stderr.write('Type "yes" to agree, anything else to stop: ')     # stderr: never mixed into --json output
+    sys.stderr.flush()
     try:
-        a = input('Type "yes" to agree, anything else to stop: ')
-    except EOFError:
+        a = input()
+    except (EOFError, KeyboardInterrupt):
         a = ''
+        err()
     if a.strip().lower() not in ('yes', 'y'):
         err('Not agreed. Nothing was checked.')
         return False
@@ -60,6 +63,18 @@ def ask_agreement(data_dir, assume_yes, interactive):
 
 
 def main(argv=None):
+    try:
+        return _main(argv)
+    except KeyboardInterrupt:
+        err()
+        err('Stopped.')
+        return 2
+    except Exception as e:                          # e.g. the data folder can't be created: an error, never "found"
+        err(f'{PRODUCT}: error: {e.__class__.__name__}: {e}')
+        return 2
+
+
+def _main(argv=None):
     p = argparse.ArgumentParser(
         prog=PRODUCT,
         description='Check files for Windows threats. Offline; never changes, moves or deletes a file. '
@@ -133,7 +148,7 @@ def main(argv=None):
         out()
         out(f'Checked {count} file(s): {flagged} rated Medium or above.' + (f' {errors} could not be read fully.' if errors else ''))
         out('Ratings are automated opinions and can be wrong. Keep your antivirus switched on.')
-    return 1 if flagged else (2 if missing else 0)
+    return 1 if flagged else (2 if missing or errors else 0)
 
 
 if __name__ == '__main__':

@@ -168,3 +168,64 @@ class Scan(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ReviewFixes(unittest.TestCase):
+    """Bugs found in the 1.2 review, each pinned by a test."""
+
+    def test_no_signature_verdict_off_windows(self):
+        # Off Windows, Authenticode can't be checked: no verdict at all, never a false "untrusted certificate".
+        p = os.path.join(_env.work_dir('sig'), 'a.exe')
+        with open(p, 'wb') as f:
+            f.write(b'MZ' + b'\0' * 64)
+        with mock.patch.object(E, 'IS_WINDOWS', False), mock.patch.object(E, 'cache_get', return_value=None):
+            self.assertEqual(E.check_signatures([p]), {})
+
+    def test_no_data_migration_off_windows(self):
+        with mock.patch.object(E, 'IS_WINDOWS', False), mock.patch.object(E.os.path, 'isdir', return_value=True):
+            self.assertFalse(E.migrate_old_data())
+
+    @unittest.skipUnless(hasattr(os, 'mkfifo'), 'named pipes are a Unix thing')
+    def test_folder_with_a_pipe_does_not_hang(self):
+        d = _env.work_dir('fifo')
+        os.mkfifo(os.path.join(d, 'pipe'))
+        with open(os.path.join(d, 'a.txt'), 'w') as f:
+            f.write('x')
+        self.assertEqual([os.path.basename(p) for p in E.iter_files(d)], ['a.txt'])
+
+    def test_prompt_never_goes_to_stdout(self):
+        d = _env.work_dir('prompt')
+        o, e = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e), mock.patch('sys.stdin', io.StringIO('yes\n')):
+            self.assertTrue(ellis_scan.ask_agreement(d, False, True))
+        self.assertEqual(o.getvalue(), '')
+        self.assertIn('Type "yes" to agree', e.getvalue())
+
+    def test_unwritable_data_folder_is_an_error_not_a_finding(self):
+        o, e = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e), \
+                mock.patch.object(agreement, 'accepted', return_value=False), \
+                mock.patch.object(agreement, 'record', side_effect=PermissionError('read-only')):
+            self.assertEqual(ellis_scan.main(['--accept-terms', ROOT]), 2)
+        self.assertIn('error', e.getvalue())
+
+    @unittest.skipUnless(os.name == 'nt', 'the app itself is Windows-only')
+    def test_app_does_nothing_on_its_own_until_agreed(self):
+        import app
+
+        class Fake:
+            agreed = False
+            rules_agreed = lambda self: self.agreed      # noqa: E731
+        f, ran = Fake(), []
+        app.Core.when_rules_agreed(f, lambda: ran.append(1))
+        self.assertEqual(ran, [])                       # not agreed: nothing starts
+        f.agreed = True
+        with mock.patch.object(app.threading, 'Thread') as th:
+            app.Core.rules_now_agreed(f)
+        th.assert_called_once()
+        th.call_args.kwargs['target']()
+        self.assertEqual(ran, [1])
+        f2, ran2 = Fake(), []
+        f2.agreed = True
+        app.Core.when_rules_agreed(f2, lambda: ran2.append(1))
+        self.assertEqual(ran2, [1])                     # already agreed: starts at once

@@ -11,20 +11,27 @@ from tests import _env
 
 ROOT = _env.ROOT
 
-# Training stays private: its scripts, the downloaded feature sets and anything made from them.
-TRAINING_NAMES = re.compile(r'(^|/)(aegis-train|train|sweep|vectorize|parity[^/]*|export|eval|dl-src|data)(/|\.py$|\.json$|$)',
-                            re.I)
-DATA_EXT = ('.npy', '.npz', '.parquet', '.feather', '.pkl', '.pickle', '.joblib', '.h5', '.hdf5', '.jsonl', '.lgb',
-            '.ubj', '.arrow', '.db', '.sqlite', '.env', '.pem', '.key', '.pfx', '.p12')
+# Training stays private. Any file or folder whose name has one of these words as a part (aegis_train.py,
+# tools/train-aegis.py, sweep_lr.py, vectorize_pe.py, evaluate.py, ember2024/...), and a top-level data/ folder.
+TRAINING_NAMES = re.compile(r'(^|[/_.-])(train|training|trainer|sweep|vectorize|vectorizer|vectoriser|parity|evaluate'
+                            r'|eval|ember|ember2024|thrember|dl-src|hyperparams?)([/_.-]|$)|^data/', re.I)
+DATA_EXT = ('.csv', '.tsv', '.npy', '.npz', '.parquet', '.feather', '.pkl', '.pickle', '.joblib', '.h5', '.hdf5',
+            '.jsonl', '.lgb', '.ubj', '.arrow', '.db', '.sqlite', '.env', '.pem', '.key', '.pfx', '.p12')
 MAX_BYTES = 20 * 1024 * 1024
-# The only email addresses a published file may contain.
-EMAIL_OK = {'karlsenbenj@gmail.com', 'noreply@anthropic.com', 'noreply@github.com'}
-EMAIL_OK_DOMAINS = ('example.com', 'example.org', '.example', '.invalid', '127.0.0.1', 'users.noreply.github.com')
+# The only email addresses a published file may contain, and the reserved example domains used in tests.
+EMAIL_OK = {'karlsenbenj@gmail.com', 'noreply@github.com'}
+EMAIL_OK_DOMAINS = ('example.com', 'example.org', 'example', 'invalid', '127.0.0.1', 'users.noreply.github.com')
 # Made-up user names used in tests, demo data and docs.
 USER_OK = {'public', 'default', 'x', 'me', 'you', 'user', 'rowan', 'example', 'name', 'yourname', 'alex', 'sam'}
-SECRET = re.compile(r'ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-ant-[A-Za-z0-9\-_]{20,}|AKIA[0-9A-Z]{16}'
-                    r'|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[abp]-[A-Za-z0-9-]{10,}')
-KEY_ASSIGN = re.compile(r'''(?i)(vt_key|mb_key|api[_-]?key|auth[_-]?key)\s*[=:]\s*['"]([0-9a-f]{32,})['"]''')
+SECRET = re.compile(r'gh[opsur]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-ant-[A-Za-z0-9\-_]{20,}'
+                    r'|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[abp]-[A-Za-z0-9-]{10,}')
+# A key or token written as a value, quoted or not (Python, JSON, .ini, YAML).
+KEY_ASSIGN = re.compile(r'''(?i)\b(vt_key|mb_key|api[_-]?key|auth[_-]?key|access[_-]?token|secret)['"]?\s*[=:]\s*'''
+                        r'''['"]?([0-9a-z_\-]{32,})''')
+EMAIL = re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}|[\w.+-]+@127\.0\.0\.1', re.I)
+# The start of a real profile path: C:\Users\name (one or two backslashes) or /home/name, /Users/name - but not
+# a URL path such as https://api.github.com/users/octocat.
+USER_DIR = re.compile(r'(?i)(?:\b[a-z]:\\{1,2}users\\{1,2}|(?<![\w./:-])/(?:home|users)/)([a-z0-9._-]+)')
 
 
 def tracked():
@@ -33,6 +40,20 @@ def tracked():
     except (OSError, subprocess.CalledProcessError):
         return None
     return [p for p in out.decode('utf-8', 'replace').split('\0') if p]
+
+
+def email_ok(e):
+    e = e.lower()
+    dom = e.rsplit('@', 1)[1]
+    return e in EMAIL_OK or any(dom == d or dom.endswith('.' + d) for d in EMAIL_OK_DOMAINS)
+
+
+def decode(b):
+    if b[:2] in (b'\xff\xfe', b'\xfe\xff'):
+        return b.decode('utf-16', 'replace')
+    if b'\0' in b[:4096]:
+        return None                                 # binary
+    return b.decode('utf-8', 'replace')
 
 
 @unittest.skipIf(tracked() is None, 'not a git checkout')
@@ -46,10 +67,9 @@ class Published(unittest.TestCase):
             if p.endswith(('.png', '.ico', '.jpg', '.gif', '.zip')) or not os.path.isfile(full):
                 continue
             with open(full, 'rb') as f:
-                b = f.read()
-            if b'\0' in b[:4096]:
-                continue
-            yield p, b.decode('utf-8', 'replace')
+                t = decode(f.read())
+            if t is not None:
+                yield p, t
 
     def test_no_training_tools_or_data(self):
         bad = [p for p in self.files if TRAINING_NAMES.search(p) or p.lower().endswith(DATA_EXT)]
@@ -66,19 +86,44 @@ class Published(unittest.TestCase):
         self.assertEqual(hits, [])
 
     def test_no_unexpected_email_addresses(self):
-        found = set()
-        for p, t in self.texts():
-            for e in re.findall(r'[\w.+-]+@[\w-]+\.[\w.-]+\w', t):
-                e = e.lower()
-                if e not in EMAIL_OK and not e.endswith(EMAIL_OK_DOMAINS) and not re.search(r'\.(png|svg|js|css)$', e):
-                    found.add((p, e))
+        found = {(p, e) for p, t in self.texts() for e in EMAIL.findall(t)
+                 if not email_ok(e) and not re.search(r'\.(png|svg|js|css)$', e, re.I)}
         self.assertEqual(sorted(found), [])
 
     def test_no_real_user_folders(self):
-        rx = re.compile(r'(?i)(?:[a-z]:\\\\?|/)(?:users|home)[\\/]+\\?([a-z0-9._-]+)')
-        found = {(p, m.group(1)) for p, t in self.texts() for m in rx.finditer(t)
-                 if m.group(1).lower() not in USER_OK and not m.group(1).startswith(('%', '$', '<'))}
+        found = {(p, m.group(1)) for p, t in self.texts() for m in USER_DIR.finditer(t)
+                 if m.group(1).lower() not in USER_OK}
         self.assertEqual(sorted(found), [])
+
+
+class Patterns(unittest.TestCase):
+    """The checks catch what they are meant to, and leave ordinary files alone."""
+
+    def test_training_names(self):
+        for p in ('aegis_train.py', 'tools/train-aegis.py', 'sweep_lr.py', 'vectorize_pe.py', 'evaluate.py',
+                  'ember2024/x.json', 'data/x.bin', 'aegis-train/README.md', 'hyperparams.json'):
+            self.assertTrue(TRAINING_NAMES.search(p) or p.endswith(DATA_EXT), p)
+        for p in ('aegis.py', 'aegis_model.json', 'tests/test_aegis.py', 'tests/data/sample.txt', 'constraint.py',
+                  'retrain_notes_template.md'.replace('retrain', 'rewrite'), 'ui/app.js', 'export_report.md'):
+            self.assertFalse(TRAINING_NAMES.search(p), p)
+
+    def test_keys(self):
+        for t in ('api_key = ' + 'a' * 40, 'vt_key: "' + 'f' * 64 + '"', '"mb_key": "' + 'b' * 48 + '"',
+                  'access_token=' + 'c' * 40, 'gho_' + 'x' * 36):
+            self.assertTrue(SECRET.search(t) or KEY_ASSIGN.search(t), t)
+        self.assertFalse(KEY_ASSIGN.search("api_key = ''"))
+
+    def test_emails(self):
+        self.assertTrue(email_ok('a@sub.example.com'))
+        self.assertTrue(email_ok('42001@example.invalid'))
+        self.assertFalse(email_ok('x@' + 'notexample.com'))
+        self.assertFalse(email_ok('someone@' + 'gmail.com'))
+
+    def test_user_folders(self):
+        # Built in pieces so this file doesn't trip its own check.
+        sample = 'C:\\Users\\' + 'jane\\Desktop and /home/' + 'bob/x and /Users/' + 'kim/y'
+        self.assertEqual(USER_DIR.findall(sample), ['jane', 'bob', 'kim'])
+        self.assertEqual(USER_DIR.findall('https://api.github.com/users/octocat and https://x.org/home/index.html'), [])
 
 
 if __name__ == '__main__':

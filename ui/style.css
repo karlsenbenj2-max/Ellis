@@ -657,6 +657,7 @@ select:disabled { opacity: .55; }
 .agree { z-index: 6; }
 .agree-rules { margin: 0 0 20px; padding: 0 0 0 1.6em; max-width: 720px; display: grid; gap: 10px; font-size: var(--t15, 15px); line-height: 1.5; }
 .agree-rules li::marker { color: var(--rust); font-family: var(--f-mono); font-weight: 600; }
+.agree-err { color: var(--rust); font-weight: 600; margin: 14px 0 0; max-width: 720px; }
 .agree-tick { margin-top: 18px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; max-width: 720px; }
 .w-dots { display: flex; gap: 6px; }
 .w-dots i { width: 6px; height: 6px; background: var(--line); }

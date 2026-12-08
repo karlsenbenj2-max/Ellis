@@ -9,12 +9,13 @@ Low / Medium / High / Critical level.
 import os, re, io, sys, math, mmap, json, time, struct, bisect, shutil, hashlib, zipfile, gzip, bz2, lzma, tarfile
 import subprocess, datetime, tempfile, threading, urllib.request, urllib.parse
 import elevate as V
+IS_WINDOWS = os.name == 'nt'
 try:
     import wintrust as WT                    # in-process Authenticode checks (offline)
-except Exception:                           # pragma: no cover - non-Windows or broken ctypes: PowerShell fallback
+except Exception:                           # pragma: no cover - broken ctypes: PowerShell fallback
     WT = None
-
-IS_WINDOWS = os.name == 'nt'
+if not IS_WINDOWS:
+    WT = None                               # ellis-scan on Linux and macOS: Authenticode can't be checked there
 NOWIN = 0x08000000 if IS_WINDOWS else 0     # CREATE_NO_WINDOW for helper processes (Windows only)
 KB, MB, GB = 1024, 1024 ** 2, 1024 ** 3
 HOME = os.path.expanduser('~')
@@ -42,6 +43,8 @@ def migrate_old_data():
     """One-time COPY of the data folder from an earlier name (Ellis, or Guardian before it) (settings, quarantine, hardening backup, logs, IOCs).
     Runs only when the new folder has no settings.json and has not been filled before. The old folder is never
     moved or changed. Returns True if anything was copied."""
+    if not IS_WINDOWS or os.environ.get('ELLIS_DATA_DIR'):
+        return False                # the earlier names were Windows-only; never copy ~/Guardian on Linux or macOS
     if os.path.isfile(os.path.join(APP_DIR, 'settings.json')) or os.path.exists(MIGRATED_MARK) or not os.path.isdir(OLD_APP_DIR):
         return False
     import shutil
@@ -2558,7 +2561,9 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     elif kind in ('7z', 'rar', 'cab') and path and os.path.isfile(TAR_EXE):
         analyze_libarchive(r, path, kind, ctx, depth)
     elif kind in ('7z', 'rar', 'cab'):
-        r['details']['note'] = f'{kind.upper()} inside another archive is not opened; Ellis checks it once you extract it'
+        r['details']['note'] = (f'{kind.upper()} inside another archive is not opened; Ellis checks it once you extract it'
+                                if not path or IS_WINDOWS else
+                                f'{kind.upper()} contents need bsdtar (on Linux, install libarchive-tools)')
         add(r, 10, f'contains a {kind.upper()} archive that could not be checked from here')
         _incomplete(r, f'{kind.upper()} contents were not checked')
     elif kind == 'disk':
@@ -2718,6 +2723,8 @@ def check_signatures(paths):
             res[p] = (c[0], c[1], c[2], c[4])
         else:
             todo.append((p, st))
+    if not IS_WINDOWS:
+        return res                                  # no verdict at all, rather than a false "untrusted certificate"
     if WT is not None:
         for p, st in todo:
             k0 = _cache_key(st, p)
@@ -2731,8 +2738,6 @@ def check_signatures(paths):
             if v[0] != 'UnknownError':
                 cache_put(p, st, 's', [v[0], v[1], v[2], now, v[3]], k0)
         return res
-    if not IS_WINDOWS:
-        return res                                  # ellis-scan on Linux and macOS: Authenticode can't be checked there
     return dict(res, **{p: v + (None,) for p, v in _ps_signatures([p for p, _ in todo]).items()})
 
 
@@ -2953,6 +2958,8 @@ def iter_files(root, max_depth=99, only_interesting=False, skip_dirs=SKIP_DIRS):
                             continue        # junction: don't follow
                         if depth < max_depth and e.name.lower() not in skip_dirs and not e.path.lower().startswith(qdir):
                             stack.append((e.path, depth + 1))
+                    elif not e.is_file(follow_symlinks=False):
+                        continue            # pipes, sockets and devices: opening a pipe would wait forever
                     elif not only_interesting or ext_of(e.name) in INTERESTING_EXT:
                         yield e.path
                 except OSError:

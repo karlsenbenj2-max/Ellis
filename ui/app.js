@@ -3113,6 +3113,12 @@ const W = { step: 1, n: 8, hdLoaded: false, skipAt: 0, skipTimer: 0, busy: false
 const FOLDER_NAMES = { downloads: 'Downloads', desktop: 'Desktop', documents: 'Documents', onedrive: 'OneDrive' };
 
 // "Do you agree to these rules?": shown before anything else until this terms version is agreed on this PC.
+function agreeSay(text) {
+  const p = $('agree-err');
+  p.textContent = text;
+  p.hidden = !text;
+}
+
 function showAgree(then) {
   $('agree').hidden = false;
   $('app').inert = true;
@@ -3126,16 +3132,22 @@ function showAgree(then) {
     yes.disabled = true;
     const r = await call('agree_rules');
     if (!isOk(r)) {
-      notice('high', 'Could not save your agreement: ' + errText(r));
+      agreeSay('Could not save your agreement: ' + errText(r) + '. Please try again.');
       yes.disabled = false;
       return;
     }
     if (S.state) S.state.rules_agreed = true;
     $('agree').hidden = true;
     if (then) then();
-    else $('app').inert = false;
+    else {
+      $('app').inert = false;
+      $('main').focus();
+    }
   };
-  $('agree-no').onclick = () => call('decline_rules');
+  $('agree-no').onclick = async () => {
+    await call('decline_rules');
+    if (S.demo) agreeSay('Preview: Ellis would close now, without changing anything.');
+  };
   setTimeout(() => $('agree-h').focus(), 0);
 }
 
@@ -3907,7 +3919,7 @@ function makeDemoApi(mode) {
     show_in_folder: (p) => later(() => { push({ type: 'notice', level: 'info', text: 'Preview: the app would open File Explorer at ' + p }); return { ok: true }; }),
     open_folder: (w) => later(() => { push({ type: 'notice', level: 'info', text: 'Preview: the app would open the ' + w + ' folder.' }); return { ok: true }; }),
     agree_rules: () => later(() => { st.rules_agreed = true; return { ok: true }; }),
-    decline_rules: () => later(() => { push({ type: 'notice', level: 'info', text: 'Preview: Ellis would close now.' }); return { ok: true }; }),
+    decline_rules: () => later(() => ({ ok: true })),
     open_doc: (w) => later(() => { push({ type: 'notice', level: 'info', text: 'Preview: the app would open ' + w + '.' }); return { ok: true }; }),
     lookup_hash: (h64) => later(() => (/^[0-9a-f]{64}$/i.test(h64) ? (push({ type: 'notice', level: 'info', text: 'Preview: the app would open VirusTotal for this fingerprint in your browser.' }), { ok: true }) : { ok: false, error: 'not a SHA-256' })),
     copy_text: (t) => later(() => { try { navigator.clipboard && navigator.clipboard.writeText(t).catch(() => {}); } catch (e) { /* ignore */ } return { ok: true }; }),

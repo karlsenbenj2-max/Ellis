@@ -17,6 +17,8 @@ _private/
 # Only aegis.py (the scorer) and the exported aegis_model.json are published. tests/test_repo_hygiene.py enforces it.
 aegis-train/
 dl-src/
+*.csv
+*.tsv
 *.npy
 *.npz
 *.parquet
