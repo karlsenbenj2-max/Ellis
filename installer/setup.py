@@ -26,6 +26,11 @@ import time
 import zipfile
 
 import pcommon as C
+try:                                            # the rules Setup shows; agreeing here counts for the app too
+    import agreement
+except ImportError:                             # running from installer/ without the repository root on the path
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    import agreement
 
 LOG_NAME = 'Ellis-setup.log'
 
@@ -403,6 +408,7 @@ class Api:
         if opts.get('accepted') is not True:            # the page also checks; this is the gate that counts
             return {'ok': False, 'error': 'Please read and accept the terms of use first.'}
         C.log('terms of use accepted in the wizard:', terms_stamp(read_terms()))
+        record_rules('Setup wizard')
         if self._thread and self._thread.is_alive():
             return {'ok': False, 'error': 'Setup is already running.'}
         self._thread = threading.Thread(target=self._inst.run, daemon=True, kwargs=dict(
@@ -456,6 +462,15 @@ def run_wizard(inst):
         win.events.shown += lambda: C.dark_title_bar(win)
     webview.start(gui='edgechromium', private_mode=True)
     return 0 if inst.p['state'] in ('done', 'idle') else 1
+
+
+def record_rules(how):
+    """Setup showed the numbered rules on its terms page, so the app doesn't ask the same question again straight after
+    installing. Same record as the app's (agreement.txt in the data folder). Never stops the install."""
+    try:
+        C.log('rules agreed:', agreement.record(C.data_dir(), f'Ellis Setup {C.VERSION} ({how})'))
+    except Exception as e:  # noqa: BLE001
+        C.log('could not record the agreement (the app will ask):', repr(e))
 
 
 def terms_stamp(text):
@@ -514,6 +529,7 @@ def main(argv=None):
         C.log('silent install refused: --accept-terms was not given (read TERMS.md first)')
         return 2
     C.log('terms of use accepted with --accept-terms:', terms_stamp(read_terms()))
+    record_rules('Setup --accept-terms')
     folder = a.dir or C.default_install_dir()
     if not a.dir:
         e = C.read_uninstall_entry() or {}

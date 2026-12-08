@@ -2980,6 +2980,7 @@ function onScalingChange(fn) {
 function buddyInit() {
   makeSprite($('brand-buddy'), 3);
   makeSprite($('w-buddy'), 4);
+  makeSprite($('agree-buddy'), 4);
   const cv = $('buddy');
   B.canvas = cv;
   B.ctx = crispPixel(cv, 1);

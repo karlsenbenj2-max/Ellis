@@ -87,6 +87,20 @@ class App(unittest.TestCase):
             self.assertTrue(app.Core.rules_agreed())
 
 
+class SetupRecord(unittest.TestCase):
+    def test_agreeing_in_setup_counts_for_the_app(self):
+        from tests.test_installer import SETUP
+        d = _env.work_dir('agree-setup')
+        with mock.patch.object(SETUP.C, 'data_dir', return_value=d):
+            SETUP.record_rules('test')
+        self.assertTrue(agreement.accepted(d))
+
+    def test_a_failure_does_not_stop_the_install(self):
+        from tests.test_installer import SETUP
+        with mock.patch.object(SETUP.agreement, 'record', side_effect=OSError('read-only')):
+            SETUP.record_rules('test')                   # no exception
+
+
 class Scan(unittest.TestCase):
     def setUp(self):
         try:

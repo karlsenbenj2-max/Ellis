@@ -168,7 +168,8 @@ $code = Invoke-Py @((Join-Path $Root 'installer\make_payload.py'), $AppDir, $Pay
 if ($code -ne 0) { Fail 'Could not create build\payload.zip.' }
 $setupArgs = $common + $slim + @('--onefile', '--name', $SetupName, '--icon', $Ico,
     '--version-file', (Join-Path $Root 'assets\version-setup.txt'),
-    '--distpath', $Dist, '--paths', (Join-Path $Root 'installer'),
+    '--distpath', $Dist, '--paths', (Join-Path $Root 'installer'), '--paths', $Root,
+    '--hidden-import', 'agreement',
     '--add-data', "$Payload;.",
     '--add-data', "$Terms;.",
     '--add-data', "$Wizard;wizard",

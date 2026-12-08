@@ -2,6 +2,14 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **No second agreement after installing:** agreeing to the rules in Setup (or installing with `--accept-terms`) now counts for the app too. The app asks only if you haven't agreed to this version of the rules on this PC.
+- The agreement screen shows the Ellis shield, like the setup guide.
+- PRIVACY lists the agreement record, and says what ellis-scan keeps on Linux and macOS and that it sends nothing.
+- README mentions ellis-scan next to the Windows download.
+- The release workflow uses current versions of GitHub's actions, which run on Node.js 24. The macOS build runs on `macos-latest`.
+
 ## 1.2.0
 
 - **Linux and macOS: ellis-scan.** A command-line file checker with the same checks as the app. It rates files for Windows threats before they reach a Windows PC. It is offline, read-only and never moves or deletes anything. Downloads for Linux x86_64 and macOS on Apple silicon are built, tested and attested by GitHub Actions. Exit codes suit scripts, and `--json` gives machine-readable output. The engine now loads on Linux and macOS: Windows-only parts (registry, Authenticode, Defender, alternate data streams) are skipped there. Its data folder is `~/.local/share/ellis` on Linux and `~/Library/Application Support/Ellis` on macOS.

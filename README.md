@@ -1,6 +1,6 @@
 # Ellis
 
-[![Latest release](https://img.shields.io/github/v/release/karlsenbenj2-max/Ellis)](../../releases/latest) [![Downloads](https://img.shields.io/github/downloads/karlsenbenj2-max/Ellis/total)](../../releases) [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue)](LICENSE) ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6)
+[![Latest release](https://img.shields.io/github/v/release/karlsenbenj2-max/Ellis)](../../releases/latest) [![Downloads](https://img.shields.io/github/downloads/karlsenbenj2-max/Ellis/total)](../../releases) [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue)](LICENSE) ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6) [![Linux and macOS: ellis-scan](https://img.shields.io/badge/Linux%20%7C%20macOS-ellis--scan-555)](#linux-and-macos-ellis-scan)
 
 **A second opinion for your Windows PC.**
 
@@ -25,6 +25,8 @@ It works alongside Microsoft Defender, not instead of it. **Microsoft Defender r
 ### [⬇ Download Ellis for Windows](../../releases/latest/download/Ellis-Setup.exe)
 
 For Windows 10 and 11, 64-bit. Download it, double-click it, and follow the steps.
+
+On Linux or macOS? There's a command-line file checker, [ellis-scan](#linux-and-macos-ellis-scan).
 
 The green **Code** button on this page downloads the source code, not the app. To get the app, use the link above or the [Releases](../../releases/latest) page.
 
@@ -76,7 +78,7 @@ This repository contains no live malware or working exploits. Detection rules an
    With the [GitHub CLI](https://cli.github.com/) you can also check that GitHub Actions built it from this repository:
    `gh attestation verify .\Ellis-Setup.exe --repo <owner>/<repo>` (use this page's owner and name).
 3. Double-click the installer. Ellis isn't code-signed yet, so Windows SmartScreen will probably say "Windows protected your PC". If you choose to continue, click **More info**, then **Run anyway**. Continuing is your decision; see the [terms of use](TERMS.md). Some antivirus products distrust any unsigned program packaged with PyInstaller, and may warn about it.
-4. Setup shows the terms of use and installs only after you accept them. It installs Ellis for your Windows account only, in `%LOCALAPPDATA%\Programs\Ellis`, and doesn't need administrator rights. Ellis opens when it's done.
+4. Setup asks "Do you agree to these rules?", shows the full terms of use, and installs only after you agree. It installs Ellis for your Windows account only, in `%LOCALAPPDATA%\Programs\Ellis`, and doesn't need administrator rights. Ellis opens when it's done.
 
 For scripted installs: `Ellis-Setup.exe --silent --accept-terms`. The `--accept-terms` flag states that whoever runs it has read and accepted the terms of use; without it, a silent install does nothing.
 

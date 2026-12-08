@@ -14,10 +14,15 @@ Everything Ellis keeps is in `%LOCALAPPDATA%\Ellis`, inside your own Windows use
 - the scan cache
 - quarantined files, which are stored scrambled so they can't run
 - the signed daily-check record
+- a record of when you agreed to the rules (`agreement.txt`: date, version and a fingerprint of the rules)
 
 Your VirusTotal and abuse.ch keys are encrypted with Windows (DPAPI) for your account, and are never shown to the app's page. If Windows can't encrypt a key, Ellis doesn't save it.
 
 You can delete any of it at any time: close Ellis (including from the tray), then delete the folder. When you uninstall, you choose whether to delete it.
+
+### ellis-scan on Linux and macOS
+
+ellis-scan sends nothing over the internet and has no online look-ups. It keeps only a scan cache, its built-in threat list (`iocs.json`) and the agreement record, in `~/.local/share/ellis` on Linux (or `$XDG_DATA_HOME/ellis`) and in `~/Library/Application Support/Ellis` on macOS. Delete that folder at any time.
 
 ## Downloading Ellis
 
