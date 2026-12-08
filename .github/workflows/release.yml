@@ -125,7 +125,7 @@ jobs:
         include:
           - os: ubuntu-22.04        # an older glibc, so the binary runs on more Linux versions
             plat: linux-x86_64
-          - os: macos-14
+          - os: macos-latest        # Apple silicon; named images are retired over time
             plat: macos-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
