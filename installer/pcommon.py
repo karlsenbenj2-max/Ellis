@@ -17,7 +17,7 @@ import uuid
 from ctypes import wintypes
 
 APP_NAME = 'Ellis'
-VERSION = '1.2.1'
+VERSION = '1.2.2'
 PUBLISHER = 'Riza Karlsen'
 EXE_NAME = 'Ellis.exe'
 UNINSTALLER = 'uninstall.exe'

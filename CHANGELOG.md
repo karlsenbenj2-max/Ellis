@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.2.2
 
 Fixes from a full review of 1.2:
 - **ellis-scan on Linux and macOS:**
