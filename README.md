@@ -77,13 +77,13 @@ This repository contains no live malware or working exploits. Detection rules an
    The hash must exactly match the one in `SHA256.txt` and on the release page. If it doesn't, delete the file and don't run it.
 
    With the [GitHub CLI](https://cli.github.com/) you can also check that GitHub Actions built it from this repository:
-   `gh attestation verify .\Ellis-Setup.exe --repo <owner>/<repo>` (use this page's owner and name).
+   `gh attestation verify .\Ellis-Setup.exe --repo karlsenbenj2-max/Ellis`
 3. Double-click the installer. Ellis isn't code-signed yet, so Windows SmartScreen will probably say "Windows protected your PC". If you choose to continue, click **More info**, then **Run anyway**. Continuing is your decision; see the [terms of use](TERMS.md). Some antivirus products distrust any unsigned program packaged with PyInstaller, and may warn about it.
 4. Setup asks "Do you agree to these rules?", shows the full terms of use, and installs only after you agree. It installs Ellis for your Windows account only, in `%LOCALAPPDATA%\Programs\Ellis`, and doesn't need administrator rights. Ellis opens when it's done.
 
 For scripted installs: `Ellis-Setup.exe --silent --accept-terms`. The `--accept-terms` flag states that whoever runs it has read and accepted the terms of use; without it, a silent install does nothing.
 
-To uninstall, go to **Settings > Apps > Installed apps > Ellis > Uninstall**. You choose whether to keep your settings and quarantine, and whether to undo any Windows hardening.
+To uninstall, go to **Settings > Apps > Installed apps > Ellis > Uninstall** (on Windows 10: **Settings > Apps > Apps & features > Ellis > Uninstall**). You choose whether to keep your settings and quarantine, and whether to undo any Windows hardening.
 
 ## Linux and macOS: ellis-scan
 
@@ -91,7 +91,7 @@ The full app is for Windows. On Linux and macOS there is **ellis-scan**, a comma
 
 1. From the [latest release](../../releases/latest), download `ellis-scan-<version>-linux-x86_64.tar.gz` (Linux on x86_64) or `ellis-scan-<version>-macos-arm64.tar.gz` (Macs with Apple silicon). Check its SHA-256 against `SHA256.txt` with `sha256sum` (Linux) or `shasum -a 256` (macOS).
 2. Unpack it: `tar -xzf ellis-scan-*.tar.gz`
-3. Run it: `./ellis-scan ~/Downloads`. The first time, it shows the rules and asks whether you agree. For scripts, add `--accept-terms` to agree without a prompt.
+3. Go into the folder it made, then run it: `cd ellis-scan-*/` and then `./ellis-scan ~/Downloads`. The first time, it shows the rules and asks whether you agree. For scripts, add `--accept-terms` to agree without a prompt.
 
 **macOS:** ellis-scan isn't signed by Apple, so macOS will probably refuse to open it the first time. If you choose to continue, open **System Settings > Privacy & Security**, choose **Allow Anyway** for ellis-scan, and run it again. Or, in Terminal, `xattr -d com.apple.quarantine ./ellis-scan`. As with Windows SmartScreen, continuing is your decision.
 
