@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.1.3
 
 - **Terms version 2** (TERMS.md): automatic quarantine is described (on by default, Critical known malware only, can be turned off, can be restored). There are lines on export and sanctions, on age, and that changed terms apply only to later versions.
 - **Setup records the acceptance:** the setup log line now has the date, the Ellis version, the terms version and the SHA-256 of the exact terms shown. Setup's summary no longer says every change has an undo: emptying the quarantine and some clean-up actions can't be undone.
