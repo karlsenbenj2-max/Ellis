@@ -6,7 +6,7 @@ Judges files by reading them. It never runs, opens with an app, or extracts anyt
 Every analyser adds (points, reason) pairs; finalize() turns them into a 0-100 score and a
 Low / Medium / High / Critical level.
 """
-import os, re, io, math, mmap, json, time, struct, bisect, hashlib, zipfile, gzip, bz2, lzma, tarfile
+import os, re, io, sys, math, mmap, json, time, struct, bisect, shutil, hashlib, zipfile, gzip, bz2, lzma, tarfile
 import subprocess, datetime, tempfile, threading, urllib.request, urllib.parse
 import elevate as V
 try:
@@ -14,11 +14,24 @@ try:
 except Exception:                           # pragma: no cover - non-Windows or broken ctypes: PowerShell fallback
     WT = None
 
-NOWIN = 0x08000000          # CREATE_NO_WINDOW for helper processes
+IS_WINDOWS = os.name == 'nt'
+NOWIN = 0x08000000 if IS_WINDOWS else 0     # CREATE_NO_WINDOW for helper processes (Windows only)
 KB, MB, GB = 1024, 1024 ** 2, 1024 ** 3
 HOME = os.path.expanduser('~')
 APP_NAME = 'Ellis'
-APP_DIR = os.path.join(os.environ.get('LOCALAPPDATA') or HOME, APP_NAME)
+def _data_dir():
+    """Where Ellis keeps its data. On Windows the Ellis folder in %LOCALAPPDATA%, as always. ellis-scan on Linux and macOS uses the
+    usual per-user data folder there. ELLIS_DATA_DIR overrides both (used by the tests)."""
+    if os.environ.get('ELLIS_DATA_DIR'):
+        return os.environ['ELLIS_DATA_DIR']
+    if IS_WINDOWS:
+        return os.path.join(os.environ.get('LOCALAPPDATA') or HOME, APP_NAME)
+    if sys.platform == 'darwin':
+        return os.path.join(HOME, 'Library', 'Application Support', APP_NAME)
+    return os.path.join(os.environ.get('XDG_DATA_HOME') or os.path.join(HOME, '.local', 'share'), 'ellis')
+
+
+APP_DIR = _data_dir()
 OLD_APP_DIRS = [os.path.join(os.environ.get('LOCALAPPDATA') or HOME, n) for n in ('Port' + 'cullis', 'Guardian')]  # earlier names, newest first
 OLD_APP_DIR = next((d for d in OLD_APP_DIRS if os.path.isdir(d)), OLD_APP_DIRS[0])
 QDIR = os.path.join(APP_DIR, 'Quarantine')
@@ -462,6 +475,8 @@ def _uw_roots():
         dirs = [os.environ.get(v) for v in ('USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'ProgramData', 'PUBLIC',
                                             'TEMP', 'TMP', 'OneDrive')]
         try:
+            if not IS_WINDOWS:
+                raise OSError
             import winreg
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
                                 r'Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders') as k:
@@ -2251,7 +2266,10 @@ def analyze_tar(r, fobj, ctx, depth, partial=False):
     merge_members(r, members)
 
 
-TAR_EXE = V.sys_exe('tar.exe')
+# Windows' own tar.exe is bsdtar (libarchive). On macOS /usr/bin/tar is bsdtar too; on Linux it is installed as
+# bsdtar (package libarchive-tools), and GNU tar can't read 7z, RAR or CAB, so it is not used.
+TAR_EXE = V.sys_exe('tar.exe') if IS_WINDOWS else (shutil.which('bsdtar') or
+                                                     ('/usr/bin/tar' if sys.platform == 'darwin' else ''))
 
 
 def _incomplete(r, text):
@@ -2289,7 +2307,7 @@ def analyze_libarchive(r, path, kind, ctx, depth):
     try:
         p = subprocess.Popen([TAR_EXE, '-cf', '-', '--format', 'pax', '@' + path], stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             creationflags=0x08000000 | 0x00004000)     # no window, below-normal priority
+                             creationflags=(0x08000000 | 0x00004000) if IS_WINDOWS else 0)   # no window, low priority
     except OSError as e:
         r['details']['note'] = f'{kind.upper()} contents could not be opened ({e.__class__.__name__})'
         _incomplete(r, f'{kind.upper()} contents were not checked')
@@ -2713,6 +2731,8 @@ def check_signatures(paths):
             if v[0] != 'UnknownError':
                 cache_put(p, st, 's', [v[0], v[1], v[2], now, v[3]], k0)
         return res
+    if not IS_WINDOWS:
+        return res                                  # ellis-scan on Linux and macOS: Authenticode can't be checked there
     return dict(res, **{p: v + (None,) for p, v in _ps_signatures([p for p, _ in todo]).items()})
 
 

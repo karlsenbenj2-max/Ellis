@@ -2,6 +2,13 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## 1.2.0
+
+- **Linux and macOS: ellis-scan.** A command-line file checker with the same checks as the app. It rates files for Windows threats before they reach a Windows PC. It is offline, read-only and never moves or deletes anything. Downloads for Linux x86_64 and macOS on Apple silicon are built, tested and attested by GitHub Actions. Exit codes suit scripts, and `--json` gives machine-readable output. The engine now loads on Linux and macOS: Windows-only parts (registry, Authenticode, Defender, alternate data streams) are skipped there. Its data folder is `~/.local/share/ellis` on Linux and `~/Library/Application Support/Ellis` on macOS.
+- **"Do you agree to these rules?"** The app (on first start, and once after this update), Setup and ellis-scan now show nine numbered rules before anything else, and you agree with a tick box or by typing "yes". The rules cover: no warranty; at your own risk, with no responsibility for damage or loss to the extent the law allows; you're responsible for your choices and backups; only on computers you own or manage; ratings can be wrong; online services' terms; lawful use; consumer-law rights kept; the full terms apply. Choosing "I don't agree" closes Ellis without changing anything. Each agreement is recorded with date, version and a hash of the rules in `agreement.txt` in the data folder, a new file; settings.json is unchanged.
+- **Terms version 3** (TERMS.md) starts with the rules in short and covers ellis-scan.
+- Tests in `tests/test_agreement.py`.
+
 ## 1.1.3
 
 - **Terms version 2** (TERMS.md): automatic quarantine is described (on by default, Critical known malware only, can be turned off, can be restored). There are lines on export and sanctions, on age, and that changed terms apply only to later versions.

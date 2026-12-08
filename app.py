@@ -13,7 +13,7 @@ and protect.py. The JS bridge is the `Api` class below; see SPEC.md for the cont
 import os, sys, io, re, json, time, ctypes, platform, threading, traceback, subprocess, datetime, itertools, collections
 from ctypes import wintypes
 
-VERSION = '1.1.3'
+VERSION = '1.2.0'
 APP_NAME = 'Ellis'
 WINDOW_TITLE = 'Ellis'
 FROZEN = bool(getattr(sys, 'frozen', False))
@@ -96,6 +96,7 @@ import tools as T           # noqa: E402  (the "Other" page)
 import tzday as TZ          # noqa: E402  (time zones: when the daily check's day begins and ends)
 import streak as SK         # noqa: E402  (the signed daily-check record behind the streak)
 import elevate as V         # noqa: E402  (full paths of Windows programs, PowerShell from memory)
+import agreement            # noqa: E402  (the "Do you agree to these rules?" screen)
 
 UI_DIR = os.path.join(BUNDLE, 'ui')
 UI_INDEX = os.path.join(UI_DIR, 'index.html')
@@ -598,6 +599,7 @@ class Core:
         lc = self.state.get('last_check')
         od = os.environ.get('OneDrive')
         return {'version': VERSION, 'first_run': bool(self.settings.get('first_run', True)), 'settings': self.public_settings(),
+                'rules_agreed': self.rules_agreed(),
                 'has_onedrive': bool(od and os.path.isdir(od)),
                 'realtime_on': self.realtime_on(), 'protection': self.protection(),
                 'scanning': bool(self.scan_busy), 'checking': bool(self.checking),
@@ -2006,6 +2008,17 @@ ConvertTo-Json -Compress -InputObject $o
         return {'ok': True}
 
     @staticmethod
+    def rules_agreed():
+        """True once the rules in agreement.py (this terms version) were agreed on this PC. Kept in agreement.txt in
+        the data folder, apart from settings.json, with a line for every time they were agreed."""
+        return agreement.accepted(E.APP_DIR)
+
+    @staticmethod
+    def agree_rules():
+        agreement.record(E.APP_DIR, f'Ellis {VERSION}')
+        return True
+
+    @staticmethod
     def open_doc(which):
         """Opens one of the documents that come with Ellis (TERMS, PRIVACY, DETECTIONS) as plain text, in Notepad or
         whatever opens .txt files. Only these names: the page can't choose a path."""
@@ -2199,6 +2212,13 @@ class Api:
 
     def finish_onboarding(self, choices):
         return self._guard(self._c.finish_onboarding, choices)
+
+    def agree_rules(self):
+        return self._guard(lambda: {'ok': bool(self._c.agree_rules())})
+
+    def decline_rules(self):
+        """The rules were not agreed: Ellis closes, changing nothing."""
+        return self._guard(lambda: (self._c.quit(), {'ok': True})[1])
 
     def poll(self):
         return self._guard(self._c.poll)

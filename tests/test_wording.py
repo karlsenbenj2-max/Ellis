@@ -30,7 +30,7 @@ class AppWording(unittest.TestCase):
 
 class SetupTerms(unittest.TestCase):
     def test_checkbox_keeps_the_legal_limit(self):
-        self.assertIn('not liable for any damage or loss, to the extent the law allows.',
+        self.assertIn('To the extent the law allows, the authors are not responsible for any damage or loss.',
                       read('installer', 'wizard', 'setup.html'))
 
     def test_acceptance_needs_the_terms_to_have_been_shown(self):
@@ -68,7 +68,7 @@ class LegalRecord(unittest.TestCase):
         stamp = S.terms_stamp(text)
         self.assertRegex(stamp, r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ')
         self.assertIn('Ellis ' + S.C.VERSION, stamp)
-        self.assertIn('terms version 2, 8 December 2026', stamp)
+        self.assertIn('terms version 3, 8 December 2026', stamp)
         self.assertIn(hashlib.sha256(text.encode('utf-8')).hexdigest(), stamp)
         self.assertIn('terms version unknown', S.terms_stamp('no version line here'))
 

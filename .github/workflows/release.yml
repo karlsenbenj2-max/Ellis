@@ -2,7 +2,9 @@
 # it to the release, so every release has a ready-to-run download that anyone can trace back to the public code.
 #
 # To release: Releases > Draft a new release > choose a tag "v<version>" matching VERSION in app.py (for example
-# v1.1.0) > Publish. About 10 minutes later the release has Ellis-Setup.exe, Ellis-Setup-<version>.exe and SHA256.txt.
+# v1.1.0) > Publish. About 10 minutes later the release has Ellis-Setup.exe, Ellis-Setup-<version>.exe, the ellis-scan
+# downloads for Linux and macOS (ellis-scan-<version>-linux-x86_64.tar.gz, ellis-scan-<version>-macos-arm64.tar.gz) and
+# SHA256.txt.
 # To rebuild an existing release: Actions > Build release > Run workflow, and give its tag.
 name: Build release
 
@@ -115,10 +117,82 @@ jobs:
             dist/Ellis-Setup-${{ env.VERSION }}.exe
             dist/SHA256.txt
 
+  # ellis-scan, the command-line file checker, for Linux and macOS. Like the Windows build, this job can only read.
+  build-scan:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: ubuntu-22.04        # an older glibc, so the binary runs on more Linux versions
+            plat: linux-x86_64
+          - os: macos-14
+            plat: macos-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Get the code at the release tag
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262    # v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+
+      - name: Set up Python 3.13
+        id: py
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065    # v5
+        with:
+          python-version: '3.13'
+
+      - name: Check the tag matches ellis-scan's version
+        run: |
+          v="$(sed -n "s/^VERSION = '\([0-9.]*\)'.*/\1/p" ellis_scan.py)"
+          [ "$TAG" = "v$v" ] || { echo "The tag $TAG does not match VERSION $v in ellis_scan.py."; exit 1; }
+          [ "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$TAG^{commit}")" ] || { echo 'Not the tagged commit.'; exit 1; }
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+
+      - name: Install the build tools
+        run: '"${{ steps.py.outputs.python-path }}" -m pip install --disable-pip-version-check --require-hashes -r requirements-scan.txt'
+
+      - name: Run the tests that apply off Windows
+        run: |
+          export ELLIS_DATA_DIR="$RUNNER_TEMP/ellis-tests"
+          "${{ steps.py.outputs.python-path }}" -m unittest tests.test_agreement.Scan tests.test_agreement.Rules -v
+
+      - name: Build ellis-scan
+        run: ELLIS_PYTHON='${{ steps.py.outputs.python-path }}' bash build-scan.sh
+
+      - name: Test the built ellis-scan
+        run: |
+          N="ellis-scan-$VERSION-${{ matrix.plat }}"
+          B="$RUNNER_TEMP/try"; mkdir -p "$B"; tar -C "$B" -xzf "dist/$N.tar.gz"; X="$B/$N/ellis-scan"
+          export ELLIS_DATA_DIR="$RUNNER_TEMP/ellis-data"
+          "$X" --version
+          set +e
+          "$X" README.md < /dev/null; [ $? -eq 3 ] || { echo 'It checked files before the rules were agreed.'; exit 1; }
+          "${{ steps.py.outputs.python-path }}" -c "import os, selftest as T; T.D = os.path.join(os.environ['RUNNER_TEMP'], 'samples'); T.make_samples()"
+          "$X" --accept-terms "$RUNNER_TEMP/samples"; rc=$?
+          [ $rc -eq 1 ] || { echo "Expected the harmless test samples to be flagged (exit 1), got $rc."; exit 1; }
+
+      - name: Hash it
+        run: |
+          cd dist; N="ellis-scan-$VERSION-${{ matrix.plat }}.tar.gz"
+          shasum -a 256 "$N" > "$N.sha256"; cat "$N.sha256"
+
+      - name: Hand it to the publishing job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02    # v4
+        with:
+          name: scan-${{ matrix.plat }}
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            dist/ellis-scan-*.tar.gz
+            dist/ellis-scan-*.tar.gz.sha256
+
   # Signs the provenance and attaches the files. It runs no code from the repository, the build tools or the built
   # app: it only checks that the installer it received is the one the build job hashed, then publishes it.
   publish:
-    needs: build
+    needs: [build, build-scan]
     runs-on: windows-latest
     timeout-minutes: 15
     permissions:
@@ -139,6 +213,27 @@ jobs:
           name: installer
           path: dist
 
+      - name: Get ellis-scan from its build jobs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093    # v4
+        with:
+          pattern: scan-*
+          merge-multiple: true
+          path: dist
+
+      - name: Check ellis-scan is what its build jobs made, and add it to SHA256.txt
+        run: |
+          $files = Get-ChildItem dist -Filter 'ellis-scan-*.tar.gz'
+          if ($files.Count -ne 2) { throw "Expected 2 ellis-scan downloads, found $($files.Count)." }
+          $lines = @()
+          foreach ($f in $files) {
+            $want = ((Get-Content "$($f.FullName).sha256" -Raw).Trim() -split '\s+')[0]
+            $got = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($got -ne $want) { throw "$($f.Name) has SHA-256 $got, its build job made $want." }
+            $lines += '{0}  {1}' -f $got, $f.Name
+          }
+          [IO.File]::AppendAllText("$PWD\dist\SHA256.txt", ($lines -join "`r`n") + "`r`n")
+          Get-Content dist\SHA256.txt
+
       - name: Check it is the file the build job made
         env:
           EXPECTED: ${{ needs.build.outputs.sha256 }}
@@ -155,12 +250,14 @@ jobs:
           subject-path: |
             dist/Ellis-Setup.exe
             dist/Ellis-Setup-${{ env.VERSION }}.exe
+            dist/ellis-scan-*.tar.gz
 
       - name: Attach the files to the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload $env:TAG "dist\Ellis-Setup.exe" "dist\Ellis-Setup-$env:VERSION.exe" "dist\SHA256.txt" --clobber
+          $scan = (Get-ChildItem dist -Filter 'ellis-scan-*.tar.gz').FullName
+          gh release upload $env:TAG "dist\Ellis-Setup.exe" "dist\Ellis-Setup-$env:VERSION.exe" @scan "dist\SHA256.txt" --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Could not attach the files to the release' }
 
       - name: Add download steps to the release notes
@@ -190,7 +287,15 @@ jobs:
 
           This installer was built and tested by GitHub Actions from the code at tag ``$env:TAG`` (commit [``$commit``]($url/commit/$commit)), and carries a signed build-provenance attestation. To check it, with the GitHub CLI: ``gh attestation verify Ellis-Setup.exe --repo $repo``.
 
-          **By downloading, installing or using Ellis you accept the [terms of use and disclaimer]($url/blob/$env:TAG/TERMS.md).** Ellis is free, comes with no warranty, and you use it at your own risk. It is a second opinion, not a replacement for your antivirus. Its ratings are automated opinions ([how they work]($url/blob/$env:TAG/DETECTIONS.md)). Only download Ellis from this project's releases page.
+          ### Linux and macOS: ellis-scan
+
+          A command-line file checker that rates files for Windows threats (downloads, USB sticks, shared folders) before they reach a Windows PC. Offline, and it never changes or deletes a file.
+
+          - [Linux x86_64]($url/releases/download/$env:TAG/ellis-scan-$env:VERSION-linux-x86_64.tar.gz) and [macOS on Apple silicon]($url/releases/download/$env:TAG/ellis-scan-$env:VERSION-macos-arm64.tar.gz). Unpack, then run ``./ellis-scan ~/Downloads``.
+          - macOS: it isn't signed by Apple, so the first run may be blocked. Open **System Settings > Privacy & Security** and choose **Allow Anyway**, then run it again. README.txt in the download explains more.
+          - SHA-256 hashes are in SHA256.txt.
+
+          **By downloading, installing or using Ellis you agree to the rules and the [terms of use and disclaimer]($url/blob/$env:TAG/TERMS.md).** Ellis is free, comes with no warranty, and you use it at your own risk. It is a second opinion, not a replacement for your antivirus. Its ratings are automated opinions ([how they work]($url/blob/$env:TAG/DETECTIONS.md)). Only download Ellis from this project's releases page.
           "@
           $file = Join-Path $env:RUNNER_TEMP 'notes.md'
           [IO.File]::WriteAllText($file, (($notes -split "`n" | ForEach-Object { $_ -replace '^          ', '' }) -join "`n").Trim() + "`n")

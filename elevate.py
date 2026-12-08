@@ -26,17 +26,20 @@ class _SEI(ctypes.Structure):
                 ('dwHotKey', wintypes.DWORD), ('hIconOrMonitor', wintypes.HANDLE), ('hProcess', wintypes.HANDLE)]
 
 
-_shell32 = ctypes.WinDLL('shell32', use_last_error=True)
-_shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(_SEI)]
-_shell32.ShellExecuteExW.restype = wintypes.BOOL
-_k32 = ctypes.WinDLL('kernel32', use_last_error=True)
-_k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-_k32.WaitForSingleObject.restype = wintypes.DWORD
-_k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
-_k32.CloseHandle.argtypes = [wintypes.HANDLE]
-_k32.GetSystemDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
-_k32.GetSystemWindowsDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
-_ole32 = ctypes.WinDLL('ole32')
+if os.name == 'nt':
+    _shell32 = ctypes.WinDLL('shell32', use_last_error=True)
+    _shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(_SEI)]
+    _shell32.ShellExecuteExW.restype = wintypes.BOOL
+    _k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    _k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    _k32.WaitForSingleObject.restype = wintypes.DWORD
+    _k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    _k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _k32.GetSystemDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
+    _k32.GetSystemWindowsDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
+    _ole32 = ctypes.WinDLL('ole32')
+else:                                       # ellis-scan on Linux and macOS: the file checks need none of this
+    _shell32 = _k32 = _ole32 = None
 
 
 def ps_quote(text):
@@ -50,13 +53,13 @@ def ps_quote(text):
 
 def system_dir():
     buf = ctypes.create_unicode_buffer(300)
-    n = _k32.GetSystemDirectoryW(buf, 300)
+    n = _k32.GetSystemDirectoryW(buf, 300) if _k32 else 0
     return buf.value if 0 < n < 300 else os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32')
 
 
 def windows_dir():
     buf = ctypes.create_unicode_buffer(300)
-    n = _k32.GetSystemWindowsDirectoryW(buf, 300)
+    n = _k32.GetSystemWindowsDirectoryW(buf, 300) if _k32 else 0
     return buf.value if 0 < n < 300 else os.environ.get('SystemRoot', r'C:\Windows')
 
 

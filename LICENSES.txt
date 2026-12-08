@@ -1,4 +1,4 @@
-Ellis 1.1.3 - licences and notices
+Ellis 1.2.0 - licences and notices
 =======================================
 
 ELLIS

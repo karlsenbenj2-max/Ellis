@@ -1,18 +1,32 @@
 ELLIS - TERMS OF USE AND DISCLAIMER
 ===================================
 
-Terms version 2, 8 December 2026
+Terms version 3, 8 December 2026
 
 Please read these terms before you download, install or use Ellis.
 
 By downloading, installing, running or using Ellis, you confirm that you have read these terms, understand them and accept them. If you do not accept them, do not download, install or use Ellis.
 
-"Ellis" means the Ellis software, its installer, its uninstaller and its documentation. "The authors" means Riza Karlsen and everyone who has contributed to Ellis.
+"Ellis" means the Ellis software, its installer, its uninstaller, ellis-scan (its command-line file checker for Linux, macOS and Windows) and its documentation. "The authors" means Riza Karlsen and everyone who has contributed to Ellis.
 
 Ellis is published by an individual in Australia. There is no company behind it. To contact the publisher, use the Ellis repository on GitHub: open an issue, or, for anything private (security problems, fake copies, legal notices), use Security > Report a vulnerability. See SECURITY.md.
 
 The documents these terms refer to (PRIVACY, DETECTIONS, TRADEMARKS and SUPPORT) are in the source code as .md files, and in the install folder as .txt files.
 
+
+THE RULES IN SHORT
+
+The app, Setup and ellis-scan ask "Do you agree to these rules?" and show this list before you start. The numbered sections below are the full terms; if anything here seems to differ from them, the full terms apply.
+
+1. Ellis is free and comes with no warranty. It is given "as is".
+2. You use Ellis at your own risk. To the extent the law allows, the authors are not responsible for any damage to your device, loss of data or other loss that comes from using it.
+3. You are responsible for the choices you make in Ellis, such as what you quarantine, delete, stop or change, and for keeping backups of anything that matters to you.
+4. You use Ellis only on computers you own or are allowed to manage.
+5. Ratings are automated opinions and can be wrong. Ellis does not replace your antivirus: keep it switched on.
+6. If you turn on online checks, you follow the terms of those services.
+7. You use Ellis lawfully: not to harm other people or their computers, and not where export or sanctions laws forbid it.
+8. Nothing in these rules takes away rights you have under consumer law that cannot be excluded, or under the GPL licence.
+9. The full Terms of Use (TERMS) apply. By agreeing, you confirm you have read them.
 
 1. FREE SOFTWARE, PROVIDED "AS IS"
 
@@ -33,7 +47,7 @@ How these terms relate to the GPL:
 
 You decide to download, install and use Ellis. You accept all risk that comes from that decision, including:
 - Downloading and running a program from the internet.
-- Overriding warnings. Ellis is not code-signed, so Windows SmartScreen, your browser or your antivirus may warn about it or block it. If you choose "More info" and "Run anyway", "Keep" or any similar option, that is your own decision, and you accept the risk of it.
+- Overriding warnings. Ellis is not code-signed, so Windows SmartScreen, your browser or your antivirus may warn about it or block it. If you choose "More info" and "Run anyway", "Keep" or any similar option, that is your own decision, and you accept the risk of it. The same goes for allowing ellis-scan on macOS in Privacy & Security, or removing its quarantine attribute.
 - Checking the download. Check that the installer's SHA-256 matches the one published on the official release page. If it doesn't, do not run it.
 - Every action you take in Ellis, including:
   - moving files to quarantine or deleting them

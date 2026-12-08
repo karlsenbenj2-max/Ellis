@@ -13,7 +13,7 @@
   <aside class="rail" aria-label="Setup steps">
     <div class="brand">
       <span class="buddy" data-scale="2"></span>
-      <div><b>Ellis</b><small>Setup <span data-v="version">1.1.3</span></small></div>
+      <div><b>Ellis</b><small>Setup <span data-v="version">1.2.0</span></small></div>
     </div>
     <ol class="steps" id="steps">
       <li data-step="welcome">Welcome</li>
@@ -33,7 +33,7 @@
       <div class="intro">
         <span class="buddy" id="buddy-welcome" data-scale="5"></span>
         <div class="title">
-          <h1 id="h-welcome" tabindex="-1">Ellis <small>Setup <span data-v="version">1.1.3</span></small></h1>
+          <h1 id="h-welcome" tabindex="-1">Ellis <small>Setup <span data-v="version">1.2.0</span></small></h1>
         </div>
       </div>
       <p class="lead">Ellis checks files for signs of risk, looks over Windows for weak settings and suspicious start-up entries, and can keep watch on your Downloads and start-up folders while you work.</p>
@@ -61,10 +61,23 @@
 
     <!-- 3 terms -->
     <section class="page" id="p-terms" aria-labelledby="h-terms">
-      <h1 id="h-terms" tabindex="-1">Terms of use</h1>
-      <p class="muted">Ellis is free and comes with no warranty. Please read this before you install it.</p>
-      <div class="terms" id="terms-text" tabindex="0" role="document" aria-label="Terms of use and disclaimer"></div>
-      <label class="opt accept"><input type="checkbox" id="o-accept"><div><b>I have read and accept the terms of use and disclaimer.</b><span>I choose to install and use Ellis at my own risk. The authors are not liable for any damage or loss, to the extent the law allows.</span></div></label>
+      <h1 id="h-terms" tabindex="-1">Do you agree to these rules?</h1>
+      <p class="muted">Ellis is free and comes with no warranty. Please read the rules and the full terms below before you install it.</p>
+      <div class="terms" tabindex="0" role="document" aria-label="The rules, then the terms of use and disclaimer">
+        <ol class="rules">
+          <li>Ellis is free and comes with no warranty. It is given "as is".</li>
+          <li>You use Ellis at your own risk. To the extent the law allows, the authors are not responsible for any damage to your device, loss of data or other loss that comes from using it.</li>
+          <li>You are responsible for the choices you make in Ellis, such as what you quarantine, delete, stop or change, and for keeping backups of anything that matters to you.</li>
+          <li>You use Ellis only on computers you own or are allowed to manage.</li>
+          <li>Ratings are automated opinions and can be wrong. Ellis does not replace your antivirus: keep it switched on.</li>
+          <li>If you turn on online checks, you follow the terms of those services.</li>
+          <li>You use Ellis lawfully: not to harm other people or their computers, and not where export or sanctions laws forbid it.</li>
+          <li>Nothing in these rules takes away rights you have under consumer law that cannot be excluded, or under the GPL licence.</li>
+          <li>The full Terms of Use (TERMS) apply. By agreeing, you confirm you have read them.</li>
+        </ol>
+        <div id="terms-text"></div>
+      </div>
+      <label class="opt accept"><input type="checkbox" id="o-accept"><div><b>I have read and agree to these rules and the terms of use.</b><span>I choose to install and use Ellis at my own risk. To the extent the law allows, the authors are not responsible for any damage or loss.</span></div></label>
     </section>
 
     <!-- 4 location -->

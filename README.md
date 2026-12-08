@@ -28,14 +28,19 @@ For Windows 10 and 11, 64-bit. Download it, double-click it, and follow the step
 
 The green **Code** button on this page downloads the source code, not the app. To get the app, use the link above or the [Releases](../../releases/latest) page.
 
-> **By downloading, installing or using Ellis you accept the [terms of use and disclaimer](TERMS.md).** In short:
-> - Ellis is free, comes with **no warranty**, and you use it **at your own risk**.
-> - The authors are not liable for any damage or loss, to the extent the law allows.
-> - It's a second opinion, not a replacement for your antivirus: keep Microsoft Defender switched on.
-> - Its ratings are automated opinions and can be wrong ([how ratings work](DETECTIONS.md)).
-> - Use it only on computers you own or are allowed to manage.
+> **By downloading, installing or using Ellis you agree to these rules and the full [terms of use and disclaimer](TERMS.md):**
 >
-> Setup asks you to accept these terms before it installs anything.
+> 1. Ellis is free and comes with no warranty. It is given "as is".
+> 2. You use Ellis at your own risk. To the extent the law allows, the authors are not responsible for any damage to your device, loss of data or other loss that comes from using it.
+> 3. You are responsible for the choices you make in Ellis, such as what you quarantine, delete, stop or change, and for keeping backups of anything that matters to you.
+> 4. You use Ellis only on computers you own or are allowed to manage.
+> 5. Ratings are automated opinions and can be wrong. Ellis does not replace your antivirus: keep it switched on.
+> 6. If you turn on online checks, you follow the terms of those services.
+> 7. You use Ellis lawfully: not to harm other people or their computers, and not where export or sanctions laws forbid it.
+> 8. Nothing in these rules takes away rights you have under consumer law that cannot be excluded, or under the GPL licence.
+> 9. The full Terms of Use (TERMS) apply. By agreeing, you confirm you have read them.
+>
+> Ratings are explained in [DETECTIONS](DETECTIONS.md). Setup, the app and ellis-scan all ask "Do you agree to these rules?" before they start.
 
 This repository contains no live malware or working exploits. Detection rules and test files are harmless text written to recognise threats. Some antivirus products may flag rule files because they contain strings that describe malware. Ellis is for defensive use on computers you own or manage.
 
@@ -77,6 +82,18 @@ For scripted installs: `Ellis-Setup.exe --silent --accept-terms`. The `--accept-
 
 To uninstall, go to **Settings > Apps > Installed apps > Ellis > Uninstall**. You choose whether to keep your settings and quarantine, and whether to undo any Windows hardening.
 
+## Linux and macOS: ellis-scan
+
+The full app is for Windows. On Linux and macOS there is **ellis-scan**, a command-line file checker that uses the same checks. It rates files for Windows threats, such as downloads, a USB stick or a shared folder, before they reach a Windows PC. It works offline: nothing leaves your computer, and it never changes, moves or deletes a file.
+
+1. From the [latest release](../../releases/latest), download `ellis-scan-<version>-linux-x86_64.tar.gz` (Linux on x86_64) or `ellis-scan-<version>-macos-arm64.tar.gz` (Macs with Apple silicon). Check its SHA-256 against `SHA256.txt` with `sha256sum` (Linux) or `shasum -a 256` (macOS).
+2. Unpack it: `tar -xzf ellis-scan-*.tar.gz`
+3. Run it: `./ellis-scan ~/Downloads`. The first time, it shows the rules and asks whether you agree. For scripts, add `--accept-terms` to agree without a prompt.
+
+**macOS:** ellis-scan isn't signed by Apple, so macOS will probably refuse to open it the first time. If you choose to continue, open **System Settings > Privacy & Security**, choose **Allow Anyway** for ellis-scan, and run it again. Or, in Terminal, `xattr -d com.apple.quarantine ./ellis-scan`. As with Windows SmartScreen, continuing is your decision.
+
+`--json` prints one line per file, and `--all` lists Low files too. Exit codes: 0 means nothing was rated Medium or above, 1 means something was, 2 means an error, and 3 means the rules weren't agreed. From source, with Python 3.13 or later: `python3 ellis_scan.py <files or folders>`. The source version works without YARA; install `yara-python` to add the YARA rules.
+
 ## Privacy
 
 Ellis has no account, no telemetry and no advertising, and it never uploads your files. Online look-ups and threat-list updates are **off** until you turn them on. When they're on, only file fingerprints (hashes) are sent. See [PRIVACY.md](PRIVACY.md) for exactly what goes where.
@@ -113,6 +130,7 @@ The build uses `py -3.13`. To use a different Python, set `ELLIS_PYTHON` to its 
 
 - To run Ellis without building it: `python app.py`.
 - The built app can test itself with `Ellis.exe --selftest` and `Ellis.exe --smoketest`.
+- To build ellis-scan on Linux or macOS, use Python 3.13: `python3 -m pip install --require-hashes -r requirements-scan.txt`, then `./build-scan.sh`. The download ends up in `dist/`.
 
 ## Reporting a security problem
 

@@ -176,9 +176,12 @@ button[hidden] { display: none; }
 u.k { text-decoration: underline; text-underline-offset: 2px; }
 
 /* terms of use */
-.terms { height: 214px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+.terms { height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
   border: 1px solid var(--line); background: var(--field); color: var(--ink); padding: 10px 12px;
   font-size: 12px; line-height: 1.45; margin: 4px 0 10px; max-width: 640px; }
+.terms .rules { white-space: normal; margin: 0 0 12px; padding: 0 0 10px 1.6em; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.terms .rules li { margin: 0 0 5px; }
+.terms .rules li::marker { color: var(--rust); font-weight: 600; }
 .terms:focus-visible { outline: 2px solid var(--rust); outline-offset: 2px; }
 .opt.accept { max-width: 640px; }
 

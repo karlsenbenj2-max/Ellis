@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""ellis-scan: Ellis's file checks as a command, for Linux, macOS and Windows.
+
+It rates files for Windows threats (programs, scripts, shortcuts, documents and archives), for example downloads
+or a USB stick before they reach a Windows PC. It works offline: nothing leaves the computer, and it never changes,
+moves or deletes a file.
+
+Exit codes: 0 nothing rated Medium or above, 1 something was, 2 error or usage problem, 3 the rules were not agreed.
+"""
+import argparse
+import json
+import os
+import sys
+
+import agreement
+
+VERSION = '1.2.0'
+PRODUCT = 'ellis-scan'
+LEVEL_NAMES = {'low': 'Low', 'medium': 'Medium', 'high': 'High', 'critical': 'Critical'}
+
+
+def out(s=''):
+    print(s, flush=True)
+
+
+def err(s=''):
+    print(s, file=sys.stderr, flush=True)
+
+
+def ask_agreement(data_dir, assume_yes, interactive):
+    """True when the rules are agreed (now or earlier)."""
+    if agreement.accepted(data_dir):
+        return True
+    if assume_yes:
+        agreement.record(data_dir, f'{PRODUCT} {VERSION} --accept-terms')
+        return True
+    err('=' * 72)
+    err(f'  BEFORE YOU START: {agreement.TITLE.upper()}')
+    err('=' * 72)
+    err()
+    for i, r in enumerate(agreement.RULES, 1):
+        err(f'  {i}. {r}')
+        err()
+    err('  Full terms: TERMS.txt next to this program, or TERMS.md at')
+    err('  https://github.com/karlsenbenj2-max/Ellis')
+    err()
+    if not interactive:
+        err('To agree without a prompt, run again with --accept-terms.')
+        return False
+    try:
+        a = input('Type "yes" to agree, anything else to stop: ')
+    except EOFError:
+        a = ''
+    if a.strip().lower() not in ('yes', 'y'):
+        err('Not agreed. Nothing was checked.')
+        return False
+    agreement.record(data_dir, f'{PRODUCT} {VERSION}')
+    err()
+    return True
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog=PRODUCT,
+        description='Check files for Windows threats. Offline; never changes, moves or deletes a file. '
+                    'Not affiliated with or endorsed by Microsoft.',
+        epilog='Exit codes: 0 nothing Medium or above, 1 something was, 2 error, 3 rules not agreed.')
+    p.add_argument('paths', nargs='*', help='files or folders to check')
+    p.add_argument('--json', action='store_true', help='one JSON object per file, on standard output')
+    p.add_argument('--all', action='store_true', help='list Low files too')
+    p.add_argument('--accept-terms', action='store_true',
+                   help='agree to the rules (shown with --rules) without a prompt, for scripts')
+    p.add_argument('--rules', action='store_true', help='show the rules and exit')
+    p.add_argument('--version', action='version', version=f'{PRODUCT} {VERSION}')
+    a = p.parse_args(argv)
+
+    if a.rules:
+        out(agreement.TITLE)
+        out()
+        out(agreement.text())
+        return 0
+    if not a.paths:
+        p.print_usage(sys.stderr)
+        err(f'{PRODUCT}: give at least one file or folder')
+        return 2
+
+    import engine as E                              # after argument errors, so --help stays quick
+    if not ask_agreement(E.APP_DIR, a.accept_terms, sys.stdin.isatty()):
+        return 3
+
+    missing = [x for x in a.paths if not os.path.exists(x)]
+    for x in missing:
+        err(f'{PRODUCT}: not found: {x}')
+    roots = [os.path.abspath(x) for x in a.paths if os.path.exists(x)]
+    if not roots:
+        return 2
+
+    files = (f for r in roots for f in E.iter_files(r))
+    settings = {'defender': False, 'online': False}
+    flagged = errors = count = 0
+    show_progress = sys.stderr.isatty() and not a.json
+    try:
+        for r in E.scan_files(files, settings):
+            count += 1
+            lvl = r.get('level') or 'low'
+            risky = E.LEVELS.index(lvl) >= 1
+            flagged += risky
+            if r.get('error'):
+                errors += 1
+            if a.json:
+                out(json.dumps({'path': r.get('path'), 'level': lvl, 'score': r.get('score'),
+                                'reasons': [t for pts, t, h in r.get('reasons') or [] if pts > 0],
+                                'sha256': r.get('sha256') or '', 'error': r.get('error') or ''}))
+                continue
+            if show_progress:
+                sys.stderr.write(f'\r  checked {count} file(s)...')
+                sys.stderr.flush()
+            if risky or a.all or r.get('error'):
+                if show_progress:
+                    sys.stderr.write('\r\x1b[K')
+                out(f'{LEVEL_NAMES[lvl]:<8} {r.get("score", 0):>3}  {r.get("path")}')
+                for pts, t, h in sorted(r.get('reasons') or [], key=lambda x: -x[0])[:6]:
+                    if pts > 0:
+                        out(f'               - {t}')
+                if r.get('error'):
+                    out(f'               ! {r["error"]}')
+    except KeyboardInterrupt:
+        err('\nStopped.')
+        return 2
+    if not a.json:
+        if show_progress:
+            sys.stderr.write('\r\x1b[K')
+        out()
+        out(f'Checked {count} file(s): {flagged} rated Medium or above.' + (f' {errors} could not be read fully.' if errors else ''))
+        out('Ratings are automated opinions and can be wrong. Keep your antivirus switched on.')
+    return 1 if flagged else (2 if missing else 0)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -694,7 +694,7 @@ function renderSide() {
   line.querySelector('.sq').className = 'sq ' + (on ? 'on' : 'off');
   line.querySelector('span').textContent = (on ? 'Real-time protection on' : 'Real-time protection off') + (on && st.quiet ? ' · quiet mode' : '');
   line.title = on && st.quiet ? 'A full-screen app is running, so notifications are held until it closes.' : '';
-  $('side-ver').textContent = 'Version ' + (st.version || '1.1.3') + (st.is_admin ? ' · administrator' : '');
+  $('side-ver').textContent = 'Version ' + (st.version || '1.2.0') + (st.is_admin ? ' · administrator' : '');
   $('side-demo').hidden = !S.demo;
   if (B.sayKey === 'watch' || B.sayKey === 'off' || !B.sayKey) buddyIdleSay();
 }
@@ -3111,6 +3111,33 @@ function buddyIdleSay() {
 const W = { step: 1, n: 8, hdLoaded: false, skipAt: 0, skipTimer: 0, busy: false };
 const FOLDER_NAMES = { downloads: 'Downloads', desktop: 'Desktop', documents: 'Documents', onedrive: 'OneDrive' };
 
+// "Do you agree to these rules?": shown before anything else until this terms version is agreed on this PC.
+function showAgree(then) {
+  $('agree').hidden = false;
+  $('app').inert = true;
+  document.body.classList.remove('booting');
+  const tick = $('agreeTick'), yes = $('agree-yes');
+  tick.checked = false;
+  yes.disabled = true;
+  tick.onchange = () => { yes.disabled = !tick.checked; };
+  yes.onclick = async () => {
+    if (!tick.checked) return;
+    yes.disabled = true;
+    const r = await call('agree_rules');
+    if (!isOk(r)) {
+      notice('high', 'Could not save your agreement: ' + errText(r));
+      yes.disabled = false;
+      return;
+    }
+    if (S.state) S.state.rules_agreed = true;
+    $('agree').hidden = true;
+    if (then) then();
+    else $('app').inert = false;
+  };
+  $('agree-no').onclick = () => call('decline_rules');
+  setTimeout(() => $('agree-h').focus(), 0);
+}
+
 function showWelcome() {
   $('welcome').hidden = false;
   $('app').inert = true;
@@ -3338,7 +3365,7 @@ async function start(api, demo) {
   const st = await refreshState();
   if (!st) {
     notice('critical', 'Could not talk to the Ellis engine. Try closing and reopening the app.', true);
-    S.state = { version: '1.1.3', settings: {}, realtime_on: false, quarantine_count: 0 };
+    S.state = { version: '1.2.0', settings: {}, realtime_on: false, quarantine_count: 0 };
   }
   S.scanning = !!(S.state && S.state.scanning);
   if (S.state && S.state.checking) beginCheck(false);
@@ -3346,7 +3373,9 @@ async function start(api, demo) {
   document.body.classList.remove('booting');
   const hv = location.hash.slice(1);
   go(VIEWS.includes(hv) ? hv : 'overview', { focus: false });
-  if (S.state && S.state.first_run) showWelcome();
+  const needWelcome = !!(S.state && S.state.first_run);
+  if (S.state && S.state.rules_agreed === false) showAgree(needWelcome ? showWelcome : null);
+  else if (needWelcome) showWelcome();
   refreshQuarantine();
   mark('side', 'navn', 'overview', 'realtime', 'settings', 'scanprog', 'scan', 'check', 'other');
   pollLoop();
@@ -3439,7 +3468,7 @@ function makeDemoApi(mode) {
   const dp = new URLSearchParams(location.search);
   const days0 = first ? 0 : Math.max(0, Number(dp.get('streak') || 4) || 0);
   const st = {
-    version: '1.1.3', first_run: first, settings, realtime_on: !first, scanning: false, checking: false,
+    version: '1.2.0', first_run: first, rules_agreed: !first && dp.get('agree') !== '1', settings, realtime_on: !first, scanning: false, checking: false,
     score: first ? null : 74, quarantine_count: 0, is_admin: false, defender_mode: 'active', av_name: 'Microsoft Defender Antivirus',
     app_dir: U + '\\AppData\\Local\\Ellis',
     started_hidden: false, has_onedrive: true,
@@ -3876,6 +3905,8 @@ function makeDemoApi(mode) {
     harden_status: () => later(() => ({ backup_exists: !!st._hb, script_exists: !!st._hb, undo_exists: !!st._hb, folder: st.app_dir + '\hardening' })),
     show_in_folder: (p) => later(() => { push({ type: 'notice', level: 'info', text: 'Preview: the app would open File Explorer at ' + p }); return { ok: true }; }),
     open_folder: (w) => later(() => { push({ type: 'notice', level: 'info', text: 'Preview: the app would open the ' + w + ' folder.' }); return { ok: true }; }),
+    agree_rules: () => later(() => { st.rules_agreed = true; return { ok: true }; }),
+    decline_rules: () => later(() => { push({ type: 'notice', level: 'info', text: 'Preview: Ellis would close now.' }); return { ok: true }; }),
     open_doc: (w) => later(() => { push({ type: 'notice', level: 'info', text: 'Preview: the app would open ' + w + '.' }); return { ok: true }; }),
     lookup_hash: (h64) => later(() => (/^[0-9a-f]{64}$/i.test(h64) ? (push({ type: 'notice', level: 'info', text: 'Preview: the app would open VirusTotal for this fingerprint in your browser.' }), { ok: true }) : { ok: false, error: 'not a SHA-256' })),
     copy_text: (t) => later(() => { try { navigator.clipboard && navigator.clipboard.writeText(t).catch(() => {}); } catch (e) { /* ignore */ } return { ok: true }; }),
@@ -3967,7 +3998,7 @@ function makeDemoApi(mode) {
       return { ok: true };
     }),
     about: () => later(() => ({
-      version: '1.1.3', python: '3.13.1', engine_rules: 412, known_bad_entries: 1873,
+      version: '1.2.0', python: '3.13.1', engine_rules: 412, known_bad_entries: 1873,
       licenses_text: 'Ellis 1.1.0\n\nThird-party software included:\n\n  pywebview      BSD 3-Clause License\n  pystray        GNU LGPL v3\n  Pillow         MIT-CMU (HPND) License\n  PyInstaller    GPL v2 with bootloader exception\n  Python         PSF License Agreement\n\n(Preview text. The installed app shows the full licence texts here.)',
     })),
   };
