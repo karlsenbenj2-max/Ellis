@@ -3,7 +3,8 @@
 Ellis runs entirely on your PC.
 
 - **The maker of Ellis runs no servers and collects nothing.** No account, no telemetry, no crash reports, no analytics, no advertising.
-- **Ellis never uploads your files.** It reads files only to check them.
+- **Ellis never uploads your files.** It reads files only to check them. If a future version ever offers to upload a file, it will ask you each time, for each file.
+- **The rules Ellis follows.** The author is an individual and is not covered by the Australian Privacy Principles, but follows them as good practice.
 
 ## What stays on your PC
 
@@ -37,19 +38,31 @@ If you post a log or a screenshot in an issue, remove your Windows user name and
 
 **Threat-list updates are off until you add an abuse.ch Auth-Key.** With a key, Ellis downloads the recent MalwareBazaar and URLhaus lists about every 6 hours and checks against them on your PC. Nothing about your files is sent. Your key travels in the download address, as abuse.ch requires.
 
-Each of these services is run by its own operator, under its own privacy policy:
-- [CIRCL](https://www.circl.lu/services/hashlookup/)
-- [Team Cymru](https://team-cymru.com/privacy)
-- [VirusTotal (Google)](https://docs.virustotal.com/docs/privacy-policy)
-- [abuse.ch](https://abuse.ch/privacy-policy/)
+Each of these services is run by its own operator, outside Australia, under its own privacy policy:
+- [CIRCL](https://www.circl.lu/services/hashlookup/) (Luxembourg)
+- [Team Cymru](https://team-cymru.com/privacy) (United States)
+- [VirusTotal, part of Google](https://docs.virustotal.com/docs/privacy-policy) (United States)
+- [abuse.ch](https://abuse.ch/privacy-policy/) (Switzerland)
 
-As with any internet connection, the services see your IP address, and your network sees which services you contact. The maker of Ellis never receives any of this.
+As with any internet connection, the services see your IP address, and your network sees which services you contact. **The services may log the fingerprints you look up together with your key and your IP address.** The maker of Ellis never receives any of this.
 
 ### Other connections, only when you ask
 
 - **Check a link** only examines the link text on your PC. It never opens the link.
 - **"Look up on VirusTotal"** and the Recommended add-ons links open in your web browser.
-- The app-update check uses Windows' own `winget`.
+- The app-update check uses Windows' own `winget`. It contacts the sources winget is set up with (normally Microsoft's winget and Microsoft Store sources) to compare version numbers. Updates you choose to install are downloaded from each app's publisher.
+
+## Children
+
+Ellis is intended for adults. It collects nothing from anyone, children included.
+
+## Credits
+
+Known-good file data comes from [CIRCL hashlookup](https://www.circl.lu/services/hashlookup/), shared under a Creative Commons Attribution licence.
+
+## Questions
+
+Ask in a GitHub issue, or privately through **Security > Report a vulnerability** on the Ellis repository. See [SECURITY.md](SECURITY.md).
 
 ## Changes
 

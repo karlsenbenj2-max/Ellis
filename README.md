@@ -2,11 +2,23 @@
 
 [![Latest release](https://img.shields.io/github/v/release/karlsenbenj2-max/Ellis)](../../releases/latest) [![Downloads](https://img.shields.io/github/downloads/karlsenbenj2-max/Ellis/total)](../../releases) [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue)](LICENSE) ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6)
 
-A free, open-source security scanner for Windows 10 and 11. It scans files, checks Windows for weak settings and for anything suspicious that starts automatically, and explains in plain words what it found and why.
+**A second opinion for your Windows PC.**
+
+Ellis is a free, open-source security scanner for Windows 10 and 11. It looks through your files and your Windows settings, and when something looks wrong it tells you, in plain words, what it found and why. No account, no ads, no telemetry.
+
+It works alongside Microsoft Defender, not instead of it. **Microsoft Defender remains your antivirus**; Ellis is the friend who double-checks and explains. Pixel, a small pixel-art gatekeeper, keeps watch in the corner.
 
 ![Scan results in Ellis: each flagged file has a risk level, a score and the reasons behind it](docs/screenshots/results.png)
 
 <sub>Screenshots use the built-in demo with made-up files. Nothing on a real PC is shown.</sub>
+
+### Why Ellis?
+
+- **It shows its working.** Every rating lists the reasons behind it, with the points each one adds, so you can make up your own mind.
+- **It looks where trouble hides.** Not just files: start-up entries, scheduled tasks, services, drivers, browser extensions, and traces of the copy-and-paste "ClickFix" trick.
+- **It stays out of your way.** Scans run at low priority and pause while you type.
+- **Your files stay on your PC.** Online look-ups are off until you turn them on, and then send only fingerprints.
+- **It's yours to check.** All the code and every detection rule are public, under the GPL.
 
 ## Download
 
@@ -31,7 +43,7 @@ This repository contains no live malware or working exploits. Detection rules an
 
 - **Scans files and folders** (Downloads, Desktop, start-up folders, or anything you pick) and rates each one, with the reasons.
 - **Checks Windows**: weak security settings, start-up entries, services, scheduled tasks, drivers, browser extensions and browser policies, plus traces of "ClickFix" copy-and-paste attacks.
-- **Real-time protection (optional)**: watches the folders you choose and warns when something new and risky appears, including on USB sticks and SD cards.
+- **Real-time alerts (optional)**: watches the folders you choose and warns when something new and risky appears, including on USB sticks and SD cards.
 - **Quarantine**: moves a suspicious file somewhere it can't run. You can restore it later. Without asking first, Ellis only quarantines files that are Critical *and* match known malware (a threat list or Microsoft Defender).
 - **Daily and weekly checks**: one button runs your chosen scans and checks, and Home keeps a streak.
 - **Threat lists**: uses the free abuse.ch MalwareBazaar and URLhaus lists, with your own free Auth-Key.
@@ -80,7 +92,9 @@ All optional. Ellis isn't affiliated with any of these services, and each has it
 | [VirusTotal](https://www.virustotal.com/) | antivirus-engine verdicts (your own API key) | [public API: non-commercial use only](https://docs.virustotal.com/docs/terms-of-service) |
 | [abuse.ch](https://abuse.ch/) MalwareBazaar and URLhaus | threat lists and known-malware check (your own Auth-Key) | [abuse.ch terms](https://abuse.ch/terms-of-use/) |
 
-Because the free tiers above are for non-commercial use, Ellis is free software with no paid edition.
+Because the free tiers above are for non-commercial use, Ellis is free software with no paid edition. If you build a commercial product from Ellis, the free service tiers it uses won't cover you.
+
+Known-good file data comes from [CIRCL hashlookup](https://www.circl.lu/services/hashlookup/), shared under a Creative Commons Attribution licence.
 
 ## Building from source
 
@@ -123,7 +137,7 @@ In Ellis, choose **Allow** on a file you trust. To get a rule fixed for everyone
 | [TRADEMARKS.md](TRADEMARKS.md) | using the Ellis name and logo |
 | [CHANGELOG.md](CHANGELOG.md) | what changed in each version |
 
-**Not a commercial product.** Ellis is free and open source, supplied outside any commercial activity. It has no price, no paid edition, no paid support, no advertising and no telemetry. See [GOVERNANCE.md](GOVERNANCE.md).
+**Not a commercial product.** Ellis is free and open source, supplied outside the course of any commercial activity. It has no price, no paid edition, no paid support, no advertising and no telemetry. See [GOVERNANCE.md](GOVERNANCE.md).
 
 ## Licence
 
@@ -138,7 +152,8 @@ It comes with **no warranty**: see sections 15 and 16 of the licence. The entire
 Ellis includes third-party software under its own licences: Python, pywebview, pystray, Pillow, pythonnet, YARA and others. They're listed in [LICENSES.txt](LICENSES.txt), with full texts in [licenses/](licenses/).
 
 - **Name, logo and mascot:** the Ellis name, the shield logo and Pixel the gatekeeper are original to this project. The licence covers the code, not the right to use them as the name or brand of a modified version. See [TRADEMARKS.md](TRADEMARKS.md).
-- **Trademarks:** Microsoft, Windows and Microsoft Defender are trademarks of the Microsoft group of companies. Other names belong to their owners and are used only to identify their products.
-- **AI assistance:** Ellis was designed and written with the help of an AI coding assistant. Copyright is claimed only as far as the law allows.
+- **Trademarks:** Microsoft, Microsoft Defender and Windows are trademarks of the Microsoft group of companies. Ellis is not affiliated with or endorsed by Microsoft. Other names belong to their owners and are used only to identify their products.
+- **AI assistance:** Portions of Ellis were written with the help of an AI tool and reviewed and edited by the author, who licenses all copyright they hold under GPL-3.0-or-later. Copyright is claimed only as far as the law allows.
+- **Installing:** never turn off SmartScreen, Smart App Control or Microsoft Defender to install Ellis. If Windows blocks it, check the SHA-256 against the release page, or build it from source.
 
 Ellis is named after James Ellis, the British engineer who worked out public-key encryption in secret in 1970. The project has no connection to him or his family.

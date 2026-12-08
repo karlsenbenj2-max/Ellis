@@ -34,6 +34,8 @@ The rules are in the source code (`engine.py`, `syscheck.py` and `yara_rules/`),
 - **No paid listings.** Nobody can pay to get software rated lower, or to get a competitor rated higher. Ellis is free and has no paid edition.
 - **No labels by name.** Ellis has no lists of companies or products marked "bad". Reasons describe behaviour. Some checks recognise well-known file-sharing sites or remote-access tools, and those reasons are worded neutrally. Remote-access tools, for example, are described as legitimate.
 - **No hidden rules.** Every rule that affects a rating is in the public source code.
+- **Our own rules.** Every detection rule, including the YARA rules in `yara_rules/ellis.yar`, was written for Ellis and is under the same GPL-3.0-or-later licence. Rules from anywhere else would be listed with their source and licence in LICENSES.txt.
+- **Files, not people.** Reasons describe the file: "not signed", "signed by a certificate that was withdrawn", "matches a MalwareBazaar entry". They never say a person or company is malicious.
 - **Same rules for everyone.** A rating changes only when a rule changes, and that rule change applies to every file it matches.
 - **No built-in trusted publishers.** Ellis doesn't go easier on any company's programs by itself. You can choose your own, as below.
 

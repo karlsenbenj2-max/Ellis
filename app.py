@@ -2006,6 +2006,19 @@ ConvertTo-Json -Compress -InputObject $o
         return {'ok': True}
 
     @staticmethod
+    def open_doc(which):
+        """Opens one of the documents that come with Ellis (TERMS, PRIVACY, DETECTIONS) as plain text, in Notepad or
+        whatever opens .txt files. Only these names: the page can't choose a path."""
+        names = {'terms': 'TERMS', 'privacy': 'PRIVACY', 'detections': 'DETECTIONS'}
+        if which not in names:
+            return {'ok': False, 'error': f'unknown document: {which}'}
+        for p in (os.path.join(HERE, names[which] + '.txt'), os.path.join(HERE, names[which] + '.md')):
+            if os.path.isfile(p):
+                os.startfile(p)
+                return {'ok': True}
+        return {'ok': False, 'error': f'{names[which]}.txt was not found in the install folder.'}
+
+    @staticmethod
     def lookup_hash(sha256):
         if not isinstance(sha256, str) or not SHA_RX.match(sha256.strip()):
             return {'ok': False, 'error': 'not a SHA-256 hash'}
@@ -2303,6 +2316,9 @@ class Api:
 
     def open_folder(self, which):
         return self._guard(self._c.open_folder, which)
+
+    def open_doc(self, which):
+        return self._guard(self._c.open_doc, which)
 
     def lookup_hash(self, sha256):
         return self._guard(self._c.lookup_hash, sha256)

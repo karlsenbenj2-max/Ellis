@@ -19,7 +19,7 @@ The code is free under the GPL. The name and logo are kept separate. That way pe
 
 ## Other names in Ellis
 
-- Microsoft, Windows, Microsoft Defender and Microsoft Edge are trademarks of the Microsoft group of companies.
-- VirusTotal, abuse.ch, MalwareBazaar, URLhaus, CIRCL, Team Cymru, Claude and Anthropic belong to their owners.
+- Microsoft, Windows, Microsoft Defender and Microsoft Edge are trademarks of the Microsoft group of companies. Ellis is not affiliated with or endorsed by Microsoft.
+- VirusTotal, abuse.ch, MalwareBazaar, URLhaus, CIRCL and Team Cymru belong to their owners.
 
 Ellis uses these names only to identify those products and services. That doesn't mean any of them is affiliated with or endorses Ellis.

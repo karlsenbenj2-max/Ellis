@@ -18,6 +18,7 @@ Not frozen (python installer/setup.py), the payload is read from build/payload.z
 """
 import argparse
 import os
+import re
 import shutil
 import sys
 import threading
@@ -401,7 +402,7 @@ class Api:
     def install(self, opts):
         if opts.get('accepted') is not True:            # the page also checks; this is the gate that counts
             return {'ok': False, 'error': 'Please read and accept the terms of use first.'}
-        C.log('terms of use accepted in the wizard')
+        C.log('terms of use accepted in the wizard:', terms_stamp(read_terms()))
         if self._thread and self._thread.is_alive():
             return {'ok': False, 'error': 'Setup is already running.'}
         self._thread = threading.Thread(target=self._inst.run, daemon=True, kwargs=dict(
@@ -457,6 +458,15 @@ def run_wizard(inst):
     return 0 if inst.p['state'] in ('done', 'idle') else 1
 
 
+def terms_stamp(text):
+    """What Setup records when the terms are accepted: the date, this version of Ellis, the terms' own version line and
+    the SHA-256 of the exact text shown, so it can later be shown which terms were accepted."""
+    import hashlib
+    m = re.search(r'^Terms version (.+)$', text or '', re.M)
+    return (f'{time.strftime("%Y-%m-%d %H:%M:%S %z")}, Ellis {C.VERSION}, terms version '
+            f'{m.group(1).strip() if m else "unknown"}, terms SHA-256 {hashlib.sha256((text or "").encode("utf-8")).hexdigest()}')
+
+
 def read_terms():
     """TERMS.md: bundled next to the wizard when frozen, in the repository root when run from source."""
     here = C.resource_dir()
@@ -503,7 +513,7 @@ def main(argv=None):
     if not a.accept_terms:
         C.log('silent install refused: --accept-terms was not given (read TERMS.md first)')
         return 2
-    C.log('terms of use accepted with --accept-terms')
+    C.log('terms of use accepted with --accept-terms:', terms_stamp(read_terms()))
     folder = a.dir or C.default_install_dir()
     if not a.dir:
         e = C.read_uninstall_entry() or {}

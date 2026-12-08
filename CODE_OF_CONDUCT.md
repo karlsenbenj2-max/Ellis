@@ -13,7 +13,7 @@ Ellis is a small volunteer project. Anyone may take part, and everyone taking pa
 - Harassment, threats, insults, or discriminatory jokes and language.
 - Sexual content or unwanted sexual attention.
 - Publishing someone's private information (doxxing).
-- Sharing live malware, or links to it, outside the private security-reporting channel.
+- Sharing live malware, or links to it, anywhere in this project, including private security reports. Give its SHA-256 instead.
 - Spam, or advertising paid products.
 
 ## Reporting

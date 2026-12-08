@@ -1,6 +1,8 @@
 ELLIS - TERMS OF USE AND DISCLAIMER
 ===================================
 
+Terms version 2, 8 December 2026
+
 Please read these terms before you download, install or use Ellis.
 
 By downloading, installing, running or using Ellis, you confirm that you have read these terms, understand them and accept them. If you do not accept them, do not download, install or use Ellis.
@@ -44,6 +46,7 @@ You decide to download, install and use Ellis. You accept all risk that comes fr
   - uninstalling Ellis
 
   Ellis asks before it changes anything important, but the decision is yours. If your computer is managed by an employer, school or other organisation, ask its IT staff before changing security settings.
+- Automatic quarantine. Ellis moves a file to quarantine without asking only when all of these are true: it is rated Critical, it matches known malware (a threat list, Microsoft Defender or an online look-up), and it is in a folder your user account can write to. This is on by default. You can turn it off in Real-time protection, and you can restore any quarantined file from Quarantine until you delete it.
 
 Keep backups of anything that matters to you before you use Ellis.
 
@@ -96,6 +99,10 @@ Official copies of Ellis come only from the official GitHub releases of this pro
 
 You are responsible for using Ellis lawfully where you are, and only on computers you own or are authorised to manage. Ellis only examines the computer it runs on.
 
+Ellis uses cryptography only for hashing and signature checks. It is a defensive tool, published openly. You are responsible for following the laws where you use it, including export and sanctions laws. Do not use it to support anyone subject to Australian or United Nations sanctions.
+
+Ellis is intended for adults. Younger people should use it with a parent or guardian.
+
 
 8. NO SUPPORT OR UPDATES PROMISED
 
@@ -123,7 +130,7 @@ Ellis is free and open-source software, developed and supplied outside the cours
 
 11. CHANGES
 
-New versions of Ellis may come with updated terms. The terms that apply to a copy of Ellis are the ones included with that copy, as TERMS.txt in the install folder.
+New versions of Ellis may come with updated terms. The terms that apply to a copy of Ellis are the ones included with that copy, as TERMS.txt in the install folder. Changes apply only to later versions: you may keep using an earlier release under the terms that came with it.
 
 
 Copyright (C) 2026 Riza Karlsen.

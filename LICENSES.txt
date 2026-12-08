@@ -46,7 +46,13 @@ They take away no right the GPL gives you. Where they conflict with the GPL,
 the GPL prevails.
 
 Ellis's detection rules (yara_rules/ellis.yar) are part of Ellis, under the
-same GPL-3.0-or-later licence.
+same GPL-3.0-or-later licence. All of them were written for Ellis.
+
+Data sources. Ellis bundles no third-party threat data. When the user turns
+them on, it looks up fingerprints with online services under their own terms.
+Known-good file data comes from CIRCL hashlookup
+(https://www.circl.lu/services/hashlookup/), shared under a Creative Commons
+Attribution licence.
 
 The source code is published with each release, together with the build
 script (build.ps1) used to make the installer.

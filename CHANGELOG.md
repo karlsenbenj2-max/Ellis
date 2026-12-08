@@ -2,6 +2,14 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **Terms version 2** (TERMS.md): automatic quarantine is described (on by default, Critical known malware only, can be turned off, can be restored). There are lines on export and sanctions, on age, and that changed terms apply only to later versions.
+- **Setup records the acceptance:** the setup log line now has the date, the Ellis version, the terms version and the SHA-256 of the exact terms shown. Setup's summary no longer says every change has an undo: emptying the quarantine and some clean-up actions can't be undone.
+- **About** has buttons that open the terms of use, the privacy notice and how ratings work. The VirusTotal key hint gives the free key's limits and says VirusTotal sees the fingerprints you look up.
+- **Policies:** PRIVACY says where each online service is based, that services may log fingerprints with your key and address, what winget contacts, and credits CIRCL. SECURITY gives response times and a route for false positives, antivirus vendors and abuse reports. README has a new introduction and a Microsoft trademark notice, and says never to turn off Windows protections to install Ellis. TRADEMARKS, DETECTIONS, CODE_OF_CONDUCT, CONTRIBUTING and LICENSES.txt are updated to match.
+- Tests in `tests/test_wording.py`.
+
 ## 1.1.2
 
 - **Trusted command launchers are now your choice:** Ellis no longer has a built-in trusted launcher. Ellis 1.1.1 lowered a Medium "suspicious command" alert to Info when Claude started it. Now you list the signer names you trust in Settings > Allowed files and folders > Trusted command launchers; the list is empty by default. If you relied on the old behaviour, add `Anthropic, PBC` there. Even for a trusted launcher, a command that tampers with antivirus, deletes backups or restore points, goes after saved logins or sessions, sends data to a chat bot, adds a user, clears event logs, or is heavily disguised is shown at its real level. New setting `trusted_launchers` in settings.json (older versions ignore it). Documented in [DETECTIONS.md](DETECTIONS.md); tests in `tests/test_hardening_lows.py`.

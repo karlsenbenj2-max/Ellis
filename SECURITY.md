@@ -13,7 +13,9 @@ Please include:
 - the steps to reproduce the problem
 - what an attacker could gain from it
 
-Reports get an acknowledgement as soon as possible, and you'll be kept up to date on the fix. Credit in the release notes is yours if you want it.
+Ellis is maintained by one person in their own time. The aim is to acknowledge a report within a few days, and to fix or disclose it within 90 days. You'll be kept up to date along the way. Credit in the release notes is yours if you want it.
+
+Confirmed vulnerabilities get a GitHub security advisory once a fixed release is out, with a CVE where one is appropriate.
 
 ## Supported versions
 
@@ -30,6 +32,14 @@ Problems in Ellis's own code are in scope, for example:
 Two things are not in scope:
 - **Malware that Ellis doesn't detect (false negatives) and safe files that it flags (false positives).** Please report these as normal issues, and **never attach live malware**: give its SHA-256 instead.
 - **Bugs in third-party components** (Python, pywebview, pystray, YARA, WebView2). Please report those upstream as well.
+
+## False positives, abuse reports and antivirus vendors
+
+- **A file wrongly rated, or a rating you dispute:** open an issue (it's public) or use the private channel below. [DETECTIONS.md](DETECTIONS.md) explains what to include.
+- **Antivirus vendors** whose product flags Ellis or its rule files: please use the private channel below, and include the detection name and the SHA-256. The rule files are text that describes malware, not malware.
+- **Abuse:** if you think Ellis, its repository or a copy of it is being used to cause harm, use the private channel below.
+
+Never attach live malware to anything, including private reports. Give its SHA-256 instead.
 
 ## Other private reports
 

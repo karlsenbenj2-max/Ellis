@@ -57,3 +57,43 @@ class Documents(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LegalRecord(unittest.TestCase):
+    """Setup records which terms were accepted, and the app opens only its own documents."""
+    def test_acceptance_records_date_version_and_hash(self):
+        import hashlib
+        from tests.test_installer import SETUP as S
+        text = read('TERMS.md')
+        stamp = S.terms_stamp(text)
+        self.assertRegex(stamp, r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ')
+        self.assertIn('Ellis ' + S.C.VERSION, stamp)
+        self.assertIn('terms version 2, 8 December 2026', stamp)
+        self.assertIn(hashlib.sha256(text.encode('utf-8')).hexdigest(), stamp)
+        self.assertIn('terms version unknown', S.terms_stamp('no version line here'))
+
+    def test_open_doc_only_opens_its_own_documents(self):
+        from unittest import mock
+        import app as A
+        with mock.patch.object(A.os, 'startfile') as sf:
+            for bad in ('../secret', r'C:\Windows\System32\calc.exe', 'TERMS', None, 'licenses'):
+                self.assertFalse(A.Core.open_doc(bad)['ok'], bad)
+            sf.assert_not_called()
+            with mock.patch.object(A, 'HERE', ROOT):
+                self.assertTrue(A.Core.open_doc('terms')['ok'])
+            self.assertTrue(sf.call_args[0][0].endswith('TERMS.md'))
+
+
+class TermsContent(unittest.TestCase):
+    def test_terms_cover_quarantine_sanctions_age_and_changes(self):
+        t = read('TERMS.md')
+        for s in ('Automatic quarantine.', 'Australian or United Nations sanctions', 'Ellis is intended for adults',
+                  'you may keep using an earlier release under the terms that came with it'):
+            self.assertIn(s, t)
+
+    def test_no_vendor_credit_and_microsoft_disclaimer(self):
+        for f in ('README.md', 'TRADEMARKS.md'):
+            text = read(f)
+            self.assertIn('not affiliated with or endorsed by Microsoft', text, f)
+            self.assertNotIn('Anthropic', text, f)
+        self.assertNotIn('every change has an undo', read('installer', 'wizard', 'setup.html'))

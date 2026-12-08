@@ -16,7 +16,7 @@ Ellis is licensed under the GNU General Public License, version 3 or later (GPL-
   Signed-off-by: Your Name or Handle <an address you can be reached at>
   ```
 
-  A GitHub `noreply` address is fine. Pull requests whose commits aren't signed off can't be merged.
+  A GitHub `noreply` address is fine, and keeps your real email address out of the project's history, which is public and permanent. To use it: turn on **Keep my email addresses private** in GitHub's email settings, then set the address it shows you with `git config user.email "ID+name@users.noreply.github.com"`. Pull requests whose commits aren't signed off can't be merged: a check on every pull request looks for the sign-off.
 - **The same warranty disclaimer applies.** Your contribution is provided "as is", without warranty, under the same terms as the rest of Ellis (GPL sections 15 and 16, and [TERMS.md](TERMS.md)).
 
 ## What not to submit

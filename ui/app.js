@@ -1770,6 +1770,7 @@ function setupHarden() {
 /* ======================================================================= settings */
 
 function setupSettings() {
+  for (const b of document.querySelectorAll('[data-doc]')) b.addEventListener('click', () => call('open_doc', b.dataset.doc));
   for (const inp of document.querySelectorAll('#view-settings input[data-setting]')) {
     const key = inp.dataset.setting;
     if (inp.type === 'checkbox') {
@@ -3875,6 +3876,7 @@ function makeDemoApi(mode) {
     harden_status: () => later(() => ({ backup_exists: !!st._hb, script_exists: !!st._hb, undo_exists: !!st._hb, folder: st.app_dir + '\hardening' })),
     show_in_folder: (p) => later(() => { push({ type: 'notice', level: 'info', text: 'Preview: the app would open File Explorer at ' + p }); return { ok: true }; }),
     open_folder: (w) => later(() => { push({ type: 'notice', level: 'info', text: 'Preview: the app would open the ' + w + ' folder.' }); return { ok: true }; }),
+    open_doc: (w) => later(() => { push({ type: 'notice', level: 'info', text: 'Preview: the app would open ' + w + '.' }); return { ok: true }; }),
     lookup_hash: (h64) => later(() => (/^[0-9a-f]{64}$/i.test(h64) ? (push({ type: 'notice', level: 'info', text: 'Preview: the app would open VirusTotal for this fingerprint in your browser.' }), { ok: true }) : { ok: false, error: 'not a SHA-256' })),
     copy_text: (t) => later(() => { try { navigator.clipboard && navigator.clipboard.writeText(t).catch(() => {}); } catch (e) { /* ignore */ } return { ok: true }; }),
     read_log: (n) => later(() => {
