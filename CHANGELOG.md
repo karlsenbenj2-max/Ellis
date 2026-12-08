@@ -2,6 +2,17 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## 1.3.0
+
+- **Aegis, a learned check for Windows programs.** A small model (3.8 MB) built into Ellis rates how closely a program's structure (headers, sections, imports, byte and string statistics) matches known malware. It was trained on the public EMBER2024 feature set; no malware was downloaded or run to make it.
+  - It runs offline and sends nothing.
+  - A close match adds 20 points and a weaker match 10, both discounted for validly signed programs. On its own it can rate a file Medium at most, and it never quarantines anything.
+  - On 1.08 million held-out programs it caught about 88% of malware while flagging about 1 clean program in 680 (the stronger reason: 83%, about 1 in 1,900). It catches only about a third of the hardest "challenge" samples, so a clean Aegis result means little on its own.
+  - Ellis checks the model file's fingerprint and ignores a changed file. It skips Ellis's own program files.
+  - Turn it off in **Settings > Aegis learned check**. Cached clean results are checked again with the new model.
+- ellis-scan for Linux and macOS includes Aegis too, and its download now includes the licence texts.
+- The model is also attached to the release as `aegis_model.json`.
+
 ## 1.2.2
 
 Fixes from a full review of 1.2:

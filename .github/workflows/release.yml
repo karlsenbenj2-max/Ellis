@@ -98,7 +98,12 @@ jobs:
         id: sums
         run: |
           Copy-Item "dist\Ellis-Setup-$env:VERSION.exe" 'dist\Ellis-Setup.exe'
-          $lines = foreach ($f in "Ellis-Setup-$env:VERSION.exe", 'Ellis-Setup.exe') {
+          # the Aegis model ships inside Ellis; it is also published on its own, and must be the pinned file
+          Copy-Item 'aegis_model.json' 'dist\aegis_model.json'
+          $pin = [regex]::Match((Get-Content 'aegis.py' -Raw), "MODEL_SHA256 = '([0-9a-f]{64})'").Groups[1].Value
+          $model = (Get-FileHash 'dist\aegis_model.json' -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($model -ne $pin) { throw "aegis_model.json has SHA-256 $model, aegis.py pins '$pin'." }
+          $lines = foreach ($f in "Ellis-Setup-$env:VERSION.exe", 'Ellis-Setup.exe', 'aegis_model.json') {
             '{0}  {1}' -f (Get-FileHash "dist\$f" -Algorithm SHA256).Hash.ToLowerInvariant(), $f
           }
           [IO.File]::WriteAllText("$PWD\dist\SHA256.txt", ($lines -join "`r`n") + "`r`n")
@@ -115,6 +120,7 @@ jobs:
           path: |
             dist/Ellis-Setup.exe
             dist/Ellis-Setup-${{ env.VERSION }}.exe
+            dist/aegis_model.json
             dist/SHA256.txt
 
   # ellis-scan, the command-line file checker, for Linux and macOS. Like the Windows build, this job can only read.
@@ -157,7 +163,7 @@ jobs:
       - name: Run the tests that apply off Windows
         run: |
           export ELLIS_DATA_DIR="$RUNNER_TEMP/ellis-tests"
-          "${{ steps.py.outputs.python-path }}" -m unittest tests.test_agreement.Scan tests.test_agreement.Rules tests.test_agreement.ReviewFixes tests.test_repo_hygiene -v
+          "${{ steps.py.outputs.python-path }}" -m unittest tests.test_agreement.Scan tests.test_agreement.Rules tests.test_agreement.ReviewFixes tests.test_repo_hygiene tests.test_aegis tests.test_packaging -v
 
       - name: Build ellis-scan
         run: ELLIS_PYTHON='${{ steps.py.outputs.python-path }}' bash build-scan.sh
@@ -254,13 +260,14 @@ jobs:
             dist/Ellis-Setup.exe
             dist/Ellis-Setup-${{ env.VERSION }}.exe
             dist/ellis-scan-*.tar.gz
+            dist/aegis_model.json
 
       - name: Attach the files to the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $scan = (Get-ChildItem dist -Filter 'ellis-scan-*.tar.gz').FullName
-          gh release upload $env:TAG "dist\Ellis-Setup.exe" "dist\Ellis-Setup-$env:VERSION.exe" @scan "dist\SHA256.txt" --clobber
+          gh release upload $env:TAG "dist\Ellis-Setup.exe" "dist\Ellis-Setup-$env:VERSION.exe" @scan "dist\aegis_model.json" "dist\SHA256.txt" --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Could not attach the files to the release' }
 
       - name: Add download steps to the release notes

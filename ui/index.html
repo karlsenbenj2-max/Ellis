@@ -336,6 +336,11 @@
               <p class="hint">Looks up a risky file's SHA-256 fingerprint with CIRCL, Team Cymru and, if you add keys, VirusTotal and MalwareBazaar. Only the fingerprint is sent: never the file, its name or its location. Team Cymru gets the shorter MD5 fingerprint over ordinary DNS, so your network can see that one.</p></div>
             <div class="row-ctl"><input type="checkbox" id="set-online" data-setting="online"></div>
           </div>
+          <div class="row">
+            <div class="row-label"><label for="set-aegis">Aegis learned check</label>
+              <p class="hint">A small model built into Ellis that rates how closely a program's structure matches known malware. It runs on this PC only and adds a warning, never a verdict on its own.</p></div>
+            <div class="row-ctl"><input type="checkbox" id="set-aegis" data-setting="aegis"></div>
+          </div>
         </div>
 
         <h2 class="h-sec set-h">Threat lists and keys</h2>

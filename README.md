@@ -51,6 +51,7 @@ This repository contains no live malware or working exploits. Detection rules an
 - **Scans files and folders** (Downloads, Desktop, start-up folders, or anything you pick) and rates each one, with the reasons.
 - **Checks Windows**: weak security settings, start-up entries, services, scheduled tasks, drivers, browser extensions and browser policies, plus traces of "ClickFix" copy-and-paste attacks.
 - **Real-time alerts (optional)**: watches the folders you choose and warns when something new and risky appears, including on USB sticks and SD cards.
+- **Aegis learned check**: a small model built into Ellis compares each program's structure with millions of known clean and malicious programs. It runs offline, adds a reason with its points, and never acts on its own. Details and measured error rates are in [DETECTIONS.md](DETECTIONS.md#aegis-learned-check).
 - **Quarantine**: moves a suspicious file somewhere it can't run. You can restore it later. Without asking first, Ellis only quarantines files that are Critical *and* match known malware (a threat list or Microsoft Defender).
 - **Daily and weekly checks**: one button runs your chosen scans and checks, and Home keeps a streak.
 - **Threat lists**: uses the free abuse.ch MalwareBazaar and URLhaus lists, with your own free Auth-Key.

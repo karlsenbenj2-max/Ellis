@@ -879,7 +879,7 @@ def cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-07.4'          # bump whenever detection rules change
+RULES_REV = '2026-12-08.1'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -889,7 +889,7 @@ def verdict_gen(settings):
         ioc = 0
     y, w, _ = datetime.date.today().isocalendar()
     parts = (RULES_REV, _intel['meta'].get('updated') or '', ioc, y, w,
-             bool(settings.get('online')), bool(settings.get('defender', True)))
+             bool(settings.get('online')), bool(settings.get('defender', True)), bool(settings.get('aegis', True)))
     return hashlib.sha1(repr(parts).encode()).hexdigest()[:12]
 
 
@@ -1303,6 +1303,30 @@ def analyze_pe(r, m, size, truncated=False):
 
 
 # ----------------------------------------------------------------------------- scripts, shortcuts, documents
+# Ellis's own installed files: Aegis does not judge the running copy of Ellis (an unsigned, packed Python program
+# looks much like the packed malware the model learned from). Every other check still applies to them.
+OWN_DIR = os.path.normcase(os.path.dirname(os.path.abspath(sys.executable))) if getattr(sys, 'frozen', False) else None
+
+
+def aegis_check(r, data, size, path=None):
+    """Aegis, the offline learned check (aegis.py): soft points only, so a valid signature discounts them and they
+    never outweigh or replace hard evidence. Nothing leaves the PC."""
+    if OWN_DIR and path and '!' not in path and os.path.normcase(os.path.dirname(os.path.abspath(path))) == OWN_DIR:
+        return
+    try:
+        import aegis
+        res = aegis.score(data, size)
+        if res is None:
+            return
+        p, why = res
+        r['details']['Aegis'] = f'{p:.1%} similar to malware'
+        found = aegis.reason(p, why)
+        if found:
+            add(r, found[0], found[1])
+    except Exception:
+        pass            # a learned score is a bonus: never let it stop the scan
+
+
 class Near:
     r"""Pattern, then within `gap` characters another pattern, and so on: Near(a, (300, 'line'), b, (600, 'any'), c).
 
@@ -2546,6 +2570,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     truncated = len(data) < size
     if kind == 'pe':
         analyze_pe(r, data, size, truncated)
+        if ctx.get('aegis', True) and not truncated:
+            aegis_check(r, data, size, path)
     elif kind == 'zip':
         src = open(path, 'rb') if path else io.BytesIO(bytes(data))
         with src:
@@ -3020,6 +3046,7 @@ def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40
             break
         ctx = new_ctx()
         ctx['cancel'] = cancel
+        ctx['aegis'] = bool(settings.get('aegis', True))
         try:
             r, st = clean_result_cached(p, gen)
             if r is None:

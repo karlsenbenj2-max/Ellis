@@ -694,7 +694,7 @@ function renderSide() {
   line.querySelector('.sq').className = 'sq ' + (on ? 'on' : 'off');
   line.querySelector('span').textContent = (on ? 'Real-time protection on' : 'Real-time protection off') + (on && st.quiet ? ' · quiet mode' : '');
   line.title = on && st.quiet ? 'A full-screen app is running, so notifications are held until it closes.' : '';
-  $('side-ver').textContent = 'Version ' + (st.version || '1.2.2') + (st.is_admin ? ' · administrator' : '');
+  $('side-ver').textContent = 'Version ' + (st.version || '1.3.0') + (st.is_admin ? ' · administrator' : '');
   $('side-demo').hidden = !S.demo;
   if (B.sayKey === 'watch' || B.sayKey === 'off' || !B.sayKey) buddyIdleSay();
 }
@@ -3378,7 +3378,7 @@ async function start(api, demo) {
   const st = await refreshState();
   if (!st) {
     notice('critical', 'Could not talk to the Ellis engine. Try closing and reopening the app.', true);
-    S.state = { version: '1.2.2', settings: {}, realtime_on: false, quarantine_count: 0 };
+    S.state = { version: '1.3.0', settings: {}, realtime_on: false, quarantine_count: 0 };
   }
   S.scanning = !!(S.state && S.state.scanning);
   if (S.state && S.state.checking) beginCheck(false);
@@ -3460,7 +3460,7 @@ function makeDemoApi(mode) {
   // preview: ?demo=1&theme=legacy picks the theme; otherwise the last one used in this browser
   let theme0 = new URLSearchParams(location.search).get('theme');
   if (!THEMES.includes(theme0)) { try { theme0 = localStorage.getItem('ellis.theme'); } catch (e) { theme0 = null; } }
-  const settings = { defender: true, online: false, vt_key: '', mb_key: '', auto_quarantine: true, rt_files: true, rt_processes: true, rt_network: true, rt_persistence: true, rt_clickfix: true, rt_defender: true, tripwire: false, notify: true, start_with_windows: !first, show_clean: false, realtime: !first, ui_theme: THEMES.includes(theme0) ? theme0 : 'modern', daily_tasks: 'threat,check', rt_usb: true, explorer_menu: true, watch_folders: 'downloads,desktop', auto_intel: true, quiet_mode: true, check_reminders: true, time_zone: first ? '' : 'auto', trusted_launchers: '' };
+  const settings = { defender: true, online: false, aegis: true, vt_key: '', mb_key: '', auto_quarantine: true, rt_files: true, rt_processes: true, rt_network: true, rt_persistence: true, rt_clickfix: true, rt_defender: true, tripwire: false, notify: true, start_with_windows: !first, show_clean: false, realtime: !first, ui_theme: THEMES.includes(theme0) ? theme0 : 'modern', daily_tasks: 'threat,check', rt_usb: true, explorer_menu: true, watch_folders: 'downloads,desktop', auto_intel: true, quiet_mode: true, check_reminders: true, time_zone: first ? '' : 'auto', trusted_launchers: '' };
   const ZONES = [['Dateline Standard Time', '(UTC-12:00) International Date Line West'], ['Hawaiian Standard Time', '(UTC-10:00) Hawaii'],
     ['Pacific Standard Time', '(UTC-08:00) Pacific Time (US & Canada)'], ['Eastern Standard Time', '(UTC-05:00) Eastern Time (US & Canada)'],
     ['GMT Standard Time', '(UTC+00:00) Dublin, Edinburgh, Lisbon, London'], ['W. Europe Standard Time', '(UTC+01:00) Amsterdam, Berlin, Bern, Rome, Stockholm, Vienna'],
@@ -3481,7 +3481,7 @@ function makeDemoApi(mode) {
   const dp = new URLSearchParams(location.search);
   const days0 = first ? 0 : Math.max(0, Number(dp.get('streak') || 4) || 0);
   const st = {
-    version: '1.2.2', first_run: first, rules_agreed: !first && dp.get('agree') !== '1', settings, realtime_on: !first, scanning: false, checking: false,
+    version: '1.3.0', first_run: first, rules_agreed: !first && dp.get('agree') !== '1', settings, realtime_on: !first, scanning: false, checking: false,
     score: first ? null : 74, quarantine_count: 0, is_admin: false, defender_mode: 'active', av_name: 'Microsoft Defender Antivirus',
     app_dir: U + '\\AppData\\Local\\Ellis',
     started_hidden: false, has_onedrive: true,
@@ -4011,7 +4011,7 @@ function makeDemoApi(mode) {
       return { ok: true };
     }),
     about: () => later(() => ({
-      version: '1.2.2', python: '3.13.1', engine_rules: 412, known_bad_entries: 1873,
+      version: '1.3.0', python: '3.13.1', engine_rules: 412, known_bad_entries: 1873,
       licenses_text: 'Ellis 1.1.0\n\nThird-party software included:\n\n  pywebview      BSD 3-Clause License\n  pystray        GNU LGPL v3\n  Pillow         MIT-CMU (HPND) License\n  PyInstaller    GPL v2 with bootloader exception\n  Python         PSF License Agreement\n\n(Preview text. The installed app shows the full licence texts here.)',
     })),
   };

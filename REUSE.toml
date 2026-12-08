@@ -8,3 +8,9 @@ path = ["assets/**", "ui/*.png", "ui/*.svg", "*.md", "requirements-build.txt", "
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Riza Karlsen"
 SPDX-License-Identifier = "GPL-3.0-or-later"
+
+[[annotations]]
+path = ["aegis_model.json"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = ["2026 Riza Karlsen", "EMBER2024 authors (training data, Apache-2.0)"]
+SPDX-License-Identifier = "GPL-3.0-or-later AND Apache-2.0"

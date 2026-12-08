@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
 <#
-  Ellis build: app (onedir) -> uninstall.exe -> payload.zip -> Ellis-Setup-1.2.2.exe -> SHA-256.
+  Ellis build: app (onedir) -> uninstall.exe -> payload.zip -> Ellis-Setup-1.3.0.exe -> SHA-256.
 
   Run from any folder:
       powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
@@ -12,7 +12,7 @@
 
   Everything runs at below-normal priority. Outputs:
       dist\Ellis\                  the app folder (Ellis.exe, _internal\, uninstall.exe)
-      dist\Ellis-Setup-1.2.2.exe   the installer to hand out
+      dist\Ellis-Setup-1.3.0.exe   the installer to hand out
       dist\SHA256.txt                   its SHA-256
   Intermediate files live in build\ (work, spec, payload.zip).
 #>
@@ -24,7 +24,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 
-$Version = '1.2.2'
+$Version = '1.3.0'
 $Root    = $PSScriptRoot
 # Python 3.13: ELLIS_PYTHON if set, otherwise the one the Python launcher (py -3.13) finds.
 $Py      = $env:ELLIS_PYTHON
@@ -47,6 +47,7 @@ $Ico       = Join-Path $Root 'assets\ellis.ico'
 $Png       = Join-Path $Root 'assets\ellis-256.png'
 $Buddy     = Join-Path $Root 'assets\buddy.png'
 $Yara      = Join-Path $Root 'yara_rules\ellis.yar'
+$Aegis     = Join-Path $Root 'aegis_model.json'
 $Licenses  = Join-Path $Root 'LICENSES.txt'
 $LicDir    = Join-Path $Root 'licenses'
 $Terms     = Join-Path $Root 'TERMS.md'
@@ -124,6 +125,8 @@ $appArgs = $common + @('--onedir', '--name', 'Ellis', '--icon', $Ico,
     '--add-data', "$Ico;assets",
     '--add-data', "$Png;assets",
     '--add-data', "$Buddy;assets",
+    '--add-data', "$Aegis;.",
+    '--hidden-import', 'aegis',
     '--hidden-import', 'pystray._win32',
     $Entry)
 # YARA detection layer (optional): bundle the rules file and the yara extension,

@@ -1,0 +1,268 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Riza Karlsen
+"""Aegis, the offline learned check for programs: its hashing matches the one the model was trained with, its
+pure-Python scorer gives the scores recorded in the model file, a changed model file is refused, damaged or odd files never make it
+fail, and its points stay soft and capped. Fixtures are harmless bytes built here, the Python interpreter that runs
+the tests, and reference inputs stored in the model file; no program is run and nothing goes online."""
+import hashlib
+import json
+import math
+import os
+import random
+import shutil
+import struct
+import sys
+import unittest
+
+from tests import _env
+import aegis as A
+
+
+
+def tiny_pe(n_sections=2, imports=True, size_pad=0):
+    """A minimal, harmless 32-bit PE image: headers, a code section with a single 'ret' and an import table."""
+    e_lfanew = 0x80
+    dos = bytearray(0x80)
+    dos[0:2] = b'MZ'
+    struct.pack_into('<I', dos, 0x3c, e_lfanew)
+    opt_size = 224
+    sec_off = e_lfanew + 24 + opt_size
+    hdr_size = 0x400
+    text_rva, text_raw = 0x1000, 0x400
+    idata_rva, idata_raw = 0x2000, 0x600
+    coff = struct.pack('<4sHHIIIHH', b'PE\x00\x00', 0x14c, n_sections, 0x5f000000, 0, 0, opt_size, 0x0102)
+    opt = bytearray(opt_size)
+    struct.pack_into('<HBBIIIII', opt, 0, 0x10b, 14, 0, 0x200, 0x200, 0, text_rva, text_rva)
+    struct.pack_into('<I', opt, 28, 0x400000)
+    struct.pack_into('<IIHHHHHHIIIIHH', opt, 32, 0x1000, 0x200, 6, 0, 0, 0, 6, 0, 0, 0x3000, hdr_size, 0, 3, 0x8140)
+    struct.pack_into('<IIIIII', opt, 72, 0x100000, 0x1000, 0x100000, 0x1000, 0, 16)
+    if imports:
+        struct.pack_into('<II', opt, 96 + 8, idata_rva, 40)
+    secs = struct.pack('<8sIIIIIIHHI', b'.text', 0x10, text_rva, 0x200, text_raw, 0, 0, 0, 0, 0x60000020)
+    if n_sections > 1:
+        secs += struct.pack('<8sIIIIIIHHI', b'.idata', 0x100, idata_rva, 0x200, idata_raw, 0, 0, 0, 0, 0xC0000040)
+    img = bytearray(dos + coff + opt + secs)
+    img += b'\x00' * (hdr_size - len(img))
+    text = bytearray(0x200)
+    text[0] = 0xC3
+    img += text
+    idata = bytearray(0x200)
+    # one descriptor (kernel32.dll: ExitProcess), then a null one
+    ilt = idata_rva + 0x40
+    name = idata_rva + 0x60
+    hint = idata_rva + 0x80
+    struct.pack_into('<IIIII', idata, 0, ilt, 0, 0, name, ilt)
+    struct.pack_into('<II', idata, 0x40, hint, 0)
+    idata[0x60:0x60 + 13] = b'kernel32.dll\x00'
+    idata[0x82:0x82 + 12] = b'ExitProcess\x00'
+    img += idata
+    return bytes(img) + b'\x00' * size_pad
+
+
+class Hashing(unittest.TestCase):
+    def test_murmur3_known_answers(self):
+        # scikit-learn's murmurhash3_32(key, seed=0), which built the training features
+        for s, h in [('', 0), ('a', 1009084850), ('ab', -1681926305), ('abc', -1277324294), ('abcd', 1139631978),
+                     ('kernel32.dll:CreateFileW', -523189509), ('.text', -2097954141),
+                     ('ws2_32.dll:ordinal23', 324164109)]:
+            self.assertEqual(A.murmur3_32(s.encode()), h, s)
+
+    def test_feature_hasher_semantics(self):
+        v = [0.0] * 50
+        A.hash_into(v, 0, 50, [('.text', 1000.0), ('.rdata', 52.5), ('UPX0', 7.0)])
+        self.assertEqual([(i, x) for i, x in enumerate(v) if x], [(14, 52.5), (34, 7.0), (41, -1000.0)])
+        v = [0.0] * 1024
+        A.hash_into(v, 0, 1024, [(f, 1) for f in ('kernel32.dll:createfilew', 'user32.dll:messageboxa',
+                                                   'kernel32.dll:createfilew')], alternate_sign=False)
+        self.assertEqual([(i, x) for i, x in enumerate(v) if x], [(467, 1.0), (593, 2.0)])
+
+
+class Features(unittest.TestCase):
+    def test_tiny_pe(self):
+        raw = A.raw_features(tiny_pe())
+        self.assertIsNotNone(raw)
+        self.assertEqual(raw['header']['coff']['machine'], 'I386')
+        self.assertEqual(raw['header']['optional']['subsystem'], 'WINDOWS_CUI')
+        self.assertEqual(raw['section']['entry'], '.text')
+        self.assertEqual([s['name'] for s in raw['section']['sections']], ['.text', '.idata'])
+        self.assertEqual(raw['imports'], {'kernel32.dll': ['ExitProcess']})
+        self.assertIn('NX_COMPAT', raw['header']['optional']['dll_characteristics'])
+        v = A.vectorize(raw)
+        self.assertEqual(len(v), A.N_FEATURES)
+        self.assertFalse(any(math.isnan(x) for x in v))
+
+    @unittest.skipUnless(os.name == 'nt', 'needs a Windows program: python.exe itself')
+    def test_real_program(self):
+        with open(sys.executable, 'rb') as f:
+            b = f.read()
+        raw = A.raw_features(b, len(b))
+        self.assertIsNotNone(raw)
+        self.assertTrue(any(k.lower() == 'kernel32.dll' for k in raw['imports']))
+        self.assertGreater(raw['strings']['numstrings'], 10)
+        self.assertEqual(len(A.vectorize(raw)), A.N_FEATURES)
+
+    def test_big_files_have_missing_byte_statistics(self):
+        raw = A.raw_features(tiny_pe(size_pad=A.BYTES_CAP))
+        self.assertIsNone(raw['histogram'])
+        v = A.vectorize(raw)
+        nan = {A.FEATURE_NAMES[i].split('.')[0] for i, x in enumerate(v) if math.isnan(x)}
+        self.assertEqual(nan, {'general', 'histogram', 'strings', 'section', 'overlay'})
+        self.assertFalse(math.isnan(v[A.FEATURE_NAMES.index('general.size')]))
+        # the same rule applies to training data, which has the statistics but must not use them
+        raw2 = A.raw_features(tiny_pe())
+        raw2['general']['size'] = A.BYTES_CAP + 1
+        self.assertTrue(math.isnan(A.vectorize(raw2)[A.FEATURE_NAMES.index('histogram.0')]))
+
+    def test_not_a_program_or_only_part_of_one(self):
+        self.assertIsNone(A.raw_features(b'hello world' * 10))
+        self.assertIsNone(A.raw_features(b'MZ' + b'\x00' * 100))
+        pe = tiny_pe()
+        self.assertIsNone(A.raw_features(pe[:len(pe) // 2], len(pe)))       # truncated read
+
+    def test_damaged_programs_never_raise(self):
+        base = bytearray(tiny_pe())
+        rng = random.Random(5)
+        for _ in range(400):
+            b = bytearray(base)
+            for _ in range(rng.randint(1, 12)):
+                b[rng.randrange(0, 0x400)] = rng.randrange(256)
+            if rng.random() < 0.2:
+                b = b[:rng.randrange(0x40, len(b))]
+            raw = A.raw_features(bytes(b))
+            if raw is not None:
+                self.assertEqual(len(A.vectorize(raw)), A.N_FEATURES)
+
+    def test_float32_inputs(self):
+        v = A.vectorize(A.raw_features(tiny_pe()))
+        self.assertTrue(all(math.isnan(x) or struct.unpack('<f', struct.pack('<f', x))[0] == x for x in v))
+
+
+class Scorer(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.model = A.load_model()
+        if cls.model is None:
+            raise AssertionError('bundled Aegis model did not load: ' + A.model_error())
+
+    def test_model_is_pinned(self):
+        self.assertRegex(A.MODEL_SHA256, '^[0-9a-f]{64}$')
+        with open(A.MODEL_FILE, 'rb') as f:
+            self.assertEqual(hashlib.sha256(f.read()).hexdigest(), A.MODEL_SHA256)
+
+    def test_reference_scores(self):
+        rows = self.model.meta['check']
+        self.assertGreaterEqual(len(rows), 10)
+        for row in rows:
+            x = [0.0] * A.N_FEATURES
+            for k, val in row['x'].items():
+                x[int(k)] = float('nan') if val is None else val
+            self.assertAlmostEqual(self.model.predict(x)[0], row['p'], delta=1e-6)
+
+    def test_changed_model_refused(self):
+        d = _env.work_dir('aegis')
+        bad = os.path.join(d, 'aegis_model.json')
+        with open(A.MODEL_FILE, 'rb') as f:
+            blob = f.read()
+        with open(bad, 'wb') as f:
+            f.write(blob.replace(b'"lv":[', b'"lv":[9,', 1))
+        self.assertIsNone(A.load_model(bad))
+        self.assertIn('changed', A.model_error())
+        # a model built for a different feature layout is refused even without the hash check
+        d2 = json.loads(blob)
+        d2['feature_names_sha256'] = '0' * 64
+        with open(bad, 'w') as f:
+            json.dump(d2, f)
+        self.assertIsNone(A.load_model(bad, expect_sha256=''))
+
+    def test_score_and_explain(self):
+        r = A.score(tiny_pe())
+        self.assertIsNotNone(r)
+        p, why = r
+        self.assertTrue(0.0 <= p <= 1.0)
+        self.assertLessEqual(len(why), 3)
+        self.assertIsNone(A.score(b'not a program'))
+        self.assertIsNone(A.score(tiny_pe(), size=A.MAX_FILE + 1))
+
+    def test_points_are_soft_and_capped(self):
+        th = self.model.thresholds
+        self.assertLess(th['mild'], th['strong'])
+        self.assertIsNone(A.reason(th['mild'] / 2, []))
+        pts, text = A.reason(th['mild'], ['its section layout'])
+        self.assertEqual(pts, A.MILD_POINTS)
+        self.assertIn('Aegis', text)
+        pts, text = A.reason(min(1.0, th['strong']), [])
+        self.assertEqual(pts, A.STRONG_POINTS)
+        # on its own Aegis can reach Suspicious at most, never High
+        self.assertLess(A.STRONG_POINTS, 45)
+
+
+class InEllis(unittest.TestCase):
+    """How Ellis uses Aegis's score: one soft reason, discounted by a valid signature, never a verdict alone."""
+
+    def setUp(self):
+        import engine
+        self.E = engine
+        self.dir = _env.work_dir('aegis-engine')
+        self.path = os.path.join(self.dir, 'tool.exe')
+        with open(self.path, 'wb') as f:
+            f.write(tiny_pe())
+
+    def scan(self, p, settings=None, signer=None):
+        from unittest import mock
+        model = A.load_model()
+        with mock.patch.object(A, 'score', return_value=(p, ['its section layout'])):
+            r = self.E.analyze_file(self.path, dict(self.E.new_ctx(), aegis=(settings or {}).get('aegis', True)))
+        if signer:
+            self.E.apply_signature(r, 'Valid', signer, 'Authenticode', 'r')
+        return self.E.finalize(r), model
+
+    def aegis_reasons(self, r):
+        return [(pts, t, h) for pts, t, h in r['reasons'] if t.startswith('Aegis model')]
+
+    def test_strong_score_is_soft_and_at_most_suspicious(self):
+        r, model = self.scan(0.9999)
+        (pts, text, hard), = self.aegis_reasons(r)
+        self.assertEqual(pts, A.STRONG_POINTS)
+        self.assertFalse(hard)
+        self.assertIn('Aegis', r['details'])
+        self.assertIn(r['level'], ('low', 'medium'))
+        self.assertFalse(r['known_malware'])
+
+    def test_signature_discounts_it(self):
+        plain, _ = self.scan(0.9999)
+        signed, _ = self.scan(0.9999, signer='Example Software Ltd')
+        self.assertLess(signed['score'], plain['score'])
+
+    def test_low_score_adds_nothing_and_never_lowers(self):
+        r, _ = self.scan(0.01)
+        self.assertEqual(self.aegis_reasons(r), [])
+        self.assertTrue(all(pts >= 0 for pts, t, h in r['reasons'] if 'Aegis' in t))
+
+    def test_switched_off(self):
+        r, _ = self.scan(0.9999, settings={'aegis': False})
+        self.assertEqual(self.aegis_reasons(r), [])
+        self.assertNotIn('Aegis', r['details'])
+        self.assertNotEqual(self.E.verdict_gen({'aegis': False}), self.E.verdict_gen({'aegis': True}))
+
+    def test_hard_evidence_unchanged(self):
+        def run(with_aegis):
+            r = self.E.new_result(self.path)
+            self.E.add(r, 45, 'contains markers of known malware', True)
+            if with_aegis:
+                self.E.add(r, A.STRONG_POINTS, 'Aegis model: test')
+            self.E.apply_signature(r, 'Valid', 'Example Software Ltd', 'Authenticode', 'r')
+            return self.E.finalize(r)
+        self.assertGreaterEqual(run(True)['score'], run(False)['score'])
+        self.assertIn(('contains markers of known malware', True), [(t, h) for p, t, h in run(True)['reasons']])
+
+    def test_own_install_folder_skipped(self):
+        from unittest import mock
+        with mock.patch.object(self.E, 'OWN_DIR', os.path.normcase(self.dir)), \
+                mock.patch.object(A, 'score', return_value=(0.9999, [])) as sc:
+            r = self.E.analyze_file(self.path)
+        sc.assert_not_called()
+        self.assertEqual(self.aegis_reasons(r), [])
+
+
+if __name__ == '__main__':
+    unittest.main()

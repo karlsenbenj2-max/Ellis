@@ -9,7 +9,7 @@ import elevate as V
 
 SETTINGS_FILE = os.path.join(E.APP_DIR, 'settings.json')
 LOG_FILE = os.path.join(E.APP_DIR, 'events.log')
-DEFAULTS = {'defender': True, 'online': False, 'vt_key': '', 'mb_key': '', 'auto_quarantine': True,
+DEFAULTS = {'defender': True, 'online': False, 'aegis': True, 'vt_key': '', 'mb_key': '', 'auto_quarantine': True,
             'rt_files': True, 'rt_processes': True, 'rt_network': True, 'rt_persistence': True, 'rt_clickfix': True,
             'rt_defender': True, 'tripwire': False, 'notify': True, 'start_with_windows': False,
             'realtime': False, 'show_clean': False,     # realtime: watch was on last time; show_clean: scan table toggle

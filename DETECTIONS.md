@@ -50,6 +50,17 @@ When a command was started by a program signed by a name on your list:
 
 The launcher is found by walking the process's parent chain and checking the signature of the first program that isn't a shell. A parent can be faked, which is why the list only lowers Medium alerts.
 
+### Aegis learned check
+
+Aegis is a learned model that compares the structure of a Windows program (`.exe`, `.dll`, `.sys` and other PE files) with millions of known clean and malicious programs. It looks at the file's layout, not who made it: headers, sections, imported functions, byte statistics and printable strings. It was built from the public EMBER2024 feature set (see LICENSES.txt); no malware was downloaded or run to make it.
+
+- **Offline.** Aegis runs on your computer and sends nothing anywhere.
+- **Open.** The whole model is `aegis_model.json` in the source, and the code that reads it is `aegis.py`. Ellis checks the model file's fingerprint before using it and ignores a changed file.
+- **A reason, never a verdict.** A close match adds 20 points ("closely matches known malware"), a weaker match 10 points ("resembles malware"). Like every other heuristic, these count less for a validly signed program. On its own Aegis can rate a file **Medium** at most. It never makes a file "Listed as known malware", and never quarantines anything by itself.
+- **The reason says why.** It names the parts of the file that weighed most, for example its imports or its section layout. The match percentage is shown in the file's details.
+- **Measured mistakes.** On a held-out set of programs from 2024, about 1 clean program in 700 got the weaker reason and about 1 in 1,900 the stronger one. Unusual but legitimate programs, such as packed, protected or very old ones, are the most likely to be flagged. On the same set it caught about 88% of malicious programs, but only about a third of the harder samples in the set's "challenge" group, so a clean Aegis result means little on its own.
+- **Limits.** Aegis reads at most 256 MB of a file; above 4 MB it ignores byte and string statistics. It skips Ellis's own program files. Turn it off in **Settings > Aegis learned check**.
+
 ## Think a rating is wrong?
 
 ### If you're a user

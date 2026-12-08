@@ -1,4 +1,4 @@
-Ellis 1.2.2 - licences and notices
+Ellis 1.3.0 - licences and notices
 =======================================
 
 ELLIS
@@ -254,6 +254,24 @@ and a link to the full text is given.
    CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
    ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
    POSSIBILITY OF SUCH DAMAGE.
+
+
+10. Aegis model training data: EMBER2024
+   The Aegis model (aegis_model.json) was trained on the EMBER2024 feature
+   set: numbers and labels describing Windows programs, not the programs
+   themselves. No part of the data ships with Ellis; the model is learned
+   from it.
+   EMBER2024 - Licence: Apache License 2.0
+   https://github.com/FutureComputing4AI/EMBER2024
+   Full licence text: licenses\Apache-2.0.txt next to this file (also
+   https://www.apache.org/licenses/LICENSE-2.0).
+   Joyce, R. J., Miller, G., Roth, P., Zak, R., Zaresky-Williams, E.,
+   Anderson, H., Raff, E. and Holt, J.: "EMBER2024 - A Benchmark Dataset for
+   Holistic Evaluation of Malware Classifiers", KDD 2025.
+   Aegis reads programs the way the dataset's feature extractor does, which
+   follows pefile (MIT, Copyright (c) 2004-2024 Ero Carrera); the model file
+   includes pefile's short table of import names for three Windows
+   libraries (oleaut32, ws2_32, wsock32).
 
 
 ONLINE SERVICES (all optional, and OFF until you turn them on)
