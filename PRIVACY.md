@@ -18,6 +18,8 @@ Everything Ellis keeps is in `%LOCALAPPDATA%\Ellis`, inside your own Windows use
 
 Your VirusTotal and abuse.ch keys are encrypted with Windows (DPAPI) for your account, and are never shown to the app's page. If Windows can't encrypt a key, Ellis doesn't save it.
 
+The Aegis learned check runs entirely on your PC from the model file that ships with Ellis. It sends nothing, learns nothing from your files, and keeps nothing beyond the normal scan results.
+
 You can delete any of it at any time: close Ellis (including from the tray), then delete the folder. When you uninstall, you choose whether to delete it.
 
 ### ellis-scan on Linux and macOS
