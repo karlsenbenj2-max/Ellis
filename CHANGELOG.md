@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.1.2
 
 - **Trusted command launchers are now your choice:** Ellis no longer has a built-in trusted launcher. Ellis 1.1.1 lowered a Medium "suspicious command" alert to Info when Claude started it. Now you list the signer names you trust in Settings > Allowed files and folders > Trusted command launchers; the list is empty by default. If you relied on the old behaviour, add `Anthropic, PBC` there. Even for a trusted launcher, a command that tampers with antivirus, deletes backups or restore points, goes after saved logins or sessions, sends data to a chat bot, adds a user, clears event logs, or is heavily disguised is shown at its real level. New setting `trusted_launchers` in settings.json (older versions ignore it). Documented in [DETECTIONS.md](DETECTIONS.md); tests in `tests/test_hardening_lows.py`.
 - **Wording:** the app no longer says "Protected", "All clear" or "Nothing leaves this PC". It says what is true: "Protection on", "No problems found", and that your files stay on this PC (abuse.ch sees your key and internet address when Ellis fetches its lists). Setup's acceptance line adds "to the extent the law allows", and Setup won't let you accept terms it couldn't show you. Tests in `tests/test_wording.py`.

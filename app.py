@@ -13,7 +13,7 @@ and protect.py. The JS bridge is the `Api` class below; see SPEC.md for the cont
 import os, sys, io, re, json, time, ctypes, platform, threading, traceback, subprocess, datetime, itertools, collections
 from ctypes import wintypes
 
-VERSION = '1.1.1'
+VERSION = '1.1.2'
 APP_NAME = 'Ellis'
 WINDOW_TITLE = 'Ellis'
 FROZEN = bool(getattr(sys, 'frozen', False))
