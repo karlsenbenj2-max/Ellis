@@ -1,6 +1,12 @@
 # Ellis
 
+[![Latest release](https://img.shields.io/github/v/release/karlsenbenj2-max/Ellis)](../../releases/latest) [![Downloads](https://img.shields.io/github/downloads/karlsenbenj2-max/Ellis/total)](../../releases) [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue)](LICENSE) ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6)
+
 A free, open-source security scanner for Windows 10 and 11. It scans files, checks Windows for weak settings and for anything suspicious that starts automatically, and explains in plain words what it found and why.
+
+![Scan results in Ellis: each flagged file has a risk level, a score and the reasons behind it](docs/screenshots/results.png)
+
+<sub>Screenshots use the built-in demo with made-up files. Nothing on a real PC is shown.</sub>
 
 ## Download
 
@@ -32,6 +38,14 @@ This repository contains no live malware or working exploits. Detection rules an
 - **Harden Windows (optional)**: applies recommended Windows security settings only when you click Apply. It asks for administrator permission and saves your previous settings first, so Undo puts back exactly what was changed.
 - **Tools**: check a link without opening it, start a Microsoft Defender Offline scan, and see recommended add-ons from their official stores.
 - **Light on your PC**: scans run at low priority, pause while you type, and skip files that haven't changed since they were found clean.
+
+## Screenshots
+
+| Home | System check |
+|---|---|
+| ![Home: protection status, security score and what needs attention](docs/screenshots/overview.png) | ![System check: start-up items, browser extensions, drivers and settings, each with a risk level](docs/screenshots/check.png) |
+| **Real-time protection** | **Harden Windows** |
+| ![Real-time protection: what it watches, and the event log](docs/screenshots/realtime.png) | ![Harden Windows: recommended Windows security settings, applied only when you click Apply](docs/screenshots/harden.png) |
 
 ## Installing
 
