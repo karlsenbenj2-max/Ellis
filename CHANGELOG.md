@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.2.1
 
 - **No second agreement after installing:** agreeing to the rules in Setup (or installing with `--accept-terms`) now counts for the app too. The app asks only if you haven't agreed to this version of the rules on this PC.
 - The agreement screen shows the Ellis shield, like the setup guide.

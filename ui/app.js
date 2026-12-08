@@ -694,7 +694,7 @@ function renderSide() {
   line.querySelector('.sq').className = 'sq ' + (on ? 'on' : 'off');
   line.querySelector('span').textContent = (on ? 'Real-time protection on' : 'Real-time protection off') + (on && st.quiet ? ' · quiet mode' : '');
   line.title = on && st.quiet ? 'A full-screen app is running, so notifications are held until it closes.' : '';
-  $('side-ver').textContent = 'Version ' + (st.version || '1.2.0') + (st.is_admin ? ' · administrator' : '');
+  $('side-ver').textContent = 'Version ' + (st.version || '1.2.1') + (st.is_admin ? ' · administrator' : '');
   $('side-demo').hidden = !S.demo;
   if (B.sayKey === 'watch' || B.sayKey === 'off' || !B.sayKey) buddyIdleSay();
 }
@@ -3366,7 +3366,7 @@ async function start(api, demo) {
   const st = await refreshState();
   if (!st) {
     notice('critical', 'Could not talk to the Ellis engine. Try closing and reopening the app.', true);
-    S.state = { version: '1.2.0', settings: {}, realtime_on: false, quarantine_count: 0 };
+    S.state = { version: '1.2.1', settings: {}, realtime_on: false, quarantine_count: 0 };
   }
   S.scanning = !!(S.state && S.state.scanning);
   if (S.state && S.state.checking) beginCheck(false);
@@ -3469,7 +3469,7 @@ function makeDemoApi(mode) {
   const dp = new URLSearchParams(location.search);
   const days0 = first ? 0 : Math.max(0, Number(dp.get('streak') || 4) || 0);
   const st = {
-    version: '1.2.0', first_run: first, rules_agreed: !first && dp.get('agree') !== '1', settings, realtime_on: !first, scanning: false, checking: false,
+    version: '1.2.1', first_run: first, rules_agreed: !first && dp.get('agree') !== '1', settings, realtime_on: !first, scanning: false, checking: false,
     score: first ? null : 74, quarantine_count: 0, is_admin: false, defender_mode: 'active', av_name: 'Microsoft Defender Antivirus',
     app_dir: U + '\\AppData\\Local\\Ellis',
     started_hidden: false, has_onedrive: true,
@@ -3999,7 +3999,7 @@ function makeDemoApi(mode) {
       return { ok: true };
     }),
     about: () => later(() => ({
-      version: '1.2.0', python: '3.13.1', engine_rules: 412, known_bad_entries: 1873,
+      version: '1.2.1', python: '3.13.1', engine_rules: 412, known_bad_entries: 1873,
       licenses_text: 'Ellis 1.1.0\n\nThird-party software included:\n\n  pywebview      BSD 3-Clause License\n  pystray        GNU LGPL v3\n  Pillow         MIT-CMU (HPND) License\n  PyInstaller    GPL v2 with bootloader exception\n  Python         PSF License Agreement\n\n(Preview text. The installed app shows the full licence texts here.)',
     })),
   };
