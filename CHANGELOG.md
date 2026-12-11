@@ -4,6 +4,8 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 
 ## Unreleased
 
+- **Harder to slip past.** Seven gaps found by testing Ellis with harmless imitations of evasion tricks are closed: scripts hidden with zero bytes or UTF-32, archive names ending in a dot, encrypted files in archives shown as clean, threat-list matches inside zips, shortcut command lines with extra switches, a driver-testing signature treated as a trusted publisher, and reused results on USB drives. Details are in DETECTION-CHANGES.md.
+- **Real-time protection** no longer passes over programs and scripts whose names start with `~$` (only Office's own lock files are skipped), and checks a program again when a different file is put at the same path.
 - **A false alarm fixed.** An archive whose files Ellis cannot unpack was rated higher for every file inside, so a game's pack of 48 pictures came out as Very high risk. It is now Low and shown as "Could not fully scan", with one line saying what was not opened. If the files that cannot be unpacked are programs or scripts, that still counts against the archive.
 - **Files Ellis could not fully check are always listed.** They used to be hidden together with the clean files unless "Show clean files" was on.
 - **Wording that matches what happened.** Pixel says "Quarantined something" only when a file was moved, and "Spotted something" otherwise. A system check that could not run some checks says so. The streak reads "Daily check done N days in a row". The "Potentially unwanted" label now shows on results. The first-run pages give the full rule for automatic quarantine.

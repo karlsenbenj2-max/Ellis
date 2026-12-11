@@ -113,7 +113,7 @@ BROWSER_IMPOSTER = 'uses the name of a web browser'
 # anyone can buy a certificate with a familiar word in it.
 TRUSTED_SIGNERS = frozenset((
     'microsoft corporation', 'microsoft windows', 'microsoft windows publisher',
-    'microsoft windows hardware compatibility publisher', 'microsoft 3rd party application component',
+    'microsoft 3rd party application component',
     'microsoft windows third party application component',
     'google llc', 'google inc', 'nvidia corporation', 'valve corp', 'valve corporation', 'intel corporation',
     'apple inc', 'adobe inc', 'adobe systems incorporated', 'mozilla corporation', 'discord inc',
@@ -560,6 +560,11 @@ def human(n):
 
 def ext_of(name):
     b = name.replace('\\', '/').rsplit('/', 1)[-1]
+    # Windows drops dots and spaces from the end of a name, and "::$DATA" names the file's ordinary contents, so
+    # "run.bat." and "run.bat::$DATA" inside an archive are unpacked and run as run.bat
+    if b[-7:].lower() == '::$data':
+        b = b[:-7]
+    b = b.rstrip('. ')
     i = b.rfind('.')
     return b[i + 1:].lower().strip() if i >= 0 else ''
 
@@ -974,7 +979,12 @@ def cache_get(path, st, part):
         if not isinstance(k, list) or len(k) != 5 or k[:4] != _stat_key(st):
             return None                                     # cheap parts first: no file is opened for a miss
         v = e.get(part)
-    return v if v is not None and k[4] == file_usn(path) else None
+    if v is None:
+        return None
+    usn = file_usn(path)
+    # On Windows drives without a change number (FAT, exFAT, some shares) nothing shows that a file was rewritten
+    # with its size kept and its times put back, so nothing is reused there: the file is checked again.
+    return v if k[4] == usn and (usn or not IS_WINDOWS) else None
 
 
 def cache_put(path, st, part, value, key=None):
@@ -1015,7 +1025,7 @@ def cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-12.1'          # bump whenever detection rules change
+RULES_REV = '2026-12-12.2'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -1064,15 +1074,37 @@ def remember_clean(r, st, gen, key=None):
 
 def get_text(data, cap=4 * MB):
     b = bytes(data[:cap])
-    if b[:2] in (b'\xff\xfe', b'\xfe\xff'):
+    t = None
+    if b[:4] in (b'\xff\xfe\x00\x00', b'\x00\x00\xfe\xff') and len(b) % 4 == 0:
+        try:                                    # UTF-32 with its mark (it starts like the UTF-16 one)
+            t = b.decode('utf-32')
+        except UnicodeDecodeError:
+            pass
+    if t is not None:
+        pass
+    elif b[:2] in (b'\xff\xfe', b'\xfe\xff'):
         t = b.decode('utf-16', 'replace')
     elif b[:3] == b'\xef\xbb\xbf':
         t = b[3:].decode('utf-8', 'replace')
-    elif b.count(b'\x00') > len(b) // 4:
-        t = b.decode('utf-16-le', 'replace')
     else:
-        t = b.decode('utf-8', 'replace')
-    return t.lower()
+        # Without a mark, the first 4 KB decide: every second byte zero is UTF-16, three of four is UTF-32. Counting
+        # zero bytes over the whole file let a script hide by adding a run of them at its end, which made all of it
+        # read as two-byte gibberish while cmd.exe ran it as written.
+        head = b[:4096]
+        n = max(len(head) // 2, 1)
+        odd, even = head[1::2].count(0) / n, head[0::2].count(0) / n
+        if odd > 0.9 and even > 0.4 and len(b) % 4 == 0:
+            t = b.decode('utf-32-le', 'replace')
+        elif even > 0.9 and odd > 0.4 and len(b) % 4 == 0:
+            t = b.decode('utf-32-be', 'replace')
+        elif odd > 0.6 and even < 0.2:
+            t = b.decode('utf-16-le', 'replace')
+        elif even > 0.6 and odd < 0.2:
+            t = b.decode('utf-16-be', 'replace')
+        else:
+            t = b.decode('utf-8', 'replace')
+    # a zero character is nothing to the programs that run scripts, so one inside a word must not split it here
+    return t.replace('\x00', '').lower() if '\x00' in t else t.lower()
 
 
 # ----------------------------------------------------------------------------- name / location / download checks
@@ -1136,6 +1168,22 @@ def ioc_checks(r, path):
         for f in IOCS['folders']:
             if f'\\{f}\\' in pl:
                 add(r, 45, f'is inside a folder used by known malware ("{f}")', True)
+
+
+def listed_hash(r, data):
+    """For a file read out of an archive: is its fingerprint on the user's threat list or the abuse.ch list? A listed
+    sample is the same sample when it is zipped."""
+    if not (INTEL_HASHES or IOCS['sha256'] or IOCS['sha1'] or IOCS['md5']):
+        return
+    sha = hashlib.sha256(data).hexdigest()
+    if sha in IOCS['sha256'] or IOCS['sha1'] and hashlib.sha1(data).hexdigest() in IOCS['sha1'] \
+            or IOCS['md5'] and hashlib.md5(data).hexdigest() in IOCS['md5']:
+        r['known_malware'] = True
+        add(r, 95, 'matches a malware sample on your threat list', True)
+    if sha in INTEL_HASHES:
+        r['known_malware'] = True
+        fam = INTEL_FAMILY.get(sha)
+        add(r, 95, 'is on the abuse.ch list of malware samples' + (f' ({fam})' if fam else ''), True)
 
 
 def zone_info(path):
@@ -1924,6 +1972,9 @@ def analyze_script(r, data, name):
         add(r, 10, 'encoded script (.' + ext + ') - hides its code on purpose')
 
 
+_CMD_RUNS = r'cmd(\.exe)?\b(?:[^|&;]{0,300}?(?<![\w:]))?\s*/[ckr](?![\w\\/.-])'
+
+
 def analyze_lnk(r, data):
     b = bytes(data[:2 * MB])
     # tabs and line breaks count as part of a string: shortcuts in the wild pad their command with those, not only
@@ -1932,7 +1983,9 @@ def analyze_lnk(r, data):
     strs += [s.decode('latin1') for s in re.findall(rb'[\x09-\x0d\x20-\x7e]{6,}', b)]
     t = ' '.join(strs).lower()
     r['details']['shortcut text'] = ' | '.join(' '.join(s.split()) for s in strs if len(s.strip()) > 3)[:300]
-    if re.search(r'(powershell|pwsh|cmd(\.exe)?\s*/[ck]|mshta|wscript|cscript|rundll32|regsvr32|certutil|bitsadmin|'
+    # cmd takes other switches before the one that runs a command (/q /c, /v:on /c, /d /s /c), /r means /c, and a
+    # real shortcut keeps its working folder between the program and its arguments
+    if re.search(r'(powershell|pwsh|' + _CMD_RUNS + r'|mshta|wscript|cscript|rundll32|regsvr32|certutil|bitsadmin|'
                  r'curl(\.exe)?|msiexec|forfiles|conhost)', t):
         # "powershell -File C:\Scripts\backup.ps1" or "wscript C:\Scripts\logon.vbs" is how people make a shortcut to
         # their own script. It runs a file that Ellis rates by itself; nothing is hidden in the shortcut.
@@ -1940,7 +1993,7 @@ def analyze_lnk(r, data):
             or re.search(r'(wscript|cscript)(\.exe)?"?\s+(//\w+\s+){0,3}"?[a-z]:\\[^|&;"]{1,260}\.(vbs|js|wsf)\b', t)
         tricks = re.search(r'\s-e(nc|ncodedcommand)?\s|\s-c(ommand)?\s|-w(indowstyle)?\s+h|\biex\b|invoke-|https?:|'
                            r'frombase64|downloadstring|mshta|rundll32|regsvr32|certutil|bitsadmin|curl|msiexec|forfiles|'
-                           r'conhost|cmd(\.exe)?\s*/[ck]|[|&;]', t)
+                           r'conhost|' + _CMD_RUNS + r'|[|&;]', t)
         if plain and not tricks:
             add(r, 10, 'shortcut that runs a script file')
         else:
@@ -2419,6 +2472,7 @@ def analyze_zip(r, src, name, ctx, depth):
             continue
         sub = new_result(r['path'] + '!' + mname, zi.file_size)
         sub['name'] = os.path.basename(mname)
+        listed_hash(sub, data)
         try:
             analyze_blob(sub, mname, data, ctx, depth + 1, size=zi.file_size)
         except Exception as e:
@@ -2438,6 +2492,8 @@ def analyze_zip(r, src, name, ctx, depth):
         add(r, 30, f'password-protected archive hiding {enc_exec} program/script file(s) - antivirus cannot look inside')
     elif enc:
         add(r, 6, 'password-protected archive (contents cannot be checked)')
+    if enc:
+        r['incomplete'] = True                  # never "No threats found" for files nobody could read
     if dangerous_names:
         add(r, 5, f'contains {len(dangerous_names)} program/script file(s), e.g. {dangerous_names[0][:60]}')
     if len(dangerous_names) == 1 and len(infos) <= 3 and ext == 'zip':

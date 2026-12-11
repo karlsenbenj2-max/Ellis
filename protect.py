@@ -114,6 +114,27 @@ def load_settings():
     return s
 
 
+OFFICE_LOCK_EXT = frozenset(('doc', 'docx', 'docm', 'dot', 'dotx', 'dotm', 'xls', 'xlsx', 'xlsm', 'xlsb', 'xlt', 'xltx',
+                             'xltm', 'ppt', 'pptx', 'pptm', 'pps', 'ppsx', 'pot', 'potx', 'rtf', 'odt', 'ods', 'odp',
+                             'vsd', 'vsdx'))
+
+
+def office_lock_file(path):
+    """The small "~$name.docx" file Office keeps beside an open document. The watch passes over those, and only
+    those: "~$" in front of a program or script name is not a lock file."""
+    return os.path.basename(path).startswith('~$') and E.ext_of(path) in OFFICE_LOCK_EXT
+
+
+def program_key(path):
+    """What a started program is remembered by, so that it is checked once: its path, size and modified time. A
+    different program put at the same path is then checked again."""
+    try:
+        st = os.stat(path)
+        return f'{path.lower()}|{st.st_size}|{st.st_mtime_ns}'
+    except OSError:
+        return path.lower()
+
+
 SCRUB_MARK = os.path.join(E.APP_DIR, '.keys-cleaned')
 
 
@@ -1194,7 +1215,7 @@ class Monitor(threading.Thread):
         now = self.snapshot_files(roots)
         changed = 0
         for p, sig in now.items():
-            if p.lower().endswith(E.TEMP_DL) or os.path.basename(p).startswith('~$'):
+            if p.lower().endswith(E.TEMP_DL) or office_lock_file(p):
                 continue
             if self.seen_files.get(p) != sig or p in self.pending:
                 # the folder listing can lag while a file is still open for writing, so ask the file itself
@@ -1273,8 +1294,8 @@ class Monitor(threading.Thread):
             path = p['path']
             if path and E.user_writable(path):
                 self.chains.ran(p['pid'], p.get('ppid'), path)
-            if path and E.user_writable(path) and path.lower() not in self.checked_exes:
-                self.checked_exes[path.lower()] = True
+            if path and E.user_writable(path) and program_key(path) not in self.checked_exes:
+                self.checked_exes[program_key(path)] = True
                 self.queue_scan(path, f'Program started (PID {p["pid"]})', urgent=True)
 
     # --- programs from user folders opening internet connections for the first time

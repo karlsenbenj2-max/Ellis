@@ -4,6 +4,18 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-12.2
+
+Gaps found by testing Ellis with harmless imitations of known evasion tricks:
+
+- **Hidden scripts:** a script with zero bytes added to its end, or inside its words, or saved as UTF-32, was read as gibberish and rated Low. Ellis now works out the text encoding from the start of the file, reads UTF-32, and drops zero characters.
+- **Archive names:** a file inside an archive named `run.bat.` or `run.bat::$DATA` is unpacked by Windows as `run.bat`. Ellis now reads the name the same way and checks it as a script.
+- **Encrypted files inside an archive** always make the result "Could not fully scan", never "No threats found".
+- **Threat lists inside archives:** a file inside a zip is now compared with your threat list and the abuse.ch list, as a file outside one is.
+- **Shortcuts:** `cmd /q /c`, `cmd /v:on /c`, `cmd /r` and a shortcut with a working folder set are now seen as running a command line. Before, only `cmd /c` and `cmd /k` were.
+- **Publishers:** "Microsoft Windows Hardware Compatibility Publisher" is no longer on the built-in publisher list. Microsoft uses that name to sign other companies' drivers, so it does not say who wrote the driver. Such a signature still lowers a score like any other valid signature.
+- **Drives without change numbers:** on FAT and exFAT drives (most USB sticks), Ellis no longer reuses an earlier clean result, because a rewritten file cannot be told from an unchanged one there.
+
 ## 2026-12-12.1
 
 - **Fewer false alarms:** files inside an archive that Ellis cannot unpack (a newer packing method, a damaged entry) are now reported once, as "could not open ... and N more". Before, every such file added its own points, so a pack of pictures could reach Very high risk for nothing else. Found on a game's texture pack (`Assets.zip`, 48 pictures), which went from Critical 100 to Low, shown as "Could not fully scan".
