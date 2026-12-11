@@ -1120,3 +1120,11 @@ html.no-intro .intro { display: none; }
 .update-notes { margin: 4px 0 10px; }
 .update-notes summary { cursor: pointer; }
 .update-notes pre { white-space: pre-wrap; word-break: break-word; max-height: 16em; overflow: auto; margin: 8px 0 0; font: inherit; font-size: .92em; opacity: .9; }
+
+/* Real-time > Protection layers (what each agent can honestly do) */
+.layers { margin: 4px 0 14px; }
+.layer-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.layer { display: grid; grid-template-columns: minmax(12em, 1.4fr) auto 1fr; gap: 2px 14px; align-items: center; padding: 8px 10px; border: 1px solid var(--line, rgba(127,127,127,.25)); border-radius: 6px; }
+.layer .hint { grid-column: 1 / -1; margin: 0; }
+.layer-can { opacity: .85; font-size: .92em; }
+.layer-planned { opacity: .7; }

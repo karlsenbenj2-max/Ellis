@@ -18,6 +18,8 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Report wrong rating** button in a file's details. It opens the public GitHub form filled in with the file's SHA-256, rating and reasons only, never its name or folder. You check it before posting.
 - **Detection changes are logged publicly** in [DETECTION-CHANGES.md](DETECTION-CHANGES.md), one entry per rules version.
 - Settings shows when each threat list (MalwareBazaar, URLhaus, ThreatFox) last updated, and why one failed.
+- **Protection layers** on the Real-time page show each part of Ellis (Aegis, Sentinel, Gatekeeper, Rewind, Spectre) and what it can honestly do: detect after the fact, block, restore, or not built yet. It also shows whether each one is on, off or offline.
+- A real-time check that fails 5 times in 10 minutes rests for 10 minutes and shows as offline, rather than retrying every 2 seconds. The same alert about the same file within 2 minutes is shown once, not repeatedly.
 - **Fewer false alarms:** window toolkit libraries such as Tk count keyboard and screen functions at half weight, and documentation that says "local state" is no longer taken for a password stealer.
 
 

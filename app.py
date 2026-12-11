@@ -602,6 +602,7 @@ class Core:
                 'rules_agreed': self.rules_agreed(),
                 'has_onedrive': bool(od and os.path.isdir(od)),
                 'realtime_on': self.realtime_on(), 'protection': self.protection(),
+                'layers': self.layers(),
                 'scanning': bool(self.scan_busy), 'checking': bool(self.checking),
                 'scan_paused': bool(self.scan_busy and not self.scan_run.is_set()),
                 'score': lc.get('score') if isinstance(lc, dict) else None, 'quarantine_count': self.quarantine_count(),
@@ -682,6 +683,13 @@ ConvertTo-Json -Compress -InputObject $o
         d = self.defender
         pending = not d.get('answered') and time.time() - self.started_ts < 120
         return P.protection_summary(on, m.status() if on and m else None, d.get('mode'), pending)
+
+    def layers(self):
+        """Each protection agent and what it can honestly do right now (singularity.layers)."""
+        import singularity as SG
+        m = self.monitor
+        st = m.status() if self.realtime_on() and m else None
+        return SG.layers(self.settings, st, (st or {}).get('paused') or {})
 
     def publish_protection(self, quiet=False):
         """Sends the summary to the page and the tray when it changed. A drop from Protected that the user did not

@@ -6,6 +6,7 @@ from ctypes import wintypes
 import engine as E
 import syscheck as S
 import elevate as V
+import singularity as SG
 
 SETTINGS_FILE = os.path.join(E.APP_DIR, 'settings.json')
 LOG_FILE = os.path.join(E.APP_DIR, 'events.log')
@@ -870,6 +871,8 @@ class Monitor(threading.Thread):
         self.stop_ev = threading.Event()
         self.started_at = self.beat = time.time()
         self.health = {}                    # check name -> {'ok_at': time, 'fails': in a row, 'error': last error}
+        self.breaker = SG.Breaker()          # pauses a check that keeps failing (safety rule A4)
+        self.dedup = SG.Dedup()              # one finding about one thing is reported once (A8)
         self.start_error = ''
         self.scan_q, self.scan_keys = collections.deque(), set()
         self.scan_cv = threading.Condition()
@@ -895,12 +898,15 @@ class Monitor(threading.Thread):
         a row."""
         now = time.time()
         checks = {}
+        paused = self.breaker.paused()
         for name, key, every in self.CHECKS:
             h = self.health.get(name) or {}
             checks[name] = {'enabled': bool(self.settings.get(key, True)),
-                            'ok': h.get('fails', 0) < self.FAILS_TO_REPORT, 'error': h.get('error', '')}
+                            'ok': h.get('fails', 0) < self.FAILS_TO_REPORT and name not in paused,
+                            'error': h.get('error', '') + (' (paused for a while after failing repeatedly)'
+                                                           if name in paused else '')}
         return {'alive': self.is_alive() and not self.stop_ev.is_set(), 'beat_age': now - self.beat,
-                'start_error': self.start_error, 'queued': len(self.scan_q), 'checks': checks}
+                'start_error': self.start_error, 'queued': len(self.scan_q), 'checks': checks, 'paused': paused}
 
     # --- the file-scan queue
     def queue_scan(self, path, why, urgent=False):
@@ -978,6 +984,10 @@ class Monitor(threading.Thread):
         self.watchers = {}
 
     def say(self, level, title, detail='', path='', result=None):
+        if level in ('medium', 'high', 'critical'):
+            if self.dedup.seen(SG.event_key(level, title, path)):
+                log_event('info', 'repeat, not shown again: ' + title + (f' [{path}]' if path else ''))
+                return
         self.emit({'time': datetime.datetime.now().strftime('%H:%M:%S'), 'level': level, 'title': title,
                    'detail': detail, 'path': path, 'result': result})
         log_event(level, title + (f' [{path}]' if path else ''))
@@ -1040,9 +1050,11 @@ class Monitor(threading.Thread):
                 tick += 1
                 self.beat = time.time()
                 for name, key, every in self.CHECKS:
-                    if tick % every or not s.get(key, True):
+                    if tick % every or not s.get(key, True) or not self.breaker.allowed(name):
                         continue
-                    self.run_check(name)
+                    if self.breaker.record(name, self.run_check(name)):
+                        log_event('error', f'{name} monitor failed {SG.TRIP_FAILS} times in 10 minutes: '
+                                           f'paused for 10 minutes, then tried again')
                 try:
                     self.poll_retries()
                     if tick % 5 == 0 and TOAST['held']:

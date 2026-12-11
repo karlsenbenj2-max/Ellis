@@ -1,0 +1,128 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Riza Karlsen
+"""Singularity: the coordinator for Ellis's protection agents (milestone M1, report-only).
+
+What it does today:
+- names the agents and says honestly what each one can do: block before a program runs, detect after the fact,
+  restore files, or not built yet (goal G6);
+- keeps each agent's health from its checks, with a circuit breaker: a check that fails again and again is paused
+  for a while and shown as offline, so a broken check can't keep the PC busy (safety rule A4);
+- counts one event once: the same finding about the same thing is not reported twice in a short time, even when two
+  checks see it (safety rule A8).
+
+Nothing here blocks, quarantines or changes anything. Every agent that could act starts in report-only mode."""
+import threading
+import time
+
+# Agent, what it can do today, and which real-time checks belong to it.
+#   'detects'  - sees threats after a file appears or a program has started
+#   'restores' - can put files back
+#   'blocks'   - can stop a program before it runs
+#   'planned'  - not built yet
+AGENTS = {
+    'Aegis': {'role': 'File scanner', 'can': 'detects', 'checks': ('files', 'drives'),
+              'what': 'Scans new files, USB drives and programs you run, with the rules and the learned check.'},
+    'Sentinel': {'role': 'Behaviour monitoring', 'can': 'detects',
+                 'checks': ('processes', 'clickfix', 'network', 'persistence', 'defender', 'ransom', 'tripwire'),
+                 'what': 'Watches programs as they start, start-up entries, connections and mass file changes. '
+                         'It warns after something has started; it does not stop it.'},
+    'Gatekeeper': {'role': 'Checks before a program runs', 'can': 'planned', 'checks': (),
+                   'what': 'Not built yet. Windows offers no way to stop a program starting without a driver or '
+                           'App Control policies, which need your permission (see the backlog, milestone M2).'},
+    'Rewind': {'role': 'Ransomware recovery', 'can': 'planned', 'checks': (),
+               'what': 'Not built into the app yet. Keep backups or OneDrive version history.'},
+    'Spectre': {'role': 'New and rare software', 'can': 'planned', 'checks': (),
+                'what': 'Not built yet.'},
+}
+CHECK_AGENT = {c: a for a, info in AGENTS.items() for c in info['checks']}
+
+TRIP_FAILS = 5                 # failures ...
+TRIP_WINDOW = 600.0            # ... within this many seconds open the circuit
+PAUSE = 600.0                  # how long a tripped check rests before it is tried again
+DEDUP_WINDOW = 120.0           # the same finding about the same thing within this time is reported once
+
+
+class Breaker:
+    """Per-check circuit breaker. allowed(name) is False while the check rests after repeated failures."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.fails = {}            # name -> [times]
+        self.paused_until = {}     # name -> time
+        self.trips = {}            # name -> how many times it tripped
+        self.lock = threading.Lock()
+
+    def allowed(self, name):
+        with self.lock:
+            until = self.paused_until.get(name)
+            if until is None:
+                return True
+            if self.clock() >= until:
+                del self.paused_until[name]
+                self.fails[name] = []
+                return True
+            return False
+
+    def record(self, name, ok):
+        """Returns True when this failure opened the circuit."""
+        now = self.clock()
+        with self.lock:
+            if ok:
+                self.fails[name] = []
+                return False
+            f = [t for t in self.fails.get(name, []) if now - t <= TRIP_WINDOW] + [now]
+            self.fails[name] = f
+            if len(f) >= TRIP_FAILS and name not in self.paused_until:
+                self.paused_until[name] = now + PAUSE
+                self.trips[name] = self.trips.get(name, 0) + 1
+                return True
+            return False
+
+    def paused(self):
+        now = self.clock()
+        with self.lock:
+            return {n: max(0, int(u - now)) for n, u in self.paused_until.items() if u > now}
+
+
+class Dedup:
+    """seen(key) is True when the same key was reported within DEDUP_WINDOW."""
+
+    def __init__(self, clock=time.monotonic, limit=5000):
+        self.clock, self.limit = clock, limit
+        self.last = {}
+        self.lock = threading.Lock()
+
+    def seen(self, key):
+        now = self.clock()
+        with self.lock:
+            t = self.last.get(key)
+            self.last[key] = now
+            if len(self.last) > self.limit:
+                self.last = {k: v for k, v in self.last.items() if now - v <= DEDUP_WINDOW}
+            return t is not None and now - t <= DEDUP_WINDOW
+
+
+def event_key(level, title, path=''):
+    """A stable name for one finding about one thing. Numbers in the title (counts, PIDs, times) are ignored, so
+    "12 files changed" and "13 files changed" about the same folder are the same finding."""
+    import re
+    return (str(level), re.sub(r'\d+', '#', str(title)).strip().lower(), str(path or '').strip().lower())
+
+
+def layers(settings, mon_status, breaker_paused):
+    """[{name, role, can, state, what}] for the UI. state: 'on', 'off', 'offline' (failing or paused), or 'planned'."""
+    checks = (mon_status or {}).get('checks') or {}
+    alive = bool(mon_status and mon_status.get('alive'))
+    out = []
+    for name, info in AGENTS.items():
+        if info['can'] == 'planned':
+            state = 'planned'
+        elif not alive:
+            state = 'off'
+        else:
+            mine = [c for c in info['checks'] if c in checks]
+            enabled = [c for c in mine if checks[c].get('enabled')]
+            bad = [c for c in enabled if not checks[c].get('ok', True) or c in breaker_paused]
+            state = 'off' if not enabled else 'offline' if bad else 'on'
+        out.append({'name': name, 'role': info['role'], 'can': info['can'], 'state': state, 'what': info['what']})
+    return out

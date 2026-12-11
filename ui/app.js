@@ -1472,6 +1472,23 @@ function renderRealtime() {
     const inp = $('rt-' + k);
     if (inp) inp.checked = !!curVal(k);
   }
+  renderLayers();
+}
+
+const LAYER_CAN = { detects: 'Detects after the fact', blocks: 'Blocks before it runs', restores: 'Restores files', planned: 'Not built yet' };
+const LAYER_STATE = { on: ['ok', 'On'], off: ['', 'Off'], offline: ['warn', 'Offline'], planned: ['', 'Planned'] };
+function renderLayers() {
+  const list = $('layer-list');
+  if (!list) return;
+  const layers = (S.state && S.state.layers) || [];
+  list.replaceChildren(...layers.map((l) => {
+    const [cls, word] = LAYER_STATE[l.state] || ['', l.state];
+    return h('li', { class: 'layer layer-' + l.state },
+      h('span', { class: 'layer-name' }, h('b', null, l.name), ' ', h('span', { class: 'mut' }, l.role)),
+      h('span', { class: 'chip ' + cls }, h('i', { 'aria-hidden': 'true' }), word),
+      h('span', { class: 'layer-can' }, LAYER_CAN[l.can] || l.can),
+      h('p', { class: 'hint' }, l.what));
+  }));
 }
 
 async function loadHistory() {
@@ -3502,7 +3519,14 @@ function makeDemoApi(mode) {
   const dp = new URLSearchParams(location.search);
   const days0 = first ? 0 : Math.max(0, Number(dp.get('streak') || 4) || 0);
   const st = {
-    version: '1.3.0', first_run: first, rules_agreed: !first && dp.get('agree') !== '1', settings, realtime_on: !first, scanning: false, checking: false,
+    version: '1.3.0', first_run: first, rules_agreed: !first && dp.get('agree') !== '1', settings, realtime_on: !first,
+    layers: [
+      { name: 'Aegis', role: 'File scanner', can: 'detects', state: 'on', what: 'Scans new files, USB drives and programs you run, with the rules and the learned check.' },
+      { name: 'Sentinel', role: 'Behaviour monitoring', can: 'detects', state: 'on', what: 'Watches programs as they start, start-up entries, connections and mass file changes. It warns after something has started; it does not stop it.' },
+      { name: 'Gatekeeper', role: 'Checks before a program runs', can: 'planned', state: 'planned', what: 'Not built yet.' },
+      { name: 'Rewind', role: 'Ransomware recovery', can: 'planned', state: 'planned', what: 'Not built into the app yet. Keep backups or OneDrive version history.' },
+      { name: 'Spectre', role: 'New and rare software', can: 'planned', state: 'planned', what: 'Not built yet.' },
+    ], scanning: false, checking: false,
     score: first ? null : 74, quarantine_count: 0, is_admin: false, defender_mode: 'active', av_name: 'Microsoft Defender Antivirus',
     app_dir: U + '\\AppData\\Local\\Ellis',
     started_hidden: false, has_onedrive: true,
