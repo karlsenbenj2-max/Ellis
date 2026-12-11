@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Riza Karlsen
 """Aegis model updates without a new version of Ellis. GitHub is never contacted: the release answer and the
 downloads are fixed test data."""
+import datetime
 import hashlib
 import json
 import os
@@ -22,10 +23,15 @@ def release(with_model=True, model_url=None):
     return {'tag_name': 'v1.4.0', 'assets': assets, 'body': ''}
 
 
+FIRST_MODEL_SHA256 = '4be32714bc44e10a94ec81aad3f5dbeba05674ec01943b221eb4485b971b8b6e'   # shipped in 1.3.0, no date
+
+
 def model_blob(released='2027-01-15', **change):
     with open(aegis.MODEL_FILE, 'rb') as f:
         d = json.loads(f.read())
-    d['released'] = released
+    d.pop('released', None)
+    if released is not None:
+        d['released'] = released
     d.update(change)
     return json.dumps(d).encode()
 
@@ -85,6 +91,39 @@ class ModelUpdate(unittest.TestCase):
         res, _ = self.fetch(model_blob('2026-06-01'))
         self.assertFalse(res['updated'])
         self.assertEqual(aegis.active_model().meta['released'], '2027-01-15')
+
+    def test_release_stamp_sorts_in_time_order(self):
+        utc = datetime.timezone.utc
+        early = aegis.release_stamp(datetime.datetime(2027, 1, 15, 3, 4, 5, tzinfo=utc))
+        late = aegis.release_stamp(datetime.datetime(2027, 1, 15, 21, 0, 0, tzinfo=utc))
+        self.assertEqual(early, '2027-01-15T03:04:05Z')
+        self.assertLess(early, late)                            # two models on one day still have an order
+        self.assertLess('2027-01-15', early)                    # and a date alone sorts before any time that day
+        self.assertLess(late, '2027-01-16')
+        there = datetime.timezone(datetime.timedelta(hours=10, minutes=30))
+        self.assertEqual(aegis.release_stamp(datetime.datetime(2027, 1, 15, 13, 34, 5, tzinfo=there)), early)
+
+    def test_model_stamped_by_the_export_tool_is_installed(self):
+        """The export tool writes aegis.release_stamp() into every model. Without it no retrained model could ever
+        replace the one in use: each was downloaded and then refused as "not newer"."""
+        stamp = aegis.release_stamp()
+        res, _ = self.fetch(model_blob(stamp))
+        self.assertEqual(res, {'ok': True, 'updated': True})
+        self.assertEqual(aegis.active_model().meta['released'], stamp)
+
+    def test_model_without_a_usable_date_is_refused(self):
+        for released in (None, '', '15/01/2027', 'tomorrow', '2027-1-5', 20270115):
+            res, _ = self.fetch(model_blob(released))
+            self.assertFalse(res['updated'], released)
+            self.assertIn('does not say when it was released', res['note'])
+            self.assertIsNone(aegis._active)
+
+    def test_a_retrained_bundled_model_carries_a_release_date(self):
+        """The model published with a release is the bundled one, so a retrained model must carry a date before it
+        is bundled. Only the first model (1.3.0) has none; any dated model counts as newer than it."""
+        if aegis.MODEL_SHA256 != FIRST_MODEL_SHA256:
+            self.assertTrue(aegis._released(aegis.load_model()),
+                            'aegis_model.json has no "released" date: export it again with export.py')
 
     def test_same_model_is_not_downloaded(self):
         self.fetch(self.newer)

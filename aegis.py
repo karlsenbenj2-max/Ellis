@@ -11,7 +11,7 @@ The features follow the EMBER2024 layout and pefile's reading rules, so the ship
 saw its data. The model file is pinned by SHA-256 and also carries a few reference inputs with their expected scores,
 which the tests use to check this scorer.
 """
-import os, re, sys, json, math, struct, hashlib, collections
+import os, re, sys, json, math, struct, hashlib, datetime, collections
 from array import array
 
 MB = 1024 * 1024
@@ -65,7 +65,9 @@ OPTIONAL_KEYS = ['major_image_version', 'minor_image_version', 'major_linker_ver
                  'sizeof_heap_commit', 'address_of_entrypoint', 'base_of_code', 'image_base', 'section_alignment',
                  'checksum', 'number_of_rvas_and_sizes']
 
-# the EMBER2024 string patterns (searched once per printable string; the count is how many strings match)
+# the EMBER2024 string patterns (searched once per printable string; the count is how many strings match).
+# They are copied exactly, slips included ('email_addr' is the MAC pattern again, 'KHEY_', 'onlick'): the model
+# was trained on what these count, so "correcting" one here would feed it numbers it has never seen.
 STRING_PATTERNS = {
     'url': r"\b(?:http|https|ftp):\/\/[a-zA-Z0-9-._~:?#[\]@!$&'()*+,;=]+",
     'ipv4_addr': r'\b(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\b',
@@ -798,8 +800,20 @@ def model_error():
     return _model_error
 
 
+_STAMP = re.compile(r'\d{4}-\d\d-\d\d(?:T\d\d:\d\d:\d\dZ)?\Z')
+
+
+def release_stamp(when=None):
+    """The "released" value the export tool writes into every model: UTC, in a form that sorts in time order when
+    compared as text. Models are told apart by it, so one without it can never replace the model in use."""
+    when = when or datetime.datetime.now(datetime.timezone.utc)
+    return when.astimezone(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
 def _released(mdl):
-    return str(mdl.meta.get('released') or '') if mdl else ''
+    """When a model was released, or '' if it does not say (the 1.3.0 model) or says it some other way."""
+    s = mdl.meta.get('released') if mdl else None
+    return s if isinstance(s, str) and _STAMP.match(s) else ''
 
 
 def install_model(blob, sha, models_dir):
@@ -810,7 +824,9 @@ def install_model(blob, sha, models_dir):
     except (ValueError, KeyError, TypeError) as e:
         return f'the new model does not fit this version of Ellis ({str(e)[:80]})'
     cur = active_model()
-    if not _released(mdl) or _released(mdl) <= _released(cur):
+    if not _released(mdl):
+        return 'the new model does not say when it was released'
+    if _released(mdl) <= _released(cur):
         return 'the new model is not newer than the one in use'
     os.makedirs(models_dir, exist_ok=True)
     path = os.path.join(models_dir, 'aegis_model.json')

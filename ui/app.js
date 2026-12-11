@@ -2894,7 +2894,7 @@ function handleEvent(ev) {
     case 'update_state':
       if (S.state && ev.update) { S.state.update = ev.update; renderUpdate(); }
       break;
-    case 'update_progress':
+    case 'ellis_update_progress':
       S.updatePct = ev.total ? Math.floor(100 * ev.done / ev.total) : null;
       renderUpdate();
       break;
@@ -3976,7 +3976,7 @@ function makeDemoApi(mode) {
     read_log: (n) => later(() => {
       const L = [];
       const base = now - 3 * 86400e3;
-      const lines = [['INFO', 'Ellis 1.1.0 started'], ['INFO', 'real-time protection on'], ['ACTION', 'quarantined ' + DL + '\\Invoice_Nov_2026.pdf.exe'], ['ALERT', 'Win+R command: ' + DEMO_CMD + ''],
+      const lines = [['INFO', 'Ellis 1.3.0 started'], ['INFO', 'real-time protection on'], ['ACTION', 'quarantined ' + DL + '\\Invoice_Nov_2026.pdf.exe'], ['ALERT', 'Win+R command: ' + DEMO_CMD + ''],
         ['INFO', 'quick scan: 3412 files, 1 high, 2 medium'], ['INFO', 'system check: score 74'], ['ALERT', 'new start-up entry: Run\\Updater -> ' + U + '\\AppData\\Roaming\\qvx3k1\\updater.exe'], ['INFO', 'checked new download: VSCodeUserSetup-x64-1.96.2.exe (clean)']];
       for (let i = 0; i < 40; i++) {
         const [lv, tx] = lines[i % lines.length];
@@ -4062,7 +4062,7 @@ function makeDemoApi(mode) {
     }),
     about: () => later(() => ({
       version: '1.3.0', python: '3.13.1', engine_rules: 412, known_bad_entries: 1873,
-      licenses_text: 'Ellis 1.1.0\n\nThird-party software included:\n\n  pywebview      BSD 3-Clause License\n  pystray        GNU LGPL v3\n  Pillow         MIT-CMU (HPND) License\n  PyInstaller    GPL v2 with bootloader exception\n  Python         PSF License Agreement\n\n(Preview text. The installed app shows the full licence texts here.)',
+      licenses_text: 'Ellis 1.3.0\n\nThird-party software included:\n\n  pywebview      BSD 3-Clause License\n  pystray        GNU LGPL v3\n  Pillow         MIT-CMU (HPND) License\n  PyInstaller    GPL v2 with bootloader exception\n  Python         PSF License Agreement\n\n(Preview text. The installed app shows the full licence texts here.)',
     })),
   };
 }

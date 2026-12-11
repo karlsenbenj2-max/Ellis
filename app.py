@@ -1792,6 +1792,8 @@ ConvertTo-Json -Compress -InputObject $o
             P.log_event('info', 'Aegis model updated from the latest release')
         elif not res.get('ok'):
             P.log_event('error', 'Aegis model update: ' + res.get('error', ''))
+        elif res.get('note'):
+            P.log_event('info', 'Aegis model in the latest release was not used: ' + res['note'])
         return res
 
     def update_install(self, silent=False):
@@ -1817,7 +1819,7 @@ ConvertTo-Json -Compress -InputObject $o
             def progress(done, total):
                 if time.time() - last[0] >= 0.5:
                     last[0] = time.time()
-                    self.emit('update_progress', done=done, total=total)
+                    self.emit('ellis_update_progress', done=done, total=total)
             path = U.download(info, self.UPDATE_DIR, progress=progress)
         except U.UpdateError as e:
             P.log_event('error', f'update download: {e}')
