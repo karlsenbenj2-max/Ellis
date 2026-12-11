@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Riza Karlsen
+"""Trust signals: every rules version is in the public log, the "Report wrong rating" form carries no file names or
+folders, and each threat list's last result is kept."""
+import os
+import unittest
+import urllib.parse
+from unittest import mock
+
+from tests import _env
+import engine as E
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+class DetectionLog(unittest.TestCase):
+    def test_current_rules_version_is_logged(self):
+        with open(os.path.join(ROOT, 'DETECTION-CHANGES.md'), encoding='utf-8') as f:
+            log = f.read()
+        self.assertIn(f'## {E.RULES_REV}\n', log, 'add an entry for the new RULES_REV to DETECTION-CHANGES.md')
+
+
+class ReportWrong(unittest.TestCase):
+    def test_form_has_only_fingerprint_rating_and_reasons(self):
+        import app
+        sha = 'ab' * 32
+        url = app.Core.report_wrong_url(sha, 'medium', [[20, 'reads browser passwords'], [-5, 'signed'], 'junk'])
+        u = urllib.parse.urlsplit(url)
+        self.assertEqual((u.scheme, u.netloc, u.path), ('https', 'github.com', '/karlsenbenj2-max/Ellis/issues/new'))
+        q = dict(urllib.parse.parse_qsl(u.query))
+        self.assertEqual(q['template'], 'wrong-detection.yml')
+        self.assertEqual(q['sha256'], sha)
+        self.assertIn('+20 reads browser passwords', q['reasons'])
+        self.assertEqual(set(q), {'template', 'title', 'sha256', 'reasons', 'version'})   # no name, no path
+
+    def test_no_fingerprint_no_form(self):
+        import app
+        self.assertIsNone(app.Core.report_wrong_url('not-a-hash', 'low', []))
+
+    def test_form_fields_exist(self):
+        with open(os.path.join(ROOT, '.github', 'ISSUE_TEMPLATE', 'wrong-detection.yml'), encoding='utf-8') as f:
+            form = f.read()
+        for field in ('id: sha256', 'id: reasons', 'id: version'):
+            self.assertIn(field, form)
+
+
+class FeedStatus(unittest.TestCase):
+    def setUp(self):
+        try:
+            os.remove(E.INTEL_FILE)
+        except OSError:
+            pass
+
+    def tearDown(self):
+        self.setUp()
+        E.intel_reload()
+
+    def test_each_list_reports_separately(self):
+        def fetch(url, limit=0):
+            if 'urlhaus' in url:
+                raise OSError('timed out')
+            return b'"x", "' + b'a' * 64 + b'"\n'
+        with mock.patch.object(E, '_fetch', side_effect=fetch), \
+                mock.patch.object(E, '_threatfox', return_value=({}, set(), {}, {})):
+            E.intel_update('TEST-key-0123456789abcd', force=True)
+        f = E.intel_status()['feeds']
+        self.assertTrue(f['MalwareBazaar']['ok'])
+        self.assertIn('timed out', f['URLhaus']['error'])
+        self.assertTrue(f['ThreatFox']['ok'])
+
+
+if __name__ == '__main__':
+    unittest.main()

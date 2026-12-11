@@ -15,6 +15,9 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Ransomware watch** (on by default, warns only): Ellis watches Documents, Desktop, Pictures, Music, Videos and their OneDrive copies. It warns (Critical) when many files suddenly stop looking like their type and look encrypted, get a new ending added (`report.docx.locked`), or ransom notes appear in several folders. Saving, unzipping and renaming photos don't trigger it. It reads only the first 4 KB of a changed file, and in a way that never stops other programs saving or renaming it. Turn it off in **Real-time protection**.
 - **"Potentially unwanted" label** for programs and scripts with bundled-offer screens, code that changes another browser's homepage or search, forced browser extensions, or scareware wording. It is behaviour-based with small points, and never quarantines by itself (see DETECTIONS.md). A sweep of 1,500 installed programs on the test PC labelled none.
 - **Harden Windows > Exploit protection** (ticked by default): makes sure Windows' own exploit protections (DEP, SEHOP, Control Flow Guard and ASLR) are on for every program. These are the Windows defaults, so on most PCs nothing changes. Undo restores the exact previous setting.
+- **Report wrong rating** button in a file's details. It opens the public GitHub form filled in with the file's SHA-256, rating and reasons only, never its name or folder. You check it before posting.
+- **Detection changes are logged publicly** in [DETECTION-CHANGES.md](DETECTION-CHANGES.md), one entry per rules version.
+- Settings shows when each threat list (MalwareBazaar, URLhaus, ThreatFox) last updated, and why one failed.
 - **Fewer false alarms:** window toolkit libraries such as Tk count keyboard and screen functions at half weight, and documentation that says "local state" is no longer taken for a password stealer.
 
 

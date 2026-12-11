@@ -75,7 +75,7 @@ Aegis is a learned model that compares the structure of a Windows program (`.exe
 
 ### If you're a user
 
-Click **Allow** on the file in Ellis. Ellis then trusts that exact file (by its SHA-256) on your PC, and stops flagging it.
+Click **Allow** on the file in Ellis. To report it, click **Report wrong rating** in the file's details: it opens the form below filled in with the fingerprint and reasons, without the file's name or folder. Ellis then trusts that exact file (by its SHA-256) on your PC, and stops flagging it.
 
 Please also report it, so the rule can be fixed for everyone. Open an issue with the **Wrong detection** form, and give the file's **SHA-256**, the reasons Ellis showed, and where the file came from. **Don't upload the file**, especially if it holds personal data.
 
@@ -87,7 +87,7 @@ Open an issue with the **Wrong detection** form. If you'd rather not post public
 - where users download it (official URL)
 - if it's signed, the signer name
 
-We'll look at it as soon as we can. This is a volunteer project, so there's no guaranteed response time; see [SUPPORT.md](SUPPORT.md). If a rule was wrong, it is fixed in the next release, and the fix is listed in the [changelog](CHANGELOG.md).
+We'll look at it as soon as we can. This is a volunteer project, so there's no guaranteed response time; see [SUPPORT.md](SUPPORT.md). If a rule was wrong, it is fixed in the next release, and the fix is listed in [DETECTION-CHANGES.md](DETECTION-CHANGES.md) and the [changelog](CHANGELOG.md).
 
 Things that often lower a rating are a valid code signature, product and company information in the file, and not using packers or obfuscation that hide code.
 

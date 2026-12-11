@@ -1073,7 +1073,8 @@ function scanDetail(sel, cur) {
       !r.quarantined && !r.allowed && rank(r.level) >= 3 ? h('button', { type: 'button', class: 'btn', title: 'Trust this exact file from now on', onclick: () => allowFlow(r) }, 'Allow') : null,
       h('button', { type: 'button', class: 'btn', disabled: !!r.quarantined, onclick: () => showInFolder(r.path) }, 'Show in folder'),
       copyBtn('Copy SHA-256', sha),
-      h('button', { type: 'button', class: 'btn', disabled: !sha, onclick: () => lookupHash(sha) }, 'Look up hash')),
+      h('button', { type: 'button', class: 'btn', disabled: !sha, onclick: () => lookupHash(sha) }, 'Look up hash'),
+      h('button', { type: 'button', class: 'btn', disabled: !sha, title: 'Opens the public "Wrong detection" form on GitHub with this file\u2019s fingerprint and reasons. You check it before posting.', onclick: () => reportWrong(r) }, 'Report wrong rating')),
   );
   const reasons = Array.isArray(r.reasons) ? r.reasons : [];
   if (reasons.length) pane.append(h('section', { class: 'd-sec' }, h('h3', null, 'Why'), reasonList(reasons),
@@ -1150,6 +1151,16 @@ function copyBtn(label, text) {
 async function showInFolder(path) {
   const r = await call('show_in_folder', path);
   if (!isOk(r)) notice('medium', 'Could not open the folder: ' + errText(r));
+}
+async function reportWrong(r) {
+  const ok = await confirmSheet({
+    title: 'Report a wrong rating?',
+    body: [h('p', null, 'This opens the public "Wrong detection" form on GitHub in your browser, filled in with this file\u2019s SHA-256 fingerprint, rating and reasons. The file, its name and its folder are not included. Nothing is posted until you check the form and submit it there.')],
+    ok: 'Open the form',
+  });
+  if (!ok) return;
+  const res = await call('report_wrong', r.sha256 || '', r.level || '', (r.reasons || []).map((x) => [x[0], x[1]]));
+  if (!isOk(res)) notice('medium', 'Could not open the form: ' + errText(res));
 }
 async function lookupHash(sha) {
   if (!/^[0-9a-f]{64}$/i.test(sha || '')) { notice('medium', 'This file has no SHA-256 fingerprint to look up.'); return; }
@@ -3935,6 +3946,7 @@ function makeDemoApi(mode) {
     agree_rules: () => later(() => { st.rules_agreed = true; return { ok: true }; }),
     decline_rules: () => later(() => ({ ok: true })),
     open_doc: (w) => later(() => { push({ type: 'notice', level: 'info', text: 'Preview: the app would open ' + w + '.' }); return { ok: true }; }),
+    report_wrong: () => later(() => (push({ type: 'notice', level: 'info', text: 'Preview: the app would open the Wrong detection form on GitHub.' }), { ok: true })),
     lookup_hash: (h64) => later(() => (/^[0-9a-f]{64}$/i.test(h64) ? (push({ type: 'notice', level: 'info', text: 'Preview: the app would open VirusTotal for this fingerprint in your browser.' }), { ok: true }) : { ok: false, error: 'not a SHA-256' })),
     copy_text: (t) => later(() => { try { navigator.clipboard && navigator.clipboard.writeText(t).catch(() => {}); } catch (e) { /* ignore */ } return { ok: true }; }),
     read_log: (n) => later(() => {
@@ -4264,6 +4276,12 @@ function renderIntel() {
   else if (it.updated) out.push(num(it.hashes || 0) + ' malware fingerprints, ' + num(it.urls || 0) + ' malware links' + (it.domains || it.c2 ? ', ' + num(it.domains || 0) + ' malware sites and ' + num(it.c2 || 0) + ' control servers' : '') + ' on file. Updated ' + fmtDayTime(it.updated) + '.');
   else out.push('Not downloaded yet. Press Update now, or tick it in the daily check.');
   if (it.error) out.push(h('br'), h('span', { class: 'warn-text' }, 'Last try: ' + it.error));
+  const feeds = Object.entries(it.feeds || {});
+  if (has && feeds.length) {
+    out.push(h('br'));
+    feeds.forEach(([name, f], i) => out.push(i ? ' \u00b7 ' : '', h('span', { class: f.error ? 'warn-text' : 'mut' },
+      name + ': ' + (f.error ? 'failed (' + f.error + ')' : f.ok ? 'OK ' + fmtDayTime(f.ok) : 'not yet'))));
+  }
   $('intel-status').replaceChildren(...out);
 }
 

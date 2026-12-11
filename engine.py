@@ -315,7 +315,9 @@ def intel_status():
     m = _intel['meta']
     return {'hashes': len(INTEL_HASHES), 'urls': len(INTEL_URLS), 'domains': len(INTEL_DOMAINS), 'c2': len(INTEL_C2),
             'updated': m.get('updated') or None,
-            'checked': m.get('checked') or None, 'error': m.get('error') or ''}
+            'checked': m.get('checked') or None, 'error': m.get('error') or '',
+            'feeds': {k: {'ok': str(v.get('ok') or ''), 'error': str(v.get('error') or '')}
+                      for k, v in (m.get('feeds') or {}).items() if isinstance(v, dict)}}
 
 
 def _intel_rows(raw, kind, families=None):
@@ -462,18 +464,34 @@ def intel_update(key, force=False):
             _intel_apply(d)
             return dict(intel_status(), ok=True, skipped=True, added={})
         today = datetime.date.today().isoformat()
+        now = datetime.datetime.now().isoformat(timespec='seconds')
         added, errs = {}, []
         fams = {}
+        feeds = d['meta'].setdefault('feeds', {})
+        if not isinstance(feeds, dict):
+            feeds = d['meta']['feeds'] = {}
+
+        def feed(name, error=''):
+            f = feeds.get(name)
+            if not isinstance(f, dict):
+                f = feeds[name] = {}
+            if error:
+                f['error'] = error
+            else:
+                f.update(ok=now, error='')
         for kind, url, name in INTEL_FEEDS:
             try:
                 rows = _intel_rows(_fetch(url.format(key=urllib.parse.quote(key, safe=''))), kind,
                                    fams if kind == 'sha256' else None)
             except urllib.error.HTTPError as ex:
                 errs.append(f'{name}: ' + ('the key was not accepted' if ex.code in (401, 403) else f'server said {ex.code}'))
+                feed(name, errs[-1][len(name) + 2:])
                 continue
             except Exception as ex:
                 errs.append(f'{name}: {scrub_secret(ex, key)[:120] or ex.__class__.__name__}')
+                feed(name, errs[-1][len(name) + 2:])
                 continue
+            feed(name)
             before = len(d[kind])
             for x in rows:
                 d[kind].setdefault(x, today)
@@ -483,9 +501,12 @@ def intel_update(key, force=False):
             th, tu, td, tc = _threatfox(key, (time.time() - last) / 86400 + 1 if last else 7)
         except urllib.error.HTTPError as ex:
             errs.append('ThreatFox: ' + ('the key was not accepted' if ex.code in (401, 403) else f'server said {ex.code}'))
+            feed('ThreatFox', errs[-1][11:])
         except Exception as ex:
             errs.append(f'ThreatFox: {scrub_secret(ex, key)[:120] or ex.__class__.__name__}')
+            feed('ThreatFox', errs[-1][11:])
         else:
+            feed('ThreatFox')
             n = sum(len(d[k]) for k in ('sha256', 'urls', 'domains', 'c2'))
             for kind, rows in (('sha256', th), ('urls', tu), ('domains', td), ('c2', tc)):
                 for x in rows:
@@ -502,7 +523,6 @@ def intel_update(key, force=False):
             d[k] = {x: v for v, x in keep}
         live = set(d['sha256']) | set(d['domains']) | set(d['c2'])
         d['family'] = {x: f for x, f in d['family'].items() if x in live}
-        now = datetime.datetime.now().isoformat(timespec='seconds')
         d['meta'].update(checked=now, error='; '.join(errs))
         if added:
             d['meta'].update(updated=now, fetched_ts=time.time())

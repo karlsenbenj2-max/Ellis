@@ -2151,6 +2151,29 @@ ConvertTo-Json -Compress -InputObject $o
         return {'ok': False, 'error': f'{names[which]}.txt was not found in the install folder.'}
 
     @staticmethod
+    def report_wrong_url(sha256, level, reasons):
+        """The GitHub "Wrong detection" form, filled in with the fingerprint, rating and reasons only. Never the file,
+        its name or its folder (they can hold personal details): the user adds what they choose to share."""
+        import urllib.parse
+        import updater as U
+        if not isinstance(sha256, str) or not SHA_RX.match(sha256.strip()):
+            return None
+        lines = [f'Rated {str(level or "")[:10].title()}.']
+        for x in (reasons if isinstance(reasons, list) else [])[:30]:
+            if isinstance(x, (list, tuple)) and len(x) >= 2:
+                lines.append(f'- {int(x[0]) if isinstance(x[0], (int, float)) else 0:+d} {str(x[1])[:200]}')
+        q = {'template': 'wrong-detection.yml', 'title': 'Wrong detection: ', 'sha256': sha256.strip().lower(),
+             'reasons': '\n'.join(lines)[:3000], 'version': VERSION}
+        return f'https://github.com/{U.REPO}/issues/new?' + urllib.parse.urlencode(q)
+
+    def report_wrong(self, sha256, level, reasons):
+        url = self.report_wrong_url(sha256, level, reasons)
+        if not url:
+            return {'ok': False, 'error': 'This file has no SHA-256 fingerprint to report.'}
+        os.startfile(url)
+        return {'ok': True}
+
+    @staticmethod
     def lookup_hash(sha256):
         if not isinstance(sha256, str) or not SHA_RX.match(sha256.strip()):
             return {'ok': False, 'error': 'not a SHA-256 hash'}
@@ -2475,6 +2498,9 @@ class Api:
 
     def lookup_hash(self, sha256):
         return self._guard(self._c.lookup_hash, sha256)
+
+    def report_wrong(self, sha256, level, reasons):
+        return self._guard(self._c.report_wrong, sha256, level, reasons)
 
     def copy_text(self, text):
         return self._guard(self._c.copy_text, text)
