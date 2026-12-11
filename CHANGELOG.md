@@ -20,6 +20,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - Settings shows when each threat list (MalwareBazaar, URLhaus, ThreatFox) last updated, and why one failed.
 - **Protection layers** on the Real-time page show each part of Ellis (Aegis, Sentinel, Gatekeeper, Rewind, Spectre) and what it can honestly do: detect after the fact, block, restore, or not built yet. It also shows whether each one is on, off or offline.
 - A real-time check that fails 5 times in 10 minutes rests for 10 minutes and shows as offline, rather than retrying every 2 seconds. The same alert about the same file within 2 minutes is shown once, not repeatedly.
+- **Behaviour chains:** when a program in your user folders does three of these within 30 minutes, Ellis sends one High alert listing the steps: is downloaded, runs, sets itself to start with Windows, goes online. A child process counts towards the program that started it. Each step alone stays as quiet as before. It warns only.
 - **Fewer false alarms:** window toolkit libraries such as Tk count keyboard and screen functions at half weight, and documentation that says "local state" is no longer taken for a password stealer.
 
 

@@ -7,6 +7,7 @@ import engine as E
 import syscheck as S
 import elevate as V
 import singularity as SG
+import chains as CH
 
 SETTINGS_FILE = os.path.join(E.APP_DIR, 'settings.json')
 LOG_FILE = os.path.join(E.APP_DIR, 'events.log')
@@ -847,6 +848,9 @@ class DirWatcher(threading.Thread):
                 pass
 
 
+CHAIN_EXTS = {'exe', 'scr', 'com', 'msi', 'dll', 'ps1', 'bat', 'cmd', 'vbs', 'js', 'jse', 'hta', 'lnk', 'jar'}
+
+
 class Monitor(threading.Thread):
     """Cheap checks in one loop: watched folders when Windows reports a change (and every 30 s anyway), new processes
     every 2 s, network every 10 s, start-up entries every minute, Defender status every 5 min. Calls emit(event_dict)
@@ -873,6 +877,8 @@ class Monitor(threading.Thread):
         self.health = {}                    # check name -> {'ok_at': time, 'fails': in a row, 'error': last error}
         self.breaker = SG.Breaker()          # pauses a check that keeps failing (safety rule A4)
         self.dedup = SG.Dedup()              # one finding about one thing is reported once (A8)
+        self.chain_alarms = []
+        self.chains = CH.Tracker(lambda title, detail, path: self.chain_alarms.append((title, detail, path)))
         self.start_error = ''
         self.scan_q, self.scan_keys = collections.deque(), set()
         self.scan_cv = threading.Condition()
@@ -1056,6 +1062,9 @@ class Monitor(threading.Thread):
                         log_event('error', f'{name} monitor failed {SG.TRIP_FAILS} times in 10 minutes: '
                                            f'paused for 10 minutes, then tried again')
                 try:
+                    while self.chain_alarms:
+                        title, detail, path = self.chain_alarms.pop(0)
+                        self.say('high', 'Behaviour chain: ' + title, detail, path)
                     self.poll_retries()
                     if tick % 5 == 0 and TOAST['held']:
                         flush_held_toasts()
@@ -1139,6 +1148,8 @@ class Monitor(threading.Thread):
                 changed += self.seen_files.get(p) != sig
                 if self.pending.get(p) == real:         # unchanged for one full poll: download finished
                     where = 'Start-up folder' if '\\startup\\' in p.lower() else 'New file'
+                    if E.ext_of(p) in CHAIN_EXTS and p not in self.seen_files:
+                        self.chains.downloaded(p)
                     if self.queue_scan(p, where):
                         self.pending.pop(p, None)
                         self.seen_files[p] = sig
@@ -1204,6 +1215,8 @@ class Monitor(threading.Thread):
                 for f in S.check_process(p, full):
                     self.say(f['level'], f['title'], f['detail'], f['path'])
             path = p['path']
+            if path and E.user_writable(path):
+                self.chains.ran(p['pid'], p.get('ppid'), path)
             if path and E.user_writable(path) and path.lower() not in self.checked_exes:
                 self.checked_exes[path.lower()] = True
                 self.queue_scan(path, f'Program started (PID {p["pid"]})', urgent=True)
@@ -1233,6 +1246,8 @@ class Monitor(threading.Thread):
                 self.say('high', f'{p.get("name", c["pid"])} connected to {c["remote"]}:{c["rport"]} ({S.BAD_PORTS[c["rport"]]})',
                          p.get('path', ''), p.get('path', ''))
             path = (p.get('path') or '').lower()
+            if path and E.user_writable(path):
+                self.chains.connected(c['pid'], p.get('path'), f'{c["remote"]}:{c["rport"]}')
             if path and E.user_writable(path) and ('net:' + path) not in self.checked_exes:
                 self.checked_exes['net:' + path] = True
                 rs = list(E.scan_files([p['path']], dict(self.settings, defender=False), total=1))
@@ -1249,6 +1264,8 @@ class Monitor(threading.Thread):
                 continue
             verb = 'changed' if eid in self.auto else 'added'
             tp = cmd if where == 'Startup folder' else S.target_of(cmd)
+            if tp and E.user_writable(tp):
+                self.chains.persisted(tp, where)
             r = None
             if tp and os.path.isfile(tp):
                 rs = list(E.scan_files([tp], self.settings, total=1))
