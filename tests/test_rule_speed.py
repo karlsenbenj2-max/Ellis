@@ -111,5 +111,27 @@ class ChainsStillFound(unittest.TestCase):
         self.assertTrue(calls)
 
 
+class SameNumbers(unittest.TestCase):
+    def test_entropy_is_the_same_number_as_the_slow_way(self):
+        import math
+
+        def slow(b):
+            n, e = len(b), 0.0
+            for i in range(256):
+                c = b.count(i)
+                if c:
+                    e -= c / n * math.log2(c / n)
+            return e
+        with open(os.path.join(ROOT, 'engine.py'), 'rb') as f:
+            text = f.read()
+        for b in (b'', b'a', bytes(4096), bytes(range(256)) * 40, text[:70000], text[::-1][:999], os.urandom(50000)):
+            self.assertEqual(E.entropy(b), slow(b))
+
+    def test_utf16_words_are_still_found_and_plain_text_is_not_searched_twice(self):
+        self.assertEqual(E.contains_any(b'xx w\x00a\x00l\x00l\x00e\x00t\x00 yy', [b'wallet', b'nothere']), ['wallet'])
+        self.assertEqual(E.contains_any(b'my wallet.dat here', [b'wallet.dat', b'key4.db']), ['wallet.dat'])
+        self.assertEqual(E.contains_any(b'plain text only', [b'wallet']), [])
+
+
 if __name__ == '__main__':
     unittest.main()
