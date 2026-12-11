@@ -27,6 +27,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fewer false alarms:** .NET single-file apps (one program with the .NET runtime and the app's files packed inside) are no longer rated by the runtime's own traits; their packed files are checked one by one instead. GameMaker's ProjectTool.exe went from Critical to Low.
 - **Fewer false alarms:** window toolkit libraries such as Tk count keyboard and screen functions at half weight, and documentation that says "local state" is no longer taken for a password stealer.
 
+## 1.3.0
 
 - **Aegis, a learned check for Windows programs.** A small model (3.8 MB) built into Ellis rates how closely a program's structure (headers, sections, imports, byte and string statistics) matches known malware. It was trained on the public EMBER2024 feature set; no malware was downloaded or run to make it.
   - It runs offline and sends nothing.
