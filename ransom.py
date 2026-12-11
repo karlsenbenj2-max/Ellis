@@ -91,7 +91,8 @@ def added_ending(old, new):
 
 
 def read_head(path, n=SAMPLE):
-    """The first n bytes, read without getting in anyone's way. Python's open() on Windows does not let other
+    """Up to n bytes from the start, read without getting in anyone's way (b'' if it can't be opened; None if a read
+    failed part way through a larger read). Python's open() on Windows does not let other
     programs rename or delete a file while it is open, and Word, Excel and many others save by renaming; so on Windows
     the file is opened with read, write and delete sharing."""
     if os.name != 'nt':
@@ -113,11 +114,18 @@ def read_head(path, n=SAMPLE):
     if not h or h == wintypes.HANDLE(-1).value:
         return b''
     try:
-        buf = ctypes.create_string_buffer(n)
+        out, chunk = [], min(n, 1 << 20)
+        buf = ctypes.create_string_buffer(chunk)
         got = wintypes.DWORD()
-        if not k.ReadFile(h, buf, n, ctypes.byref(got), None):
-            return b''
-        return buf.raw[:got.value]
+        left = n
+        while left > 0:
+            if not k.ReadFile(h, buf, min(chunk, left), ctypes.byref(got), None):
+                return None if out or n > SAMPLE else b''
+            if not got.value:
+                break
+            out.append(buf.raw[:got.value])
+            left -= got.value
+        return b''.join(out)
     finally:
         k.CloseHandle(h)
 
