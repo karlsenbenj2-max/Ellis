@@ -879,7 +879,7 @@ def cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-08.1'          # bump whenever detection rules change
+RULES_REV = '2026-12-11.1'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -1088,6 +1088,8 @@ API_RULES = [
                                                                              'movefileex'}, 5),
 ]
 
+TOOLKIT_NORMAL = {'can record keystrokes', 'can take screenshots and read the clipboard'}
+
 STR_RULES = [
     (8, 'mentions browser password/cookie databases', [b'login data', b'\\local state', b'network\\cookies',
                                                       b'logins.json', b'key4.db', b'cookies.sqlite', b'web data'], 3),
@@ -1261,8 +1263,22 @@ def analyze_pe(r, m, size, truncated=False):
         add(r, 15, 'imports almost nothing and hides its real code - typical of packed malware')
     # Windows has two spellings of most functions (...A for ANSI text, ...W for Unicode); the rules name them once
     anyform = funcs | {f[:-1] for f in funcs if len(f) > 6 and f[-1] in 'aw'}
+    # A window toolkit (Tk, Qt, GTK, wxWidgets...) is a DLL that draws its own windows and offers hundreds of
+    # functions to other programs. Keyboard hooks and copying the screen are part of that job, so those two reasons
+    # count half there. A keylogger is rarely a library exporting hundreds of functions.
+    exports = 0
+    if is_dll and dirs[0][0]:
+        try:
+            eo = rva2off(dirs[0][0])
+            exports = struct.unpack_from('<I', m, eo + 24)[0] if eo is not None else 0
+        except struct.error:
+            exports = 0
+    toolkit = (is_dll and exports >= 200 and {'registerclass', 'registerclassex'} & anyform
+               and {'createwindowex', 'createwindow'} & anyform)
     for pts, text, names, need in API_RULES:
         if len(anyform & names) >= need:
+            if toolkit and text in TOOLKIT_NORMAL:
+                pts, text = pts // 2, text + ' (normal for a window toolkit library, so it counts less)'
             add(r, pts, text)
     # strings
     blob = bytes(m[:min(str_end, 48 * MB)]).lower()
@@ -1436,7 +1452,7 @@ SCRIPT_RULES = [
         Near(r'msbuild', L, r'\.(xml|csproj)'),
         Near(r'wmic', L, r'process\s+call\s+create'))),
     (20, 'reads browser passwords, cookies or crypto wallets',
-     r'(login data|cookies\.sqlite|logins\.json|key4\.db|wallet\.dat|local state|browser_cookie3|'
+     r'(login data|cookies\.sqlite|logins\.json|key4\.db|wallet\.dat|[\\/"\']local state\b|browser_cookie3|'
      r'cryptunprotectdata|win32crypt)'),
     (15, 'sends data to a Telegram bot or Discord webhook', r'(api\.telegram\.org/bot|discord(app)?\.com/api/webhooks)'),
     (12, 'goes after Discord, Steam or Telegram sessions',
