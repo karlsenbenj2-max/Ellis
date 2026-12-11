@@ -66,6 +66,8 @@ HARDEN_ITEMS = [  # key, label, default, PowerShell
      'Set-MpPreference -EnableControlledFolderAccess Enabled -ErrorAction Stop'),
     ('hvci', 'Memory integrity / core isolation (some RGB & anti-cheat drivers refuse it; needs restart)', False,
      "Set-GReg 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity' Enabled 1 DWord"),
+    ('exploit', 'Exploit protection: keep DEP, SEHOP, CFG and ASLR on for every program (the Windows defaults)', True,
+     'Set-ProcessMitigation -System -Enable DEP,SEHOP,CFG,BottomUp,HighEntropy -ErrorAction Stop'),
     ('wsh', 'Disable Windows Script Host (.vbs/.js files) - blocks a big malware family', False,
      "Set-GReg 'HKLM:\\SOFTWARE\\Microsoft\\Windows Script Host\\Settings' Enabled 0 DWord"),
 ]
@@ -106,6 +108,10 @@ HARDEN_BACKUP = [  # id, item, kind ('mp' Defender preference, 'reg' registry va
     ('reg.hvci', 'hvci', 'reg', r'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity',
      'Enabled', ('int', 0, 1), None),
     ('reg.wsh', 'wsh', 'reg', r'HKLM:\SOFTWARE\Microsoft\Windows Script Host\Settings', 'Enabled', ('int', 0, 1), None),
+    # Set-ProcessMitigation -System keeps every system-wide setting in this one binary value; saving it whole means
+    # Undo restores exactly what was there, including settings Ellis doesn't touch (or removes it if there was none).
+    ('reg.mitigation', 'exploit', 'reg', r'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\kernel',
+     'MitigationOptions', ('bin', 64), None),
     ('fw.Domain', 'firewall', 'fw', '', 'Domain', ('bool',), False),
     ('fw.Private', 'firewall', 'fw', '', 'Private', ('bool',), False),
     ('fw.Public', 'firewall', 'fw', '', 'Public', ('bool',), False),
@@ -150,6 +156,9 @@ def _ps_check(check):
         return f'((Test-GInt $v 0 255) -and (@({",".join(str(x) for x in check[1:])}) -contains [int]$v))'
     if kind == 'str':
         return f'(($v -is [string]) -and (@({",".join(V.ps_quote(x) for x in check[1:])}) -contains $v))'
+    if kind == 'bin':
+        return (f'(($v -is [array]) -and $v.Count -ge 1 -and $v.Count -le {check[1]} -and '
+                f'-not @($v | Where-Object {{ -not (Test-GInt $_ 0 255) }}).Count)')
     return '($v -is [bool])'
 
 
@@ -212,6 +221,27 @@ def retire_legacy_backup(folder):
     return False
 
 
+def save_reg_line(hid, where, name, check):
+    """PowerShell that saves one registry value into the backup (a binary value as a list of numbers, so it reads
+    back the same way in any PowerShell version)."""
+    get = f'(Get-GRegVal {V.ps_quote(where)} {V.ps_quote(name)})'
+    if check[0] == 'bin':
+        return (f'$b = {get}; if ($null -eq $b) {{ Save-G {V.ps_quote(hid)} $null }} '
+                f'else {{ Save-G {V.ps_quote(hid)} @($b | ForEach-Object {{ [int]$_ }}) }}')
+    return f'Save-G {V.ps_quote(hid)} {get}'
+
+
+def undo_reg_lines(hid, where, name, check):
+    """PowerShell that puts one saved registry value back ($v holds it), or removes the value if there was none."""
+    q = V.ps_quote(hid)
+    typ = {'str': 'String', 'bin': 'Binary'}.get(check[0], 'DWord')
+    val = '([byte[]]@($v | ForEach-Object { [byte]$_ }))' if check[0] == 'bin' else '$v'
+    return [f'  if ($null -eq $v) {{ Remove-ItemProperty -LiteralPath {V.ps_quote(where)} -Name {V.ps_quote(name)} -ErrorAction SilentlyContinue }}',
+            f'  elseif {_ps_check(check)} {{ try {{ Set-GReg {V.ps_quote(where)} {V.ps_quote(name)} {val} {typ} }} '
+            f'catch {{ $left[{q}] = $bk.s[{q}]; Write-Host "   could not restore {name}: $_" }} }}',
+            f'  else {{ $bad += {q} }}']
+
+
 def build_harden_script(choices, folder):
     """The hardening script for the ticked items. It saves the current value of every setting it is about to
     change (unless an earlier run already saved it), stores that in HKLM, and only then makes the changes."""
@@ -228,7 +258,7 @@ def build_harden_script(choices, folder):
         if kind == 'mp':
             L.append(f'if ($mp) {{ Save-G {V.ps_quote(hid)} $mp.{name} }}')
         elif kind == 'reg':
-            L.append(f'Save-G {V.ps_quote(hid)} (Get-GRegVal {V.ps_quote(where)} {V.ps_quote(name)})')
+            L.append(save_reg_line(hid, where, name, check))
         else:
             L.append(f'$f = Get-NetFirewallProfile -Name {V.ps_quote(name)} -ErrorAction SilentlyContinue; '
                      f'if ($f) {{ Save-G {V.ps_quote(hid)} ([string]$f.Enabled -eq \'True\') }}')
@@ -274,11 +304,7 @@ def build_undo_script(folder):
         elif kind == 'mp':
             L.append(f'  if {_ps_check(check)} {{ $mpa[{V.ps_quote(name)}] = $v; $mpIds += {q} }} else {{ $bad += {q} }}')
         else:
-            typ = 'String' if check[0] == 'str' else 'DWord'
-            L.append(f'  if ($null -eq $v) {{ Remove-ItemProperty -LiteralPath {V.ps_quote(where)} -Name {V.ps_quote(name)} -ErrorAction SilentlyContinue }}')
-            L.append(f'  elseif {_ps_check(check)} {{ try {{ Set-GReg {V.ps_quote(where)} {V.ps_quote(name)} $v {typ} }} '
-                     f'catch {{ $left[{q}] = $bk.s[{q}]; Write-Host "   could not restore {name}: $_" }} }}')
-            L.append(f'  else {{ $bad += {q} }}')
+            L += undo_reg_lines(hid, where, name, check)
         L.append('}')
     L.append('if ($mpa.Count) { try { Set-MpPreference @mpa -ErrorAction Stop } catch { '
              'foreach ($i in $mpIds) { $left[$i] = $bk.s[$i] }; Write-Host "   could not restore the Defender settings: $_" } }')

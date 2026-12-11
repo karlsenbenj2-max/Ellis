@@ -3924,6 +3924,7 @@ function makeDemoApi(mode) {
       ['lsa', 'Local Security Authority protection (stops password dumping; needs restart)', false],
       ['cfa', 'Ransomware protection / controlled folder access (games may need allowing)', false],
       ['hvci', 'Memory integrity / core isolation (some RGB & anti-cheat drivers refuse it; needs restart)', false],
+      ['exploit', 'Exploit protection: keep DEP, SEHOP, CFG and ASLR on for every program (the Windows defaults)', true],
       ['wsh', 'Disable Windows Script Host (.vbs/.js files) - blocks a big malware family', false],
     ].map(([key, label, d]) => ({ key, label, default: d }))),
     harden_apply: () => later(() => { st._hb = true; return { ok: true }; }),
