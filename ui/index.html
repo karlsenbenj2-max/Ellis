@@ -337,7 +337,7 @@
           </div>
           <div class="row">
             <div class="row-label"><label for="set-online">Online reputation look-ups</label>
-              <p class="hint">Looks up a risky file's SHA-256 fingerprint with CIRCL, Team Cymru and, if you add keys, VirusTotal and MalwareBazaar. Only the fingerprint is sent: never the file, its name or its location. Team Cymru gets the shorter MD5 fingerprint over ordinary DNS, so your network can see that one.</p></div>
+              <p class="hint">Looks up the SHA-256 fingerprint of each program, script, document, shortcut or archive it scans with CIRCL, Team Cymru and, if you add keys, VirusTotal and MalwareBazaar. Only the fingerprint is sent: never the file, its name or its location. Team Cymru gets the shorter MD5 fingerprint over ordinary DNS, so your network can see that one.</p></div>
             <div class="row-ctl"><input type="checkbox" id="set-online" data-setting="online"></div>
           </div>
           <div class="row">
@@ -653,7 +653,7 @@
         <ol class="w-points">
           <li><span class="w-n">01</span><div><h2>It looks where trouble lands</h2><p>Quick scan checks Downloads, Desktop and start-up folders. Every result comes with its reasons, so you can judge for yourself.</p></div></li>
           <li><span class="w-n">02</span><div><h2>It watches quietly</h2><p>Real-time protection checks new downloads, programs as they start, new start-up entries and commands pasted into Win+R. It runs at low priority.</p></div></li>
-          <li><span class="w-n">03</span><div><h2>Your files stay on this PC</h2><p>Risky files go to quarantine, where you can restore them. Online look-ups are off until you turn them on, and then send only fingerprints.</p></div></li>
+          <li><span class="w-n">03</span><div><h2>Your files stay on this PC</h2><p>Files a threat list, Microsoft Defender, an online look-up or a documented malware family identifies as malware go to quarantine, where you can restore them. Everything else waits for you. Online look-ups are off until you turn them on, and then send only fingerprints.</p></div></li>
         </ol>
         <div class="w-side">
           <fieldset class="w-choices">
@@ -669,7 +669,7 @@
     <!-- 2: folders -->
     <div class="w-page" data-step="2" hidden>
       <h1 tabindex="-1">Which folders should Ellis watch?</h1>
-      <p class="w-lede">Real-time protection watches these folders for new and changed files and warns you about anything risky. Ellis reads files to check them and never uploads them. Only files it rates critical are moved to quarantine on their own, and you can restore them.</p>
+      <p class="w-lede">Real-time protection watches these folders for new and changed files and warns you about anything risky. Ellis reads files to check them and never uploads them. Only files it rates critical and that a threat list, Microsoft Defender, an online look-up or a documented malware family identifies as malware are moved to quarantine on their own, and you can restore them.</p>
       <fieldset class="w-choices w-wide">
         <legend>Recommended: all four</legend>
         <label class="w-choice"><input type="checkbox" name="w-folder" value="downloads" checked><span><strong>Downloads</strong><small>Where most malware arrives: fake installers, cracked games, "invoice" files.</small></span></label>
@@ -695,7 +695,7 @@
           <p class="w-sub">Asks VirusTotal how many of about 70 antivirus engines flag a risky file. Only the file's fingerprint (its SHA-256) is sent, never the file or its name. Used only when online look-ups are on.</p>
           <div class="ctl"><input type="password" id="w-vt" autocomplete="off" spellcheck="false" placeholder="Paste your VirusTotal API key"><button type="button" class="btn small" data-wreveal="w-vt" aria-pressed="false">Show</button><button type="button" class="link" data-keylink="virustotal">Get a free key</button></div>
         </div>
-        <label class="w-choice"><input type="checkbox" id="w-online"><span><strong>Turn on online look-ups</strong><small>For risky files only: sends the fingerprint to CIRCL and Team Cymru (no key needed) and, with your keys, VirusTotal and MalwareBazaar. Off unless you tick it.</small></span></label>
+        <label class="w-choice"><input type="checkbox" id="w-online"><span><strong>Turn on online look-ups</strong><small>Sends the fingerprint of each program, script, document, shortcut or archive Ellis scans to CIRCL and Team Cymru (no key needed) and, with your keys, VirusTotal and MalwareBazaar. Off unless you tick it.</small></span></label>
       </div>
       <p class="w-note">Keys are kept only on this PC, encrypted by Windows for your user account.</p>
     </div>

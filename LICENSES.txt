@@ -48,7 +48,10 @@ the GPL prevails.
 Ellis's detection rules (yara_rules/ellis.yar) are part of Ellis, under the
 same GPL-3.0-or-later licence. All of them were written for Ellis.
 
-Data sources. Ellis bundles no third-party threat data. When the user turns
+Data sources. Ellis bundles no third-party threat lists. It ships a short
+starter list of markers in its own code (a few file names, folder names,
+site names, addresses and fingerprints), which the user can edit in
+iocs.json. When the user turns
 them on, it looks up fingerprints with online services under their own terms.
 Known-good file data comes from CIRCL hashlookup
 (https://www.circl.lu/services/hashlookup/), shared under a Creative Commons

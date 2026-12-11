@@ -577,6 +577,7 @@ class Core:
                 'sha256': r.get('sha256', ''), 'signer': r.get('signer', ''), 'signed_valid': bool(r.get('signed_valid')),
                 'downloaded': bool(r.get('downloaded')), 'known_malware': bool(r.get('known_malware')), 'bomb': bool(r.get('bomb')),
                 'error': r.get('error', ''), 'reasons': [[int(p), str(t), bool(h)] for p, t, h in rs],
+                'incomplete': bool(r.get('incomplete')), 'pup': bool(r.get('pup')),
                 'quarantined': bool(r.get('_quarantined'))}
 
     # ------------------------------------------------------------------ state
@@ -1150,7 +1151,8 @@ ConvertTo-Json -Compress -InputObject $o
         return {'ok': True, 'paused': False}
 
     def _deliver_result(self, r):
-        clean = r['level'] == 'low' and not r.get('error')
+        # a file Ellis could not check all of is not "clean": it is listed, with what was left out
+        clean = r['level'] == 'low' and not r.get('error') and not r.get('incomplete')
         if not clean:
             iid = self.register('result', r, 'r')
             self.emit('scan_result', item=self.result_summary(iid, r))

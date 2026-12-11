@@ -893,7 +893,7 @@ function scanRows() {
   const f = S.scanFilter.toLowerCase();
   const out = [];
   for (const r of S.results.values()) {
-    if (!S.showClean && r.level === 'low' && !r.error) continue;
+    if (!S.showClean && r.level === 'low' && !r.error && !r.incomplete) continue;
     if (f && !(String(r.name).toLowerCase().includes(f) || String(r.folder).toLowerCase().includes(f))) continue;
     out.push(r);
   }
@@ -904,7 +904,7 @@ function setupScan() {
   G.scan = new Grid($('scan-grid'), {
     label: 'Scan results',
     noun: 'result',
-    empty: 'No results yet. Start a scan above; only risky files and files that could not be read are listed.',
+    empty: 'No results yet. Start a scan above; only risky files and files that could not be fully checked are listed.',
     sort: { key: 'risk', dir: -1 },
     columns: [
       { key: 'risk', label: 'Risk', width: '92px', dir: -1, sort: (r) => rank(r.level) * 1000 + (r.score || 0), render: (r) => riskEl(r.level) },
@@ -1303,7 +1303,11 @@ function endCheck() {
   const c = {};
   for (const f of S.findings.values()) c[f.level] = (c[f.level] || 0) + 1;
   const parts = countLine(c, ['critical', 'high', 'medium', 'low']);
-  $('check-status').textContent = 'Check finished. ' + (parts.length ? parts.join(', ') + '.' : 'No problems found.');
+  // a check that could not run found nothing because it did not look: say so next to "No problems found"
+  let blind = 0;
+  for (const f of S.findings.values()) if (f.level === 'info' && /could not check|check failed/.test(String(f.title || ''))) blind++;
+  $('check-status').textContent = 'Check finished. ' + (parts.length ? parts.join(', ') + '.' : 'No problems found.')
+    + (blind ? ' ' + blind + (blind === 1 ? ' check' : ' checks') + ' could not run; see the list.' : '');
   mark('check', 'checkprog', 'overview', 'navn');
   buddyTick();
   refreshState();
@@ -1897,7 +1901,7 @@ function renderStreak() {
   if (box.hidden) return;
   box.classList.toggle('cold', !k.done_today);
   if (k.tier) box.dataset.tier = k.tier; else delete box.dataset.tier;
-  $('ov-streak-text').textContent = n ? "You've been defended for " + n + (n === 1 ? ' day' : ' days') : 'No streak right now';
+  $('ov-streak-text').textContent = n ? 'Daily check done ' + n + (n === 1 ? ' day' : ' days') + ' in a row' : 'No streak right now';
   const w = $('ov-streak-warn');                 // only shown when the PC clock or the record has a problem
   w.hidden = !warn.length;
   w.textContent = warn.join(' ');
@@ -2156,7 +2160,7 @@ function onDaily(ev) {
     else notice('info', 'Daily check finished: ' + ((l.lines || []).join(' · ') || 'nothing to report') + '.');
     const k = S.streak || {};
     if (l.counted !== false && k.done_today && k.days > before) {
-      notice('info', "Streak: you've been defended for " + k.days + (k.days === 1 ? ' day.' : ' days in a row.')
+      notice('info', 'Streak: daily check done ' + k.days + (k.days === 1 ? ' day.' : ' days in a row.')
         + (k.tier && k.tier !== beforeTier ? ' Your flame is now ' + (TIER_NAMES[k.tier] || k.tier) + '.' : ''));
     } else if (l.counted === false) {
       notice('medium', "This daily check didn't count towards your streak: " + (l.why || 'it did not finish') + '.'
@@ -2856,7 +2860,7 @@ function handleEvent(ev) {
       S.events.push(e);
       if (S.events.length > 3000) S.events.splice(0, S.events.length - 3000);
       if (S.view !== 'realtime' && rank(e.level) >= 4) S.unseenAlerts++;
-      if (rank(e.level) >= 4) { buddyAlarm(); buddySay('rt:' + e._seq, rank(e.level) === 5 ? 'Stopped something' : 'Spotted something'); }
+      if (rank(e.level) >= 4) { buddyAlarm(); buddySay('rt:' + e._seq, /QUARANTINED automatically/.test(String(e.title || '')) ? 'Quarantined something' : 'Spotted something'); }
       mark('rtlog', 'overview', 'navn');
       break;
     }
@@ -3296,7 +3300,7 @@ function wSummary() {
     row('Watched folders', folders.length ? listWords(folders.map((f) => FOLDER_NAMES[f])) + ', plus start-up folders' : 'Start-up folders only'),
     row('abuse.ch key', mb ? 'Added' : ss.has_mb_key ? 'Already added' : h('span', { class: 'off' }, 'Not added')),
     row('VirusTotal key', vt ? 'Added' : ss.has_vt_key ? 'Already added' : h('span', { class: 'off' }, 'Not added')),
-    row('Online look-ups', $('w-online').checked ? 'On: fingerprints of risky files only' : h('span', { class: 'off' }, 'Off')),
+    row('Online look-ups', $('w-online').checked ? 'On: fingerprints only, never files' : h('span', { class: 'off' }, 'Off')),
     row('Daily check runs', listWords(daily.map((t) => DAILY_NAMES[t] || t))),
     row('Time zone for the daily check', tzName(wTzValue())),
     row('Harden Windows', hd ? plural(nHd, 'change') + ' now. Windows will ask for administrator permission, and a restart finishes it.' : h('span', { class: 'off' }, 'Not now (you can do it later from its page)')),

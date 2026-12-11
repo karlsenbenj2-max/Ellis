@@ -4,6 +4,10 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 
 ## Unreleased
 
+- **A false alarm fixed.** An archive whose files Ellis cannot unpack was rated higher for every file inside, so a game's pack of 48 pictures came out as Very high risk. It is now Low and shown as "Could not fully scan", with one line saying what was not opened. If the files that cannot be unpacked are programs or scripts, that still counts against the archive.
+- **Files Ellis could not fully check are always listed.** They used to be hidden together with the clean files unless "Show clean files" was on.
+- **Wording that matches what happened.** Pixel says "Quarantined something" only when a file was moved, and "Spotted something" otherwise. A system check that could not run some checks says so. The streak reads "Daily check done N days in a row". The "Potentially unwanted" label now shows on results. The first-run pages give the full rule for automatic quarantine.
+- **Documents corrected.** PRIVACY.md now covers Microsoft Defender (the double-check, and the cloud protection and sample sending that Harden Windows switches on) and says look-ups cover every program, script, document, shortcut and archive scanned, not only risky ones. README says what Undo leaves as it is and what the update check can and cannot show.
 - **API keys are better guarded.**
   - The app's page can now call only the app's own listed functions. Before, a script running in the page could have reached the saved keys through an internal name. No way to get such a script into the page is known; the door is now shut anyway.
   - A redirect to another port or another site never carries a key along, and the abuse.ch list downloads follow redirects only on their own site.

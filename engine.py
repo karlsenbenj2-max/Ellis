@@ -1015,7 +1015,7 @@ def cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-11.3'          # bump whenever detection rules change
+RULES_REV = '2026-12-12.1'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -3451,7 +3451,7 @@ def online_checks(r, settings):
             # This answer comes over ordinary DNS, which anyone on the network could fake. It still flags the file, but
             # on its own it never marks it as known malware, so it can't make Ellis quarantine anything by itself,
             # and its 60 points alone stop at High, never Critical.
-            add(r, 60, f'known malware: {m.group(2)}% of antivirus engines detect it (Team Cymru)', True)
+            add(r, 60, f'reported as malware: {m.group(2)}% of antivirus engines detected it, according to Team Cymru', True)
     except Exception:
         pass
     vt = (settings.get('vt_key') or '').strip()

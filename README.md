@@ -56,9 +56,9 @@ This repository contains no live malware or working exploits. Detection rules an
 - **Daily and weekly checks**: one button runs your chosen scans and checks, and Home keeps a streak.
 - **Threat lists**: uses the free abuse.ch MalwareBazaar, URLhaus and ThreatFox lists, with your own free Auth-Key, and names the malware family when the list does.
 - **Ransomware watch**: warns when many of your documents or photos are suddenly encrypted, renamed with a new ending, or joined by ransom notes. It warns only; keep backups or OneDrive version history to get files back.
-- **Harden Windows (optional)**: applies recommended Windows security settings only when you click Apply. It asks for administrator permission and saves your previous settings first, so Undo puts back exactly what was changed.
+- **Harden Windows (optional)**: applies recommended Windows security settings only when you click Apply. It asks for administrator permission and saves your previous settings first, so Undo puts them back. Two things Undo leaves as they are: SMBv1 and PowerShell 2.0 stay removed, and a Windows protection that Apply switched on is never switched off again (you can do that yourself in Windows Security).
 - **Tools**: check a link without opening it, start a Microsoft Defender Offline scan, and see recommended add-ons from their official stores.
-- **Updates**: Settings > Updates checks the official GitHub releases, and **Update now** installs a newer version after checking its SHA-256. Automatic daily checks are off until you turn them on.
+- **Updates**: Settings > Updates checks the official GitHub releases, and **Update now** installs a newer version after checking its SHA-256 against the release's `SHA256.txt`. That shows the download is the file in the official release; Ellis is not code-signed, so it cannot show who published the release. Automatic daily checks are off until you turn them on.
 - **Light on your PC**: scans run at low priority, pause while you type, and skip files that haven't changed since they were found clean.
 
 ## Screenshots

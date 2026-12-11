@@ -35,7 +35,7 @@ If you post a log or a screenshot in an issue, remove your Windows user name and
 
 ## What leaves your PC, and only if you turn it on
 
-**Online look-ups are off by default.** When they're on, Ellis sends a fingerprint of each risky file. It never sends the file, its name or where it is.
+**Online look-ups are off by default.** When they're on, Ellis sends a fingerprint of each program, script, document, shortcut or archive it scans, whatever its rating. It never sends the file, its name or where it is.
 
 | Service | What is sent | How |
 |---|---|---|
@@ -53,6 +53,11 @@ Each of these services is run by its own operator, outside Australia, under its 
 - [abuse.ch](https://abuse.ch/privacy-policy/) (Switzerland)
 
 As with any internet connection, the services see your IP address, and your network sees which services you contact. **The services may log the fingerprints you look up together with your key and your IP address.** The maker of Ellis never receives any of this.
+
+### Microsoft Defender
+
+- **Defender double-check (on by default).** Ellis asks the Microsoft Defender already on your PC to scan a file Ellis finds suspicious. Ellis sends nothing itself. Defender then works under your own Windows settings, which may include Microsoft's cloud protection and sample submission.
+- **Harden Windows (only when you click Apply).** One of its items switches on Defender's cloud-delivered protection and automatic submission of safe samples to Microsoft, under [Microsoft's privacy statement](https://privacy.microsoft.com/privacystatement). Untick that item if you don't want this. Undo never switches a Defender protection off; you can change both in Windows Security, under Virus & threat protection settings.
 
 ### Other connections, only when you ask
 
