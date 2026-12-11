@@ -450,6 +450,11 @@ class Core:
         self.lock = threading.RLock()
         self.settings = P.load_settings()
         self.state = self._load_state()
+        try:                                    # an Aegis model downloaded by an earlier update check, if newer
+            import aegis
+            aegis.use_downloaded(os.path.join(E.APP_DIR, 'models'))
+        except Exception:
+            pass
         # events
         self.q = collections.deque(maxlen=MAX_QUEUE)
         self.q_lock = threading.Lock()
@@ -1768,11 +1773,26 @@ ConvertTo-Json -Compress -InputObject $o
         self._save_state()
         if r.get('ok'):
             self.update_info = r
+            self._update_model(r)
         P.log_event('info' if r.get('ok') else 'error', 'update check: ' + (
             (f'Ellis {r["latest"]} is available' if r.get('newer') else 'Ellis is up to date') if r.get('ok') else r.get('error', '')))
         out = self._update_public(r)
         self.emit('update_state', update=self.update_status())
         return out
+
+    def _update_model(self, info):
+        """A newer Aegis model in the latest release is used without reinstalling Ellis (checked by SHA-256, and
+        only if it fits this version). Part of an update check, so it only happens when updates are checked."""
+        import aegis, updater as U
+        try:
+            res = U.update_model(info, os.path.join(E.APP_DIR, 'models'), aegis.active_sha256())
+        except Exception as e:
+            res = {'ok': False, 'error': e.__class__.__name__}
+        if res.get('updated'):
+            P.log_event('info', 'Aegis model updated from the latest release')
+        elif not res.get('ok'):
+            P.log_event('error', 'Aegis model update: ' + res.get('error', ''))
+        return res
 
     def update_install(self, silent=False):
         """Downloads the newer installer, checks its SHA-256 against the release's SHA256.txt, then starts it.

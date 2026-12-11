@@ -345,6 +345,11 @@
               <p class="hint">A small model built into Ellis that rates how closely a program's structure matches known malware. It runs on this PC only and adds a warning, never a verdict on its own.</p></div>
             <div class="row-ctl"><input type="checkbox" id="set-aegis" data-setting="aegis"></div>
           </div>
+          <div class="row">
+            <div class="row-label"><label for="set-prevalence">Spectre: new and rare programs</label>
+              <p class="hint">Remembers, on this PC only, when each program was first seen and how many copies there are. A program that is brand new here gets a few extra points, never enough to change a rating by itself.</p></div>
+            <div class="row-ctl"><input type="checkbox" id="set-prevalence" data-setting="prevalence"></div>
+          </div>
         </div>
 
         <h2 class="h-sec set-h">Updates</h2>

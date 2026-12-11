@@ -3279,6 +3279,36 @@ def iter_files(root, max_depth=99, only_interesting=False, skip_dirs=SKIP_DIRS):
                     pass
 
 
+_prevalence = None
+
+
+def prevalence():
+    global _prevalence
+    if _prevalence is None:
+        import spectre
+        _prevalence = spectre.Prevalence(os.path.join(APP_DIR, 'prevalence.json'))
+    return _prevalence
+
+
+def spectre_check(r):
+    """How new and how common this program is on this PC (spectre.py). Local only; a few soft points at most."""
+    if r['kind'] != 'pe' or not r['sha256'] or '!' in r['path'] or r['error']:
+        return
+    try:
+        import spectre
+        first, places = prevalence().record(r['sha256'], r['path'])
+        if places > 1:
+            r['details']['copies on this PC'] = f'{places}' + ('+' if places >= spectre.MAX_PATHS else '')
+        if r['signed_valid'] or not user_writable(r['path']):
+            return
+        made = os.stat(r['path']).st_ctime
+        hit = spectre.judge(first, places, made, time.time())
+        if hit:
+            add(r, *hit)
+    except Exception:
+        pass             # a bonus signal: never let it stop the scan
+
+
 def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40):
     """Yields finished results. `files` is any iterable of paths."""
     batch_items = []
@@ -3308,6 +3338,8 @@ def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40
                 incomplete(r, 'this file changed while it was being checked - scan it again')
             elif r['path'] in sigs:
                 apply_signature(r, *sigs[r['path']])
+            if settings.get('prevalence'):
+                spectre_check(r)
             finalize(r)
             risky_kind = r['kind'] not in ('other', 'empty', 'cloud', '?')
             # A file named like a program whose content Ellis does not recognise as one has had none of the program
@@ -3359,6 +3391,8 @@ def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40
     if batch_items:
         yield from flush(batch_items)
     cache_save()
+    if _prevalence is not None:
+        _prevalence.save(force=True)
 
 
 def report(r):

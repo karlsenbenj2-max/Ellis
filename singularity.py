@@ -30,9 +30,11 @@ AGENTS = {
                    'what': 'Not built yet. Windows offers no way to stop a program starting without a driver or '
                            'App Control policies, which need your permission (see the backlog, milestone M2).'},
     'Rewind': {'role': 'Ransomware recovery', 'can': 'planned', 'checks': (),
-               'what': 'Not built into the app yet. Keep backups or OneDrive version history.'},
-    'Spectre': {'role': 'New and rare software', 'can': 'planned', 'checks': (),
-                'what': 'Not built yet.'},
+               'what': 'The recovery engine is built and tested but not switched on in the app yet. Keep backups '
+                       'or OneDrive version history.'},
+    'Spectre': {'role': 'New and rare software', 'can': 'detects', 'checks': (), 'setting': 'prevalence',
+                'what': 'Remembers when each program was first seen on this PC and how many copies there are. '
+                        'Being new adds only a little; nothing is sent anywhere.'},
 }
 CHECK_AGENT = {c: a for a, info in AGENTS.items() for c in info['checks']}
 
@@ -117,6 +119,8 @@ def layers(settings, mon_status, breaker_paused):
     for name, info in AGENTS.items():
         if info['can'] == 'planned':
             state = 'planned'
+        elif info.get('setting'):
+            state = 'on' if (settings or {}).get(info['setting'], True) else 'off'
         elif not alive:
             state = 'off'
         else:

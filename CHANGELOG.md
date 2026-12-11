@@ -22,6 +22,8 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - A real-time check that fails 5 times in 10 minutes rests for 10 minutes and shows as offline, rather than retrying every 2 seconds. The same alert about the same file within 2 minutes is shown once, not repeatedly.
 - **Behaviour chains:** when a program in your user folders does three of these within 30 minutes, Ellis sends one High alert listing the steps: is downloaded, runs, sets itself to start with Windows, goes online. A child process counts towards the program that started it. Each step alone stays as quiet as before. It warns only.
 - **Looks inside installers:** self-extracting programs (a ZIP, 7z, RAR or CAB archive after the program) and MSI packages (the cabinets inside) are opened and their files checked, without installing or running anything.
+- **Aegis model updates:** when you check for updates (or have automatic checks on) and the latest release has a newer Aegis model, Ellis downloads it, checks it against the release's SHA256.txt, and uses it without a reinstall. A model that doesn't fit this version, or is older, is ignored.
+- **Spectre (new and rare software):** Ellis remembers, on this PC only, when each program was first seen and how many copies exist. An unsigned program in your user folders that is brand new here gets a few points, never enough to change a rating by itself.
 - **Fewer false alarms:** window toolkit libraries such as Tk count keyboard and screen functions at half weight, and documentation that says "local state" is no longer taken for a password stealer.
 
 

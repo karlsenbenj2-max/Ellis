@@ -785,6 +785,7 @@ def load_model(path=MODEL_FILE, expect_sha256=None):
         if expect and hashlib.sha256(blob).hexdigest() != expect:
             raise ValueError('Aegis model file has been changed')
         mdl = Model(json.loads(blob))
+        mdl.meta['_sha256'] = hashlib.sha256(blob).hexdigest()
     except (OSError, ValueError, KeyError, TypeError) as e:
         _model_error = str(e)
         return None
@@ -795,6 +796,60 @@ def load_model(path=MODEL_FILE, expect_sha256=None):
 
 def model_error():
     return _model_error
+
+
+def _released(mdl):
+    return str(mdl.meta.get('released') or '') if mdl else ''
+
+
+def install_model(blob, sha, models_dir):
+    """Saves a downloaded model (already checked against its published SHA-256) for use from now on. Returns None,
+    or why it was not used: it must load as a model for this version of Ellis and be newer than the one in use."""
+    try:
+        mdl = Model(json.loads(blob))
+    except (ValueError, KeyError, TypeError) as e:
+        return f'the new model does not fit this version of Ellis ({str(e)[:80]})'
+    cur = active_model()
+    if not _released(mdl) or _released(mdl) <= _released(cur):
+        return 'the new model is not newer than the one in use'
+    os.makedirs(models_dir, exist_ok=True)
+    path = os.path.join(models_dir, 'aegis_model.json')
+    for name, data in ((path, blob), (path + '.sha256', sha.encode())):
+        with open(name + '.tmp', 'wb') as f:
+            f.write(data)
+    os.replace(path + '.tmp', path)
+    os.replace(path + '.sha256.tmp', path + '.sha256')
+    use_downloaded(models_dir)
+    return None
+
+
+_active = None
+
+
+def use_downloaded(models_dir):
+    """Switches to a model saved by install_model, if it is intact and newer than the bundled one. Returns True if
+    it is now in use."""
+    global _active
+    path = os.path.join(models_dir, 'aegis_model.json')
+    try:
+        with open(path + '.sha256', encoding='ascii') as f:
+            sha = f.read().strip()
+    except OSError:
+        return False
+    mdl = load_model(path, expect_sha256=sha) if len(sha) == 64 else None
+    if mdl is None or _released(mdl) <= _released(load_model()):
+        return False
+    _active = mdl
+    return True
+
+
+def active_model():
+    return _active or load_model()
+
+
+def active_sha256():
+    """The SHA-256 of the model in use (so the updater knows whether the release has a different one)."""
+    return _active.meta.get('_sha256', '') if _active else MODEL_SHA256
 
 
 # what a feature means, for the reason text (by name prefix; first match wins)
@@ -831,7 +886,7 @@ def score(data, size=None, model=None):
     """(probability, top reasons) for a PE file, or None when Aegis cannot or should not look at it."""
     if size is not None and size > MAX_FILE:
         return None
-    mdl = model or load_model()
+    mdl = model or active_model()
     if mdl is None:
         return None
     try:
@@ -850,7 +905,7 @@ STRONG_POINTS, MILD_POINTS = 20, 10
 def reason(p, why, model=None):
     """The (points, text) Ellis adds for an Aegis probability, or None. The points are soft: a valid signature
     discounts them and they never outweigh hard evidence (engine.finalize)."""
-    mdl = model or load_model()
+    mdl = model or active_model()
     th = mdl.thresholds if mdl else {}
     strong, mild = th.get('strong'), th.get('mild')
     if strong is None or mild is None:

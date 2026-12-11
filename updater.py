@@ -28,6 +28,8 @@ NOTES_MARKER = '<!-- ellis-download -->'      # the release build appends downlo
 MAX_API = 2 * 2**20
 MAX_SUMS = 64 * 1024
 MAX_SETUP = 400 * 2**20
+MODEL_NAME = 'aegis_model.json'
+MAX_MODEL = 64 * 2**20
 _VERSION = re.compile(r'^v?(\d{1,4})\.(\d{1,4})\.(\d{1,4})$')
 
 
@@ -84,8 +86,13 @@ def parse_release(rel, current):
             if u != folder + u.rsplit('/', 1)[-1]:
                 raise UpdateError('A download link in the latest release points somewhere unexpected.')
         setup = {'name': name, 'url': assets[name], 'sums': assets['SHA256.txt']}
+    model = None
+    if MODEL_NAME in assets and 'SHA256.txt' in assets:
+        if assets[MODEL_NAME] != folder + MODEL_NAME:
+            raise UpdateError('A download link in the latest release points somewhere unexpected.')
+        model = {'url': assets[MODEL_NAME], 'sums': assets['SHA256.txt']}
     return {'ok': True, 'current': current, 'latest': v, 'newer': is_newer(v, current),
-            'notes': release_notes(rel.get('body')), 'page': RELEASE_PAGE + 'v' + v, 'setup': setup}
+            'notes': release_notes(rel.get('body')), 'page': RELEASE_PAGE + 'v' + v, 'setup': setup, 'model': model}
 
 
 def check(current):
@@ -166,3 +173,29 @@ def clean(dest_root):
                 shutil.rmtree(os.path.join(dest_root, n), ignore_errors=True)
     except OSError:
         pass
+
+
+def update_model(info, models_dir, current_sha):
+    """A newer Aegis model on its own, without a new version of Ellis. Downloads the release's aegis_model.json only
+    if SHA256.txt lists a different one, checks the SHA-256, and keeps it only if it loads as a model for this
+    version of Ellis and is newer than the one in use (aegis.install_model). Returns
+    {'ok': True, 'updated': bool} or {'ok': False, 'error': ...}."""
+    import aegis
+    model = (info or {}).get('model')
+    if not model:
+        return {'ok': True, 'updated': False}
+    try:
+        want = expected_hash(_get(model['sums'], MAX_SUMS, 'text/plain').decode('utf-8', 'replace'), MODEL_NAME)
+        if not want:
+            return {'ok': False, 'error': "The release's SHA256.txt does not list the model."}
+        if want == current_sha:
+            return {'ok': True, 'updated': False}
+        blob = _get(model['url'], MAX_MODEL, 'application/octet-stream')
+        if hashlib.sha256(blob).hexdigest() != want:
+            return {'ok': False, 'error': 'The downloaded model did not match its published SHA-256.'}
+        why = aegis.install_model(blob, want, models_dir)
+        return {'ok': True, 'updated': True} if why is None else {'ok': True, 'updated': False, 'note': why}
+    except UpdateError as e:
+        return {'ok': False, 'error': str(e)}
+    except (OSError, ValueError) as e:
+        return {'ok': False, 'error': f'Could not download the model ({e.__class__.__name__}).'}

@@ -12,13 +12,14 @@ Everything Ellis keeps is in `%LOCALAPPDATA%\Ellis`, inside your own Windows use
 - your settings
 - the activity log and the 30-day protection history
 - the scan cache
+- when each program was first seen on this PC and where its copies are (`prevalence.json`, used by Spectre; turn it off in Settings)
 - quarantined files, which are stored scrambled so they can't run
 - the signed daily-check record
 - a record of when you agreed to the rules (`agreement.txt`: date, version and a fingerprint of the rules)
 
 Your VirusTotal and abuse.ch keys are encrypted with Windows (DPAPI) for your account, and are never shown to the app's page. If Windows can't encrypt a key, Ellis doesn't save it.
 
-The Aegis learned check runs entirely on your PC from the model file that ships with Ellis. It sends nothing, learns nothing from your files, and keeps nothing beyond the normal scan results.
+The Aegis learned check runs entirely on your PC from the model file that ships with Ellis (or a newer one from an update check). It sends nothing, learns nothing from your files, and keeps nothing beyond the normal scan results.
 
 You can delete any of it at any time: close Ellis (including from the tray), then delete the folder. When you uninstall, you choose whether to delete it.
 
@@ -57,7 +58,7 @@ As with any internet connection, the services see your IP address, and your netw
 
 - **Check a link** only examines the link text on your PC. It never opens the link.
 - **"Look up on VirusTotal"** and the Recommended add-ons links open in your web browser.
-- **Ellis updates.** "Check for updates" in Settings asks GitHub's release page for the newest Ellis version. "Update now" then downloads that release's installer and its `SHA256.txt` from GitHub. Only GitHub is contacted, and it sees your IP address and that the request came from Ellis. Nothing about your PC or files is sent. Automatic checks (once a day) are off until you choose "Tell me" or "Install automatically" in Settings. Downloaded installers are kept in the `updates` folder inside Ellis's data folder until the next update.
+- **Ellis updates.** "Check for updates" in Settings asks GitHub's release page for the newest Ellis version. "Update now" then downloads that release's installer and its `SHA256.txt` from GitHub. Only GitHub is contacted, and it sees your IP address and that the request came from Ellis. Nothing about your PC or files is sent. Automatic checks (once a day) are off until you choose "Tell me" or "Install automatically" in Settings. Downloaded installers are kept in the `updates` folder inside Ellis's data folder until the next update. If the release includes a newer Aegis model (`aegis_model.json`), the update check also downloads it from GitHub, checks it against `SHA256.txt`, and keeps it in the `models` folder.
 - The app-update check uses Windows' own `winget`. It contacts the sources winget is set up with (normally Microsoft's winget and Microsoft Store sources) to compare version numbers. Updates you choose to install are downloaded from each app's publisher.
 
 ## Children
