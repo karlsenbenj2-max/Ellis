@@ -630,7 +630,7 @@ def contains_any(blob, needles):
 def new_result(path, size=0):
     return {'path': path, 'name': os.path.basename(path.replace('!', '\\')), 'size': size, 'kind': '?',
             'reasons': [], 'details': {}, 'members': [], 'sha256': '', 'sha1': '', 'md5': '',
-            'bomb': False, 'known_malware': False, 'signed_valid': False, 'signer': '', 'sig_status': '',
+            'bomb': False, 'known_malware': False, 'pup': False, 'signed_valid': False, 'signer': '', 'sig_status': '',
             'downloaded': False, 'error': '', 'score': 0, 'level': 'low', 'verdict': '', 'company': '',
             'incomplete': False}
 
@@ -953,7 +953,7 @@ def cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-11.1'          # bump whenever detection rules change
+RULES_REV = '2026-12-11.2'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -1179,6 +1179,33 @@ API_RULES = [
                                                                              'movefileex'}, 5),
 ]
 
+# Potentially unwanted programs: described by what they do, never by who makes them (see DETECTIONS.md). Each rule:
+# points, reason, needles, how many must be present, and optionally a second list of which one must also be present.
+# The points are small: "unwanted" is a label for the user to judge, and such a file is never quarantined by itself.
+BROWSER_PROFILES = [b'chrome\\user data', b'edge\\user data', b'firefox\\profiles', b'brave-browser\\user data',
+                    b'opera stable', b'chrome/user data', b'mozilla/firefox']
+PUP_RULES = [
+    (8, 'offers to install other software during setup (bundled offers)',
+     [b'special offer', b'recommended software', b'sponsored offer', b'accept offer', b'decline offer',
+      b'install additional software', b'optional offer', b'partner offer', b'partner software'], 2, None),
+    (10, "changes another browser's homepage or search engine",
+     [b'default_search_provider', b'defaultsearchprovidersearchurl', b'homepage_is_newtabpage', b'browser.startup.homepage',
+      b'restore_on_startup', b'urls_to_restore_on_startup', b'keyword.url', b'secure preferences'], 1, BROWSER_PROFILES),
+    (10, 'can make browsers install extensions you cannot remove (browser policy)', [b'extensioninstallforcelist'], 1, None),
+    (8, 'uses alarming wording to sell a "PC fix" (scareware style)',
+     [b'errors found', b'registry errors', b'your pc is at risk', b'fix all errors', b'junk files found', b'problems found',
+      b'buy now to fix', b'activate to fix', b'register to fix', b'issues detected', b'your computer is slow'], 3, None),
+]
+
+
+def pup_checks(r, blob):
+    """blob: the file's lower-case bytes (a program's strings or a script's text)."""
+    for pts, text, needles, need, also in PUP_RULES:
+        hits = contains_any(blob, needles)
+        if len(hits) >= need and (also is None or contains_any(blob, also)):
+            add(r, pts, 'potentially unwanted: ' + text)
+            r['pup'] = True
+
 TOOLKIT_NORMAL = {'can record keystrokes', 'can take screenshots and read the clipboard'}
 
 STR_RULES = [
@@ -1377,6 +1404,7 @@ def analyze_pe(r, m, size, truncated=False):
         hits = contains_any(blob, needles)
         if len(hits) >= need:
             add(r, pts, f'{text} ({", ".join(hits[:3])})')
+    pup_checks(r, blob)
     iocs = [s for s in IOCS['strings'] if s.encode() in blob]
     if iocs:
         add(r, 45, f'contains markers of known malware ({", ".join(iocs[:3])})', True)
@@ -1705,6 +1733,7 @@ def analyze_script(r, data, name):
     t = full[:4 * MB]
     ext = ext_of(name)
     analyze_script_text(r, t)
+    pup_checks(r, t.encode('utf-8', 'replace'))
     # The script host runs all of a script, so a payload after megabytes of comments must be read too. The rules are
     # linear, so the rest is checked in overlapping 4 MB windows.
     for i in range(4 * MB - 8 * KB, len(full), 4 * MB - 8 * KB):
@@ -1767,6 +1796,7 @@ def analyze_lnk(r, data):
 def analyze_web(r, data, name):
     t = get_text(data, 16 * MB)
     analyze_script_text(r, t)
+    pup_checks(r, t.encode('utf-8', 'replace'))
     if longest_b64_run(t) >= 50000 and re.search(r'(createobjecturl|mssaveoropenblob|\.download\s*=|\bdownload\s*=)', t):
         add(r, 35, 'HTML smuggling: builds a file from hidden data and makes the browser save it')
     m = re.search(r'(?:href|src|url|location(?:\.href)?|window\.open)\s{0,5}[=(]\s{0,5}["\']?\s{0,5}'

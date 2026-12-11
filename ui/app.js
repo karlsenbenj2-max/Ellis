@@ -1086,6 +1086,7 @@ function scanDetail(sel, cur) {
   fact('Signed by', r.signer ? r.signer + (r.signed_valid ? '' : ' (signature not valid)') : 'Not signed');
   fact('From internet', r.downloaded ? 'Yes, marked as downloaded' : 'No mark');
   if (r.known_malware) fact('Known malware', 'Yes, on a threat list or flagged by Microsoft Defender');
+  if (r.pup && !r.known_malware) fact('Potentially unwanted', 'It may do things you did not ask for (see the reasons). Many people choose to remove such programs; it is your call.');
   if (r.allowed) fact('Allowed', 'Yes, by you' + (r.allowed_level ? ' (was rated ' + r.allowed_level + ')' : ''));
   if (r.bomb) fact('Archive', 'Zip bomb. Do not extract.');
   fact('SHA-256', sha || 'Not computed', 'mono');

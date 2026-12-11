@@ -50,6 +50,16 @@ When a command was started by a program signed by a name on your list:
 
 The launcher is found by walking the process's parent chain and checking the signature of the first program that isn't a shell. A parent can be faked, which is why the list only lowers Medium alerts.
 
+### Potentially unwanted programs
+
+Some programs aren't malware but do things many people don't want. Ellis labels a file **Potentially unwanted** only for what it contains, never for who made it:
+- screens offering to install other software during setup (bundled offers)
+- code that changes *another* browser's homepage or search engine (the setting names together with that browser's profile folder)
+- a browser policy that force-installs extensions you can't remove
+- several pieces of alarming "errors found, buy now to fix" wording (scareware style)
+
+Each reason adds only 8 or 10 points, so the label alone stays Low. A potentially unwanted file is never quarantined by itself. Whether to keep it is your call.
+
 ### Aegis learned check
 
 Aegis is a learned model that compares the structure of a Windows program (`.exe`, `.dll`, `.sys` and other PE files) with millions of known clean and malicious programs. It looks at the file's layout, not who made it: headers, sections, imported functions, byte statistics and printable strings. It was built from the public EMBER2024 feature set (see LICENSES.txt); no malware was downloaded or run to make it.

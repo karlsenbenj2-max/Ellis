@@ -13,6 +13,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - PRIVACY and README list GitHub as the service contacted for updates.
 - **ThreatFox threat list** (with the same free abuse.ch key): malware hashes, links, sites and control-server addresses. Reasons now name the malware family when the list says it. Real-time protection warns (High) when a program connects to a listed control server; it doesn't block the connection.
 - **Ransomware watch** (on by default, warns only): Ellis watches Documents, Desktop, Pictures, Music, Videos and their OneDrive copies. It warns (Critical) when many files suddenly stop looking like their type and look encrypted, get a new ending added (`report.docx.locked`), or ransom notes appear in several folders. Saving, unzipping and renaming photos don't trigger it. It reads only the first 4 KB of a changed file, and in a way that never stops other programs saving or renaming it. Turn it off in **Real-time protection**.
+- **"Potentially unwanted" label** for programs and scripts with bundled-offer screens, code that changes another browser's homepage or search, forced browser extensions, or scareware wording. It is behaviour-based with small points, and never quarantines by itself (see DETECTIONS.md). A sweep of 1,500 installed programs on the test PC labelled none.
 - **Fewer false alarms:** window toolkit libraries such as Tk count keyboard and screen functions at half weight, and documentation that says "local state" is no longer taken for a password stealer.
 
 
