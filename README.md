@@ -114,7 +114,7 @@ All optional. Ellis isn't affiliated with any of these services, and each has it
 | [Team Cymru Malware Hash Registry](https://www.team-cymru.com/mhr) | known-malware check (MD5, over DNS) | free for non-commercial use |
 | [VirusTotal](https://www.virustotal.com/) | antivirus-engine verdicts (your own API key) | [public API: non-commercial use only](https://docs.virustotal.com/docs/terms-of-service) |
 | [GitHub](https://github.com/) releases | checking for and downloading Ellis updates (only when you ask, or turn on automatic checks) | [GitHub terms](https://docs.github.com/site-policy/github-terms/github-terms-of-service) |
-| [abuse.ch](https://abuse.ch/) MalwareBazaar and URLhaus | threat lists and known-malware check (your own Auth-Key) | [abuse.ch terms](https://abuse.ch/terms-of-use/) |
+| [abuse.ch](https://abuse.ch/) MalwareBazaar, URLhaus and ThreatFox | threat lists and known-malware check (your own Auth-Key) | [abuse.ch terms](https://abuse.ch/terms-of-use/) |
 
 Because the free tiers above are for non-commercial use, Ellis is free software with no paid edition. If you build a commercial product from Ellis, the free service tiers it uses won't cover you.
 

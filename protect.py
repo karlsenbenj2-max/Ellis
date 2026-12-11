@@ -1127,6 +1127,11 @@ class Monitor(threading.Thread):
                 continue
             self.net_seen.add(key)
             p = procs.get(c['pid'], {})
+            fam = E.c2_family(c['remote'], c['rport'])
+            if fam is not None:
+                self.say('high', f'{p.get("name", c["pid"])} connected to {c["remote"]}:{c["rport"]}, which ThreatFox lists '
+                                 f'as a malware control server' + (f' ({fam})' if fam else ''),
+                         p.get('path', ''), p.get('path', ''))
             if c['rport'] in S.BAD_PORTS:
                 self.say('high', f'{p.get("name", c["pid"])} connected to {c["remote"]}:{c["rport"]} ({S.BAD_PORTS[c["rport"]]})',
                          p.get('path', ''), p.get('path', ''))

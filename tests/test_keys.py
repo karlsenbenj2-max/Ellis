@@ -138,7 +138,10 @@ class Network(unittest.TestCase):
         def fetch(url, limit=0):
             self.assertIn(MB, url)                                   # abuse.ch puts the key in the address
             raise RuntimeError(f'could not open {url}')
-        with mock.patch.object(E, '_fetch', side_effect=fetch):
+        def threatfox(key, days):
+            self.assertEqual(key, MB)
+            raise RuntimeError(f'could not post to {E.THREATFOX_API} with {key}')
+        with mock.patch.object(E, '_fetch', side_effect=fetch), mock.patch.object(E, '_threatfox', side_effect=threatfox):
             r = E.intel_update(MB, force=True)
         self.assertFalse(r['ok'])
         self.assertIn('(key hidden)', r['error'])

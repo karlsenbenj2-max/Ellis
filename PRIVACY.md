@@ -43,7 +43,7 @@ If you post a log or a screenshot in an issue, remove your Windows user name and
 | VirusTotal (only with your API key) | SHA-256 of the file, and your key | HTTPS |
 | abuse.ch MalwareBazaar (only with your Auth-Key) | SHA-256 of the file, and your key | HTTPS |
 
-**Threat-list updates are off until you add an abuse.ch Auth-Key.** With a key, Ellis downloads the recent MalwareBazaar and URLhaus lists about every 6 hours and checks against them on your PC. Nothing about your files is sent. Your key travels in the download address, as abuse.ch requires.
+**Threat-list updates are off until you add an abuse.ch Auth-Key.** With a key, Ellis downloads the recent MalwareBazaar, URLhaus and ThreatFox lists about every 6 hours and checks against them on your PC. Nothing about your files or connections is sent. For MalwareBazaar and URLhaus your key travels in the download address, as abuse.ch requires; for ThreatFox it goes in a request header.
 
 Each of these services is run by its own operator, outside Australia, under its own privacy policy:
 - [CIRCL](https://www.circl.lu/services/hashlookup/) (Luxembourg)

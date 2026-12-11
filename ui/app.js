@@ -4258,7 +4258,7 @@ function renderIntel() {
   btn.textContent = S.intelBusy ? 'Updating…' : 'Update now';
   const out = [];
   if (!has) out.push('Add your abuse.ch key above (and apply it) to turn this on.');
-  else if (it.updated) out.push(num(it.hashes || 0) + ' malware fingerprints and ' + num(it.urls || 0) + ' malware links on file. Updated ' + fmtDayTime(it.updated) + '.');
+  else if (it.updated) out.push(num(it.hashes || 0) + ' malware fingerprints, ' + num(it.urls || 0) + ' malware links' + (it.domains || it.c2 ? ', ' + num(it.domains || 0) + ' malware sites and ' + num(it.c2 || 0) + ' control servers' : '') + ' on file. Updated ' + fmtDayTime(it.updated) + '.');
   else out.push('Not downloaded yet. Press Update now, or tick it in the daily check.');
   if (it.error) out.push(h('br'), h('span', { class: 'warn-text' }, 'Last try: ' + it.error));
   $('intel-status').replaceChildren(...out);

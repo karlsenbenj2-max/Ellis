@@ -248,8 +248,14 @@ def apply_allow(r):
 INTEL_FILE = os.path.join(APP_DIR, 'threat-lists.json')
 INTEL_FEEDS = (('sha256', 'https://mb-api.abuse.ch/v2/files/exports/{key}/recent.csv', 'MalwareBazaar'),
                ('urls', 'https://urlhaus-api.abuse.ch/v2/files/exports/{key}/recent.csv', 'URLhaus'))
-INTEL_KEEP_DAYS = {'sha256': 180, 'urls': 45}
-INTEL_MAX = {'sha256': 300000, 'urls': 200000}
+# ThreatFox (the same key) adds malware hashes, links, domains and the addresses of malware control servers, each
+# with the malware family's name. It is asked for the last few days through its API; the key goes in a header.
+THREATFOX_API = 'https://threatfox-api.abuse.ch/api/v1/'
+INTEL_KINDS = ('sha256', 'urls', 'domains', 'c2', 'family')
+INTEL_KEEP_DAYS = {'sha256': 180, 'urls': 45, 'domains': 45, 'c2': 30}
+INTEL_MAX = {'sha256': 300000, 'urls': 200000, 'domains': 100000, 'c2': 50000}
+INTEL_DOMAINS, INTEL_C2, INTEL_FAMILY = set(), set(), {}
+_FAMILY_RX = re.compile(r'[A-Za-z0-9][A-Za-z0-9 ._()/+-]{0,47}')
 INTEL_MIN_GAP = 10 * 60                  # abuse.ch regenerates the files every 5 minutes; never fetch more often
 INTEL_HASHES, INTEL_URLS, INTEL_HOSTS = set(), set(), set()
 _intel = {'meta': {}}
@@ -265,12 +271,13 @@ def _intel_read():
         with open(INTEL_FILE, encoding='utf-8') as f:
             d = json.load(f)
         if isinstance(d, dict):
-            return {'meta': d.get('meta') if isinstance(d.get('meta'), dict) else {},
-                    'sha256': d.get('sha256') if isinstance(d.get('sha256'), dict) else {},
-                    'urls': d.get('urls') if isinstance(d.get('urls'), dict) else {}}
+            out = {'meta': d.get('meta') if isinstance(d.get('meta'), dict) else {}}
+            for k in INTEL_KINDS:
+                out[k] = d.get(k) if isinstance(d.get(k), dict) else {}
+            return out
     except (OSError, ValueError):
         pass
-    return {'meta': {}, 'sha256': {}, 'urls': {}}
+    return dict({'meta': {}}, **{k: {} for k in INTEL_KINDS})
 
 
 def _host_of(u):
@@ -291,6 +298,10 @@ def _intel_apply(d):
     INTEL_HASHES.clear(); INTEL_HASHES.update(hashes)
     INTEL_URLS.clear(); INTEL_URLS.update(urls)
     INTEL_HOSTS.clear(); INTEL_HOSTS.update(hosts)
+    INTEL_DOMAINS.clear(); INTEL_DOMAINS.update(x for x in d.get('domains', {})
+                                                if not any(x == b or x.endswith('.' + b) for b in BIG_PLATFORMS))
+    INTEL_C2.clear(); INTEL_C2.update(d.get('c2', {}))
+    INTEL_FAMILY.clear(); INTEL_FAMILY.update(d.get('family', {}))
     _intel['meta'] = dict(d['meta'])
 
 
@@ -302,11 +313,12 @@ def intel_reload():
 
 def intel_status():
     m = _intel['meta']
-    return {'hashes': len(INTEL_HASHES), 'urls': len(INTEL_URLS), 'updated': m.get('updated') or None,
+    return {'hashes': len(INTEL_HASHES), 'urls': len(INTEL_URLS), 'domains': len(INTEL_DOMAINS), 'c2': len(INTEL_C2),
+            'updated': m.get('updated') or None,
             'checked': m.get('checked') or None, 'error': m.get('error') or ''}
 
 
-def _intel_rows(raw, kind):
+def _intel_rows(raw, kind, families=None):
     if raw[:2] == b'PK':                                   # zipped export
         import zipfile, io
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -336,11 +348,51 @@ def _intel_rows(raw, kind):
             m = re.search(r'(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])', line.lower())
             if m:
                 out.add(m.group(0))
+                if families is not None:            # MalwareBazaar's 9th column is the family ("signature")
+                    cols = re.findall(r'"([^"]*)"', line)
+                    fam = cols[8].strip() if len(cols) >= 9 else ''
+                    if fam.lower() not in ('', 'n/a', 'null', 'none') and _FAMILY_RX.fullmatch(fam):
+                        families[m.group(0)] = fam
         else:
             m = re.search(r'"(https?://[^"]+)"', line) or re.search(r'(https?://[^\s,"]+)', line)
             if m and len(m.group(1)) < 2048:
                 out.add(m.group(1).strip().lower())
     return out
+
+
+def threatfox_rows(j):
+    """(sha256 -> family, urls, domains -> family, c2 'ip:port' -> family) from a ThreatFox get_iocs answer."""
+    if not isinstance(j, dict):
+        raise ValueError('ThreatFox sent something unexpected')
+    if j.get('query_status') not in ('ok', 'no_result'):
+        raise ValueError(str(j.get('query_status') or j.get('message') or 'ThreatFox refused the request')[:200])
+    hashes, urls, domains, c2 = {}, set(), {}, {}
+    for x in j.get('data') or []:
+        if not isinstance(x, dict):
+            continue
+        ioc, t = str(x.get('ioc') or '').strip(), str(x.get('ioc_type') or '')
+        fam = str(x.get('malware_printable') or '').strip()
+        fam = fam if fam.lower() not in ('', 'unknown malware', 'n/a') and _FAMILY_RX.fullmatch(fam) else ''
+        if t == 'sha256_hash' and re.fullmatch(r'[0-9a-fA-F]{64}', ioc):
+            hashes[ioc.lower()] = fam
+        elif t == 'url' and re.match(r'https?://', ioc, re.I) and len(ioc) < 2048:
+            urls.add(ioc.lower())
+        elif t == 'domain' and re.fullmatch(r'[A-Za-z0-9.-]{3,253}', ioc) and '.' in ioc:
+            domains[ioc.lower().strip('.')] = fam
+        elif t == 'ip:port' and re.fullmatch(r'\d{1,3}(\.\d{1,3}){3}:\d{1,5}', ioc):
+            c2[ioc] = fam
+    return hashes, urls, domains, c2
+
+
+def _threatfox(key, days):
+    body = json.dumps({'query': 'get_iocs', 'days': max(1, min(7, int(days)))}).encode()
+    req = urllib.request.Request(THREATFOX_API, data=body, headers={
+        'User-Agent': 'Ellis-scanner', 'Accept': 'application/json', 'Content-Type': 'application/json', 'Auth-Key': key})
+    with _open_same_host(req, timeout=90) as resp:
+        raw = resp.read(80 * MB + 1)
+    if len(raw) > 80 * MB:
+        raise ValueError('download larger than expected')
+    return threatfox_rows(json.loads(raw.decode('utf-8', 'replace') or 'null'))
 
 
 class _SafeRedirect(urllib.request.HTTPRedirectHandler):
@@ -411,9 +463,11 @@ def intel_update(key, force=False):
             return dict(intel_status(), ok=True, skipped=True, added={})
         today = datetime.date.today().isoformat()
         added, errs = {}, []
+        fams = {}
         for kind, url, name in INTEL_FEEDS:
             try:
-                rows = _intel_rows(_fetch(url.format(key=urllib.parse.quote(key, safe=''))), kind)
+                rows = _intel_rows(_fetch(url.format(key=urllib.parse.quote(key, safe=''))), kind,
+                                   fams if kind == 'sha256' else None)
             except urllib.error.HTTPError as ex:
                 errs.append(f'{name}: ' + ('the key was not accepted' if ex.code in (401, 403) else f'server said {ex.code}'))
                 continue
@@ -424,10 +478,30 @@ def intel_update(key, force=False):
             for x in rows:
                 d[kind].setdefault(x, today)
             added[name] = len(d[kind]) - before
+        last = float(d['meta'].get('threatfox_ts') or 0)
+        try:
+            th, tu, td, tc = _threatfox(key, (time.time() - last) / 86400 + 1 if last else 7)
+        except urllib.error.HTTPError as ex:
+            errs.append('ThreatFox: ' + ('the key was not accepted' if ex.code in (401, 403) else f'server said {ex.code}'))
+        except Exception as ex:
+            errs.append(f'ThreatFox: {scrub_secret(ex, key)[:120] or ex.__class__.__name__}')
+        else:
+            n = sum(len(d[k]) for k in ('sha256', 'urls', 'domains', 'c2'))
+            for kind, rows in (('sha256', th), ('urls', tu), ('domains', td), ('c2', tc)):
+                for x in rows:
+                    d[kind].setdefault(x, today)
+            fams.update({h: f for h, f in th.items() if f})
+            for kind, rows in (('domains', td), ('c2', tc)):
+                d['family'].update({x: f for x, f in rows.items() if f})
+            added['ThreatFox'] = sum(len(d[k]) for k in ('sha256', 'urls', 'domains', 'c2')) - n
+            d['meta']['threatfox_ts'] = time.time()
+        d['family'].update(fams)
         cutoff = {k: (datetime.date.today() - datetime.timedelta(days=n)).isoformat() for k, n in INTEL_KEEP_DAYS.items()}
-        for k in ('sha256', 'urls'):
+        for k in ('sha256', 'urls', 'domains', 'c2'):
             keep = sorted(((v, x) for x, v in d[k].items() if str(v) >= cutoff[k]), reverse=True)[:INTEL_MAX[k]]
             d[k] = {x: v for v, x in keep}
+        live = set(d['sha256']) | set(d['domains']) | set(d['c2'])
+        d['family'] = {x: f for x, f in d['family'].items() if x in live}
         now = datetime.datetime.now().isoformat(timespec='seconds')
         d['meta'].update(checked=now, error='; '.join(errs))
         if added:
@@ -992,7 +1066,8 @@ def ioc_checks(r, path):
             add(r, 95, 'matches a malware sample on your threat list', True)
     if r['sha256'] and r['sha256'] in INTEL_HASHES:
         r['known_malware'] = True
-        add(r, 95, 'is on the MalwareBazaar list of malware samples', True)
+        fam = INTEL_FAMILY.get(r['sha256'])
+        add(r, 95, 'is on the abuse.ch list of malware samples' + (f' ({fam})' if fam else ''), True)
     if user_writable(pl):
         if r['name'].lower() in IOCS['names']:
             add(r, 45, f'has the same name as known malware ({r["name"]})', True)
@@ -1010,6 +1085,18 @@ def zone_info(path):
     return dict(re.findall(r'^(\w+)=(.*?)\s*$', txt, re.M))
 
 
+def _parents(hn):
+    """The parent domains of a host name: a.b.example.com -> b.example.com, example.com."""
+    parts = hn.split('.')
+    return ['.'.join(parts[i:]) for i in range(1, len(parts) - 1)]
+
+
+def c2_family(ip, port):
+    """None, or the family name ('' if unnamed) when ThreatFox lists ip:port as a malware control server."""
+    k = f'{ip}:{port}'
+    return INTEL_FAMILY.get(k, '') if k in INTEL_C2 else None
+
+
 def judge_url(r, url, what='downloaded from', exec_like=True):
     try:
         hn = (urllib.parse.urlsplit(url).hostname or '').lower()
@@ -1023,6 +1110,10 @@ def judge_url(r, url, what='downloaded from', exec_like=True):
         add(r, 85, f'{what} a link URLhaus lists as spreading malware', True)
     elif hn in INTEL_HOSTS:
         add(r, 40, f'{what} a site that has recently served malware ({hn}, URLhaus)', True)
+    elif hn in INTEL_DOMAINS or any(hn.endswith('.' + d) for d in _parents(hn) if d in INTEL_DOMAINS):
+        dom = hn if hn in INTEL_DOMAINS else next(d for d in _parents(hn) if d in INTEL_DOMAINS)
+        fam = INTEL_FAMILY.get(dom)
+        add(r, 60, f'{what} a site ThreatFox lists as used by malware ({dom}' + (f', {fam})' if fam else ')'), True)
     if hn in IOCS['domains'] or any(hn.endswith('.' + d) for d in IOCS['domains']):
         r['known_malware'] = True
         add(r, 70, f'{what} a site on your threat list ({hn})', True)

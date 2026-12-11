@@ -11,6 +11,8 @@ All notable changes to Ellis. Each version's installer is built from the matchin
   - Automatic installs are silent only if you already agreed to the same version of the rules on this PC. If an update changes the rules, Setup opens so you can read them first (`Ellis-Setup.exe --update`).
 - `ellis-scan --check-update` says whether a newer version is out. It downloads and changes nothing.
 - PRIVACY and README list GitHub as the service contacted for updates.
+- **ThreatFox threat list** (with the same free abuse.ch key): malware hashes, links, sites and control-server addresses. Reasons now name the malware family when the list says it. Real-time protection warns (High) when a program connects to a listed control server; it doesn't block the connection.
+- **Fewer false alarms:** window toolkit libraries such as Tk count keyboard and screen functions at half weight, and documentation that says "local state" is no longer taken for a password stealer.
 
 
 - **Aegis, a learned check for Windows programs.** A small model (3.8 MB) built into Ellis rates how closely a program's structure (headers, sections, imports, byte and string statistics) matches known malware. It was trained on the public EMBER2024 feature set; no malware was downloaded or run to make it.
