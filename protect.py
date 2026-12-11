@@ -108,8 +108,63 @@ def load_settings():
         try:
             save_settings(s)
         except OSError:
-            pass
+            log_event('warning', 'An API key saved in plain text by an older version could not be saved again '
+                                 'encrypted (the settings file could not be written). Ellis will try again next time.')
+    scrub_stored_secrets([s[k] for k in SECRET_SETTINGS if s.get(k)])
     return s
+
+
+SCRUB_MARK = os.path.join(E.APP_DIR, '.keys-cleaned')
+
+
+def scrub_stored_secrets(keys):
+    """Once: removes the given keys from Ellis's own log, history, state and threat-list files. Versions before
+    1.1.0 could write the abuse.ch key into an error line (the key is part of that service's download address), and
+    those lines are copied along when the data folder is carried over from an earlier name. Since then nothing is
+    written without E.scrub_secret, so one pass is enough. A file with no key in it is not rewritten."""
+    keys = [k for k in keys if isinstance(k, str) and len(k.strip()) >= 6]
+    if not keys or os.path.exists(SCRUB_MARK):
+        return
+    for path in (LOG_FILE, LOG_FILE[:-4] + '.old.log', HISTORY_FILE, E.INTEL_FILE, os.path.join(E.APP_DIR, 'state.json')):
+        try:
+            if os.path.getsize(path) > 256 * 1024 * 1024:
+                continue
+            with open(path, encoding='utf-8', errors='surrogateescape', newline='') as f:
+                text = f.read()
+            clean = E.scrub_secret(text, *keys)
+            if clean != text:
+                tmp = path + '.tmp'
+                with open(tmp, 'w', encoding='utf-8', errors='surrogateescape', newline='') as f:
+                    f.write(clean)
+                os.replace(tmp, path)
+                if path == E.INTEL_FILE:
+                    E.intel_reload()
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            return                              # try again at the next start
+    try:
+        with open(SCRUB_MARK, 'w', encoding='utf-8') as f:
+            f.write('Old log lines were checked for API keys.\n')
+    except OSError:
+        pass
+
+
+def old_plain_key_folders():
+    """Data folders from Ellis's earlier names whose settings file still holds an API key in plain text. Ellis copies
+    such a folder and leaves the original as it was, so the key stays readable there until the person deletes it.
+    Looked at only; never changed."""
+    out = []
+    for d in E.OLD_APP_DIRS:
+        try:
+            with open(os.path.join(d, 'settings.json'), encoding='utf-8') as f:
+                old = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(old, dict) and any(isinstance(old.get(k), str) and old[k].strip()
+                                         and not old[k].startswith(SECRET_PREFIX) for k in SECRET_SETTINGS):
+            out.append(d)
+    return out
 
 
 def save_settings(s):

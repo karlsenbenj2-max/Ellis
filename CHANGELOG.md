@@ -4,6 +4,13 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 
 ## Unreleased
 
+- **API keys are better guarded.**
+  - The app's page can now call only the app's own listed functions. Before, a script running in the page could have reached the saved keys through an internal name. No way to get such a script into the page is known; the door is now shut anyway.
+  - A redirect to another port or another site never carries a key along, and the abuse.ch list downloads follow redirects only on their own site.
+  - Old log lines are cleaned once: versions before 1.1.0 could write the abuse.ch key into an error line.
+  - If an earlier-named data folder still holds a key in plain text, Ellis tells you which folder so you can delete it. Ellis does not change that folder.
+  - Ellis now says so in the log if it could not re-save an old plain-text key encrypted.
+  - Any program running under your Windows account can still ask Windows to decrypt the keys. That is how Windows protects them and Ellis cannot change it.
 - **Faster scans of scripts and web pages.** Before a script rule runs, Ellis now looks for the plain words that rule needs, and skips the rule when they are not in the file. On a test folder of 1,800 ordinary installed files a scan took less than half the time. The rules and every rating are unchanged.
 - **Update Ellis from the app.** Settings > Updates has **Check for updates** and **Update now**.
   - Only this project's official GitHub releases are used. The installer runs only after its SHA-256 matches the release's `SHA256.txt`; anything else is deleted.

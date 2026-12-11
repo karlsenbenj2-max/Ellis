@@ -406,7 +406,11 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         new, old = urllib.parse.urlsplit(newurl), urllib.parse.urlsplit(req.full_url)
-        if new.scheme != 'https' or (self.same_host and (new.hostname or '').lower() != (old.hostname or '').lower()):
+        try:                                        # another port on the same name is another server
+            same = ((new.hostname or '').lower(), new.port or 443) == ((old.hostname or '').lower(), old.port or 443)
+        except ValueError:                          # a port that is not a number
+            same = False
+        if new.scheme != 'https' or (self.same_host and not same):
             return None                             # urllib then reports the redirect as an HTTP error
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -426,7 +430,7 @@ def _opener(same_host):
     return urllib.request.build_opener(urllib.request.HTTPSHandler(context=_tls_context()), _SafeRedirect(same_host))
 
 
-_open_https = _opener(False).open           # feed downloads: https only
+_open_https = _opener(False).open           # https only (nothing that carries a key uses this one)
 _open_same_host = _opener(True).open        # requests carrying a key: same host only
 
 
@@ -443,8 +447,9 @@ def scrub_secret(text, *secrets):
 
 
 def _fetch(url, limit=120 * MB):
+    # the abuse.ch list addresses carry the key, so a redirect is followed only on the same host
     req = urllib.request.Request(url, headers={'User-Agent': 'Ellis-scanner', 'Accept': 'text/csv, */*'})
-    with _open_https(req, timeout=60) as resp:
+    with _open_same_host(req, timeout=60) as resp:
         data = resp.read(limit + 1)
     if len(data) > limit:
         raise ValueError('download larger than expected')
@@ -2393,6 +2398,7 @@ def analyze_zip(r, src, name, ctx, depth):
         todo.append(zi)
     # 2. open the members, programs and scripts first, so a pile of harmless files cannot use up the limits
     todo.sort(key=lambda zi: (ext_of(zi.filename) not in DANGEROUS, ext_of(zi.filename) not in INTERESTING_EXT))
+    unopened = []
     for k, zi in enumerate(todo):
         if k >= 400 or ctx_expired(ctx):
             incomplete(r, f'{len(todo) - k:,} of {len(todo):,} files inside were not opened ' + ('(limit of 400)' if k >= 400 else '(time/size limit)'))
@@ -2405,7 +2411,7 @@ def analyze_zip(r, src, name, ctx, depth):
             if 'overlap' in str(e).lower():
                 bomb(r, 'entries overlap (detected while reading)')
             else:
-                incomplete(r, f'could not open "{mname[:60]}" inside ({e.__class__.__name__})')
+                unopened.append((mname, e.__class__.__name__))
             continue
         ctx['budget'] -= len(data)
         if zi.file_size < 64 * MB and len(data) > zi.file_size:
@@ -2419,6 +2425,15 @@ def analyze_zip(r, src, name, ctx, depth):
             sub['error'] = str(e)[:100]
         finalize(sub)
         members.append(sub)
+    if unopened:
+        # Said once, however many files it covers: "not checked" is a gap to report, not evidence that adds up. A
+        # pack of pictures in a packing Ellis cannot undo is not a risk; programs nobody could check are.
+        mname, err = unopened[0]
+        incomplete(r, f'could not open "{mname[:60]}" inside ({err})'
+                      + (f' and {len(unopened) - 1:,} more' if len(unopened) > 1 else ''))
+        progs = sum(1 for n, _ in unopened if ext_of(n) in DANGEROUS)
+        if progs:
+            add(r, 20, f'holds {progs} program/script file(s) packed in a way Ellis cannot unpack, so they were not checked')
     if enc_exec:
         add(r, 30, f'password-protected archive hiding {enc_exec} program/script file(s) - antivirus cannot look inside')
     elif enc:

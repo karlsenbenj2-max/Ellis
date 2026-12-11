@@ -2366,7 +2366,9 @@ ConvertTo-Json -Compress -InputObject $o
 
 
 class Api:
-    """pywebview js_api. Only public methods are exposed to JavaScript; every one returns JSON data and never raises."""
+    """pywebview js_api. Every public method returns JSON data and never raises. pywebview itself would also follow a
+    dotted or underscore name from the page into this object (and from there into the core, where the decrypted API
+    keys are), so guard_bridge() below lets only the public method names through."""
 
     def __init__(self, core):
         self._c = core
@@ -2724,6 +2726,31 @@ def same_origin(uri, prefix):
         return False
 
 
+PYWEBVIEW_OWN = frozenset(('pywebviewMoveWindow', 'pywebviewEventHandler', 'pywebviewAsyncCallback',
+                           'pywebviewStateUpdate', 'pywebviewStateDelete'))
+
+
+def bridge_names():
+    """The names the page may call: Api's public methods, nothing else."""
+    return frozenset(n for n in dir(Api) if not n.startswith('_') and callable(getattr(Api, n)))
+
+
+def guard_bridge(call):
+    """Wraps pywebview's dispatcher. pywebview resolves the name a page sends with getattr, one dot at a time and
+    with no check for a leading underscore, so "_c.settings.get" would return a saved API key in plain text and
+    "_c.<anything>" would reach the whole core. Here a name must be exactly one of Api's public methods (or one of
+    pywebview's own messages); anything else is dropped and logged, without its arguments."""
+    names = bridge_names()
+
+    def guarded(window, func_name, param, value_id):
+        if not isinstance(func_name, str) or func_name not in names and func_name not in PYWEBVIEW_OWN:
+            P.log_event('warning', 'Refused a call from the app page to something that is not one of its functions: '
+                        + repr(func_name)[:80])
+            return None
+        return call(window, func_name, param, value_id)
+    return guarded
+
+
 def lock_window(window, html_fallback):
     """Keeps the Ellis window on Ellis's own pages. pywebview gives every page that finishes loading in the window the
     full Python API, so a file dropped on the window, or a link that navigates it, would otherwise get the same powers
@@ -2777,6 +2804,7 @@ def lock_window(window, html_fallback):
     EC.EdgeChrome.on_navigation_completed = on_navigation_completed
     EC.EdgeChrome.on_new_window_request = on_new_window_request
     EC.EdgeChrome.on_webview_ready = on_webview_ready
+    EC.js_bridge_call = guard_bridge(EC.js_bridge_call)
 
 
 def run_app(tray_mode=False, smoke=False):
@@ -2786,6 +2814,10 @@ def run_app(tray_mode=False, smoke=False):
     if E.MIGRATED:
         core.notice('info', f'Settings, quarantine and hardening backup from {os.path.basename(E.OLD_APP_DIR)} were copied to {E.APP_DIR}. '
                             'The old folder was left untouched.')
+    for old in P.old_plain_key_folders():
+        core.notice('warning', f'An earlier version left an API key in plain text in {old}. Ellis now keeps its own '
+                               'encrypted copy and no longer uses that folder. Delete the folder if you no longer '
+                               'use the earlier version.')
     if os.path.isfile(UI_INDEX):
         src = {'url': UI_INDEX}
     else:
