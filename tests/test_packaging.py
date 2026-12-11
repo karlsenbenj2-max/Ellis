@@ -16,6 +16,7 @@ class Packaging(unittest.TestCase):
         self.assertIn("'aegis_model.json'", s)
         self.assertIn("'--hidden-import', 'aegis'", s)
         self.assertIn("'--hidden-import', 'updater'", s)
+        self.assertIn("'--hidden-import', 'ransom'", s)
 
     def test_cli_bundles_aegis_model(self):
         s = read('build-scan.sh')

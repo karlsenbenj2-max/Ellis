@@ -128,6 +128,7 @@ $appArgs = $common + @('--onedir', '--name', 'Ellis', '--icon', $Ico,
     '--add-data', "$Aegis;.",
     '--hidden-import', 'aegis',
     '--hidden-import', 'updater',
+    '--hidden-import', 'ransom',
     '--hidden-import', 'pystray._win32',
     $Entry)
 # YARA detection layer (optional): bundle the rules file and the yara extension,

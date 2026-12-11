@@ -1366,8 +1366,9 @@ const RT_OPTS = [
   ['rt_usb', 'USB drives when you plug them in (autorun files, shortcut tricks)'],
   ['rt_persistence', 'New start-up entries, scheduled tasks, services and forced browser extensions'],
   ['rt_clickfix', 'Commands run from the Run box (the fake-CAPTCHA "ClickFix" trick)'],
-  ['rt_network', 'Unsigned programs from user folders going online'],
+  ['rt_network', 'Unsigned programs from user folders going online, and connections to known malware servers'],
   ['rt_defender', 'Microsoft Defender being switched off'],
+  ['rt_ransom', 'Ransomware watch: many of your documents and photos suddenly encrypted, renamed or joined by ransom notes (warns only)'],
   ['tripwire', 'Ransomware tripwire: hidden bait files in Documents, Desktop and Pictures'],
   ['auto_quarantine', 'Quarantine known malware automatically (Critical files matched to a malware list or Microsoft Defender)'],
   ['notify', 'Windows notifications for Medium risk and above'],
@@ -3468,7 +3469,7 @@ function makeDemoApi(mode) {
   // preview: ?demo=1&theme=legacy picks the theme; otherwise the last one used in this browser
   let theme0 = new URLSearchParams(location.search).get('theme');
   if (!THEMES.includes(theme0)) { try { theme0 = localStorage.getItem('ellis.theme'); } catch (e) { theme0 = null; } }
-  const settings = { defender: true, online: false, aegis: true, update_check: 'off', vt_key: '', mb_key: '', auto_quarantine: true, rt_files: true, rt_processes: true, rt_network: true, rt_persistence: true, rt_clickfix: true, rt_defender: true, tripwire: false, notify: true, start_with_windows: !first, show_clean: false, realtime: !first, ui_theme: THEMES.includes(theme0) ? theme0 : 'modern', daily_tasks: 'threat,check', rt_usb: true, explorer_menu: true, watch_folders: 'downloads,desktop', auto_intel: true, quiet_mode: true, check_reminders: true, time_zone: first ? '' : 'auto', trusted_launchers: '' };
+  const settings = { defender: true, online: false, aegis: true, update_check: 'off', vt_key: '', mb_key: '', auto_quarantine: true, rt_files: true, rt_processes: true, rt_network: true, rt_persistence: true, rt_clickfix: true, rt_defender: true, rt_ransom: true, tripwire: false, notify: true, start_with_windows: !first, show_clean: false, realtime: !first, ui_theme: THEMES.includes(theme0) ? theme0 : 'modern', daily_tasks: 'threat,check', rt_usb: true, explorer_menu: true, watch_folders: 'downloads,desktop', auto_intel: true, quiet_mode: true, check_reminders: true, time_zone: first ? '' : 'auto', trusted_launchers: '' };
   const ZONES = [['Dateline Standard Time', '(UTC-12:00) International Date Line West'], ['Hawaiian Standard Time', '(UTC-10:00) Hawaii'],
     ['Pacific Standard Time', '(UTC-08:00) Pacific Time (US & Canada)'], ['Eastern Standard Time', '(UTC-05:00) Eastern Time (US & Canada)'],
     ['GMT Standard Time', '(UTC+00:00) Dublin, Edinburgh, Lisbon, London'], ['W. Europe Standard Time', '(UTC+01:00) Amsterdam, Berlin, Bern, Rome, Stockholm, Vienna'],

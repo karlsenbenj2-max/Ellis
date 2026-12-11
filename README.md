@@ -54,7 +54,8 @@ This repository contains no live malware or working exploits. Detection rules an
 - **Aegis learned check**: a small model built into Ellis compares each program's structure with millions of known clean and malicious programs. It runs offline, adds a reason with its points, and never acts on its own. Details and measured error rates are in [DETECTIONS.md](DETECTIONS.md#aegis-learned-check).
 - **Quarantine**: moves a suspicious file somewhere it can't run. You can restore it later. Without asking first, Ellis only quarantines files that are Critical *and* match known malware (a threat list or Microsoft Defender).
 - **Daily and weekly checks**: one button runs your chosen scans and checks, and Home keeps a streak.
-- **Threat lists**: uses the free abuse.ch MalwareBazaar and URLhaus lists, with your own free Auth-Key.
+- **Threat lists**: uses the free abuse.ch MalwareBazaar, URLhaus and ThreatFox lists, with your own free Auth-Key, and names the malware family when the list does.
+- **Ransomware watch**: warns when many of your documents or photos are suddenly encrypted, renamed with a new ending, or joined by ransom notes. It warns only; keep backups or OneDrive version history to get files back.
 - **Harden Windows (optional)**: applies recommended Windows security settings only when you click Apply. It asks for administrator permission and saves your previous settings first, so Undo puts back exactly what was changed.
 - **Tools**: check a link without opening it, start a Microsoft Defender Offline scan, and see recommended add-ons from their official stores.
 - **Updates**: Settings > Updates checks the official GitHub releases, and **Update now** installs a newer version after checking its SHA-256. Automatic daily checks are off until you turn them on.

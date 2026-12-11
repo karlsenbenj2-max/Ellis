@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
 """Ellis protection: settings, quarantine, real-time monitor, ransomware tripwire, Windows hardening script."""
-import os, re, json, time, ctypes, shutil, hashlib, threading, subprocess, datetime, collections
+import os, re, json, time, ctypes, struct, shutil, hashlib, threading, subprocess, datetime, collections
 from ctypes import wintypes
 import engine as E
 import syscheck as S
@@ -11,7 +11,7 @@ SETTINGS_FILE = os.path.join(E.APP_DIR, 'settings.json')
 LOG_FILE = os.path.join(E.APP_DIR, 'events.log')
 DEFAULTS = {'defender': True, 'online': False, 'aegis': True, 'vt_key': '', 'mb_key': '', 'auto_quarantine': True,
             'rt_files': True, 'rt_processes': True, 'rt_network': True, 'rt_persistence': True, 'rt_clickfix': True,
-            'rt_defender': True, 'tripwire': False, 'notify': True, 'start_with_windows': False,
+            'rt_defender': True, 'rt_ransom': True, 'tripwire': False, 'notify': True, 'start_with_windows': False,
             'realtime': False, 'show_clean': False,     # realtime: watch was on last time; show_clean: scan table toggle
             'ui_theme': 'modern',                       # ui_theme: 'modern' (bunker) or 'legacy' (paper/ledger)
             'daily_tasks': 'threat,check', 'rt_usb': True, 'explorer_menu': True,
@@ -740,13 +740,71 @@ def watch_folders(chosen=None):
     return [(p, d) for p, d in f if os.path.isdir(p)]
 
 
+def parse_notify(raw, root):
+    """[(action, full path)] from a FILE_NOTIFY_INFORMATION buffer. Actions: 1 added, 2 removed, 3 modified,
+    4 renamed (old name), 5 renamed (new name)."""
+    out, off = [], 0
+    while off + 12 <= len(raw):
+        nxt, action, ln = struct.unpack_from('<III', raw, off)
+        name = raw[off + 12:off + 12 + ln].decode('utf-16-le', 'replace')
+        out.append((action, os.path.join(root, name)))
+        if not nxt:
+            break
+        off += nxt
+    return out
+
+
+class RansomWatch:
+    """Watches the personal folders with their subfolders and feeds file events to ransom.Detector. Alarms are queued
+    and said by the monitor loop, not from the watcher threads."""
+
+    def __init__(self, alarm_queue):
+        import ransom
+        self.R = ransom
+        self.queue = alarm_queue
+        self.det = ransom.Detector(lambda title, reasons, files: alarm_queue.append((title, reasons, files)))
+        self.watchers = {}
+        self.dirty = threading.Event()
+
+    def feed(self, events):
+        old = None
+        for action, path in events:
+            if action in (1, 3):
+                if os.path.isfile(path):
+                    self.det.written(path)
+            elif action == 4:
+                old = path
+            elif action == 5:
+                if old:
+                    self.det.renamed(old, path)
+                if os.path.isfile(path):
+                    self.det.written(path)
+                old = None
+
+    def sync(self, roots):
+        for r in list(self.watchers):
+            if r not in roots or self.watchers[r].failed:
+                self.watchers.pop(r).stop()
+        for r in roots:
+            if r not in self.watchers:
+                w = DirWatcher(r, True, self.dirty, on_names=self.feed)
+                w.start()
+                self.watchers[r] = w
+
+    def stop(self):
+        for w in self.watchers.values():
+            w.stop()
+        self.watchers = {}
+
+
 class DirWatcher(threading.Thread):
     """Waits in ReadDirectoryChangesW on one folder and sets `hit` when anything in it changes, so the monitor
     re-reads folder listings only after a change instead of every 2 seconds."""
 
-    def __init__(self, root, subtree, hit):
+    def __init__(self, root, subtree, hit, on_names=None):
         super().__init__(daemon=True, name='folder-watch')
         self.root, self.subtree, self.hit = root, subtree, hit
+        self.on_names = on_names            # optional: called with [(action, full path)] for each batch
         self.h = None
         self.ready = threading.Event()
         self.failed = self.stopped = False
@@ -769,6 +827,11 @@ class DirWatcher(threading.Thread):
                         self.failed = True                  # folder removed or access lost: the monitor polls instead
                     break
                 self.hit.set()
+                if self.on_names and n.value:
+                    try:
+                        self.on_names(parse_notify(buf.raw[:n.value], self.root))
+                    except Exception as e:
+                        log_event('error', f'folder watch: {e.__class__.__name__}: {e}')
         finally:
             self.h = None
             _k32.CloseHandle(h)
@@ -793,6 +856,7 @@ class Monitor(threading.Thread):
     (status()), which is what the "Protected" readout is built from."""
 
     CHECKS = (('files', 'rt_files', 1), ('processes', 'rt_processes', 1), ('tripwire', 'tripwire', 1),
+              ('ransom', 'rt_ransom', 1),
               ('clickfix', 'rt_clickfix', 2), ('network', 'rt_network', 5), ('persistence', 'rt_persistence', 30),
               ('defender', 'rt_defender', 150), ('drives', 'rt_usb', 2))        # name, setting, every N ticks of 2 s
     SCAN_QUEUE_MAX = 2000                   # new files waiting to be scanned; more than this wait in the folder listing
@@ -815,6 +879,8 @@ class Monitor(threading.Thread):
         self.known_pids, self.checked_exes, self.net_seen = set(), {}, set()
         self.auto, self.mru, self.trip = {}, {}, {}
         self.recent_changes = []
+        self.ransom_alarms = []
+        self.ransom = None
         self.drives_seen = None
         self.watchers, self.dirty, self.last_listing = {}, threading.Event(), 0.0
 
@@ -988,6 +1054,8 @@ class Monitor(threading.Thread):
             with self.scan_cv:
                 self.scan_cv.notify_all()
             self.stop_watchers()
+            if self.ransom:
+                self.ransom.stop()
             self.say('info', 'Real-time protection stopped')
 
     def run_check(self, name):
@@ -1078,6 +1146,23 @@ class Monitor(threading.Thread):
             self.say('high', f'{len(self.recent_changes)} files changed in 20 seconds in your watched folders',
                      'This can be a big download/unzip - or ransomware encrypting files. Check what is running.')
             self.recent_changes = []
+
+    def poll_ransom(self):
+        import ransom
+        if self.ransom is None:
+            self.ransom = RansomWatch(self.ransom_alarms)
+        self.ransom.sync(ransom.personal_folders(E.HOME, os.environ.get('OneDrive')))
+        if any(w.failed for w in self.ransom.watchers.values()):
+            raise OSError('could not watch one of your personal folders')
+        while self.ransom_alarms:
+            title, reasons, files = self.ransom_alarms.pop(0)
+            procs = S.list_processes(want_cmd=False)
+            sus = [f'{x["name"]} ({x["path"]})' for x in procs.values() if x['path'] and E.user_writable(x['path'])]
+            self.say('critical', 'POSSIBLE RANSOMWARE: ' + title,
+                     'Why: ' + '; '.join(reasons) + '.\n\nFiles:\n' + '\n'.join(files) +
+                     '\n\nIf you did not do this, disconnect from the internet and shut down now, then restore the files '
+                     'from a backup or OneDrive version history. Ellis has not stopped anything.'
+                     '\n\nPrograms running from user folders:\n' + '\n'.join(sus[:40]), files[0] if files else '')
 
     def poll_tripwire(self):
         for p, sig in list(self.trip.items()):
@@ -1191,7 +1276,8 @@ class Monitor(threading.Thread):
 # ----------------------------------------------------------------------------- is this PC protected right now?
 BEAT_LIMIT = 180                 # seconds without the monitor loop going round before it counts as stuck
 CHECK_WORDS = {'files': 'the check of new files', 'processes': 'the check of programs as they start',
-               'tripwire': 'the ransomware tripwire', 'clickfix': 'the Run-box (ClickFix) check',
+               'tripwire': 'the ransomware tripwire', 'ransom': 'the ransomware watch on your personal folders',
+               'clickfix': 'the Run-box (ClickFix) check',
                'network': 'the network check', 'persistence': 'the start-up entry check',
                'defender': 'the watch on Microsoft Defender', 'drives': 'the USB drive check'}
 CORE_CHECKS = ('files', 'processes')       # without these, real-time protection is not doing its main job
