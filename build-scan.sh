@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Riza Karlsen
 # Builds ellis-scan, the command-line file checker, for Linux or macOS into dist/ellis-scan-<version>-<platform>.tar.gz.
 #   python3 -m pip install --require-hashes -r requirements-scan.txt
 #   ./build-scan.sh

@@ -2,7 +2,10 @@
 # Copyright (C) 2026 Riza Karlsen
 """Trust signals: every rules version is in the public log, the "Report wrong rating" form carries no file names or
 folders, and each threat list's last result is kept."""
+import hashlib
 import os
+import subprocess
+import sys
 import unittest
 import urllib.parse
 from unittest import mock
@@ -11,6 +14,35 @@ from tests import _env
 import engine as E
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RULES_PIN = ('2026-12-11.3', '789c702935433d53c6851a321ab1aa2565a5289ac7323446f427a06d312a70d2')
+
+
+def _plain(x):
+    """A rule table as text that is the same on every run (sets have no fixed order; Near has no useful repr)."""
+    if isinstance(x, (set, frozenset)):
+        return 'set(' + ','.join(sorted(_plain(v) for v in x)) + ')'
+    if isinstance(x, (list, tuple)):
+        return '[' + ','.join(_plain(v) for v in x) + ']'
+    if isinstance(x, E.Near):
+        return 'Near(' + _plain([s.pattern for s in x.steps]) + _plain(x.gaps) + ')'
+    return repr(x)
+
+
+def rules_fingerprint():
+    """Worked out in a fresh Python with a fixed hash seed: some rules join a set into one pattern, and the order
+    of a set of words changes from run to run otherwise."""
+    out = subprocess.run([sys.executable, '-c', 'from tests import test_trust_signals as T; print(T._fingerprint())'],
+                         cwd=ROOT, env=dict(os.environ, PYTHONHASHSEED='0'), capture_output=True, text=True, check=True)
+    return out.stdout.split()[-1]
+
+
+def _fingerprint():
+    h = hashlib.sha256()
+    for table in (E.API_RULES, E.STR_RULES, E.SCRIPT_RULES, E.JAR_RULES):
+        h.update(_plain(table).encode())
+    with open(os.path.join(ROOT, 'yara_rules', 'ellis.yar'), 'rb') as f:
+        h.update(f.read().replace(b'\r\n', b'\n'))
+    return h.hexdigest()
 
 
 class DetectionLog(unittest.TestCase):
@@ -18,6 +50,14 @@ class DetectionLog(unittest.TestCase):
         with open(os.path.join(ROOT, 'DETECTION-CHANGES.md'), encoding='utf-8') as f:
             log = f.read()
         self.assertIn(f'## {E.RULES_REV}\n', log, 'add an entry for the new RULES_REV to DETECTION-CHANGES.md')
+
+    def test_rules_do_not_change_without_a_new_rules_version(self):
+        """The check above only sees a new RULES_REV. This one sees rules that changed under the same RULES_REV: the
+        YARA rules and the four rule tables are fingerprinted together with it. Rules written as code are not
+        covered: for those, bumping RULES_REV is still up to whoever changes them."""
+        self.assertEqual((E.RULES_REV, rules_fingerprint()), RULES_PIN,
+                         'Detection rules changed. Bump RULES_REV in engine.py, add an entry to DETECTION-CHANGES.md, '
+                         'then put the new pair in RULES_PIN in this file.')
 
 
 class ReportWrong(unittest.TestCase):

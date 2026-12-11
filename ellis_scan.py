@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Riza Karlsen
 """ellis-scan: Ellis's file checks as a command, for Linux, macOS and Windows.
 
 It rates files for Windows threats (programs, scripts, shortcuts, documents and archives), for example downloads

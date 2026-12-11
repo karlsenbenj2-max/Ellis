@@ -165,7 +165,11 @@ and a link to the full text is given.
        https://bottlepy.org
    - proxy_tools         Copyright (c) Jonathan Tushman
        https://github.com/jtushman/proxy_tools
-   - cffi (MIT-0)        https://github.com/python-cffi/cffi
+   - six                 Copyright (c) 2010-2024 Benjamin Peterson
+       https://github.com/benjaminp/six
+   - setuptools (a few support files the build includes, with its copy of
+     jaraco.text, also MIT)
+       https://github.com/pypa/setuptools
 
    For each of the above (MIT):
 
@@ -192,6 +196,12 @@ and a link to the full text is given.
    - typing_extensions   PSF-2.0       https://github.com/python/typing_extensions
    - pycparser           BSD-3-Clause  https://github.com/eliben/pycparser
                          Copyright (c) 2008-2024, Eli Bendersky
+   - cffi                MIT-0 (MIT No Attribution)
+                         https://github.com/python-cffi/cffi
+   - packaging           Apache-2.0 or BSD-2-Clause, at your choice
+                         https://github.com/pypa/packaging
+                         Copyright (c) Donald Stufft and individual contributors
+                         Apache text: licenses\Apache-2.0.txt next to this file
 
 
 7. PyInstaller bootloader (the small program that starts Ellis.exe,
@@ -290,8 +300,12 @@ affiliated with, sponsored by or endorsed by any of them.
     Free for non-commercial use. https://www.team-cymru.com/mhr
   - VirusTotal (needs your own free API key). The free public API is for
     non-commercial use only. https://docs.virustotal.com/docs/terms-of-service
-  - abuse.ch MalwareBazaar and URLhaus (needs your own free Auth-Key).
-    https://abuse.ch/terms-of-use/
+  - abuse.ch MalwareBazaar, URLhaus and ThreatFox (needs your own free
+    Auth-Key). https://abuse.ch/terms-of-use/
+  - GitHub, only for Ellis's own updates: when you click "Check for updates"
+    or "Update now", or once a day if you chose automatic checks. No
+    fingerprint, and nothing else about your files, is sent.
+    https://docs.github.com/site-policy/github-terms/github-terms-of-service
 
 Ellis itself has no servers, no accounts, no telemetry and no advertising.
 
@@ -300,7 +314,7 @@ TRADEMARKS
 ----------
 Microsoft, Windows, Microsoft Defender and Microsoft Edge are trademarks of
 the Microsoft group of companies. VirusTotal, abuse.ch, MalwareBazaar,
-URLhaus, CIRCL, Team Cymru, Claude, Anthropic and the other
+URLhaus, ThreatFox, GitHub, CIRCL, Team Cymru, Claude, Anthropic and the other
 product and company names mentioned in Ellis belong to their respective
 owners. They are used only to name those products and services, and their use
 does not imply any affiliation with or endorsement by them.

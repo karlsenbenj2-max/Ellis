@@ -90,6 +90,18 @@ class Published(unittest.TestCase):
                  if not email_ok(e) and not re.search(r'\.(png|svg|js|css)$', e, re.I)}
         self.assertEqual(sorted(found), [])
 
+    def test_source_files_carry_licence_and_copyright_lines(self):
+        """Source files start with an SPDX licence line and a copyright line. Files that can't carry a comment are
+        covered by REUSE.toml instead."""
+        missing = []
+        for p, t in self.texts():
+            if p.endswith(('.py', '.sh', '.ps1', '.js', '.css', '.html', '.yar')):
+                head = '\n'.join(t.splitlines()[:6])
+                if 'SPDX-License-Identifier: ' not in head or \
+                        not re.search(r'Copyright \(C\) \d{4} \w|SPDX-FileCopyrightText: \d{4} \w', head):
+                    missing.append(p)
+        self.assertEqual(missing, [])
+
     def test_no_real_user_folders(self):
         found = {(p, m.group(1)) for p, t in self.texts() for m in USER_DIR.finditer(t)
                  if m.group(1).lower() not in USER_OK}

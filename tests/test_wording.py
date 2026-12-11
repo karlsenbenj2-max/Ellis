@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Riza Karlsen
 """What the app and Setup claim. Ellis is a second opinion, so the words must not promise more than it checks, and
 Setup must not record acceptance of terms it could not show."""
 import os

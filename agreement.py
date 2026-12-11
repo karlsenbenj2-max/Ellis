@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Riza Karlsen
 """The rules everyone agrees to before using Ellis: shown by the app on first run, by Setup and by ellis-scan.
 TERMS.md has the same list under "THE RULES IN SHORT"; tests/test_agreement.py keeps every copy in step.
 

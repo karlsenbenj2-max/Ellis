@@ -23,9 +23,18 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Behaviour chains:** when a program in your user folders does three of these within 30 minutes, Ellis sends one High alert listing the steps: is downloaded, runs, sets itself to start with Windows, goes online. A child process counts towards the program that started it. Each step alone stays as quiet as before. It warns only.
 - **Looks inside installers:** self-extracting programs (a ZIP, 7z, RAR or CAB archive after the program) and MSI packages (the cabinets inside) are opened and their files checked, without installing or running anything.
 - **Aegis model updates:** when you check for updates (or have automatic checks on) and the latest release has a newer Aegis model, Ellis downloads it, checks it against the release's SHA256.txt, and uses it without a reinstall. A model that doesn't fit this version, or is older, is ignored.
+  - Models now carry a release date, which is how Ellis tells a newer one from an older one. A model without a date is refused, and the activity log says why.
 - **Spectre (new and rare software):** Ellis remembers, on this PC only, when each program was first seen and how many copies exist. An unsigned program in your user folders that is brand new here gets a few points, never enough to change a rating by itself.
 - **Fewer false alarms:** .NET single-file apps (one program with the .NET runtime and the app's files packed inside) are no longer rated by the runtime's own traits; their packed files are checked one by one instead. GameMaker's ProjectTool.exe went from Critical to Low.
 - **Fewer false alarms:** window toolkit libraries such as Tk count keyboard and screen functions at half weight, and documentation that says "local state" is no longer taken for a password stealer.
+- **Scans no longer hold files:** other programs can rename, move or delete a file while Ellis is reading it. Before, a download finishing or an installer replacing a file during a scan could fail with "file in use".
+- Fixed: **Update now** shows the download percentage. The progress message was being handed to the app-updates list, so the button only ever said "Downloading…".
+- The built app's self-test now fails if the named-rule (YARA) layer is missing, so a build without it can't be released by accident.
+- Documents corrected to match what Ellis does:
+  - DETECTIONS.md said there were no built-in trusted publishers. There is a short list of large publishers in `engine.py` whose valid signatures lower a score a little more than other signatures do. It now says so, and gives the automatic-quarantine rule in full.
+  - PRIVACY.md lists the **Report wrong rating** button, names the GitHub address used for update checks, and says when the app-update check runs.
+  - README gives the same automatic-quarantine rule as the terms and DETECTIONS.md.
+  - LICENSES.txt lists ThreatFox and GitHub among the online services, and three small bundled libraries that were missing (six, packaging and part of setuptools).
 
 ## 1.3.0
 

@@ -1,6 +1,6 @@
 # How Ellis rates files, and how to dispute a rating
 
-Ellis rates files with published, behaviour-based rules. It never rates a file because of who made it. This page explains how ratings work. It also explains what to do if you think a rating is wrong, whether you're a user or the publisher of the software.
+Ellis rates files with published, behaviour-based rules. It never rates a file as risky because of who made it. This page explains how ratings work. It also explains what to do if you think a rating is wrong, whether you're a user or the publisher of the software.
 
 ## How a rating is made
 
@@ -24,7 +24,7 @@ The rules are in the source code (`engine.py`, `syscheck.py` and `yara_rules/`),
 
 ## What Ellis does with a rating
 
-- Ellis only **acts without asking** when a file is Critical *and* listed as known malware: it moves the file to quarantine. Users can turn this off, and can restore any quarantined file.
+- Ellis only **acts without asking** when a file is Critical *and* listed as known malware *and* in a folder the user's account can write to: it moves the file to quarantine. It leaves Windows's own files where they are, and doesn't move a file again after the user restored it. Users can turn this off, and can restore any quarantined file.
 - Everything else is the **user's decision**: quarantine, Allow, or leave the file alone.
 - Ellis **never deletes a scanned file on its own**. Files are only deleted when the user asks, for example when emptying the quarantine.
 - Ellis doesn't block programs from starting, and only stops a running program when the user asks it to.
@@ -37,7 +37,7 @@ The rules are in the source code (`engine.py`, `syscheck.py` and `yara_rules/`),
 - **Our own rules.** Every detection rule, including the YARA rules in `yara_rules/ellis.yar`, was written for Ellis and is under the same GPL-3.0-or-later licence. Rules from anywhere else would be listed with their source and licence in LICENSES.txt.
 - **Files, not people.** Reasons describe the file: "not signed", "signed by a certificate that was withdrawn", "matches a MalwareBazaar entry". They never say a person or company is malicious.
 - **Same rules for everyone.** A rating changes only when a rule changes, and that rule change applies to every file it matches.
-- **No built-in trusted publishers.** Ellis doesn't go easier on any company's programs by itself. You can choose your own, as below.
+- **A signature can lower a score, never raise one.** A valid signature that Windows could check for withdrawal takes 15 points off, and the heuristic reasons then count for 60%. For a short list of large publishers it takes 25 points off and they count for 40%. That list is `TRUSTED_SIGNERS` in `engine.py`: the whole certificate name must match, and as with every rule, nobody can pay to be on it. Points from hard evidence are never discounted, and a file "Listed as known malware" stays Critical whoever signed it. You can also choose your own trusted command launchers, as below.
 
 ### Trusted command launchers (your choice)
 

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Riza Karlsen
 """Every build that ships the scanner also ships the Aegis model and the licence texts LICENSES.txt points to."""
 import os
 import unittest

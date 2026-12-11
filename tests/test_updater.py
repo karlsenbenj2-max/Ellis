@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Riza Karlsen
 """The "Update Ellis" feature: only official, hash-checked installers run, and nothing happens unless asked."""
 import contextlib
 import hashlib
