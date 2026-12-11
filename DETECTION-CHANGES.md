@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-11.3
+
+- **Fewer false alarms:** .NET single-file apps are recognised. Their program part is Microsoft's .NET host with the runtime built in, so its version text ("mscordaccore.dll", Microsoft), its AMSI support and its debugger imports no longer count as the app's own. Process-injection imports count at half weight. Found on GameMaker's `ProjectTool.exe`, which went from Critical 81 to Low.
+- **Looks inside instead:** the files packed into a .NET single-file app are now unpacked in memory and checked one by one, like an archive's. Self-extracting programs and MSI installers are opened the same way.
+
 ## 2026-12-11.2
 
 - New **Potentially unwanted** label. It covers bundled-offer screens, changing another browser's homepage or search engine, force-installed browser extensions and scareware wording. Each reason adds 8 or 10 points. See [DETECTIONS.md](DETECTIONS.md#potentially-unwanted-programs).

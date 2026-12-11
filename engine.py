@@ -6,7 +6,7 @@ Judges files by reading them. It never runs, opens with an app, or extracts anyt
 Every analyser adds (points, reason) pairs; finalize() turns them into a 0-100 score and a
 Low / Medium / High / Critical level.
 """
-import os, re, io, sys, math, mmap, json, time, struct, bisect, shutil, hashlib, zipfile, gzip, bz2, lzma, tarfile
+import os, re, io, sys, math, mmap, json, time, zlib, struct, bisect, shutil, hashlib, zipfile, gzip, bz2, lzma, tarfile
 import subprocess, datetime, tempfile, threading, urllib.request, urllib.parse
 import elevate as V
 IS_WINDOWS = os.name == 'nt'
@@ -973,7 +973,7 @@ def cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-11.2'          # bump whenever detection rules change
+RULES_REV = '2026-12-11.3'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -1335,7 +1335,12 @@ def analyze_pe(r, m, size, truncated=False):
         add(r, 12, f'its code is compressed or encrypted (high entropy in {", ".join(hi[:3])})')
     # overlay (data glued after the program)
     str_end = len(m)
-    if end_img and not truncated:
+    bundle = dotnet_bundle(m, end_img) if end_img and not truncated else None
+    if bundle:
+        d['type'] = '.NET single-file app'
+        d['bundled files'] = f'{len(bundle):,}'
+        str_end = end_img                           # the app's files are checked on their own, not as this program's text
+    elif end_img and not truncated:
         cert_off, cert_sz = dirs[4]
         overlay = size - end_img
         if cert_sz and cert_off >= end_img:
@@ -1417,11 +1422,15 @@ def analyze_pe(r, m, size, truncated=False):
         if len(anyform & names) >= need:
             if toolkit and text in TOOLKIT_NORMAL:
                 pts, text = pts // 2, text + ' (normal for a window toolkit library, so it counts less)'
+            elif bundle and text in RUNTIME_NORMAL:
+                pts, text = pts // 2, text + ' (normal for the .NET runtime built into single-file apps, so it counts less)'
             add(r, pts, text)
     # strings
     blob = bytes(m[:min(str_end, 48 * MB)]).lower()
     for pts, text, needles, need in STR_RULES:
         hits = contains_any(blob, needles)
+        if bundle and hits == ['amsiscanbuffer']:
+            continue                                # the .NET runtime asks antivirus (AMSI) to check what it loads
         if len(hits) >= need:
             add(r, pts, f'{text} ({", ".join(hits[:3])})')
     pup_checks(r, blob)
@@ -1439,6 +1448,11 @@ def analyze_pe(r, m, size, truncated=False):
         orig = ver_string(m, 'OriginalFilename', rs_lo, rs_hi)
         r['original_name'] = (orig or '')[:80]
         desc = ver_string(m, 'FileDescription', rs_lo, rs_hi)
+        if bundle and (orig or '').lower() in RUNTIME_HOST_NAMES:
+            # the version text belongs to Microsoft's runtime host, not to the app; not a claim to be Microsoft
+            d['runtime'] = f'{prod or ".NET"} ({orig})'[:80]
+            comp = prod = orig = desc = None
+            r['original_name'] = ''
         if comp:
             d['company'] = r['company'] = comp[:80]
         if prod:
@@ -1453,7 +1467,7 @@ def analyze_pe(r, m, size, truncated=False):
                 add(r, 5, f'was renamed (built as "{orig}")')
                 if on in SYSTEM_PROC_NAMES or on in ('psexec.exe', 'procdump.exe', 'nc.exe', 'rclone.exe', 'anydesk.exe'):
                     add(r, 25, f'is a renamed copy of "{orig}" - attackers rename tools to avoid detection')
-        if not (comp or prod or desc) and not is_dll:
+        if not (comp or prod or desc) and not is_dll and not bundle:
             add(r, 4, 'has no product or company information')
 
 
@@ -2501,6 +2515,61 @@ def pe_image_end(m):
         return 0
 
 
+DOTNET_BUNDLE_SIG = bytes.fromhex('8b1202b96a612038727b930214d7a03213f5b9e6efae3318ee3b2dce24b36aae')
+RUNTIME_HOST_NAMES = ('mscordaccore.dll', 'singlefilehost.exe', 'apphost.exe', 'dotnet.exe')
+# what the .NET runtime built into a single-file app always carries: not evidence about the app
+RUNTIME_NORMAL = {'can write code into other running programs (process injection)', 'can record keystrokes',
+                  'can take screenshots and read the clipboard'}
+
+
+def dotnet_bundle(m, end_img):
+    """The files of a .NET single-file app ([(name, offset, size, compressed_size, type)]), or None. The program part
+    is Microsoft's .NET host (with the runtime built in) and the app's own files follow it. Valid only if the
+    manifest is consistent: every file lies after the host and inside this file."""
+    if not end_img:
+        return None
+    try:
+        i = m.find(DOTNET_BUNDLE_SIG, 0, end_img)
+        if i < 8:
+            return None
+        hdr = struct.unpack_from('<q', m, i - 8)[0]
+        if not end_img <= hdr < len(m) - 12:
+            return None
+        major, minor, n = struct.unpack_from('<IIi', m, hdr)
+        if not (1 <= major <= 9 and 0 < n <= 65536):
+            return None
+
+        def rstr(o):
+            ln, sh = 0, 0
+            while True:
+                c = m[o]
+                o += 1
+                ln |= (c & 0x7f) << sh
+                sh += 7
+                if c < 0x80 or sh > 28:
+                    break
+            if ln > 4096:
+                raise ValueError('name too long')
+            return bytes(m[o:o + ln]).decode('utf-8', 'replace'), o + ln
+        _, o = rstr(hdr + 12)
+        if major >= 2:
+            o += 8 * 4 + 8
+        out = []
+        for _ in range(n):
+            off, sz = struct.unpack_from('<qq', m, o)
+            csz = struct.unpack_from('<q', m, o + 16)[0] if major >= 6 else 0
+            o += 24 if major >= 6 else 16
+            typ = m[o]
+            name, o = rstr(o + 1)
+            stored = csz or sz
+            if off < end_img or sz < 0 or csz < 0 or off + stored > hdr:
+                return None
+            out.append((name, off, sz, csz, typ))
+        return out
+    except (struct.error, IndexError, ValueError):
+        return None
+
+
 def ole_big_streams(b, limit=8):
     """The contents of the larger streams (4 KB and up) in a Compound File (.msi, old Office), up to `limit` of them.
     A minimal reader: it follows the sector chains, so a stream split across the file is read whole."""
@@ -2569,12 +2638,43 @@ def _scan_carved(r, blob, kind, label, ctx, depth):
         shutil.rmtree(d, ignore_errors=True)
 
 
+def dotnet_bundle_members(r, data, files, ctx, depth):
+    """Checks the files packed in a .NET single-file app (compressed ones are inflated in memory)."""
+    members, todo = [], [f for f in files if f[4] in (1, 2) or ext_of(f[0]) in INTERESTING_EXT]
+    if len(todo) > 300:
+        incomplete(r, f'{len(todo) - 300:,} files bundled in this app were not checked (limit of 300)')
+    for k, (name, off, sz, csz, typ) in enumerate(todo[:300]):
+        if ctx_expired(ctx) or depth >= MAX_NEST:
+            incomplete(r, f'{len(todo) - k:,} files bundled in this app were not checked (time/size limit)')
+            break
+        try:
+            raw = bytes(data[off:off + (csz or sz)])
+            blob = zlib.decompressobj(-15).decompress(raw, min(sz, 64 * MB)) if csz else raw[:64 * MB]
+        except zlib.error:
+            add(r, 10, f'bundled file "{name[:60]}" is damaged')
+            continue
+        ctx['budget'] -= len(blob)
+        sub = new_result(r['path'] + '!' + name, sz)
+        sub['name'] = os.path.basename(name)
+        try:
+            analyze_blob(sub, name, blob, ctx, depth + 1, size=sz)
+        except Exception as e:
+            sub['error'] = str(e)[:100]
+        finalize(sub)
+        members.append(sub)
+    merge_members(r, members)
+
+
 def installer_payloads(r, data, kind, ctx, depth, truncated):
     """Looks inside self-extracting programs (an archive glued after the program) and MSI packages (cabinets stored
     inside), and scans the files they would install. Nothing is installed or run."""
     if truncated:
         return
     subs = []
+    files = dotnet_bundle(data, pe_image_end(data)) if kind == 'pe' else None
+    if files:
+        dotnet_bundle_members(r, data, files, ctx, depth)
+        return
     if kind == 'pe':
         end = pe_image_end(data)
         if end and len(data) - end > 4096:
