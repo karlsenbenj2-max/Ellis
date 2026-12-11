@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
 """Builds harmless imitation attack files and checks Ellis rates each one correctly. Nothing here can run."""
-import os, io, gzip, zlib, struct, shutil, zipfile, time
+import os, io, sys, gzip, zlib, struct, shutil, zipfile, time
 import engine as E
 
 D = os.path.join(E.APP_DIR, 'selftest')
@@ -105,6 +105,18 @@ def run():
         ok += good
         top = next((t for p, t, h in sorted(r['reasons'], key=lambda x: -x[0]) if p > 0), '-')
         print(f"{'PASS' if good else 'FAIL'}  {r['name']:<28} {r['level'].upper():8} {r['score']:3d}  (expected {want})  {top[:90]}")
+    rules_ok, line = rules_check(bool(getattr(sys, 'frozen', False)))
+    print('\n' + line)
     print(f'\n{ok}/{len(exp)} passed in {time.time() - t0:.0f} s')
     shutil.rmtree(D, ignore_errors=True)
-    return ok == len(exp)
+    return ok == len(exp) and rules_ok
+
+
+def rules_check(built):
+    """(passed, line to print) for the named-rule (YARA) layer. It is optional when Ellis runs from source, but a
+    built Ellis must have it: otherwise a build that left it out would pass every other check here."""
+    import yararules
+    why = yararules.status()
+    if not why:
+        return True, 'PASS  named rules (YARA) are loaded'
+    return not built, f"{'FAIL' if built else 'NOTE'}  named rules (YARA) are not in use: {why}"

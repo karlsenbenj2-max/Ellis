@@ -48,6 +48,16 @@ def available():
     return _AVAILABLE
 
 
+def status():
+    """'' when the bundled named rules are loaded and in use, otherwise why not, in plain words. This layer switches
+    itself off quietly, so without this a copy of Ellis built without it looks the same as one with it."""
+    if not _AVAILABLE:
+        return 'yara-python is not part of this copy of Ellis'
+    if not os.path.isfile(_bundled_rules()):
+        return 'the rules file yara_rules\\ellis.yar is missing'
+    return '' if _load() is not None else 'the rules file could not be read'
+
+
 def _bundled_rules():
     # NOTE: the folder is 'yara_rules', never 'yara' - a 'yara' directory on
     # sys.path (or in the PyInstaller bundle) would shadow the yara-python module.
