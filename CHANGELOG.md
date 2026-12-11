@@ -2,7 +2,16 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## 1.3.0
+## Unreleased
+
+- **Update Ellis from the app.** Settings > Updates has **Check for updates** and **Update now**.
+  - Only this project's official GitHub releases are used. The installer runs only after its SHA-256 matches the release's `SHA256.txt`; anything else is deleted.
+  - Setup opens as usual, so you see the rules, and your settings, quarantine and history are kept.
+- **Automatic update checks (off by default):** once a day, **Tell me** or **Install automatically**. They wait during scans, on battery saver, on metered connections and in full-screen apps.
+  - Automatic installs are silent only if you already agreed to the same version of the rules on this PC. If an update changes the rules, Setup opens so you can read them first (`Ellis-Setup.exe --update`).
+- `ellis-scan --check-update` says whether a newer version is out. It downloads and changes nothing.
+- PRIVACY and README list GitHub as the service contacted for updates.
+
 
 - **Aegis, a learned check for Windows programs.** A small model (3.8 MB) built into Ellis rates how closely a program's structure (headers, sections, imports, byte and string statistics) matches known malware. It was trained on the public EMBER2024 feature set; no malware was downloaded or run to make it.
   - It runs offline and sends nothing.

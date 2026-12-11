@@ -189,7 +189,7 @@ LEGACY_NAME, LEGACY_DONE = 'hardening-backup.json', 'hardening-backup.imported.j
 
 
 def _legacy_lines(folder):
-    """Always empty. Early versions kept the backup of the original settings in a file in Ellis's data folder, and
+    r"""Always empty. Early versions kept the backup of the original settings in a file in Ellis's data folder, and
     Undo used to feed that file to the administrator script. Any program running as the user can write that file,
     so it could choose which settings an Undo would put "back". The backup Ellis trusts is the one in
     HKLM\SOFTWARE\Ellis\Hardening, which only an administrator can write. The old file is never read into a script

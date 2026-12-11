@@ -612,6 +612,7 @@ class Core:
                 'streak': self.streak_status(),
                 'tz': self.tz_info(),
                 'intel': E.intel_status(),
+                'update': self.update_status(),
                 'started_hidden': bool(self.tray_mode),
                 'quiet': P.quiet_now(),
                 'allowed': E.allow_items(),
@@ -1692,6 +1693,10 @@ ConvertTo-Json -Compress -InputObject $o
                 self._auto_intel()
             except Exception:
                 log_crash('auto threat-list update')
+            try:
+                self._auto_update()
+            except Exception:
+                log_crash('automatic update check')
             if time.time() - getattr(self, '_clock_looked', 0) >= self.CLOCK_LOOK_EVERY:
                 self._clock_looked = time.time()
                 self._observe_clock()
@@ -1731,6 +1736,108 @@ ConvertTo-Json -Compress -InputObject $o
         P.log_event('info' if r.get('ok') else 'error', 'automatic threat-list update: ' + (
             f'{r.get("hashes", 0)} fingerprints, {r.get("urls", 0)} links' if r.get('ok') else r.get('error', '')))
         self.emit('intel_state', intel=E.intel_status())
+
+    # ------------------------------------------------------------------ Ellis updates (official GitHub releases only)
+    AUTO_UPDATE_EVERY = 24 * 3600
+    UPDATE_DIR = os.path.join(E.APP_DIR, 'updates')
+
+    @staticmethod
+    def _update_public(r):
+        out = {k: r.get(k) for k in ('ok', 'error', 'current', 'latest', 'newer', 'notes', 'page')}
+        out['can_install'] = bool(r.get('ok') and r.get('newer') and r.get('setup') and FROZEN)
+        return out
+
+    def update_status(self):
+        info = getattr(self, 'update_info', None)
+        return {'checked': self.state.get('update_checked') or '', 'busy': bool(getattr(self, '_update_busy', False)),
+                'info': self._update_public(info) if info else None}
+
+    def update_check(self):
+        """Asks GitHub for the latest release (only when the user clicks, or chose automatic checks)."""
+        import updater as U
+        r = U.check(VERSION)
+        self.state['update_checked'] = datetime.datetime.now().isoformat(timespec='seconds')
+        self._save_state()
+        if r.get('ok'):
+            self.update_info = r
+        P.log_event('info' if r.get('ok') else 'error', 'update check: ' + (
+            (f'Ellis {r["latest"]} is available' if r.get('newer') else 'Ellis is up to date') if r.get('ok') else r.get('error', '')))
+        out = self._update_public(r)
+        self.emit('update_state', update=self.update_status())
+        return out
+
+    def update_install(self, silent=False):
+        """Downloads the newer installer, checks its SHA-256 against the release's SHA256.txt, then starts it.
+        silent=False opens Setup's window (the rules are shown as always). silent=True passes --update, which installs
+        quietly only if these rules were already agreed on this PC, and opens the window otherwise."""
+        import updater as U
+        info = getattr(self, 'update_info', None)
+        if not info or not info.get('newer'):
+            return {'ok': False, 'error': 'Check for updates first.'}
+        if not FROZEN:
+            return {'ok': False, 'error': 'This copy of Ellis runs from source code: update it with git instead.'}
+        if self.scan_busy or self.daily_running or self.weekly_running:
+            return {'ok': False, 'error': 'Wait for the scan or check to finish, then update.'}
+        if getattr(self, '_update_busy', False):
+            return {'ok': False, 'error': 'An update is already downloading.'}
+        self._update_busy = True
+        self.emit('update_state', update=self.update_status())
+        try:
+            U.clean(self.UPDATE_DIR)
+            last = [0.0]
+
+            def progress(done, total):
+                if time.time() - last[0] >= 0.5:
+                    last[0] = time.time()
+                    self.emit('update_progress', done=done, total=total)
+            path = U.download(info, self.UPDATE_DIR, progress=progress)
+        except U.UpdateError as e:
+            P.log_event('error', f'update download: {e}')
+            return {'ok': False, 'error': str(e)}
+        finally:
+            self._update_busy = False
+            self.emit('update_state', update=self.update_status())
+        try:
+            subprocess.Popen([path, '--update', '--launch'] if silent else [path], cwd=os.path.dirname(path),
+                             close_fds=True)
+        except OSError as e:
+            return {'ok': False, 'error': f'Could not start Setup: {e.strerror or e}'}
+        P.log_event('info', f'update: started Setup for Ellis {info["latest"]} '
+                            f'({"automatic" if silent else "by you"}; SHA-256 matched the release)')
+        return {'ok': True, 'version': info['latest']}
+
+    def open_release_page(self):
+        import updater as U
+        page = (getattr(self, 'update_info', None) or {}).get('page') or ''
+        if not page.startswith(U.RELEASE_PAGE):
+            return {'ok': False, 'error': 'Check for updates first.'}
+        os.startfile(page)
+        return {'ok': True}
+
+    def _auto_update(self):
+        mode = self.settings.get('update_check', 'off')
+        if mode not in ('notify', 'auto'):
+            return
+        last = self.state.get('update_checked')
+        try:
+            age = time.time() - datetime.datetime.fromisoformat(last).timestamp() if last else 1e9
+        except ValueError:
+            age = 1e9
+        if age < self.AUTO_UPDATE_EVERY:
+            return
+        if P.quiet_now() or P.battery_saver_on() or self.scan_busy or self.daily_running or self.weekly_running:
+            return                                   # try again in 2 minutes
+        if P.connection_state() != 'ok':
+            return                                   # offline or metered: wait
+        r = self.update_check()
+        if not r.get('ok') or not r.get('newer'):
+            return
+        if mode == 'auto' and r.get('can_install') and self.update_install(silent=True).get('ok'):
+            return
+        if self.state.get('update_told') != r['latest']:
+            self.state['update_told'] = r['latest']
+            self._save_state()
+            P.toast(f'Ellis {r["latest"]} is available', 'Open Ellis, then Settings > Updates, to install it.')
 
     # ------------------------------------------------------------------ protection history
     def history_recent(self):
@@ -2272,6 +2379,15 @@ class Api:
 
     def intel_update(self):
         return self._guard(self._c.intel_update)
+
+    def update_check(self):
+        return self._guard(self._c.update_check)
+
+    def update_install(self):
+        return self._guard(self._c.update_install)
+
+    def open_release_page(self):
+        return self._guard(self._c.open_release_page)
 
     def history_recent(self):
         return self._guard(self._c.history_recent)

@@ -17,7 +17,7 @@ rm -rf build/ellis-scan "dist/$NAME" "dist/$NAME.tar.gz"
 "$PY" -m PyInstaller --noconfirm --clean --onefile --name ellis-scan \
   --workpath build/ellis-scan --distpath "dist/$NAME" --specpath build/ellis-scan \
   --add-data "$PWD/yara_rules/ellis.yar:yara_rules" \
-  --add-data "$PWD/aegis_model.json:." --hidden-import aegis \
+  --add-data "$PWD/aegis_model.json:." --hidden-import aegis --hidden-import updater \
   --hidden-import yararules --collect-binaries yara \
   ellis_scan.py
 cp LICENSE "dist/$NAME/LICENSE.txt"

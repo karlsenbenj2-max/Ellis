@@ -1,0 +1,168 @@
+# SPDX-FileCopyrightText: 2026 Riza Karlsen
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Looks for a newer Ellis on the official GitHub releases page, and downloads a verified installer.
+
+Nothing here runs on its own: the app calls check() when you click "Check for updates" or when you turned automatic
+checks on, and download() only after that. Only GitHub is contacted, over HTTPS with certificate checks. It sees
+the request (your internet address and "Ellis-updater"), nothing about your files.
+
+An installer is used only when:
+- it is named exactly Ellis-Setup-<version>.exe and comes from this repository's release for that version, and
+- its SHA-256 matches the line for it in that release's SHA256.txt (written and checked by the release build).
+Anything else is refused and the partial download is deleted."""
+import hashlib
+import json
+import os
+import re
+import shutil
+import tempfile
+import urllib.error
+import urllib.request
+
+REPO = 'karlsenbenj2-max/Ellis'
+API_LATEST = f'https://api.github.com/repos/{REPO}/releases/latest'
+DOWNLOAD_PREFIX = f'https://github.com/{REPO}/releases/download/'
+RELEASE_PAGE = f'https://github.com/{REPO}/releases/tag/'
+USER_AGENT = 'Ellis-updater'
+NOTES_MARKER = '<!-- ellis-download -->'      # the release build appends download steps after this line
+MAX_API = 2 * 2**20
+MAX_SUMS = 64 * 1024
+MAX_SETUP = 400 * 2**20
+_VERSION = re.compile(r'^v?(\d{1,4})\.(\d{1,4})\.(\d{1,4})$')
+
+
+class UpdateError(Exception):
+    """A plain-words reason the check or download could not be completed."""
+
+
+def parse_version(v):
+    m = _VERSION.match(str(v or '').strip())
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def is_newer(latest, current):
+    a, b = parse_version(latest), parse_version(current)
+    return bool(a and b and a > b)
+
+
+def _open(url, accept, timeout=30):
+    import engine as E                          # its HTTPS opener: certificate checks on, https-only redirects
+    req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT, 'Accept': accept})
+    return E._open_https(req, timeout=timeout)
+
+
+def _get(url, limit, accept):
+    with _open(url, accept) as r:
+        data = r.read(limit + 1)
+    if len(data) > limit:
+        raise UpdateError('GitHub sent more data than expected.')
+    return data
+
+
+def release_notes(body):
+    text = str(body or '').split(NOTES_MARKER)[0].strip()
+    return text[:4000]
+
+
+def parse_release(rel, current):
+    """The facts we need from GitHub's "latest release" answer. Raises UpdateError on anything unexpected."""
+    if not isinstance(rel, dict):
+        raise UpdateError('GitHub sent an answer Ellis did not understand.')
+    ver = parse_version(rel.get('tag_name'))
+    if not ver or rel.get('draft') or rel.get('prerelease'):
+        raise UpdateError('The latest release does not have a normal version number.')
+    v = '.'.join(str(x) for x in ver)
+    folder = f'{DOWNLOAD_PREFIX}v{v}/'
+    assets = {}
+    for a in rel.get('assets') or []:
+        if isinstance(a, dict) and isinstance(a.get('name'), str):
+            assets[a['name']] = str(a.get('browser_download_url') or '')
+    name = f'Ellis-Setup-{v}.exe'
+    setup = None
+    if name in assets and 'SHA256.txt' in assets:
+        for u in (assets[name], assets['SHA256.txt']):
+            if u != folder + u.rsplit('/', 1)[-1]:
+                raise UpdateError('A download link in the latest release points somewhere unexpected.')
+        setup = {'name': name, 'url': assets[name], 'sums': assets['SHA256.txt']}
+    return {'ok': True, 'current': current, 'latest': v, 'newer': is_newer(v, current),
+            'notes': release_notes(rel.get('body')), 'page': RELEASE_PAGE + 'v' + v, 'setup': setup}
+
+
+def check(current):
+    """Asks GitHub for the latest release. Returns parse_release()'s dict, or {'ok': False, 'error': ...}."""
+    try:
+        rel = json.loads(_get(API_LATEST, MAX_API, 'application/vnd.github+json').decode('utf-8'))
+        return parse_release(rel, current)
+    except UpdateError as e:
+        return {'ok': False, 'error': str(e)}
+    except urllib.error.HTTPError as e:
+        return {'ok': False, 'error': 'GitHub is limiting requests right now. Try again in an hour.' if e.code in (403, 429)
+                else f'GitHub answered with an error ({e.code}).'}
+    except (OSError, ValueError) as e:
+        return {'ok': False, 'error': f'Could not reach GitHub ({e.__class__.__name__}). Check your connection.'}
+
+
+def expected_hash(sums_text, name):
+    """The SHA-256 SHA256.txt gives for `name`, or None."""
+    for line in str(sums_text).splitlines():
+        parts = line.strip().split()
+        if len(parts) == 2 and parts[1].lstrip('*') == name and re.fullmatch(r'[0-9a-fA-F]{64}', parts[0]):
+            return parts[0].lower()
+    return None
+
+
+def download(info, dest_root, progress=None, cancel=None):
+    """Downloads the installer named in check()'s result into a new folder under dest_root, and returns its path once
+    its SHA-256 matches SHA256.txt. Raises UpdateError (and leaves nothing behind) otherwise."""
+    setup = (info or {}).get('setup')
+    if not setup:
+        raise UpdateError('The latest release has no Windows installer to download.')
+    want = expected_hash(_get(setup['sums'], MAX_SUMS, 'text/plain').decode('utf-8', 'replace'), setup['name'])
+    if not want:
+        raise UpdateError("The release's SHA256.txt does not list the installer, so it can't be checked.")
+    os.makedirs(dest_root, exist_ok=True)
+    folder = tempfile.mkdtemp(prefix='update-', dir=dest_root)
+    path = os.path.join(folder, setup['name'])
+    ok = False
+    try:
+        h = hashlib.sha256()
+        done = 0
+        with _open(setup['url'], 'application/octet-stream', timeout=60) as r, open(path, 'wb') as f:
+            total = int(r.headers.get('Content-Length') or 0)
+            if total > MAX_SETUP:
+                raise UpdateError('The installer is larger than expected.')
+            while True:
+                if cancel is not None and cancel():
+                    raise UpdateError('The download was cancelled.')
+                chunk = r.read(1 << 20)
+                if not chunk:
+                    break
+                done += len(chunk)
+                if done > MAX_SETUP:
+                    raise UpdateError('The installer is larger than expected.')
+                h.update(chunk)
+                f.write(chunk)
+                if progress:
+                    progress(done, total)
+        if h.hexdigest() != want:
+            raise UpdateError('The downloaded installer did not match its published SHA-256, so it was deleted.')
+        with open(path, 'rb') as f:
+            if f.read(2) != b'MZ':
+                raise UpdateError('The download is not a Windows program, so it was deleted.')
+        ok = True
+        return path
+    except (OSError, ValueError) as e:            # UpdateError is neither, so it passes straight through
+        raise UpdateError(f'The download failed ({e.__class__.__name__}). Check your connection and try again.') from e
+    finally:
+        if not ok:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def clean(dest_root):
+    """Removes earlier downloaded installers (they are only needed while Setup runs)."""
+    try:
+        for n in os.listdir(dest_root):
+            if n.startswith('update-'):
+                shutil.rmtree(os.path.join(dest_root, n), ignore_errors=True)
+    except OSError:
+        pass

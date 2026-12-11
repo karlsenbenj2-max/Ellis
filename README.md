@@ -57,6 +57,7 @@ This repository contains no live malware or working exploits. Detection rules an
 - **Threat lists**: uses the free abuse.ch MalwareBazaar and URLhaus lists, with your own free Auth-Key.
 - **Harden Windows (optional)**: applies recommended Windows security settings only when you click Apply. It asks for administrator permission and saves your previous settings first, so Undo puts back exactly what was changed.
 - **Tools**: check a link without opening it, start a Microsoft Defender Offline scan, and see recommended add-ons from their official stores.
+- **Updates**: Settings > Updates checks the official GitHub releases, and **Update now** installs a newer version after checking its SHA-256. Automatic daily checks are off until you turn them on.
 - **Light on your PC**: scans run at low priority, pause while you type, and skip files that haven't changed since they were found clean.
 
 ## Screenshots
@@ -97,7 +98,7 @@ The full app is for Windows. On Linux and macOS there is **ellis-scan**, a comma
 
 **Linux:** to look inside 7z, RAR and CAB archives, ellis-scan needs `bsdtar` (on Debian and Ubuntu: `sudo apt install libarchive-tools`). Without it those archives are still flagged, but their contents aren't checked. macOS includes it.
 
-`--json` prints one line per file, and `--all` lists Low files too. Exit codes: 0 means nothing was rated Medium or above, 1 means something was, 2 means an error, and 3 means the rules weren't agreed. From source, with Python 3.13 or later: `python3 ellis_scan.py <files or folders>`. The source version works without YARA; install `yara-python` to add the YARA rules.
+`--check-update` tells you if a newer version is out (it changes nothing). `--json` prints one line per file, and `--all` lists Low files too. Exit codes: 0 means nothing was rated Medium or above, 1 means something was, 2 means an error, and 3 means the rules weren't agreed. From source, with Python 3.13 or later: `python3 ellis_scan.py <files or folders>`. The source version works without YARA; install `yara-python` to add the YARA rules.
 
 ## Privacy
 
@@ -112,6 +113,7 @@ All optional. Ellis isn't affiliated with any of these services, and each has it
 | [CIRCL hashlookup](https://www.circl.lu/services/hashlookup/) | recognising known-good files | free, best effort |
 | [Team Cymru Malware Hash Registry](https://www.team-cymru.com/mhr) | known-malware check (MD5, over DNS) | free for non-commercial use |
 | [VirusTotal](https://www.virustotal.com/) | antivirus-engine verdicts (your own API key) | [public API: non-commercial use only](https://docs.virustotal.com/docs/terms-of-service) |
+| [GitHub](https://github.com/) releases | checking for and downloading Ellis updates (only when you ask, or turn on automatic checks) | [GitHub terms](https://docs.github.com/site-policy/github-terms/github-terms-of-service) |
 | [abuse.ch](https://abuse.ch/) MalwareBazaar and URLhaus | threat lists and known-malware check (your own Auth-Key) | [abuse.ch terms](https://abuse.ch/terms-of-use/) |
 
 Because the free tiers above are for non-commercial use, Ellis is free software with no paid edition. If you build a commercial product from Ellis, the free service tiers it uses won't cover you.

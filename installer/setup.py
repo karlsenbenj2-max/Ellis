@@ -9,6 +9,10 @@
 The wizard installs only after the user ticks that they accept TERMS.md (terms of use and disclaimer). A silent install
 needs --accept-terms, which states that whoever runs it has read and accepts those terms.
 
+--update [--launch] is how Ellis installs an update it downloaded and verified. It installs silently over the current
+install only when this computer's agreement record shows the rules of this version (same terms version) were
+already agreed to. Otherwise it opens the wizard, so new or changed rules are always shown and agreed to first.
+
 --silent installs with the defaults (Start-menu shortcut, no desktop shortcut, no start-up entry),
 closing a running Ellis from the target folder if needed. --no-register skips the registry
 and shortcuts entirely (for test installs into a scratch folder). Exit code 0 = installed,
@@ -464,6 +468,15 @@ def run_wizard(inst):
     return 0 if inst.p['state'] in ('done', 'idle') else 1
 
 
+def rules_already_agreed():
+    """True when agreement.txt shows this version's rules (its terms version) were agreed on this computer."""
+    try:
+        return bool(agreement.accepted(C.data_dir()))
+    except Exception as e:  # noqa: BLE001
+        C.log('could not read the agreement record:', repr(e))
+        return False
+
+
 def record_rules(how):
     """Setup showed the numbered rules on its terms page, so the app doesn't ask the same question again straight after
     installing. Same record as the app's (agreement.txt in the data folder). Never stops the install."""
@@ -505,6 +518,7 @@ def main(argv=None):
     ap.add_argument('--launch', action='store_true')
     ap.add_argument('--payload')
     ap.add_argument('--accept-terms', action='store_true')
+    ap.add_argument('--update', action='store_true')
     try:
         a = ap.parse_args(argv)
     except SystemExit:
@@ -517,6 +531,15 @@ def main(argv=None):
             C.message_box('Ellis Setup is already open.', 'Ellis Setup', C.MB_ICONINFO)
         return 3
     inst = Installer(payload_path(a.payload))
+    agreed_before = False
+    if a.update:
+        agreed_before = rules_already_agreed()
+        if agreed_before:
+            a.silent = True
+            C.log('update: the rules of this version were already agreed on this computer; installing silently')
+        else:
+            a.silent = False
+            C.log('update: these rules have not been agreed on this computer yet; opening the wizard')
     if not a.silent:
         try:
             return run_wizard(inst)
@@ -525,11 +548,14 @@ def main(argv=None):
             C.message_box(f'Setup could not open its window:\n{e}\n\nA log is in {inst.p["log"]}.',
                           'Ellis Setup', C.MB_ICONERROR)
             return 1
-    if not a.accept_terms:
+    if agreed_before:
+        C.log('terms of use already agreed:', terms_stamp(read_terms()))
+    elif not a.accept_terms:
         C.log('silent install refused: --accept-terms was not given (read TERMS.md first)')
         return 2
-    C.log('terms of use accepted with --accept-terms:', terms_stamp(read_terms()))
-    record_rules('Setup --accept-terms')
+    else:
+        C.log('terms of use accepted with --accept-terms:', terms_stamp(read_terms()))
+        record_rules('Setup --accept-terms')
     folder = a.dir or C.default_install_dir()
     if not a.dir:
         e = C.read_uninstall_entry() or {}

@@ -1115,3 +1115,8 @@ html.no-intro .intro { display: none; }
 @keyframes intro-failsafe { to { opacity: 0; visibility: hidden; } }
 .sheet .change-list li, .change-list li { display: block; }
 .change-list strong { white-space: nowrap; margin-right: 2px; }
+
+/* Settings > Updates: release notes */
+.update-notes { margin: 4px 0 10px; }
+.update-notes summary { cursor: pointer; }
+.update-notes pre { white-space: pre-wrap; word-break: break-word; max-height: 16em; overflow: auto; margin: 8px 0 0; font: inherit; font-size: .92em; opacity: .9; }

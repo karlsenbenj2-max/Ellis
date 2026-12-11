@@ -2143,6 +2143,7 @@ function renderSettings() {
   renderWeekly();
   renderTz();
   renderIntel();
+  renderUpdate();
   renderAllowed();
   renderApplyBars();
   for (const inp of document.querySelectorAll('#view-settings input[data-setting]')) {
@@ -2860,6 +2861,13 @@ function handleEvent(ev) {
     case 'offline_scan':
       onOfflineScan(ev);
       break;
+    case 'update_state':
+      if (S.state && ev.update) { S.state.update = ev.update; renderUpdate(); }
+      break;
+    case 'update_progress':
+      S.updatePct = ev.total ? Math.floor(100 * ev.done / ev.total) : null;
+      renderUpdate();
+      break;
     case 'intel_state':
       if (S.state && ev.intel) { S.state.intel = ev.intel; renderIntel(); }
       break;
@@ -3460,7 +3468,7 @@ function makeDemoApi(mode) {
   // preview: ?demo=1&theme=legacy picks the theme; otherwise the last one used in this browser
   let theme0 = new URLSearchParams(location.search).get('theme');
   if (!THEMES.includes(theme0)) { try { theme0 = localStorage.getItem('ellis.theme'); } catch (e) { theme0 = null; } }
-  const settings = { defender: true, online: false, aegis: true, vt_key: '', mb_key: '', auto_quarantine: true, rt_files: true, rt_processes: true, rt_network: true, rt_persistence: true, rt_clickfix: true, rt_defender: true, tripwire: false, notify: true, start_with_windows: !first, show_clean: false, realtime: !first, ui_theme: THEMES.includes(theme0) ? theme0 : 'modern', daily_tasks: 'threat,check', rt_usb: true, explorer_menu: true, watch_folders: 'downloads,desktop', auto_intel: true, quiet_mode: true, check_reminders: true, time_zone: first ? '' : 'auto', trusted_launchers: '' };
+  const settings = { defender: true, online: false, aegis: true, update_check: 'off', vt_key: '', mb_key: '', auto_quarantine: true, rt_files: true, rt_processes: true, rt_network: true, rt_persistence: true, rt_clickfix: true, rt_defender: true, tripwire: false, notify: true, start_with_windows: !first, show_clean: false, realtime: !first, ui_theme: THEMES.includes(theme0) ? theme0 : 'modern', daily_tasks: 'threat,check', rt_usb: true, explorer_menu: true, watch_folders: 'downloads,desktop', auto_intel: true, quiet_mode: true, check_reminders: true, time_zone: first ? '' : 'auto', trusted_launchers: '' };
   const ZONES = [['Dateline Standard Time', '(UTC-12:00) International Date Line West'], ['Hawaiian Standard Time', '(UTC-10:00) Hawaii'],
     ['Pacific Standard Time', '(UTC-08:00) Pacific Time (US & Canada)'], ['Eastern Standard Time', '(UTC-05:00) Eastern Time (US & Canada)'],
     ['GMT Standard Time', '(UTC+00:00) Dublin, Edinburgh, Lisbon, London'], ['W. Europe Standard Time', '(UTC+01:00) Amsterdam, Berlin, Bern, Rome, Stockholm, Vienna'],
@@ -3761,6 +3769,9 @@ function makeDemoApi(mode) {
       st.allowed.splice(i, 1);
       return { ok: true, allowed: st.allowed };
     }),
+    update_check: () => later(() => ({ ok: true, current: '1.3.0', latest: '1.4.0', newer: true, can_install: true, notes: 'Example release notes (demo).', page: '#' }), 700),
+    update_install: () => later(() => ({ ok: true, version: '1.4.0' }), 1500),
+    open_release_page: () => later(() => ({ ok: true })),
     intel_update: () => later(() => {
       if (!settings.mb_key) return Object.assign({ ok: false, error: 'Add your free abuse.ch Auth-Key in Settings first (the MalwareBazaar key).' }, st.intel);
       st.intel = { hashes: st.intel.hashes + 1312, urls: st.intel.urls + 406, updated: iso(Date.now()), checked: iso(Date.now()), error: '' };
@@ -4139,6 +4150,32 @@ function setupExtras() {
     if (!isOk(r)) notice('medium', 'Could not update the threat lists: ' + errText(r));
     else notice('low', 'Threat lists updated: ' + num(r.hashes || 0) + ' malware fingerprints and ' + num(r.urls || 0) + ' malware links on file.');
   });
+  $('update-check').addEventListener('click', async () => {
+    S.updateChecking = true; S.updateError = '';
+    renderUpdate();
+    const r = await call('update_check');
+    S.updateChecking = false;
+    if (!isOk(r)) S.updateError = 'Could not check: ' + errText(r);
+    else if (S.state) S.state.update = Object.assign({}, S.state.update, { info: r, checked: new Date().toISOString() });
+    renderUpdate();
+  });
+  $('update-install').addEventListener('click', async () => {
+    const info = S.state && S.state.update && S.state.update.info;
+    if (!info || !info.newer) return;
+    const ok = await confirmSheet({
+      title: 'Update to Ellis ' + info.latest + '?',
+      body: [h('p', null, 'Ellis downloads the installer from GitHub and checks it against the SHA-256 published with the release. Then Setup opens: it shows the rules, closes Ellis, and installs the update. Your settings, quarantine and history are kept.')],
+      ok: 'Download and update',
+    });
+    if (!ok) return;
+    S.updateBusy = true; S.updatePct = null; S.updateError = '';
+    renderUpdate();
+    const r = await call('update_install');
+    S.updateBusy = false; S.updatePct = null;
+    if (!isOk(r)) S.updateError = errText(r);
+    else notice('low', 'Setup for Ellis ' + r.version + ' is opening. Follow its steps to finish the update.');
+    renderUpdate();
+  });
   $('link-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const v = $('link-in').value.trim();
@@ -4225,6 +4262,33 @@ function renderIntel() {
   else out.push('Not downloaded yet. Press Update now, or tick it in the daily check.');
   if (it.error) out.push(h('br'), h('span', { class: 'warn-text' }, 'Last try: ' + it.error));
   $('intel-status').replaceChildren(...out);
+}
+
+function renderUpdate() {
+  const btn = $('update-check');
+  if (!btn) return;
+  const u = (S.state && S.state.update) || {};
+  const info = u.info || null;
+  const busy = !!(S.updateBusy || u.busy);
+  btn.disabled = busy;
+  btn.textContent = S.updateChecking ? 'Checking…' : 'Check for updates';
+  const inst = $('update-install');
+  inst.hidden = !(info && info.newer && info.can_install);
+  inst.disabled = busy;
+  inst.textContent = S.updateBusy ? (S.updatePct != null ? 'Downloading… ' + S.updatePct + '%' : 'Downloading…') : 'Update now';
+  const ver = (S.state && S.state.version) || '';
+  const out = ['This is Ellis ' + ver + '.'];
+  if (info && info.ok && info.newer) {
+    out.push(' Ellis ' + info.latest + ' is available.');
+    if (!info.can_install) out.push(' ', h('a', { href: '#', 'data-ext': info.page }, 'Open the release page'), '.');
+  } else if (info && info.ok) out.push(' It is up to date.');
+  if (u.checked) out.push(h('br'), h('span', { class: 'mut' }, 'Last checked ' + fmtDayTime(u.checked) + '.'));
+  if (S.updateError) out.push(h('br'), h('span', { class: 'warn-text' }, S.updateError));
+  $('update-status').replaceChildren(...out);
+  const notes = $('update-notes');
+  notes.hidden = !(info && info.newer && info.notes);
+  $('update-notes-text').textContent = (info && info.notes) || '';
+  for (const a of $('update-status').querySelectorAll('[data-ext]')) a.onclick = (e) => { e.preventDefault(); call('open_release_page'); };
 }
 
 function renderLink(r) {

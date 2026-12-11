@@ -343,6 +343,24 @@
           </div>
         </div>
 
+        <h2 class="h-sec set-h">Updates</h2>
+        <div class="form">
+          <div class="row" id="update-row">
+            <div class="row-label"><span class="lbl">Ellis version</span>
+              <p class="hint">Checks the official Ellis releases on GitHub. An update is downloaded only when you choose, and Setup runs only after the installer matches the SHA-256 published with that release. GitHub sees your internet address; nothing about your files is sent.</p></div>
+            <div class="row-ctl stack">
+              <p class="daily-status" id="update-status" aria-live="polite"></p>
+              <span class="btns"><button type="button" class="btn small" id="update-check">Check for updates</button><button type="button" class="btn small primary" id="update-install" hidden>Update now</button></span>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-label"><label for="set-update">Check automatically</label>
+              <p class="hint">Once a day while Ellis is running. It waits while you are on mobile data or a metered connection, on battery saver, in a full-screen game or video, or while a scan runs. <b>Install automatically</b> updates silently only if you have already agreed to the same rules; if a new version changes them, Setup opens so you can read them first.</p></div>
+            <div class="row-ctl"><select id="set-update" data-setting="update_check"><option value="off">Off</option><option value="notify">Tell me</option><option value="auto">Install automatically</option></select></div>
+          </div>
+          <details class="update-notes" id="update-notes" hidden><summary>What's new</summary><pre id="update-notes-text"></pre></details>
+        </div>
+
         <h2 class="h-sec set-h">Threat lists and keys</h2>
         <div class="form">
           <div class="row">

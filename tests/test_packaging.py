@@ -15,11 +15,13 @@ class Packaging(unittest.TestCase):
         s = read('build.ps1')
         self.assertIn("'aegis_model.json'", s)
         self.assertIn("'--hidden-import', 'aegis'", s)
+        self.assertIn("'--hidden-import', 'updater'", s)
 
     def test_cli_bundles_aegis_model(self):
         s = read('build-scan.sh')
         self.assertIn('aegis_model.json:.', s)
         self.assertIn('--hidden-import aegis', s)
+        self.assertIn('--hidden-import updater', s)
 
     def test_cli_ships_licence_texts(self):
         self.assertIn('cp -r licenses ', read('build-scan.sh'))

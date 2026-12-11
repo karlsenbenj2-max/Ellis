@@ -24,7 +24,7 @@ You can delete any of it at any time: close Ellis (including from the tray), the
 
 ### ellis-scan on Linux and macOS
 
-ellis-scan sends nothing over the internet and has no online look-ups. It keeps only a scan cache, its built-in threat list (`iocs.json`) and the agreement record, in `~/.local/share/ellis` on Linux (or `$XDG_DATA_HOME/ellis`) and in `~/Library/Application Support/Ellis` on macOS. Delete that folder at any time.
+ellis-scan sends nothing over the internet and has no online look-ups. The one exception is `ellis-scan --check-update`, which you run yourself: it asks GitHub for the latest release number, and nothing else. It keeps only a scan cache, its built-in threat list (`iocs.json`) and the agreement record, in `~/.local/share/ellis` on Linux (or `$XDG_DATA_HOME/ellis`) and in `~/Library/Application Support/Ellis` on macOS. Delete that folder at any time.
 
 ## Downloading Ellis
 
@@ -57,6 +57,7 @@ As with any internet connection, the services see your IP address, and your netw
 
 - **Check a link** only examines the link text on your PC. It never opens the link.
 - **"Look up on VirusTotal"** and the Recommended add-ons links open in your web browser.
+- **Ellis updates.** "Check for updates" in Settings asks GitHub's release page for the newest Ellis version. "Update now" then downloads that release's installer and its `SHA256.txt` from GitHub. Only GitHub is contacted, and it sees your IP address and that the request came from Ellis. Nothing about your PC or files is sent. Automatic checks (once a day) are off until you choose "Tell me" or "Install automatically" in Settings. Downloaded installers are kept in the `updates` folder inside Ellis's data folder until the next update.
 - The app-update check uses Windows' own `winget`. It contacts the sources winget is set up with (normally Microsoft's winget and Microsoft Store sources) to compare version numbers. Updates you choose to install are downloaded from each app's publisher.
 
 ## Children

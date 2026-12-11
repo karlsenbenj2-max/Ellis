@@ -87,7 +87,21 @@ def _main(argv=None):
                    help='agree to the rules (shown with --rules) without a prompt, for scripts')
     p.add_argument('--rules', action='store_true', help='show the rules and exit')
     p.add_argument('--version', action='version', version=f'{PRODUCT} {VERSION}')
+    p.add_argument('--check-update', action='store_true',
+                   help='ask GitHub whether a newer Ellis is out, then exit (nothing is downloaded or changed)')
     a = p.parse_args(argv)
+
+    if a.check_update:
+        import updater
+        r = updater.check(VERSION)
+        if not r.get('ok'):
+            err(f'{PRODUCT}: could not check for updates: {r.get("error")}')
+            return 2
+        if r.get('newer'):
+            out(f'{PRODUCT} {r["latest"]} is available (you have {VERSION}): {r["page"]}')
+        else:
+            out(f'{PRODUCT} {VERSION} is up to date.')
+        return 0
 
     if a.rules:
         out(agreement.TITLE)

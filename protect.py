@@ -20,8 +20,9 @@ DEFAULTS = {'defender': True, 'online': False, 'aegis': True, 'vt_key': '', 'mb_
             'quiet_mode': True,                         # hold notifications while a full-screen game, video or slideshow runs
             'check_reminders': True,                    # remind (in the app and by notification) to do the daily and weekly checks
             'time_zone': '',                            # the daily check's day: '' not chosen yet, 'auto' = Windows' zone, or a Windows zone key
+            'update_check': 'off',                      # Ellis updates: 'off', 'notify' (daily check, tell me) or 'auto' (daily check, install when idle)
             'trusted_launchers': ''}                    # signer names whose medium "suspicious command" alerts show as info (DETECTIONS.md)
-CHOICES = {'ui_theme': ('modern', 'legacy')}            # settings that only take one of a fixed set of values
+CHOICES = {'ui_theme': ('modern', 'legacy'), 'update_check': ('off', 'notify', 'auto')}            # settings that only take one of a fixed set of values
 DAILY_TASKS = ('intel', 'threat', 'quick', 'check', 'updates')
 WEEKLY_TASKS = ('intel', 'restore', 'temp', 'full', 'check', 'updates')   # fixed order: lists first, restore point before clean-up
 WATCH_CHOICES = ('downloads', 'desktop', 'documents', 'onedrive')
