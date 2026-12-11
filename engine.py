@@ -869,6 +869,43 @@ def _fcache():
     return _fc['data']
 
 
+_share_api = []
+
+
+def _open_sharing_all(path, flags):
+    """An opener for open(): the same file descriptor Python would make, but with delete sharing as well."""
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+    if not _share_api:
+        k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                    wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        k32.CreateFileW.restype = wintypes.HANDLE
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        _share_api.append(k32)
+    k32 = _share_api[0]
+    # GENERIC_READ, share read | write | delete, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL
+    h = k32.CreateFileW(os.fspath(path), 0x80000000, 0x7, None, 3, 0x80, None)
+    if not h or h == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        return msvcrt.open_osfhandle(h, os.O_RDONLY | os.O_BINARY)
+    except Exception:
+        k32.CloseHandle(h)
+        raise
+
+
+def open_shared(path):
+    """open(path, 'rb') for a file being scanned, without getting in anyone's way. Python's open() on Windows lets
+    other programs read and write the file but not rename, move or delete it, so a browser finishing a download or
+    an installer replacing a file could fail with "file in use" while Ellis looked at it. This shares deleting too;
+    Ellis keeps reading the same file to the end either way. (ransom.read_head does the same for the watch.)"""
+    if os.name != 'nt':
+        return open(path, 'rb')
+    return open(path, 'rb', opener=_open_sharing_all)
+
+
 _usn_api = []
 
 
@@ -2381,7 +2418,7 @@ def _stream_chunks(kind, src):
 def analyze_stream(r, data, kind, name, ctx, depth, path=None):
     csize = len(data)
     total, head, stopped = 0, bytearray(), False
-    src = open(path, 'rb') if path else io.BytesIO(bytes(data))
+    src = open_shared(path) if path else io.BytesIO(bytes(data))
     try:
         with src:
             for c in _stream_chunks(kind, src):
@@ -2958,13 +2995,13 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
             aegis_check(r, data, size, path)
         installer_payloads(r, data, kind, ctx, depth, truncated)
     elif kind == 'zip':
-        src = open(path, 'rb') if path else io.BytesIO(bytes(data))
+        src = open_shared(path) if path else io.BytesIO(bytes(data))
         with src:
             analyze_zip(r, src, name, ctx, depth)
     elif kind in ('gz', 'bz2', 'xz'):
         analyze_stream(r, data, kind, name, ctx, depth, path)
     elif kind == 'tar':
-        src = open(path, 'rb') if path else io.BytesIO(bytes(data))
+        src = open_shared(path) if path else io.BytesIO(bytes(data))
         with src:
             analyze_tar(r, src, ctx, depth, partial=truncated)
     elif kind == 'iso':
@@ -3020,7 +3057,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     if ext in ZIP_EXT and kind not in ('zip', 'pe', 'gz', 'bz2', 'xz', 'tar', 'iso', '7z', 'rar', 'cab', 'ole'):
         if zip_end_record(data):
             add(r, 15, f'.{ext} file whose content is dressed up as another kind of file ({kind})')
-            src = open(path, 'rb') if path else io.BytesIO(bytes(data))
+            src = open_shared(path) if path else io.BytesIO(bytes(data))
             with src:
                 analyze_zip(r, src, name, ctx, depth)
         elif ext in ('zip', 'jar'):
@@ -3064,7 +3101,7 @@ def analyze_file(path, ctx=None):
         r['details']['note'] = 'online-only file (not on this PC) - skipped'
         return r
     try:
-        with open(path, 'rb') as f:
+        with open_shared(path) as f:
             if size == 0:
                 r['kind'] = 'empty'
             else:
