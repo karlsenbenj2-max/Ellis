@@ -641,8 +641,9 @@ def u16_variant(s):
 def contains_any(blob, needles):
     """needles are lower-case bytes; blob already lower-cased. Checks ASCII and UTF-16 forms."""
     hits = []
+    wide = b'\x00' in blob          # speed only: every UTF-16 form has a zero byte, so text without one has none
     for n in needles:
-        if n in blob or u16_variant(n) in blob:
+        if n in blob or wide and u16_variant(n) in blob:
             hits.append(n.decode('latin1'))
     return hits
 
@@ -1533,6 +1534,82 @@ def aegis_check(r, data, size, path=None):
         pass            # a learned score is a bonus: never let it stop the scan
 
 
+def needed_literals(pattern):
+    """Speed only. Pieces of plain text such that every match of the regex contains at least one of them, or None
+    when that cannot be worked out. A text with none of the pieces cannot match, and looking for plain text is many
+    times faster than running the regex. Worked out from the parsed pattern, and only from parts a match must have:
+    a run of plain characters, every branch of an alternation, a group, a repeat of at least one. Anything else
+    (optional parts, character classes, look-arounds, case-insensitive patterns) is ignored, which only ever makes
+    the answer less useful, never wrong. tests/test_rule_speed.py checks it against every rule."""
+    try:
+        from re import _parser as sp, _constants as sc
+    except ImportError:                             # Python before 3.11
+        import sre_parse as sp, sre_constants as sc
+    try:
+        tree = sp.parse(pattern)
+    except Exception:
+        return None
+    if tree.state.flags & re.IGNORECASE:
+        return None
+    repeats = {sc.MAX_REPEAT, sc.MIN_REPEAT} | ({sc.POSSESSIVE_REPEAT} if hasattr(sc, 'POSSESSIVE_REPEAT') else set())
+
+    def better(a, b):
+        if a is None or b is None:
+            return a if b is None else b
+        ka, kb = (min(map(len, a)), -len(a)), (min(map(len, b)), -len(b))
+        return a if ka >= kb else b
+
+    def need(seq):
+        best, run = None, []
+
+        def end_run():
+            nonlocal best, run
+            if run:
+                best = better(best, frozenset((''.join(run),)))
+                run = []
+        for op, av in seq:
+            if op is sc.LITERAL:
+                run.append(chr(av))
+                continue
+            end_run()
+            if op is sc.SUBPATTERN:
+                if not (av[1] or av[2]):            # no flags switched on or off inside the group
+                    best = better(best, need(av[3]))
+            elif op is sc.BRANCH:
+                parts = [need(x) for x in av[1]]
+                if all(x is not None for x in parts):
+                    best = better(best, frozenset().union(*parts))
+            elif op in repeats and av[0] >= 1:
+                best = better(best, need(av[2]))
+            elif hasattr(sc, 'ATOMIC_GROUP') and op is sc.ATOMIC_GROUP:
+                best = better(best, need(av))
+        end_run()
+        return best
+    out = need(tree)
+    return tuple(sorted(out)) if out else None
+
+
+_NEEDED = {}
+
+
+def present(rx, t, seen=None):
+    """rx.search(t) is not None, for a compiled regex, answered faster when it can be: first the plain pieces every
+    match must contain (needed_literals), then the regex itself. `seen` is an optional dict kept for one text, so a
+    pattern used by several rules is looked for once."""
+    key = rx.pattern
+    if seen is not None:
+        hit = seen.get(key)
+        if hit is not None:
+            return hit
+    lits = _NEEDED.get(key, 0)
+    if lits == 0:
+        lits = _NEEDED[key] = needed_literals(key)
+    hit = (lits is None or any(x in t for x in lits)) and rx.search(t) is not None
+    if seen is not None:
+        seen[key] = hit
+    return hit
+
+
 class Near:
     r"""Pattern, then within `gap` characters another pattern, and so on: Near(a, (300, 'line'), b, (600, 'any'), c).
 
@@ -1545,8 +1622,15 @@ class Near:
     def __init__(self, *parts):
         self.steps = [re.compile('(?=(' + x + '))') for x in parts[::2]]
         self.gaps = list(parts[1::2])
+        self.plain = [re.compile(x) for x in parts[::2]]        # the same patterns without the look-ahead
 
-    def search(self, t):
+    def search(self, t, seen=None):
+        # Speed only: a chain can be found only if every one of its patterns is somewhere in the text, and present()
+        # answers that many times faster than the look-ahead scan below. Many chains share a pattern, so `seen`
+        # (one dict per text) remembers each answer. Nearly all ordinary scripts stop here.
+        for rx in self.plain:
+            if not present(rx, t, seen):
+                return False
         cur = sorted({m.end(1) for m in self.steps[0].finditer(t)})
         for (gap, kind), step in zip(self.gaps, self.steps[1:]):
             if not cur:
@@ -1562,11 +1646,12 @@ class Near:
         return bool(cur)
 
 
-def rule_hit(rx, t):
-    """Whether one SCRIPT_RULES pattern (a regex, a Near chain, or a tuple of either) is found in the text."""
+def rule_hit(rx, t, seen=None):
+    """Whether one SCRIPT_RULES pattern (a regex, a Near chain, or a tuple of either) is found in the text. `seen` is
+    an optional dict kept for one text, so a pattern shared by several chains is looked for once (Near.search)."""
     if isinstance(rx, tuple):
-        return any(rule_hit(x, t) for x in rx)
-    return rx.search(t) if isinstance(rx, Near) else bool(re.search(rx, t))
+        return any(rule_hit(x, t, seen) for x in rx)
+    return rx.search(t, seen) if isinstance(rx, Near) else present(re.compile(rx), t, seen)
 
 
 L, A = (300, 'line'), (600, 'any')
@@ -1774,12 +1859,13 @@ def analyze_script_text(r, t, prefix=''):
         plain = plain.replace('`', '')          # (backticks are ordinary string quotes in JavaScript)
     built = unbuild_strings(t, js)
     texts = [t] + [x for x in dict.fromkeys((plain, built)) if x != t]
-    for text_in in texts:
+    seen = [{} for _ in texts]                  # per text: which chain patterns are in it at all (speed only)
+    for text_in, memo in zip(texts, seen):
         for pts, text, rx in SCRIPT_RULES:
-            if text not in hits and rule_hit(rx, text_in):
+            if text not in hits and rule_hit(rx, text_in, memo):
                 hits.add(text)
                 add(r, pts, prefix + text)
-    if SCRIPT_RULES[0][1] not in hits and any(rule_hit(DOWNLOAD_AND_STARTS[2], x) for x in texts):
+    if SCRIPT_RULES[0][1] not in hits and any(rule_hit(DOWNLOAD_AND_STARTS[2], x, m) for x, m in zip(texts, seen)):
         add(r, DOWNLOAD_AND_STARTS[0], prefix + DOWNLOAD_AND_STARTS[1])
     if re.search(_PS_HIDDEN_ENC, built):
         add(r, 20, prefix + 'starts PowerShell hidden with an encoded command, so what it does cannot be read')

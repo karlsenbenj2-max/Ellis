@@ -4,6 +4,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 
 ## Unreleased
 
+- **Faster scans of scripts and web pages.** Before a script rule runs, Ellis now looks for the plain words that rule needs, and skips the rule when they are not in the file. On a test folder of 1,800 ordinary installed files a scan took less than half the time. The rules and every rating are unchanged.
 - **Update Ellis from the app.** Settings > Updates has **Check for updates** and **Update now**.
   - Only this project's official GitHub releases are used. The installer runs only after its SHA-256 matches the release's `SHA256.txt`; anything else is deleted.
   - Setup opens as usual, so you see the rules, and your settings, quarantine and history are kept.
