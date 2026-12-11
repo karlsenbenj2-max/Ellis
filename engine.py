@@ -2480,6 +2480,133 @@ class _Capped(io.RawIOBase):
         return n
 
 
+# ----------------------------------------------------------------------------- inside installers
+SFX_SIGS = ((b"7z\xbc\xaf'\x1c", '7z'), (b'Rar!\x1a\x07', 'rar'), (b'MSCF\x00\x00\x00\x00', 'cab'))
+
+
+def pe_image_end(m):
+    """Where a program's own sections end (anything after is appended data), or 0."""
+    try:
+        e = struct.unpack_from('<I', m, 0x3c)[0]
+        if bytes(m[e:e + 4]) != b'PE\x00\x00':
+            return 0
+        nsec, optsz = struct.unpack_from('<H', m, e + 6)[0], struct.unpack_from('<H', m, e + 20)[0]
+        end = 0
+        for i in range(min(nsec, 96)):
+            o = e + 24 + optsz + 40 * i
+            raw_size, raw_ptr = struct.unpack_from('<II', m, o + 16)
+            end = max(end, raw_ptr + raw_size)
+        return end
+    except struct.error:
+        return 0
+
+
+def ole_big_streams(b, limit=8):
+    """The contents of the larger streams (4 KB and up) in a Compound File (.msi, old Office), up to `limit` of them.
+    A minimal reader: it follows the sector chains, so a stream split across the file is read whole."""
+    out = []
+    try:
+        if b[:8] != b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1':
+            return out
+        ssz = 1 << struct.unpack_from('<H', b, 30)[0]
+        if ssz not in (512, 4096):
+            return out
+        n_fat, dir_start = struct.unpack_from('<I', b, 44)[0], struct.unpack_from('<I', b, 48)[0]
+        cutoff = struct.unpack_from('<I', b, 56)[0]
+        difat_start, n_difat = struct.unpack_from('<I', b, 68)[0], struct.unpack_from('<I', b, 72)[0]
+        sec = lambda i: 512 + i * ssz if ssz == 512 else ssz * (i + 1)
+        fat_secs = [x for x in struct.unpack_from('<109I', b, 76) if x < 0xFFFFFFFA]
+        d, hops = difat_start, 0
+        while d < 0xFFFFFFFA and hops < n_difat and hops < 10000:
+            vals = struct.unpack_from(f'<{ssz // 4}I', b, sec(d))
+            fat_secs += [x for x in vals[:-1] if x < 0xFFFFFFFA]
+            d, hops = vals[-1], hops + 1
+        fat = []
+        for f in fat_secs[:max(n_fat, 0) or len(fat_secs)]:
+            fat += struct.unpack_from(f'<{ssz // 4}I', b, sec(f))
+
+        def chain(start, size_cap):
+            data, cur, seen = [], start, 0
+            while cur < 0xFFFFFFFA and cur < len(fat) and seen < 1 << 20:
+                data.append(bytes(b[sec(cur):sec(cur) + ssz]))
+                seen += 1
+                if seen * ssz >= size_cap:
+                    break
+                cur = fat[cur]
+            return b''.join(data)[:size_cap]
+        dirdata = chain(dir_start, 64 * MB)
+        for i in range(0, len(dirdata) - 127, 128):
+            ent = dirdata[i:i + 128]
+            if ent[66] != 2:                                  # streams only
+                continue
+            start, size = struct.unpack_from('<I', ent, 116)[0], struct.unpack_from('<Q', ent, 120)[0]
+            if size >= max(cutoff, 4096) and size <= 512 * MB:
+                out.append(chain(start, size))
+                if len(out) >= limit:
+                    break
+    except (struct.error, IndexError):
+        pass
+    return out
+
+
+def _scan_carved(r, blob, kind, label, ctx, depth):
+    """Scans an archive found inside another file (a self-extractor's payload, an installer's cabinet) with tar.exe,
+    from a temporary copy that is deleted straight after. Returns the finished sub-result, or None."""
+    if depth >= MAX_NEST or not TAR_EXE or not os.path.isfile(TAR_EXE) or ctx_expired(ctx):
+        return None
+    d = tempfile.mkdtemp(prefix='unpack-', dir=APP_DIR)
+    try:
+        tmp = os.path.join(d, 'payload.' + kind)
+        with open(tmp, 'wb') as f:
+            f.write(blob)
+        sub = new_result(r['path'] + '!' + label, len(blob))
+        sub['name'] = label
+        sub['kind'] = kind
+        analyze_libarchive(sub, tmp, kind, ctx, depth + 1)
+        finalize(sub)
+        return sub
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def installer_payloads(r, data, kind, ctx, depth, truncated):
+    """Looks inside self-extracting programs (an archive glued after the program) and MSI packages (cabinets stored
+    inside), and scans the files they would install. Nothing is installed or run."""
+    if truncated:
+        return
+    subs = []
+    if kind == 'pe':
+        end = pe_image_end(data)
+        if end and len(data) - end > 4096:
+            head = bytes(data[end:end + 1 * MB])
+            for sig, k in SFX_SIGS:
+                i = head.find(sig)
+                if i >= 0:
+                    r['details']['installer'] = f'self-extracting {k.upper()} archive'
+                    sub = _scan_carved(r, bytes(data[end + i:]), k, f'appended {k.upper()} archive', ctx, depth)
+                    if sub:
+                        subs.append(sub)
+                    break
+            else:
+                if head.find(b'PK\x03\x04') >= 0 and depth < MAX_NEST:
+                    sub = new_result(r['path'] + '!appended ZIP archive', len(data) - end)
+                    sub['name'], sub['kind'] = 'appended ZIP archive', 'zip'
+                    r['details']['installer'] = 'self-extracting ZIP archive'
+                    analyze_zip(sub, io.BytesIO(bytes(data)), 'payload.zip', ctx, depth + 1)
+                    finalize(sub)
+                    subs.append(sub)
+    elif kind == 'ole':
+        cabs = [x for x in ole_big_streams(bytes(data)) if x[:8] == b'MSCF\x00\x00\x00\x00']
+        if cabs:
+            r['details']['installer'] = f'{len(cabs)} cabinet(s) of files inside'
+        for n, cab in enumerate(cabs[:4], 1):
+            sub = _scan_carved(r, cab, 'cab', f'installer files (cabinet {n})', ctx, depth)
+            if sub:
+                subs.append(sub)
+    if subs:
+        merge_members(r, subs)
+
+
 def analyze_libarchive(r, path, kind, ctx, depth):
     """7z, RAR and CAB: Windows' tar.exe re-packs the entries as a tar stream on its stdout, which is read here.
     Nothing is extracted to disk and nothing inside is run."""
@@ -2729,6 +2856,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         analyze_pe(r, data, size, truncated)
         if ctx.get('aegis', True) and not truncated:
             aegis_check(r, data, size, path)
+        installer_payloads(r, data, kind, ctx, depth, truncated)
     elif kind == 'zip':
         src = open(path, 'rb') if path else io.BytesIO(bytes(data))
         with src:
@@ -2756,6 +2884,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         analyze_lnk(r, data)
     elif kind == 'ole':
         analyze_ole(r, data, name)
+        if ext_of(name) in ('msi', 'msp'):
+            installer_payloads(r, data, kind, ctx, depth, truncated)
     elif kind == 'pdf':
         analyze_pdf(r, data)
     elif kind == 'onenote':
