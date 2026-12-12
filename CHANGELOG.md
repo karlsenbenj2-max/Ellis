@@ -2,6 +2,14 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **Rewind: put one file back.** Settings > Rewind has a search box: type part of a file's name, pick which saved version you want, and put that one back. Windows asks you to confirm, and Ellis keeps what it replaces.
+- **Rewind saves sooner.** A file in Documents, Desktop or Pictures is now saved about two minutes after you stop changing it, when the ransomware watch is on, instead of waiting for the half-hourly pass (which still runs).
+- **A program hidden in a disk image under a harmless name is found.** Files inside an `.iso`, `.vhd`, `.vhdx` or `.img` are now also judged by how they start, so a program named like a picture is opened and checked.
+- **Password-protected Office documents read "Could not fully scan"** instead of looking checked: nothing in them can be read without the password.
+- **More PDFs are read fully.** Parts packed with ASCII hex, ASCII 85, LZW or run-length are unpacked; a part that cannot be, and a password-protected PDF with encrypted objects, read "Could not fully scan".
+
 ## 1.5.1
 
 - **Fixed:** the threat lists could show "URLhaus: failed (certificate verify failed: unable to get local issuer certificate)" with a valid key. Windows keeps only the certificate authorities it has needed so far and fetches the others from Microsoft when asked; Ellis only saw the ones already on the PC, and read them once at start. When a certificate check fails for that reason, Ellis now asks Windows to fetch the missing authority and tries once more. The check itself is never skipped: if it fails again, the update fails as before. Windows may contact Microsoft for the certificate; Ellis contacts nothing new.

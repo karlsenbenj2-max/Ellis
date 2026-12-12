@@ -375,6 +375,13 @@
               <button type="button" class="btn small" id="rewind-resume" hidden>Save again…</button>
               <button type="button" class="btn small" id="rewind-clear" hidden>Delete saved versions…</button></span></div>
           </div>
+          <div class="row" id="rewind-one-row" hidden>
+            <div class="row-label"><label for="rewind-find">Put back one file</label>
+              <p class="hint">Type part of a file's name, pick which saved version you want, then press Put back. Windows asks you to confirm, and Ellis keeps what it replaces.</p>
+              <ul class="rewind-files" id="rewind-files" aria-live="polite"></ul>
+              <p class="hint" id="rewind-files-note" hidden></p></div>
+            <div class="row-ctl"><span class="btns"><input type="search" id="rewind-find" placeholder="File name" autocomplete="off" spellcheck="false"><button type="button" class="btn small" id="rewind-find-go">Find</button></span></div>
+          </div>
         </div>
 
         <h2 class="h-sec set-h">Updates</h2>

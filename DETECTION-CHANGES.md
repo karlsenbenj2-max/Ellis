@@ -4,6 +4,16 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-13.2
+
+Three more places where contents were passed over:
+
+- **A program inside a disk image under a harmless-looking name.** In an `.iso`, `.vhd`, `.vhdx` or bare disk copy, only files whose names said "program", "script", "document" and so on were opened. Now the first 20 bytes of every other file are read too (up to 20,000 files per image), and one that starts like a Windows program or a shortcut is opened and checked, so a program named `HOLIDAY.JPG` is reported as "really a program disguised as a .jpg file". Past the limit the result says how many files were not looked at.
+- **Password-protected Office documents.** A `.docx`, `.xlsx` or `.pptx` protected with a password is an encrypted container; Ellis could read nothing in it and still reported it as checked. It now reads "Could not fully scan" with the reason "password-protected Office document: everything in it is encrypted". It stays Low: being protected is not a threat by itself. Old-format (`.doc`, `.xls`) password protection is not recognised yet.
+- **PDF parts packed in other ways.** A PDF's object streams were unpacked only when packed with Flate. ASCII hex, ASCII 85, LZW and run-length packing are now undone as well, also one on top of another, so "runs JavaScript automatically when opened" is found behind them. A part that still cannot be unpacked, and a password-protected PDF that keeps its objects in encrypted streams, now read "Could not fully scan" with the reason.
+
+Checked on this PC's own documents, PDFs and disk images: no file changed level, and none gained a "Could not fully scan".
+
 ## 2026-12-13.1
 
 Looks in three more places:

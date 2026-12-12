@@ -164,5 +164,87 @@ class ThroughTheApp(Base):
         self.assertTrue(P.rewind_vault(self.s).frozen())
 
 
+class OneFileAndSooner(Base):
+    """1.5.2: put one file back from a list, and save a changed file soon after it settles instead of waiting for
+    the half-hourly walk."""
+
+    def two_versions(self):
+        a = self.write('report.txt', b'first draft ' * 30, age=7200)
+        P.rewind_snapshot(self.s)
+        self.write('report.txt', b'second draft ' * 30, age=3600)
+        P.rewind_snapshot(self.s)
+        self.write('other.txt', b'something else ' * 30)
+        P.rewind_snapshot(self.s)
+        return a
+
+    def test_the_list_finds_files_and_their_versions(self):
+        a = self.two_versions()
+        r = P.rewind_files(self.s, 'REPORT')
+        self.assertEqual((r['total'], r['files'][0]['path'], len(r['files'][0]['versions'])), (1, a, 2))
+        self.assertEqual(P.rewind_files(self.s, '')['total'], 2)
+        self.assertEqual(P.rewind_files(self.s, 'nothing-like-this')['total'], 0)
+        self.assertNotIn('sha', r['files'][0]['versions'][0])
+
+    def test_one_chosen_version_is_put_back_after_a_yes_and_it_can_be_undone(self):
+        a = self.two_versions()
+        self.write('report.txt', b'ruined ' * 30)
+        oldest = P.rewind_files(self.s, 'report')['files'][0]['versions'][-1]['taken']
+        c = self.core()
+        c.window = object()
+        with mock.patch.object(A, 'native_confirm', lambda *x: False):
+            self.assertEqual(c.rewind_restore_one(a, oldest)['error'], 'cancelled')
+        with open(a, 'rb') as f:
+            self.assertEqual(f.read(), b'ruined ' * 30)
+        with mock.patch.object(A, 'native_confirm', lambda *x: True):
+            self.assertTrue(c.rewind_restore_one(a, oldest)['ok'])
+            self.assertFalse(c.rewind_restore_one(a, 12345.0)['ok'])                # no such version
+            self.assertFalse(c.rewind_restore_one(self.docs + '\\..\\elsewhere.txt', oldest)['ok'])   # not a saved file
+            self.assertFalse(c.rewind_restore_one(a, True)['ok'])
+            self.assertFalse(c.rewind_restore_one(['x'], oldest)['ok'])
+        with open(a, 'rb') as f:
+            self.assertEqual(f.read(), b'first draft ' * 30)
+        self.assertEqual(len(P.rewind_files(self.s, 'report')['files'][0]['versions']), 3)   # the ruined text was kept
+        for n in ('rewind_files', 'rewind_restore_one'):
+            self.assertIn(n, A.bridge_names())
+
+    def test_a_changed_file_is_saved_once_it_has_settled(self):
+        w = object.__new__(P.RansomWatch)
+        w.changed = {}
+        a = self.write('fresh.txt', b'new words ' * 30)
+        w.note(a)
+        self.assertEqual(w.settled(120), [])                    # still being worked on
+        w.changed[a] -= 500
+        self.assertEqual(w.settled(120), [a])
+        self.assertEqual(w.settled(120), [])                    # handed over once
+        v = P.rewind_vault(self.s)
+        self.assertEqual(v.save_paths([a, self.docs + '\\gone.txt']), 1)
+        self.assertEqual(v.save_paths([a]), 0)                  # unchanged: nothing new
+        v.freeze('alarm')
+        self.write('fresh.txt', b'attack ' * 30)
+        self.assertEqual(v.save_paths([a]), 0)                  # frozen: what an attack wrote is not taken in
+
+    def test_the_change_list_is_bounded(self):
+        w = object.__new__(P.RansomWatch)
+        w.changed = {}
+        for i in range(P.RansomWatch.CHANGED_MAX + 50):
+            w.note(f'C:\\x\\{i}.txt')
+        self.assertEqual(len(w.changed), P.RansomWatch.CHANGED_MAX)
+
+    def test_the_monitor_saves_settled_files_between_walks(self):
+        a = self.write('fresh.txt', b'new words ' * 30)
+        m = object.__new__(P.Monitor)
+        m.settings, m.stop_ev = self.s, threading.Event()
+        m.ransom = mock.Mock(settled=lambda quiet: [a])
+        P._rewind.update(last=time.time(), thread=None)          # a walk has just been done
+        m.poll_rewind()
+        P._rewind['thread'].join(10)
+        self.assertEqual(P.rewind_files(self.s, 'fresh')['total'], 1)
+        m.settings = dict(self.s, rewind=False)                  # off: nothing runs
+        m.ransom = mock.Mock(settled=mock.Mock(side_effect=AssertionError('asked while off')))
+        P._rewind['thread'] = None
+        m.poll_rewind()
+        self.assertIsNone(P._rewind['thread'])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -1209,7 +1209,7 @@ def cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-13.1'          # bump whenever detection rules change
+RULES_REV = '2026-12-13.2'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2327,7 +2327,15 @@ def analyze_web(r, data, name):
 
 def analyze_pdf(r, data):
     b = bytes(data[:16 * MB])
-    b += pdf_object_streams(b)
+    more, unread = pdf_object_streams(b, report=True)
+    encrypted = bool(re.search(rb'/Encrypt\s+\d+\s+\d+\s+R|/Encrypt\s*<<', b)) and b'/ObjStm' in b
+    if encrypted:
+        incomplete(r, 'password-protected PDF whose objects are stored encrypted, so what it does when opened could '
+                      'not be checked')
+    elif unread:
+        incomplete(r, f'{unread:,} packed part{"s" if unread != 1 else ""} of this PDF could not be unpacked, so '
+                      f'{"they were" if unread != 1 else "it was"} not checked')
+    b += more
     if b'#' in b:               # a name may spell any of its letters as #xx: /J#61vaScript is /JavaScript
         b = re.sub(rb'#([0-9a-fA-F]{2})', lambda m: bytes([int(m.group(1), 16)]), b)
     js = len(re.findall(rb'/JavaScript(?![A-Za-z])|/JS(?=[\s(<\[])', b))
@@ -2344,11 +2352,98 @@ def analyze_pdf(r, data):
         add(r, 4, 'PDF opens a web link automatically')
 
 
-def pdf_object_streams(b, limit=8 * MB):
-    """The unpacked text of a PDF's compressed object streams (/ObjStm), where newer PDFs keep most of their objects -
-    including the ones that say "run this script when opened". At most 300 streams, 1 MB each and `limit` in all."""
+def _pdf_a85(d):
+    import base64
+    d = bytes(c for c in d if c not in b' \t\r\n\x00\x0c')
+    end = d.find(b'~>')
+    return base64.a85decode(d[:end] if end >= 0 else d)
+
+
+def _pdf_runlength(d, cap):
+    out, i, n = bytearray(), 0, len(d)
+    while i < n and len(out) < cap:
+        c = d[i]
+        i += 1
+        if c == 128:
+            break
+        if c < 128:
+            out += d[i:i + c + 1]
+            i += c + 1
+        else:
+            out += d[i:i + 1] * (257 - c)
+            i += 1
+    return bytes(out[:cap])
+
+
+def _pdf_lzw(d, cap):
+    """PDF's LZW (codes of 9 to 12 bits, most significant bit first, the code length growing one code early)."""
+    table = [bytes([i]) for i in range(256)] + [b'', b'']
+    out, bits, acc, nbits, prev = bytearray(), 9, 0, 0, b''
+    for byte in d:
+        acc = (acc << 8) | byte
+        nbits += 8
+        while nbits >= bits:
+            code = (acc >> (nbits - bits)) & ((1 << bits) - 1)
+            nbits -= bits
+            if code == 256:
+                table, bits, prev = table[:258], 9, b''
+                continue
+            if code == 257:
+                return bytes(out[:cap])
+            if code < len(table):
+                entry = table[code]
+            elif code == len(table) and prev:
+                entry = prev + prev[:1]
+            else:
+                raise ValueError('bad LZW data')
+            out += entry
+            if len(out) >= cap:
+                return bytes(out[:cap])
+            if prev:
+                table.append(prev + entry[:1])
+            prev = entry
+            if len(table) + 1 >= (1 << bits) and bits < 12:
+                bits += 1
+    return bytes(out[:cap])
+
+
+_PDF_FILTER = re.compile(rb'/(FlateDecode|Fl|ASCIIHexDecode|AHx|ASCII85Decode|A85|LZWDecode|LZW|RunLengthDecode|RL|'
+                         rb'Crypt|DCTDecode|JPXDecode|CCITTFaxDecode|JBIG2Decode)(?![A-Za-z0-9])')
+
+
+def _pdf_unpack(raw, head, cap):
+    """The stream's bytes with the filters its dictionary names undone, in order. Raises if one cannot be undone."""
     import zlib
-    out, total = [], 0
+    m = re.search(rb'/Filter\s*(\[[^\]]*\]|/[A-Za-z0-9]+)', head)
+    names = [x.decode() for x in _PDF_FILTER.findall(m.group(1))] if m else []
+    if m and not names:
+        raise ValueError('a filter Ellis does not know')
+    if re.search(rb'/Predictor\s+(?!1\b)\d', head):
+        raise ValueError('a predictor')
+    d = raw
+    for nm in names:
+        if nm in ('FlateDecode', 'Fl'):
+            d = zlib.decompressobj().decompress(d, cap)
+        elif nm in ('ASCIIHexDecode', 'AHx'):
+            h = re.sub(rb'[^0-9A-Fa-f]', b'', d.split(b'>')[0])
+            d = bytes.fromhex((h + b'0' * (len(h) % 2)).decode())
+        elif nm in ('ASCII85Decode', 'A85'):
+            d = _pdf_a85(d)
+        elif nm in ('LZWDecode', 'LZW'):
+            d = _pdf_lzw(d, cap)
+        elif nm in ('RunLengthDecode', 'RL'):
+            d = _pdf_runlength(d, cap)
+        else:
+            raise ValueError('a filter Ellis does not undo')
+    return d[:cap]
+
+
+def pdf_object_streams(b, limit=8 * MB, report=False):
+    """The unpacked text of a PDF's compressed object streams (/ObjStm), where newer PDFs keep most of their objects -
+    including the ones that say "run this script when opened". At most 300 streams, 1 MB each and `limit` in all.
+    Flate, ASCII hex, ASCII 85, LZW and run-length packing are undone, also one after another.
+    report=True: returns (text, how many object streams could not be unpacked)."""
+    out, total, unread = [], 0, 0
     for n, m in enumerate(re.finditer(rb'/ObjStm(?![A-Za-z])', b)):
         if n >= 300 or total >= limit:
             break
@@ -2356,18 +2451,21 @@ def pdf_object_streams(b, limit=8 * MB):
         back = b.rfind(b'obj', max(0, m.start() - 2000), m.start())
         if s < 0:                                   # /Type /ObjStm may come last in the dictionary
             s = b.find(b'stream', m.end(), m.end() + 4000)
-        if s < 0 or back < 0 or b'FlateDecode' not in b[back:s]:
+        if s < 0 or back < 0:
             continue
+        head = b[back:s]
         s += 6
         s += 2 if b[s:s + 2] == b'\r\n' else 1 if b[s:s + 1] in (b'\n', b'\r') else 0
         e = b.find(b'endstream', s, s + 4 * MB)
         try:
-            d = zlib.decompressobj().decompress(b[s:e if e > 0 else s + 4 * MB], min(1 * MB, limit - total))
-        except zlib.error:
+            d = _pdf_unpack(b[s:e if e > 0 else s + 4 * MB], head, min(1 * MB, limit - total))
+        except Exception:
+            unread += 1
             continue
         out.append(d)
         total += len(d)
-    return b'\n' + b'\n'.join(out) if out else b''
+    text = b'\n' + b'\n'.join(out) if out else b''
+    return (text, unread) if report else text
 
 
 def analyze_launcher_file(r, data, ext):
@@ -2477,6 +2575,11 @@ def analyze_ole(r, data, name):
                 t += '\n' + low.replace(b'\x00', b'').decode('latin1')
             if re.search(_PS_HIDDEN_ENC, t):
                 add(r, 25, 'installer runs PowerShell hidden with an encoded command, so what it does cannot be read')
+        return
+    if 'EncryptedPackage'.encode('utf-16-le') in b and 'EncryptionInfo'.encode('utf-16-le') in b:
+        r['details']['type'] = 'password-protected Office document'
+        incomplete(r, 'password-protected Office document: everything in it is encrypted, so it could not be checked '
+                      '(a password sent along with a document is a common way to get past scanners)')
         return
     vba = u16_variant(b'_VBA_PROJECT') in b or b'_VBA_PROJECT' in b or u16_variant(b'VBA') in b
     if vba:
@@ -3394,12 +3497,18 @@ def analyze_iso(r, data, ctx, depth):
         add(r, 6, 'disk image is damaged')
         _incomplete(r, 'the disk image is damaged, so not all of it was checked')
         return
-    image_files(r, entries, lambda e: bytes(data[e[1] * 2048: e[1] * 2048 + min(e[2], 64 * MB)]), ctx, depth)
+    image_files(r, entries, lambda e: bytes(data[e[1] * 2048: e[1] * 2048 + min(e[2], 64 * MB)]), ctx, depth,
+                peek=lambda e: bytes(data[e[1] * 2048: e[1] * 2048 + min(e[2], 20)]))
 
 
-def image_files(r, entries, read, ctx, depth):
+PEEK_MAX = 20000                # files in one image whose first bytes are read to see what they really are
+
+
+def image_files(r, entries, read, ctx, depth, peek=None):
     """The files found in a disk image (.iso, .vhd, .vhdx): what the layout says, then each file that could carry an
-    attack is opened. entries: (name, anything `read` needs, size, hidden); read(entry) returns the file's bytes."""
+    attack is opened. entries: (name, anything `read` needs, size, hidden); read(entry) returns the file's bytes.
+    peek(entry) returns a file's first 20 bytes: with it, a file whose name says "picture" but which starts like a
+    program or a shortcut is opened too."""
     r['details']['image files'] = ', '.join(e[0] for e in entries[:12]) + (' ...' if len(entries) > 12 else '')
     hidden = [e for e in entries if e[3]]
     exts = {ext_of(e[0]) for e in entries}
@@ -3408,7 +3517,22 @@ def image_files(r, entries, read, ctx, depth):
     if 'lnk' in exts and exts & {'dll', 'exe', 'bat', 'cmd', 'vbs', 'js', 'ps1'}:
         add(r, 30, 'disk image with a shortcut plus programs/scripts - the classic malware ISO layout')
     members, unopened = [], []
-    todo = sorted((e for e in entries if ext_of(e[0]) in INTERESTING_EXT), key=lambda e: ext_of(e[0]) not in DANGEROUS)
+    todo = [e for e in entries if ext_of(e[0]) in INTERESTING_EXT]
+    if peek:
+        rest = [e for e in entries if ext_of(e[0]) not in INTERESTING_EXT and e[2] >= 64]
+        for k, e in enumerate(rest[:PEEK_MAX]):
+            if ctx_expired(ctx):
+                rest = rest[:k] + rest      # so the count below says how many were not looked at
+                break
+            try:
+                head = peek(e)
+            except Exception:
+                continue
+            if head[:2] == b'MZ' or head[:20] == LNK_MAGIC:
+                todo.append(e)
+        if len(rest) > PEEK_MAX:
+            incomplete(r, f'{len(rest) - PEEK_MAX:,} files in the disk image were not looked at (limit of {PEEK_MAX:,})')
+    todo.sort(key=lambda e: ext_of(e[0]) not in DANGEROUS and ext_of(e[0]) in INTERESTING_EXT)
     if len(todo) > 100:
         incomplete(r, f'{len(todo) - 100:,} more files in the disk image were not opened (limit of 100)')
     for k, e in enumerate(todo[:100]):
@@ -3456,7 +3580,7 @@ def analyze_disk(r, data, ctx, depth, truncated=False, raw=False):
         incomplete(r, f'only the first {human(len(data))} of this disk image was read')
     # A Windows-formatted disk always has hidden housekeeping files of its own; only a hidden program is worth a word.
     entries = [(nm, rd, size, hid and ext_of(nm) in DANGEROUS) for nm, size, hid, rd in files]
-    image_files(r, entries, lambda e: e[1](64 * MB), ctx, depth)
+    image_files(r, entries, lambda e: e[1](64 * MB), ctx, depth, peek=lambda e: e[1](20))
 
 
 RTF_READ = 32 * MB

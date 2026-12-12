@@ -1830,6 +1830,7 @@ async function renderRewind() {
   $('rewind-span').hidden = !r.exists;
   $('rewind-resume').hidden = !r.frozen;
   $('rewind-clear').hidden = !r.exists;
+  $('rewind-one-row').hidden = !r.exists;
   if (!r.exists) { $('rewind-restore').hidden = true; $('rewind-plan').hidden = true; }
 }
 
@@ -1862,6 +1863,30 @@ function setupRewind() {
     } else if (!r || r.error !== 'cancelled') notice('medium', errText(r));
     renderRewind();
   });
+  const find = async () => {
+    const list = $('rewind-files');
+    const note = $('rewind-files-note');
+    const r = await call('rewind_files', $('rewind-find').value.trim());
+    if (!isOk(r)) { list.replaceChildren(); note.hidden = false; note.textContent = errText(r); return; }
+    const shown = r.files.slice(0, 30);
+    list.replaceChildren(...shown.map((f) => {
+      const sel = h('select', { 'aria-label': 'Saved version of ' + f.path },
+        ...f.versions.map((v) => h('option', { value: String(v.taken) }, fmtDayTime(v.taken * 1000) + ' · ' + human(v.size))));
+      const btn = h('button', { type: 'button', class: 'btn small' }, 'Put back…');
+      btn.addEventListener('click', async () => {
+        const res = await call('rewind_restore_one', f.path, parseFloat(sel.value));
+        if (isOk(res)) { notice('info', 'Put back ' + f.path.split('\\').pop() + '.'); find(); }
+        else if (!res || res.error !== 'cancelled') notice('medium', errText(res));
+      });
+      return h('li', null, h('span', { class: 'rf-name', title: f.path }, f.path.split('\\').slice(-2).join('\\')), sel, btn);
+    }));
+    note.hidden = false;
+    note.textContent = !r.total ? 'No saved file matches that.'
+      : r.total > shown.length ? 'Showing the ' + shown.length + ' most recently changed of ' + r.total.toLocaleString() + '. Type more of the name to narrow it down.'
+      : r.total + (r.total === 1 ? ' file.' : ' files.');
+  };
+  $('rewind-find-go').addEventListener('click', find);
+  $('rewind-find').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); find(); } });
   $('rewind-resume').addEventListener('click', async () => {
     const r = await call('rewind_resume');
     if (!isOk(r) && (!r || r.error !== 'cancelled')) notice('medium', errText(r));
@@ -4125,6 +4150,8 @@ function makeDemoApi(mode) {
     rewind_plan: () => later(() => ({ ok: true, start: Date.now() / 1000 - 3600, restore: 3, no_version: 0, changed_since: 0, bytes: 5 * 1048576, sample: [U + '\\Documents\\Budget.xlsx', U + '\\Documents\\Letter.docx', U + '\\Pictures\\Holiday.jpg'] })),
     rewind_restore: () => later(() => ({ ok: true, restored: 3, failed: [], failed_count: 0 })),
     rewind_resume: () => later(() => ({ ok: true })),
+    rewind_files: (q) => later(() => { const fs = [['Documents\\Budget.xlsx', 2], ['Documents\\Letter.docx', 1], ['Pictures\\Holiday.jpg', 1]].filter((x) => x[0].toLowerCase().includes(String(q || '').toLowerCase())).map((x, i) => ({ path: U + '\\' + x[0], versions: Array.from({ length: x[1] }, (_, k) => ({ taken: Date.now() / 1000 - 3600 * (i + 1) - 86400 * k, size: 48213 + 1000 * k })) })); return { ok: true, files: fs, total: fs.length }; }),
+    rewind_restore_one: () => later(() => ({ ok: true })),
     rewind_clear: () => later(() => { settings.rewind = false; return { ok: true }; }),
     settings_import_pick: () => later(() => ({ ok: true, changes: [['rt_network', true, false], ['watch_folders', 'downloads,desktop', 'downloads,desktop,documents']], skipped: ['old_option'] })),
     settings_import_apply: () => later(() => { settings.rt_network = false; settings.watch_folders = 'downloads,desktop,documents'; return { ok: true, applied: ['rt_network', 'watch_folders'], failed: [] }; }),

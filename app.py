@@ -1951,6 +1951,21 @@ ConvertTo-Json -Compress -InputObject $o
             return {'ok': False, 'error': 'cancelled'}
         return P.rewind_restore(dict(self.settings), minutes)
 
+    def rewind_files(self, query=''):
+        if not isinstance(query, str):
+            return {'ok': False, 'error': 'bad search text'}
+        return P.rewind_files(dict(self.settings), query)
+
+    def rewind_restore_one(self, path, taken):
+        if not isinstance(path, str) or not isinstance(taken, (int, float)) or isinstance(taken, bool):
+            return {'ok': False, 'error': 'bad request'}
+        if not self.confirm('Ellis: put this earlier version back?',
+                            f'Put back the version of\n\n{path}\n\nsaved {time.strftime("%d %b %Y %H:%M", time.localtime(taken))}?'
+                            '\n\nWhat is in the file now will be replaced. Ellis keeps a copy of what it replaces.'
+                            '\n\nChoose Yes only if you asked for this yourself.'):
+            return {'ok': False, 'error': 'cancelled'}
+        return P.rewind_restore_one(dict(self.settings), path, taken)
+
     def rewind_resume(self):
         if not self.confirm('Ellis: save new versions again?',
                             'Rewind stopped saving when the ransomware watch raised an alarm.\n\nStart saving again only when '
@@ -2560,6 +2575,12 @@ class Api:
 
     def rewind_resume(self):
         return self._guard(self._c.rewind_resume)
+
+    def rewind_files(self, query=''):
+        return self._guard(self._c.rewind_files, query)
+
+    def rewind_restore_one(self, path, taken):
+        return self._guard(self._c.rewind_restore_one, path, taken)
 
     def rewind_clear(self):
         return self._guard(self._c.rewind_clear)

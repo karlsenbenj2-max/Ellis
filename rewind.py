@@ -141,6 +141,41 @@ class Vault:
                 self._save()
         return stored
 
+    def save_paths(self, paths, stop=lambda: False):
+        """Stores a version of each listed file that changed since its last one (the files the folder watch saw
+        change), without walking the folders. Returns how many were stored. Does nothing while frozen."""
+        stored = 0
+        with self.lock:
+            if self.frozen():
+                return 0
+            try:
+                for p in paths:
+                    if stop():
+                        break
+                    stored += self._version(p)
+            finally:
+                self._prune()
+                self._save()
+        return stored
+
+    def listing(self, query='', limit=200):
+        """Files that have saved versions, newest change first: [{'path', 'versions': [{'taken', 'size'}, newest
+        first]}]. query: text that must be in the path. Reads the index only."""
+        q = (query or '').lower()
+        with self.lock:
+            rows = [{'path': e['path'], 'versions': [{'taken': v['taken'], 'size': v['size']} for v in reversed(e['versions'])]}
+                    for e in self.index.values() if e['versions'] and q in e['path'].lower()]
+        rows.sort(key=lambda r: -r['versions'][0]['taken'])
+        return rows[:limit], len(rows)
+
+    def item(self, path, taken):
+        """The restore item for one saved version of one file, or None."""
+        e = self.index.get(os.path.normcase(path))
+        for v in (e or {}).get('versions', ()):
+            if abs(v['taken'] - float(taken)) < 0.0005:
+                return {'path': e['path'], 'sha': v['sha'], 'size': v['size'], 'missing': not os.path.exists(e['path'])}
+        return None
+
     def _version(self, path):
         try:
             st = os.stat(path)

@@ -784,6 +784,7 @@ def quarantine_delete(qid):
 # ransomware watch raises an alarm, so what an attack wrote cannot take the place of the good versions.
 REWIND_DIR = os.path.join(E.APP_DIR, 'Rewind')
 REWIND_EVERY = 30 * 60              # seconds between snapshots while real-time protection is on
+REWIND_QUIET = 120                  # a file the folder watch saw change is saved once it has been left alone this long
 REWIND_WINDOWS = (10, 60, 24 * 60, 7 * 24 * 60)     # minutes before the alarm that "put back" may reach
 _rewind = {'vault': None, 'cap': None, 'thread': None, 'last': 0.0, 'stored': 0, 'error': ''}
 _rewind_lock = threading.Lock()
@@ -896,6 +897,29 @@ def rewind_restore(settings, minutes):
                                                                          if res['failed'] else ''))
     return {'ok': True, 'restored': len(res['ok']), 'failed': [f'{p}: {why}' for p, why in res['failed'][:50]],
             'failed_count': len(res['failed'])}
+
+
+def rewind_files(settings, query=''):
+    """Files with saved versions, for the list in Settings."""
+    if not os.path.isdir(REWIND_DIR):
+        return {'ok': True, 'files': [], 'total': 0}
+    rows, total = rewind_vault(settings).listing(str(query or '')[:200])
+    return {'ok': True, 'files': rows, 'total': total}
+
+
+def rewind_restore_one(settings, path, taken):
+    """Puts one saved version of one file back. What the file holds now is stored first."""
+    if not os.path.isdir(REWIND_DIR):
+        return {'ok': False, 'error': 'Rewind has not saved anything yet.'}
+    v = rewind_vault(settings)
+    it = v.item(path, taken)
+    if not it:
+        return {'ok': False, 'error': 'That saved version is no longer there.'}
+    res = v.restore([it])
+    if res['failed']:
+        return {'ok': False, 'error': 'Could not put it back: ' + res['failed'][0][1]}
+    log_event('action', f'Rewind put back one file: {it["path"]}')
+    return {'ok': True, 'path': it['path']}
 
 
 def rewind_resume(settings):
@@ -1031,10 +1055,27 @@ class RansomWatch:
         self.det = ransom.Detector(lambda title, reasons, files: alarm_queue.append((title, reasons, files)))
         self.watchers = {}
         self.dirty = threading.Event()
+        self.changed = {}                   # path -> when it last changed, for Rewind (bounded; the walk is the net)
+
+    CHANGED_MAX = 5000
+
+    def note(self, path):
+        if len(self.changed) < self.CHANGED_MAX or path in self.changed:
+            self.changed[path] = time.time()
+
+    def settled(self, quiet):
+        """The files that changed and have then been left alone for `quiet` seconds. They are taken off the list."""
+        now = time.time()
+        out = [p for p, t in list(self.changed.items()) if now - t >= quiet]
+        for p in out:
+            self.changed.pop(p, None)
+        return out
 
     def feed(self, events):
         old = None
         for action, path in events:
+            if action in (1, 3, 5):
+                self.note(path)
             if action in (1, 3):
                 if os.path.isfile(path):
                     self.det.written(path)
@@ -1464,17 +1505,27 @@ class Monitor(threading.Thread):
         t = _rewind['thread']
         if self.settings.get('rewind') is not True:         # only ever by the user's choice, never by a missing value
             return
-        if (t and t.is_alive()) or time.time() - _rewind['last'] < REWIND_EVERY:
+        if t and t.is_alive():
             return
         if _rewind['error']:
             err, _rewind['error'] = _rewind['error'], ''
             raise OSError(err)
+        stop = lambda: self.stop_ev.is_set() or not self.settings.get('rewind') or time.sleep(0.002)
+        walk = time.time() - _rewind['last'] >= REWIND_EVERY
+        # between walks: the files the ransomware watch's folder watch saw change, once each has been left alone
+        soon = [] if walk or not self.ransom else self.ransom.settled(REWIND_QUIET)
+        if not walk and not soon:
+            return
 
         def work():
             background_thread(True)
             try:
-                rewind_snapshot(self.settings, stop=lambda: self.stop_ev.is_set() or not self.settings.get('rewind')
-                                or time.sleep(0.002))
+                if walk:
+                    rewind_snapshot(self.settings, stop=stop)
+                else:
+                    n = rewind_vault(self.settings).save_paths(soon, stop=stop)
+                    if n:
+                        log_event('info', f'Rewind saved {n:,} changed file{"s" if n != 1 else ""}')
             except Exception as e:
                 _rewind.update(last=time.time(), error=f'{e.__class__.__name__}: {e}'[:200])
         _rewind['thread'] = threading.Thread(target=work, name='rewind', daemon=True)
