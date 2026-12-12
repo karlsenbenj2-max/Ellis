@@ -110,7 +110,7 @@ These are additional terms under section 7 of the GPL. They apply to anyone who 
 - (b) Keep these notices. Keep the copyright notice, LICENSES.txt, these terms and the "no warranty" notices in every copy you convey.
 - (c) Mark modified versions. A modified version must be clearly marked as changed, and must not be presented as an official release of Ellis. This includes its program name, installer name, window titles and download page.
 - (d) Don't use the authors for publicity. Do not use the names of the authors or contributors to promote a modified version.
-- (e) No trademark rights. The GPL does not grant any right to use the name "Ellis", the shield logo or the Pixel mascot as the name or brand of a modified version. You may still say truthfully that your version is based on Ellis. See TRADEMARKS.md.
+- (e) No trademark rights. The GPL does not grant any right to use the name "Ellis", the Ellis logo or the Pixel mascot as the name or brand of a modified version. You may still say truthfully that your version is based on Ellis. See TRADEMARKS.md.
 - (f) Indemnify the authors for promises you make. If you convey Ellis or a modified version and take on contractual liability to the recipients (for example a warranty or a support contract), you must indemnify the authors against any liability that those promises put directly on them.
 
 Official copies of Ellis come only from the official GitHub releases of this project. The authors are not responsible for copies obtained anywhere else, or for modified versions.

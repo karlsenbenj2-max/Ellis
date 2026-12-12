@@ -2,6 +2,11 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## 1.4.2
+
+- **New logo.** Ellis's icon is now a white tick on a rust rounded-square tile, the shape modern app icons use, in place of the shield. You'll see it on the taskbar, in the Start menu, in the tray (the tile still changes colour to show Ellis's state), in notifications, in the app window and in Setup.
+- The Terms of Use, README and TRADEMARKS.md now call it "the Ellis logo". The terms are otherwise unchanged and stay at version 4, so updating from 1.4.1 does not ask you to agree again.
+
 ## 1.4.1
 
 - **Fixed: 1.4.0 set your allow list aside on its first start.** After an upgrade, 1.4.0 treated the allow list and the list of restored files from the version before as changed by something else, stopped using them and kept them as `allowed.json.changed-<date>` and `restored.json.changed-<date>`. Ellis now takes over every file from the version before in one step. If 1.4.0 did this to you: close Ellis, rename the kept file back to `allowed.json` in `%LOCALAPPDATA%\Ellis`, delete `.seal-key` and the `.seal` files there, and start Ellis again.
