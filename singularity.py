@@ -29,9 +29,10 @@ AGENTS = {
     'Gatekeeper': {'role': 'Checks before a program runs', 'can': 'planned', 'checks': (),
                    'what': 'Not built yet. Windows offers no way to stop a program starting without a driver or '
                            'App Control policies, which need your permission (see the backlog, milestone M2).'},
-    'Rewind': {'role': 'Ransomware recovery', 'can': 'planned', 'checks': (),
-               'what': 'The recovery engine is built and tested but not switched on in the app yet. Keep backups '
-                       'or OneDrive version history.'},
+    'Rewind': {'role': 'Ransomware recovery (trial)', 'can': 'restores', 'checks': ('rewind',), 'setting': 'rewind', 'default': False,
+               'what': 'Keeps earlier versions of your documents and pictures on this PC while real-time protection '
+                       'is on, and puts them back when you ask. Off until you turn it on in Settings. It is new: '
+                       'keep your backups or OneDrive version history as well.'},
     'Spectre': {'role': 'New and rare software', 'can': 'detects', 'checks': (), 'setting': 'prevalence',
                 'what': 'Remembers when each program was first seen on this PC and how many copies there are. '
                         'Being new adds only a little; nothing is sent anywhere.'},
@@ -120,7 +121,7 @@ def layers(settings, mon_status, breaker_paused):
         if info['can'] == 'planned':
             state = 'planned'
         elif info.get('setting'):
-            state = 'on' if (settings or {}).get(info['setting'], True) else 'off'
+            state = 'on' if (settings or {}).get(info['setting'], info.get('default', True)) else 'off'
         elif not alive:
             state = 'off'
         else:

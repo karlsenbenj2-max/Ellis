@@ -13,7 +13,7 @@ and protect.py. The JS bridge is the `Api` class below; see SPEC.md for the cont
 import os, sys, io, re, json, time, ctypes, platform, threading, traceback, subprocess, datetime, itertools, collections
 from ctypes import wintypes
 
-VERSION = '1.4.3'
+VERSION = '1.5.0'
 APP_NAME = 'Ellis'
 WINDOW_TITLE = 'Ellis'
 FROZEN = bool(getattr(sys, 'frozen', False))
@@ -240,7 +240,8 @@ PROTECTIVE_SETTINGS = {'defender': 'the Microsoft Defender double-check', 'auto_
                        'rt_network': 'the watch on network connections', 'rt_persistence': 'the watch on start-up entries',
                        'rt_clickfix': 'the watch for pasted commands', 'rt_defender': 'the watch on Microsoft Defender',
                        'rt_ransom': 'the ransomware watch', 'rt_usb': 'the watch on USB drives',
-                       'realtime': 'real-time protection'}
+                       'realtime': 'real-time protection',
+                       'rewind': 'Rewind (saving earlier versions of your files)'}
 
 
 def quick_targets(settings=None):
@@ -1922,6 +1923,52 @@ ConvertTo-Json -Compress -InputObject $o
         return out
 
     # ------------------------------------------------------------------ settings to and from a file
+    # --- Rewind (trial): earlier versions of personal files. Ellis copies files into its store by itself; a file is
+    # only ever put back when the user asks and confirms outside the page.
+    def rewind_status(self):
+        with self.lock:
+            s = dict(self.settings)
+        out = P.rewind_status(s)
+        out['realtime_on'] = self.realtime_on()
+        return out
+
+    def rewind_plan(self, minutes):
+        if not isinstance(minutes, int) or isinstance(minutes, bool):
+            return {'ok': False, 'error': 'Pick one of the listed time spans.'}
+        out = P.rewind_plan(dict(self.settings), minutes)
+        out.pop('_items', None)
+        return out
+
+    def rewind_restore(self, minutes):
+        plan = self.rewind_plan(minutes)
+        if not plan.get('ok'):
+            return plan
+        if not plan['restore']:
+            return {'ok': False, 'error': 'There is nothing to put back for that time span.'}
+        if not self.confirm('Ellis: put earlier versions back?',
+                            f'Put back the earlier version of {plan["restore"]:,} files?\n\nWhat is in those files now will be '
+                            'replaced. Ellis keeps a copy of what it replaces.\n\nChoose Yes only if you asked for this yourself.'):
+            return {'ok': False, 'error': 'cancelled'}
+        return P.rewind_restore(dict(self.settings), minutes)
+
+    def rewind_resume(self):
+        if not self.confirm('Ellis: save new versions again?',
+                            'Rewind stopped saving when the ransomware watch raised an alarm.\n\nStart saving again only when '
+                            'you are sure the PC is safe and you have put back what you need.'):
+            return {'ok': False, 'error': 'cancelled'}
+        return P.rewind_resume(dict(self.settings))
+
+    def rewind_clear(self):
+        if not self.confirm('Ellis: delete all saved versions?',
+                            'Every earlier version Rewind has saved will be deleted. Your files themselves are not touched.'
+                            '\n\nThis cannot be undone.'):
+            return {'ok': False, 'error': 'cancelled'}
+        with self.lock:
+            if self.settings.get('rewind'):
+                self.settings['rewind'] = False
+        self._save_settings()
+        return P.rewind_clear()
+
     SETTINGS_SKIP = ('first_run',) + tuple(P.SECRET_SETTINGS)       # never exported, never imported
     SETTINGS_FILE_MAX = 64 * 1024
 
@@ -2501,6 +2548,21 @@ class Api:
 
     def settings_export(self):
         return self._guard(self._c.settings_export)
+
+    def rewind_status(self):
+        return self._guard(self._c.rewind_status)
+
+    def rewind_plan(self, minutes):
+        return self._guard(self._c.rewind_plan, minutes)
+
+    def rewind_restore(self, minutes):
+        return self._guard(self._c.rewind_restore, minutes)
+
+    def rewind_resume(self):
+        return self._guard(self._c.rewind_resume)
+
+    def rewind_clear(self):
+        return self._guard(self._c.rewind_clear)
 
     def settings_import_pick(self):
         return self._guard(self._c.settings_import_pick)

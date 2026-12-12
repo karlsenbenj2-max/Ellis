@@ -2,6 +2,14 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## 1.5.0
+
+- **Rewind can be turned on (trial).** In Settings, "Keep earlier versions of my documents and pictures" is off until you turn it on. While real-time protection is on, Ellis then copies changed files from Documents, Desktop and Pictures into its own folder about every half hour. When the ransomware watch raises an alarm, saving stops, so what an attack wrote cannot replace the good versions, and the alert says how many files have an earlier version. In Settings you can see what would be put back for the last 10 minutes, hour, day or 7 days before the alarm, and put it back; Windows asks you to confirm, and Ellis keeps what it replaces. The copies are not encrypted and are on the same disk as your files, so this is not a backup: keep your backups or OneDrive version history.
+- **Limits of Rewind in this version:** it does not stop ransomware; a file changed and attacked within the same half hour has only its older version; files over 256 MB, files kept only in the cloud, Music and Videos are not saved; ransomware that runs as administrator could delete the store.
+- **Fixed:** the "Updates" choice in Settings showed "Off" after a restart whatever was saved. It now shows the saved choice.
+- The uninstaller says that deleting your Ellis data also deletes the versions Rewind saved.
+- The built app's self-test now saves a file with Rewind and puts it back.
+
 ## 1.4.3
 
 - **Hidden streams are checked.** Windows can keep extra content under a file's name that Explorer does not show (an "alternate data stream"). Ellis now looks there: a program, shortcut or harmful script hidden in one is reported with the file that carries it, and Full scan finds such files whatever they are called.

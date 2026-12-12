@@ -1128,3 +1128,72 @@ html.no-intro .intro { display: none; }
 .layer .hint { grid-column: 1 / -1; margin: 0; }
 .layer-can { opacity: .85; font-size: .92em; }
 .layer-planned { opacity: .7; }
+
+/* ==================================================================================================
+   Modern theme, repair pass (2026-12-13). Checked against the "Non-AI UI" guide's list of tells.
+   Who it is for: someone at home on Windows, not a security expert, who opens Ellis after a notice or
+   once a day and wants to know in seconds: am I protected, does anything need me, what do I press.
+   Decisions (each with its reason):
+   - Keep the graphite surfaces, the amber signal colour, the gauge, Pixel and the streak flame. They are
+     this app's own design; the flame and Pixel are its one personal touch.
+   - No grid-paper texture behind pages. It decorated, it told nothing, and it is a known generated look.
+   - Labels and headings in the normal text face, sentence case, no letter-spacing, no "-" prefix.
+     Monospace only for data people read character by character: times, paths, scores, counts, hashes.
+     Mono capitals everywhere made a home app look like a terminal costume.
+   - The protection dot is steady. A pulse says "something is happening"; being protected is the calm state.
+   - No corner brackets. The state colour is one rule on the left of the status panel instead, so the
+     colour still says protected, partly protected or off.
+   - One corner radius, 2px, for panels and rows, so the protection layers match the rest of the page.
+   - The status bar is not shown on Home, where the panel below says the same three things.
+   ================================================================================================== */
+[data-theme="modern"] .main, [data-theme="modern"] .welcome { background: var(--paper); }
+
+[data-theme="modern"] .h-sec,
+[data-theme="modern"] .d-sec > h3,
+[data-theme="modern"] details.rep > summary,
+[data-theme="modern"] .w-choices legend,
+[data-theme="modern"] .hlist .group,
+[data-theme="modern"] .ot h2 {
+  font: 600 var(--t13)/1.3 var(--f-text); letter-spacing: 0; text-transform: none; color: var(--ink);
+}
+[data-theme="modern"] .h-sec::before { content: none; }
+
+[data-theme="modern"] .brand-name { font: 600 var(--t17)/1 var(--f-display); letter-spacing: .01em; text-transform: none; }
+[data-theme="modern"] .watch-line { font: 600 var(--t12)/1.4 var(--f-text); letter-spacing: 0; text-transform: none; }
+
+[data-theme="modern"] .statusbar { font: 500 var(--t12)/1 var(--f-text); letter-spacing: 0; text-transform: none; }
+[data-theme="modern"] .sb-item { line-height: 31px; }
+[data-theme="modern"] .app:has(.view[data-view="overview"]:not([hidden])) .statusbar { display: none; }
+[data-theme="modern"] [data-mode="armed"] .sb-dot { animation: none; box-shadow: none; }
+[data-theme="modern"] [data-mode="partial"] .sb-dot,
+[data-theme="modern"] [data-mode="off"] .sb-dot { box-shadow: none; }
+
+[data-theme="modern"] .ov-hero { border-left: 3px solid var(--hc); }
+[data-theme="modern"] .ov-hero::before, [data-theme="modern"] .ov-hero::after,
+[data-theme="modern"] .w-side::before, [data-theme="modern"] .w-side::after,
+[data-theme="modern"] .sheet::after { content: none; }
+[data-theme="modern"] .ov-readout { font: 600 var(--t28)/1.1 var(--f-display); letter-spacing: 0; text-transform: none; }
+[data-theme="modern"] .ov-score-label { font: 600 var(--t12)/1.4 var(--f-text); letter-spacing: 0; text-transform: none; }
+
+[data-theme="modern"] .risk { font: 600 var(--t12)/1.2 var(--f-text); letter-spacing: 0; text-transform: none; }
+[data-theme="modern"] .grid th button, [data-theme="modern"] .tbl th { font: 600 var(--t12)/1 var(--f-text); letter-spacing: 0; text-transform: none; }
+[data-theme="modern"] .facts dt, [data-theme="modern"] .ledger dt { font: 400 var(--t12)/1.75 var(--f-text); letter-spacing: 0; text-transform: none; }
+[data-theme="modern"] .switch-label, [data-theme="modern"] .saved, [data-theme="modern"] .ust,
+[data-theme="modern"] .notice .x, [data-theme="modern"] .sheet-body .warn, [data-theme="modern"] .reasons .hard,
+[data-theme="modern"] .hlist .opt, [data-theme="modern"] .chip {
+  font-family: var(--f-text); letter-spacing: 0; text-transform: none;
+}
+[data-theme="modern"] .chip { font-size: var(--t12); font-weight: 600; }
+
+[data-theme="modern"] .mini-log li { grid-template-columns: 52px 1fr; }
+
+[data-theme="modern"] .layer-list { gap: 0; border-top: 1px solid var(--line); }
+[data-theme="modern"] .layer { border: 0; border-bottom: 1px solid var(--line-2); border-radius: 0; padding: 10px 2px; }
+[data-theme="modern"] .sp { border-radius: 2px; }
+[data-theme="modern"] .sp .sp-tag,
+[data-theme="modern"] .daily-tasks legend,
+[data-theme="modern"] .daily-hist-head { font-size: var(--t12); font-weight: 600; letter-spacing: 0; text-transform: none; }
+/* The three welcome points are not steps, so they are not numbered "01 02 03". */
+[data-theme="modern"] .w-n { display: none; }
+[data-theme="modern"] .w-points li { grid-template-columns: 1fr; }
+[data-theme="modern"] .w-step { font: 500 var(--t13)/1.2 var(--f-text); letter-spacing: 0; text-transform: none; }

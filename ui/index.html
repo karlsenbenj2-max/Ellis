@@ -51,7 +51,7 @@
       <div class="buddy" aria-hidden="true"><canvas id="buddy" width="104" height="70"></canvas></div>
       <p class="buddy-say" id="buddy-say"></p>
       <p class="watch-line" id="side-watch"><i class="sq" aria-hidden="true"></i><span>Real-time protection</span></p>
-      <p class="side-ver" id="side-ver">1.4.3</p>
+      <p class="side-ver" id="side-ver">1.5.0</p>
       <p class="side-demo" id="side-demo" hidden>Preview with sample data. Nothing on this PC is scanned.</p>
     </div>
   </aside>
@@ -349,6 +349,31 @@
             <div class="row-label"><label for="set-prevalence">Spectre: new and rare programs</label>
               <p class="hint">Remembers, on this PC only, when each program was first seen and how many copies there are. A program that is brand new here gets a few extra points, never enough to change a rating by itself.</p></div>
             <div class="row-ctl"><input type="checkbox" id="set-prevalence" data-setting="prevalence"></div>
+          </div>
+        </div>
+
+        <h2 class="h-sec set-h">Rewind <span class="mut">(trial)</span></h2>
+        <div class="form">
+          <div class="row">
+            <div class="row-label"><label for="set-rewind">Keep earlier versions of my documents and pictures</label>
+              <p class="hint">While real-time protection is on, Ellis copies changed files from Documents, Desktop and Pictures into its own folder on this PC about every half hour, so they can be put back after ransomware. Nothing is sent anywhere. The copies are not encrypted and count toward the size below. Files kept only in the cloud and files over 256 MB are left out. Saving stops by itself when the ransomware watch raises an alarm. This is new: keep your backups or OneDrive version history as well.</p></div>
+            <div class="row-ctl"><input type="checkbox" id="set-rewind" data-setting="rewind"></div>
+          </div>
+          <div class="row">
+            <div class="row-label"><label for="set-rewind-cap">Disk space Rewind may use</label>
+              <p class="hint">When it is full, versions replaced more than 7 days ago go first. The newest saved version of a file is never removed to make room.</p></div>
+            <div class="row-ctl"><select id="set-rewind-cap" data-setting="rewind_cap"><option value="1">1 GB</option><option value="2">2 GB</option><option value="5">5 GB</option><option value="10">10 GB</option><option value="20">20 GB</option></select></div>
+          </div>
+          <div class="row" id="rewind-row">
+            <div class="row-label"><span>Saved versions</span>
+              <p class="hint" id="rewind-state" role="status">Not checked yet.</p>
+              <p class="hint" id="rewind-plan" hidden></p></div>
+            <div class="row-ctl"><span class="btns">
+              <select id="rewind-span" aria-label="How far back to go"><option value="10">10 minutes</option><option value="60" selected>1 hour</option><option value="1440">1 day</option><option value="10080">7 days</option></select>
+              <button type="button" class="btn small" id="rewind-look">See what can be put back</button>
+              <button type="button" class="btn small" id="rewind-restore" hidden>Put back…</button>
+              <button type="button" class="btn small" id="rewind-resume" hidden>Save again…</button>
+              <button type="button" class="btn small" id="rewind-clear" hidden>Delete saved versions…</button></span></div>
           </div>
         </div>
 

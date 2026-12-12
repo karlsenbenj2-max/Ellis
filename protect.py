@@ -24,9 +24,12 @@ DEFAULTS = {'defender': True, 'online': False, 'aegis': True, 'vt_key': '', 'mb_
             'check_reminders': True,                    # remind (in the app and by notification) to do the daily and weekly checks
             'time_zone': '',                            # the daily check's day: '' not chosen yet, 'auto' = Windows' zone, or a Windows zone key
             'prevalence': True,                         # Spectre: remember how new/common each program is on this PC (local only)
+            'rewind': False,                            # Rewind (trial): keep earlier versions of personal files on this PC
+            'rewind_cap': '2',                          # GB of disk Rewind may use (REWIND_CAPS)
             'update_check': 'off',                      # Ellis updates: 'off', 'notify' (daily check, tell me) or 'auto' (daily check, install when idle)
             'trusted_launchers': ''}                    # signer names whose medium "suspicious command" alerts show as info (DETECTIONS.md)
-CHOICES = {'ui_theme': ('modern', 'legacy'), 'update_check': ('off', 'notify', 'auto')}            # settings that only take one of a fixed set of values
+REWIND_CAPS = ('1', '2', '5', '10', '20')
+CHOICES = {'ui_theme': ('modern', 'legacy'), 'update_check': ('off', 'notify', 'auto'), 'rewind_cap': REWIND_CAPS}            # settings that only take one of a fixed set of values
 DAILY_TASKS = ('intel', 'threat', 'quick', 'check', 'updates')
 WEEKLY_TASKS = ('intel', 'restore', 'temp', 'full', 'check', 'updates')   # fixed order: lists first, restore point before clean-up
 WATCH_CHOICES = ('downloads', 'desktop', 'documents', 'onedrive')
@@ -774,6 +777,148 @@ def quarantine_delete(qid):
     log_event('action', f'permanently deleted quarantined item {qid}')
 
 
+# ----------------------------------------------------------------------------- Rewind (trial)
+# Earlier versions of personal files, kept on this PC so they can be put back after ransomware (rewind.py). Off unless
+# the user turns it on. Ellis only ever copies files into the store by itself; putting a file back happens when the
+# user asks for it, and the version it replaces is kept, so that can be undone. Saving stops the moment the
+# ransomware watch raises an alarm, so what an attack wrote cannot take the place of the good versions.
+REWIND_DIR = os.path.join(E.APP_DIR, 'Rewind')
+REWIND_EVERY = 30 * 60              # seconds between snapshots while real-time protection is on
+REWIND_WINDOWS = (10, 60, 24 * 60, 7 * 24 * 60)     # minutes before the alarm that "put back" may reach
+_rewind = {'vault': None, 'cap': None, 'thread': None, 'last': 0.0, 'stored': 0, 'error': ''}
+_rewind_lock = threading.Lock()
+
+
+def rewind_folders():
+    """Documents, Desktop and Pictures, also inside OneDrive. Music and videos are left out: they are large, rarely
+    edited, and would fill the store."""
+    dirs = [os.path.join(E.HOME, x) for x in ('Documents', 'Desktop', 'Pictures')]
+    od = os.environ.get('OneDrive')
+    if od:
+        dirs += [os.path.join(od, x) for x in ('Documents', 'Desktop', 'Pictures')]
+    out, seen = [], set()
+    for d in dirs:
+        k = os.path.normcase(os.path.realpath(d))
+        if os.path.isdir(d) and k not in seen:
+            seen.add(k)
+            out.append(d)
+    return out
+
+
+def rewind_vault(settings):
+    import rewind
+    cap = int(settings.get('rewind_cap') if settings.get('rewind_cap') in REWIND_CAPS else '2') * 2 ** 30
+    with _rewind_lock:
+        if _rewind['vault'] is None or _rewind['vault'].root != REWIND_DIR:
+            _rewind['vault'] = rewind.Vault(REWIND_DIR, cap)
+        _rewind['vault'].cap = cap
+        return _rewind['vault']
+
+
+def _rewind_incident():
+    try:
+        with open(os.path.join(REWIND_DIR, 'incident.json'), encoding='utf-8') as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) and isinstance(d.get('at'), (int, float)) else None
+    except (OSError, ValueError):
+        return None
+
+
+def rewind_alarm(settings, title):
+    """The ransomware watch raised an alarm: stop saving and remember when. Returns how many files have an earlier
+    version, for the alert's text (0 when Rewind is off or holds nothing)."""
+    if not settings.get('rewind'):
+        return 0
+    v = rewind_vault(settings)
+    if not v.frozen():
+        v.freeze(title)
+        with open(os.path.join(REWIND_DIR, 'incident.json'), 'w', encoding='utf-8') as f:
+            json.dump({'at': time.time(), 'title': str(title)[:200]}, f)
+        log_event('action', 'Rewind stopped saving new versions: ' + str(title)[:200])
+    return len(v.index)
+
+
+def rewind_snapshot(settings, stop=lambda: False):
+    """One snapshot run, on the calling thread. Returns how many versions were stored."""
+    v = rewind_vault(settings)
+    n = v.snapshot(rewind_folders(), stop=stop)
+    _rewind.update(last=time.time(), stored=n, error='')
+    if n:
+        log_event('info', f'Rewind saved {n:,} changed file{"s" if n != 1 else ""}')
+    if v.full:
+        log_event('info', f'Rewind is full: {v.full:,} changed files were not saved (raise its size in Settings)')
+    return n
+
+
+def rewind_status(settings):
+    on = bool(settings.get('rewind'))
+    out = {'ok': True, 'on': on, 'exists': os.path.isdir(REWIND_DIR), 'files': 0, 'versions': 0, 'used': 0,
+           'cap': int(settings.get('rewind_cap') if settings.get('rewind_cap') in REWIND_CAPS else '2') * 2 ** 30,
+           'frozen': False, 'full': 0, 'last': _rewind['last'], 'incident': None, 'folders': rewind_folders(),
+           'busy': bool(_rewind['thread'] and _rewind['thread'].is_alive())}
+    if out['exists']:
+        v = rewind_vault(settings)
+        inc = _rewind_incident()
+        out.update(files=len(v.index), versions=sum(len(e['versions']) for e in v.index.values()), used=v.used(),
+                   frozen=v.frozen(), full=v.full, incident=inc)
+    return out
+
+
+def _rewind_span(minutes):
+    inc = _rewind_incident()
+    end = time.time()
+    at = inc['at'] if inc else end
+    return at - max(1, int(minutes)) * 60, end
+
+
+def rewind_plan(settings, minutes):
+    """What would be put back: files changed from `minutes` before the alarm (or before now, with no alarm) that
+    have an earlier version. Changes nothing."""
+    if int(minutes) not in REWIND_WINDOWS:
+        return {'ok': False, 'error': 'Pick one of the listed time spans.'}
+    if not os.path.isdir(REWIND_DIR):
+        return {'ok': False, 'error': 'Rewind has not saved anything yet.'}
+    start, end = _rewind_span(minutes)
+    plan = rewind_vault(settings).plan(start, end)
+    return {'ok': True, 'start': start, 'restore': len(plan['restore']), 'no_version': len(plan['no_version']),
+            'changed_since': len(plan['changed_since']), 'bytes': sum(it['size'] for it in plan['restore']),
+            'sample': [it['path'] for it in plan['restore'][:200]], 'no_version_sample': plan['no_version'][:50],
+            '_items': plan['restore']}
+
+
+def rewind_restore(settings, minutes):
+    """Puts the earlier versions back. Each file's present contents are stored first, so it can be undone."""
+    plan = rewind_plan(settings, minutes)
+    if not plan.get('ok'):
+        return plan
+    res = rewind_vault(settings).restore(plan['_items'])
+    log_event('action', f'Rewind put back {len(res["ok"]):,} files' + (f'; {len(res["failed"]):,} could not be put back'
+                                                                         if res['failed'] else ''))
+    return {'ok': True, 'restored': len(res['ok']), 'failed': [f'{p}: {why}' for p, why in res['failed'][:50]],
+            'failed_count': len(res['failed'])}
+
+
+def rewind_resume(settings):
+    v = rewind_vault(settings)
+    v.thaw()
+    try:
+        os.remove(os.path.join(REWIND_DIR, 'incident.json'))
+    except OSError:
+        pass
+    log_event('action', 'Rewind is saving new versions again')
+    return {'ok': True}
+
+
+def rewind_clear():
+    """Deletes every saved version. Only ever the Rewind folder inside Ellis's own data folder."""
+    with _rewind_lock:
+        _rewind.update(vault=None, last=0.0, stored=0)
+        if os.path.isdir(REWIND_DIR) and os.path.dirname(os.path.abspath(REWIND_DIR)) == os.path.abspath(E.APP_DIR):
+            shutil.rmtree(REWIND_DIR, ignore_errors=True)
+    log_event('action', 'Rewind: all saved versions were deleted')
+    return {'ok': not os.path.isdir(REWIND_DIR)}
+
+
 # ----------------------------------------------------------------------------- ransomware tripwire
 TRIP_NAME = '!AAA Ellis tripwire - do not edit.docx'
 OLD_TRIP_NAMES = ('!AAA Port' + 'cullis tripwire - do not edit.docx', '!AAA Guardian tripwire - do not edit.docx')  # earlier names
@@ -980,7 +1125,7 @@ class Monitor(threading.Thread):
     (status()), which is what the "Protected" readout is built from."""
 
     CHECKS = (('files', 'rt_files', 1), ('processes', 'rt_processes', 1), ('tripwire', 'tripwire', 1),
-              ('ransom', 'rt_ransom', 1),
+              ('ransom', 'rt_ransom', 1), ('rewind', 'rewind', 30),
               ('clickfix', 'rt_clickfix', 2), ('network', 'rt_network', 5), ('persistence', 'rt_persistence', 30),
               ('defender', 'rt_defender', 150), ('drives', 'rt_usb', 2))        # name, setting, every N ticks of 2 s
     SCAN_QUEUE_MAX = 2000                   # new files waiting to be scanned; more than this wait in the folder listing
@@ -1300,11 +1445,40 @@ class Monitor(threading.Thread):
             title, reasons, files = self.ransom_alarms.pop(0)
             procs = S.list_processes(want_cmd=False)
             sus = [f'{x["name"]} ({x["path"]})' for x in procs.values() if x['path'] and E.user_writable(x['path'])]
+            try:
+                kept = rewind_alarm(self.settings, title)
+            except Exception as e:
+                kept = 0
+                log_event('error', f'Rewind could not stop saving: {e.__class__.__name__}: {e}')
             self.say('critical', 'POSSIBLE RANSOMWARE: ' + title,
                      'Why: ' + '; '.join(reasons) + '.\n\nFiles:\n' + '\n'.join(files) +
                      '\n\nIf you did not do this, disconnect from the internet and shut down now, then restore the files '
                      'from a backup or OneDrive version history. Ellis has not stopped anything.'
+                     + (f'\n\nRewind has stopped saving and holds earlier versions of {kept:,} of your files. Once the '
+                        'PC is safe, open Settings and use Rewind to put them back.' if kept else '') +
                      '\n\nPrograms running from user folders:\n' + '\n'.join(sus[:40]), files[0] if files else '')
+
+    def poll_rewind(self):
+        """Starts a snapshot run on its own low-priority thread when the last one is REWIND_EVERY old. The run stops
+        with the monitor, pauses a moment after each file, and does nothing while Rewind is frozen."""
+        t = _rewind['thread']
+        if self.settings.get('rewind') is not True:         # only ever by the user's choice, never by a missing value
+            return
+        if (t and t.is_alive()) or time.time() - _rewind['last'] < REWIND_EVERY:
+            return
+        if _rewind['error']:
+            err, _rewind['error'] = _rewind['error'], ''
+            raise OSError(err)
+
+        def work():
+            background_thread(True)
+            try:
+                rewind_snapshot(self.settings, stop=lambda: self.stop_ev.is_set() or not self.settings.get('rewind')
+                                or time.sleep(0.002))
+            except Exception as e:
+                _rewind.update(last=time.time(), error=f'{e.__class__.__name__}: {e}'[:200])
+        _rewind['thread'] = threading.Thread(target=work, name='rewind', daemon=True)
+        _rewind['thread'].start()
 
     def poll_tripwire(self):
         for p, sig in list(self.trip.items()):

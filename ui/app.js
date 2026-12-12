@@ -694,7 +694,7 @@ function renderSide() {
   line.querySelector('.sq').className = 'sq ' + (on ? 'on' : 'off');
   line.querySelector('span').textContent = (on ? 'Real-time protection on' : 'Real-time protection off') + (on && st.quiet ? ' · quiet mode' : '');
   line.title = on && st.quiet ? 'A full-screen app is running, so notifications are held until it closes.' : '';
-  $('side-ver').textContent = 'Version ' + (st.version || '1.4.3') + (st.is_admin ? ' · administrator' : '');
+  $('side-ver').textContent = 'Version ' + (st.version || '1.5.0') + (st.is_admin ? ' · administrator' : '');
   $('side-demo').hidden = !S.demo;
   if (B.sayKey === 'watch' || B.sayKey === 'off' || !B.sayKey) buddyIdleSay();
 }
@@ -880,7 +880,9 @@ function renderOverview() {
   const ev = S.events.slice(-5).reverse();
   if (!ev.length) ol.append(h('li', null, h('span', { class: 'muted' }, on ? 'Nothing yet. Events appear here as they happen.' : 'Real-time protection is off.')));
   for (const e of ev) {
-    ol.append(h('li', null, h('time', null, fmtTime(e.time).slice(0, 5)),
+    // Today: "03:20". Earlier: "12 Dec" (the full time is in the tooltip). Cutting fmtTime to 5 characters gave "12 De".
+    const when = fmtTime(e.time), short = /^\d{1,2}:\d{2}/.test(when) ? when.slice(0, 5) : when.split(' ').slice(0, 2).join(' ');
+    ol.append(h('li', null, h('time', { title: when }, short),
       h('span', { class: 't' }, h('span', { class: 'risk ' + lvl(e.level), title: LEVEL_LABEL[lvl(e.level)] }, h('i', { 'aria-hidden': 'true' })), h('span', { class: 'tt', title: e.title }, e.title))));
   }
 }
@@ -1807,7 +1809,74 @@ function setupHarden() {
 
 /* ======================================================================= settings */
 
+/* Rewind (trial): what is saved, a preview of what would be put back, and the three actions. Each action is confirmed by
+   Windows outside this page. */
+async function renderRewind() {
+  const box = $('rewind-state');
+  if (!box) return;
+  const r = await call('rewind_status');
+  if (!isOk(r)) { box.textContent = errText(r); return; }
+  const parts = [];
+  if (!r.exists) parts.push(r.on ? 'Nothing saved yet. The first run starts within a minute of real-time protection being on.' : 'Off. Nothing is saved.');
+  else parts.push(r.files.toLocaleString() + ' files, ' + r.versions.toLocaleString() + ' versions, ' + human(r.used) + ' of ' + human(r.cap) + ' used.');
+  if (r.on && !r.realtime_on) parts.push('Real-time protection is off, so nothing new is being saved.');
+  if (r.busy) parts.push('Saving now.');
+  else if (r.last && r.exists) parts.push('Last saved ' + fmtTime(r.last * 1000) + '.');
+  if (r.frozen) parts.push('Saving stopped when the ransomware watch raised an alarm' + (r.incident ? ' at ' + fmtTime(r.incident.at * 1000) : '') + '. Time spans below count back from that alarm.');
+  if (r.full) parts.push('Full: ' + r.full.toLocaleString() + ' changed files were not saved.');
+  if (r.exists && !r.on) parts.push('Rewind is off; what was saved is kept until you delete it.');
+  box.textContent = parts.join(' ');
+  $('rewind-look').hidden = !r.exists;
+  $('rewind-span').hidden = !r.exists;
+  $('rewind-resume').hidden = !r.frozen;
+  $('rewind-clear').hidden = !r.exists;
+  if (!r.exists) { $('rewind-restore').hidden = true; $('rewind-plan').hidden = true; }
+}
+
+function setupRewind() {
+  if (!$('rewind-look')) return;
+  const span = () => parseInt($('rewind-span').value, 10);
+  const out = $('rewind-plan');
+  const show = (text) => { out.hidden = false; out.textContent = text; };
+  $('rewind-span').addEventListener('change', () => { $('rewind-restore').hidden = true; out.hidden = true; });
+  $('rewind-look').addEventListener('click', async () => {
+    const r = await call('rewind_plan', span());
+    if (!isOk(r)) { show(errText(r)); $('rewind-restore').hidden = true; return; }
+    const names = (r.sample || []).slice(0, 8).map((p) => p.split('\\').pop());
+    show(r.restore
+      ? r.restore.toLocaleString() + ' files changed since ' + fmtTime(r.start * 1000) + ' have an earlier version (' + human(r.bytes) + '): '
+        + names.join(', ') + (r.restore > names.length ? ' and ' + (r.restore - names.length).toLocaleString() + ' more' : '') + '.'
+        + (r.no_version ? ' ' + r.no_version.toLocaleString() + ' changed files have no earlier version.' : '')
+        + (r.changed_since ? ' ' + r.changed_since.toLocaleString() + ' files changed after the alarm are left alone.' : '')
+        + ' Nothing has been changed yet.'
+      : 'No file changed since ' + fmtTime(r.start * 1000) + ' has an earlier version to put back.');
+    $('rewind-restore').hidden = !r.restore;
+  });
+  $('rewind-restore').addEventListener('click', async () => {
+    const r = await call('rewind_restore', span());
+    if (isOk(r)) {
+      notice(r.failed_count ? 'medium' : 'info', 'Put back ' + r.restored.toLocaleString() + ' files.'
+        + (r.failed_count ? ' ' + r.failed_count.toLocaleString() + ' could not be put back: ' + r.failed.slice(0, 3).join('; ') : ''));
+      $('rewind-restore').hidden = true;
+      out.hidden = true;
+    } else if (!r || r.error !== 'cancelled') notice('medium', errText(r));
+    renderRewind();
+  });
+  $('rewind-resume').addEventListener('click', async () => {
+    const r = await call('rewind_resume');
+    if (!isOk(r) && (!r || r.error !== 'cancelled')) notice('medium', errText(r));
+    renderRewind();
+  });
+  $('rewind-clear').addEventListener('click', async () => {
+    const r = await call('rewind_clear');
+    if (isOk(r)) notice('info', 'All saved versions were deleted and Rewind is off.');
+    else if (!r || r.error !== 'cancelled') notice('medium', errText(r));
+    renderRewind();
+  });
+}
+
 function setupSettings() {
+  setupRewind();
   for (const b of document.querySelectorAll('[data-doc]')) b.addEventListener('click', () => call('open_doc', b.dataset.doc));
   for (const inp of document.querySelectorAll('#view-settings input[data-setting]')) {
     const key = inp.dataset.setting;
@@ -2184,11 +2253,16 @@ function renderSettings() {
   renderUpdate();
   renderAllowed();
   renderApplyBars();
+  renderRewind();
   for (const inp of document.querySelectorAll('#view-settings input[data-setting]')) {
     const k = inp.dataset.setting;
     if (SECRET_KEYS.includes(k)) renderKeyRow(k);
     else if (inp.type === 'checkbox') inp.checked = !!curVal(k);
     else if (document.activeElement !== inp) inp.value = curVal(k) || '';
+  }
+  for (const sel of document.querySelectorAll('#view-settings select[data-setting]')) {
+    const v = curVal(sel.dataset.setting);
+    if (sel.id !== 'set-tz' && document.activeElement !== sel && v != null && v !== '') sel.value = v;
   }
   const wf = String(curVal('watch_folders') == null ? '' : curVal('watch_folders')).split(',');
   const hasOd = !!(S.state && S.state.has_onedrive);
@@ -3424,7 +3498,7 @@ async function start(api, demo) {
   const st = await refreshState();
   if (!st) {
     notice('critical', 'Could not talk to the Ellis engine. Try closing and reopening the app.', true);
-    S.state = { version: '1.4.3', settings: {}, realtime_on: false, quarantine_count: 0 };
+    S.state = { version: '1.5.0', settings: {}, realtime_on: false, quarantine_count: 0 };
   }
   S.scanning = !!(S.state && S.state.scanning);
   if (S.state && S.state.checking) beginCheck(false);
@@ -3506,7 +3580,7 @@ function makeDemoApi(mode) {
   // preview: ?demo=1&theme=legacy picks the theme; otherwise the last one used in this browser
   let theme0 = new URLSearchParams(location.search).get('theme');
   if (!THEMES.includes(theme0)) { try { theme0 = localStorage.getItem('ellis.theme'); } catch (e) { theme0 = null; } }
-  const settings = { defender: true, online: false, aegis: true, prevalence: true, update_check: 'off', vt_key: '', mb_key: '', auto_quarantine: true, rt_files: true, rt_processes: true, rt_network: true, rt_persistence: true, rt_clickfix: true, rt_defender: true, rt_ransom: true, tripwire: false, notify: true, start_with_windows: !first, show_clean: false, realtime: !first, ui_theme: THEMES.includes(theme0) ? theme0 : 'modern', daily_tasks: 'threat,check', rt_usb: true, explorer_menu: true, watch_folders: 'downloads,desktop', auto_intel: true, quiet_mode: true, check_reminders: true, time_zone: first ? '' : 'auto', trusted_launchers: '' };
+  const settings = { defender: true, online: false, aegis: true, prevalence: true, rewind: false, rewind_cap: '2', update_check: 'off', vt_key: '', mb_key: '', auto_quarantine: true, rt_files: true, rt_processes: true, rt_network: true, rt_persistence: true, rt_clickfix: true, rt_defender: true, rt_ransom: true, tripwire: false, notify: true, start_with_windows: !first, show_clean: false, realtime: !first, ui_theme: THEMES.includes(theme0) ? theme0 : 'modern', daily_tasks: 'threat,check', rt_usb: true, explorer_menu: true, watch_folders: 'downloads,desktop', auto_intel: true, quiet_mode: true, check_reminders: true, time_zone: first ? '' : 'auto', trusted_launchers: '' };
   const ZONES = [['Dateline Standard Time', '(UTC-12:00) International Date Line West'], ['Hawaiian Standard Time', '(UTC-10:00) Hawaii'],
     ['Pacific Standard Time', '(UTC-08:00) Pacific Time (US & Canada)'], ['Eastern Standard Time', '(UTC-05:00) Eastern Time (US & Canada)'],
     ['GMT Standard Time', '(UTC+00:00) Dublin, Edinburgh, Lisbon, London'], ['W. Europe Standard Time', '(UTC+01:00) Amsterdam, Berlin, Bern, Rome, Stockholm, Vienna'],
@@ -3527,7 +3601,7 @@ function makeDemoApi(mode) {
   const dp = new URLSearchParams(location.search);
   const days0 = first ? 0 : Math.max(0, Number(dp.get('streak') || 4) || 0);
   const st = {
-    version: '1.4.3', first_run: first, rules_agreed: !first && dp.get('agree') !== '1', settings, realtime_on: !first,
+    version: '1.5.0', first_run: first, rules_agreed: !first && dp.get('agree') !== '1', settings, realtime_on: !first,
     layers: [
       { name: 'Aegis', role: 'File scanner', can: 'detects', state: 'on', what: 'Scans new files, USB drives and programs you run, with the rules and the learned check.' },
       { name: 'Sentinel', role: 'Behaviour monitoring', can: 'detects', state: 'on', what: 'Watches programs as they start, start-up entries, connections and mass file changes. It warns after something has started; it does not stop it.' },
@@ -3814,8 +3888,8 @@ function makeDemoApi(mode) {
       st.allowed.splice(i, 1);
       return { ok: true, allowed: st.allowed };
     }),
-    update_check: () => later(() => ({ ok: true, current: '1.4.3', latest: '1.5.0', newer: true, can_install: true, notes: 'Example release notes (demo).', page: '#' }), 700),
-    update_install: () => later(() => ({ ok: true, version: '1.4.3' }), 1500),
+    update_check: () => later(() => ({ ok: true, current: '1.5.0', latest: '1.5.0', newer: true, can_install: true, notes: 'Example release notes (demo).', page: '#' }), 700),
+    update_install: () => later(() => ({ ok: true, version: '1.5.0' }), 1500),
     open_release_page: () => later(() => ({ ok: true })),
     intel_update: () => later(() => {
       if (!settings.mb_key) return Object.assign({ ok: false, error: 'Add your free abuse.ch Auth-Key in Settings first (the MalwareBazaar key).' }, st.intel);
@@ -3984,7 +4058,7 @@ function makeDemoApi(mode) {
     read_log: (n) => later(() => {
       const L = [];
       const base = now - 3 * 86400e3;
-      const lines = [['INFO', 'Ellis 1.4.3 started'], ['INFO', 'real-time protection on'], ['ACTION', 'quarantined ' + DL + '\\Invoice_Nov_2026.pdf.exe'], ['ALERT', 'Win+R command: ' + DEMO_CMD + ''],
+      const lines = [['INFO', 'Ellis 1.5.0 started'], ['INFO', 'real-time protection on'], ['ACTION', 'quarantined ' + DL + '\\Invoice_Nov_2026.pdf.exe'], ['ALERT', 'Win+R command: ' + DEMO_CMD + ''],
         ['INFO', 'quick scan: 3412 files, 1 high, 2 medium'], ['INFO', 'system check: score 74'], ['ALERT', 'new start-up entry: Run\\Updater -> ' + U + '\\AppData\\Roaming\\qvx3k1\\updater.exe'], ['INFO', 'checked new download: VSCodeUserSetup-x64-1.96.2.exe (clean)']];
       for (let i = 0; i < 40; i++) {
         const [lv, tx] = lines[i % lines.length];
@@ -4047,6 +4121,11 @@ function makeDemoApi(mode) {
     ]),
     history_export: (fmt) => later(() => ({ ok: true, rows: 3, path: U + '\\Documents\\Ellis history.' + fmt })),
     settings_export: () => later(() => ({ ok: true, path: U + '\\Documents\\Ellis settings.json' })),
+    rewind_status: () => later(() => ({ ok: true, on: !!settings.rewind, exists: !!settings.rewind, files: 1284, versions: 1502, used: 412 * 1048576, cap: 2 * 1073741824, frozen: false, full: 0, last: Date.now() / 1000 - 900, incident: null, folders: [], busy: false, realtime_on: true })),
+    rewind_plan: () => later(() => ({ ok: true, start: Date.now() / 1000 - 3600, restore: 3, no_version: 0, changed_since: 0, bytes: 5 * 1048576, sample: [U + '\\Documents\\Budget.xlsx', U + '\\Documents\\Letter.docx', U + '\\Pictures\\Holiday.jpg'] })),
+    rewind_restore: () => later(() => ({ ok: true, restored: 3, failed: [], failed_count: 0 })),
+    rewind_resume: () => later(() => ({ ok: true })),
+    rewind_clear: () => later(() => { settings.rewind = false; return { ok: true }; }),
     settings_import_pick: () => later(() => ({ ok: true, changes: [['rt_network', true, false], ['watch_folders', 'downloads,desktop', 'downloads,desktop,documents']], skipped: ['old_option'] })),
     settings_import_apply: () => later(() => { settings.rt_network = false; settings.watch_folders = 'downloads,desktop,documents'; return { ok: true, applied: ['rt_network', 'watch_folders'], failed: [] }; }),
     security_picks: () => later(() => ({ ok: true, browsers: ['Chrome', 'Edge'],
@@ -4069,8 +4148,8 @@ function makeDemoApi(mode) {
       return { ok: true };
     }),
     about: () => later(() => ({
-      version: '1.4.3', python: '3.13.1', engine_rules: 412, known_bad_entries: 1873,
-      licenses_text: 'Ellis 1.4.3\n\nThird-party software included:\n\n  pywebview      BSD 3-Clause License\n  pystray        GNU LGPL v3\n  Pillow         MIT-CMU (HPND) License\n  PyInstaller    GPL v2 with bootloader exception\n  Python         PSF License Agreement\n\n(Preview text. The installed app shows the full licence texts here.)',
+      version: '1.5.0', python: '3.13.1', engine_rules: 412, known_bad_entries: 1873,
+      licenses_text: 'Ellis 1.5.0\n\nThird-party software included:\n\n  pywebview      BSD 3-Clause License\n  pystray        GNU LGPL v3\n  Pillow         MIT-CMU (HPND) License\n  PyInstaller    GPL v2 with bootloader exception\n  Python         PSF License Agreement\n\n(Preview text. The installed app shows the full licence texts here.)',
     })),
   };
 }

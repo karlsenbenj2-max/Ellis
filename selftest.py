@@ -107,9 +107,41 @@ def run():
         print(f"{'PASS' if good else 'FAIL'}  {r['name']:<28} {r['level'].upper():8} {r['score']:3d}  (expected {want})  {top[:90]}")
     rules_ok, line = rules_check(bool(getattr(sys, 'frozen', False)))
     print('\n' + line)
+    rewind_ok, line = rewind_check()
+    print(line)
     print(f'\n{ok}/{len(exp)} passed in {time.time() - t0:.0f} s')
     shutil.rmtree(D, ignore_errors=True)
-    return ok == len(exp) and rules_ok
+    return ok == len(exp) and rules_ok and rewind_ok
+
+
+def rewind_check():
+    """(passed, line) for Rewind: in a temporary folder, save a file, damage it, put it back. Touches nothing else."""
+    import tempfile
+    tmp = tempfile.mkdtemp(prefix='ellis-selftest-rewind-')
+    try:
+        import rewind
+        docs = os.path.join(tmp, 'docs')
+        os.makedirs(docs)
+        p = os.path.join(docs, 'letter.txt')
+        with open(p, 'wb') as f:
+            f.write(b'the good version ' * 40)
+        now = [1000.0]
+        v = rewind.Vault(os.path.join(tmp, 'store'), 2 ** 20, clock=lambda: now[0])
+        os.utime(p, (900, 900))
+        v.snapshot([docs])
+        now[0] = 2000.0
+        with open(p, 'wb') as f:
+            f.write(b'damaged ' * 40)
+        os.utime(p, (1900, 1900))
+        v.freeze('self-test')
+        res = v.restore(v.plan(1500, 2000)['restore'])
+        with open(p, 'rb') as f:
+            good = f.read() == b'the good version ' * 40 and len(res['ok']) == 1 and v.snapshot([docs]) == 0
+        return good, f"{'PASS' if good else 'FAIL'}  Rewind saves a file and puts it back"
+    except Exception as e:
+        return False, f'FAIL  Rewind: {e.__class__.__name__}: {e}'
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def rules_check(built):
