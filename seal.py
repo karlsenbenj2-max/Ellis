@@ -25,6 +25,7 @@ import time
 ENABLED = False
 KEY_NAME = '.seal-key'
 PREFIX = 'dpapi:'
+FILES = ('settings.json', 'allowed.json', 'restored.json', 'scan-cache.json')     # every file Ellis seals
 OK, CHANGED, UNSEALED = 'ok', 'changed', 'unsealed'
 EVENTS = []                                     # (path, what was done about it), for the app to tell the user once
 _key = {}
@@ -73,6 +74,7 @@ def _key_for(folder, create):
     except (OSError, ValueError):
         key = None
     if key is None and create:              # none yet, or one this account cannot read: start again with a new one
+        first = not os.path.exists(p)
         try:
             key = os.urandom(32)
             tmp = p + '.tmp'
@@ -81,6 +83,8 @@ def _key_for(folder, create):
             os.replace(tmp, p)
         except OSError:
             key = None
+        if key is not None and first:
+            _take_over(folder, key)
     if key is not None:
         _key[folder] = key
     return key
@@ -88,6 +92,24 @@ def _key_for(folder, create):
 
 def _mac(key, data):
     return hmac.new(key, data, hashlib.sha256).hexdigest()
+
+
+def _take_over(folder, key):
+    """Sealing begins in this folder: every file from before it is sealed as it stands, all at once. Without this the
+    first file read made the key, and the others then looked as if their seals had been deleted (1.4.0 set the allow
+    list and the restored list aside on the first start after an upgrade)."""
+    for name in FILES:
+        path = os.path.join(folder, name)
+        if os.path.exists(path + '.seal'):
+            continue
+        try:
+            with open(path, 'rb') as f:
+                mac = _mac(key, f.read())
+            with open(path + '.seal.tmp', 'w', encoding='ascii') as f:
+                f.write(mac + '\n')
+            os.replace(path + '.seal.tmp', path + '.seal')
+        except OSError:
+            pass
 
 
 def _read_seal(path):

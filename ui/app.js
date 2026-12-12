@@ -694,7 +694,7 @@ function renderSide() {
   line.querySelector('.sq').className = 'sq ' + (on ? 'on' : 'off');
   line.querySelector('span').textContent = (on ? 'Real-time protection on' : 'Real-time protection off') + (on && st.quiet ? ' · quiet mode' : '');
   line.title = on && st.quiet ? 'A full-screen app is running, so notifications are held until it closes.' : '';
-  $('side-ver').textContent = 'Version ' + (st.version || '1.4.0') + (st.is_admin ? ' · administrator' : '');
+  $('side-ver').textContent = 'Version ' + (st.version || '1.4.1') + (st.is_admin ? ' · administrator' : '');
   $('side-demo').hidden = !S.demo;
   if (B.sayKey === 'watch' || B.sayKey === 'off' || !B.sayKey) buddyIdleSay();
 }
@@ -3424,7 +3424,7 @@ async function start(api, demo) {
   const st = await refreshState();
   if (!st) {
     notice('critical', 'Could not talk to the Ellis engine. Try closing and reopening the app.', true);
-    S.state = { version: '1.4.0', settings: {}, realtime_on: false, quarantine_count: 0 };
+    S.state = { version: '1.4.1', settings: {}, realtime_on: false, quarantine_count: 0 };
   }
   S.scanning = !!(S.state && S.state.scanning);
   if (S.state && S.state.checking) beginCheck(false);
@@ -3527,7 +3527,7 @@ function makeDemoApi(mode) {
   const dp = new URLSearchParams(location.search);
   const days0 = first ? 0 : Math.max(0, Number(dp.get('streak') || 4) || 0);
   const st = {
-    version: '1.4.0', first_run: first, rules_agreed: !first && dp.get('agree') !== '1', settings, realtime_on: !first,
+    version: '1.4.1', first_run: first, rules_agreed: !first && dp.get('agree') !== '1', settings, realtime_on: !first,
     layers: [
       { name: 'Aegis', role: 'File scanner', can: 'detects', state: 'on', what: 'Scans new files, USB drives and programs you run, with the rules and the learned check.' },
       { name: 'Sentinel', role: 'Behaviour monitoring', can: 'detects', state: 'on', what: 'Watches programs as they start, start-up entries, connections and mass file changes. It warns after something has started; it does not stop it.' },
@@ -3814,8 +3814,8 @@ function makeDemoApi(mode) {
       st.allowed.splice(i, 1);
       return { ok: true, allowed: st.allowed };
     }),
-    update_check: () => later(() => ({ ok: true, current: '1.4.0', latest: '1.5.0', newer: true, can_install: true, notes: 'Example release notes (demo).', page: '#' }), 700),
-    update_install: () => later(() => ({ ok: true, version: '1.4.0' }), 1500),
+    update_check: () => later(() => ({ ok: true, current: '1.4.1', latest: '1.5.0', newer: true, can_install: true, notes: 'Example release notes (demo).', page: '#' }), 700),
+    update_install: () => later(() => ({ ok: true, version: '1.4.1' }), 1500),
     open_release_page: () => later(() => ({ ok: true })),
     intel_update: () => later(() => {
       if (!settings.mb_key) return Object.assign({ ok: false, error: 'Add your free abuse.ch Auth-Key in Settings first (the MalwareBazaar key).' }, st.intel);
@@ -3984,7 +3984,7 @@ function makeDemoApi(mode) {
     read_log: (n) => later(() => {
       const L = [];
       const base = now - 3 * 86400e3;
-      const lines = [['INFO', 'Ellis 1.4.0 started'], ['INFO', 'real-time protection on'], ['ACTION', 'quarantined ' + DL + '\\Invoice_Nov_2026.pdf.exe'], ['ALERT', 'Win+R command: ' + DEMO_CMD + ''],
+      const lines = [['INFO', 'Ellis 1.4.1 started'], ['INFO', 'real-time protection on'], ['ACTION', 'quarantined ' + DL + '\\Invoice_Nov_2026.pdf.exe'], ['ALERT', 'Win+R command: ' + DEMO_CMD + ''],
         ['INFO', 'quick scan: 3412 files, 1 high, 2 medium'], ['INFO', 'system check: score 74'], ['ALERT', 'new start-up entry: Run\\Updater -> ' + U + '\\AppData\\Roaming\\qvx3k1\\updater.exe'], ['INFO', 'checked new download: VSCodeUserSetup-x64-1.96.2.exe (clean)']];
       for (let i = 0; i < 40; i++) {
         const [lv, tx] = lines[i % lines.length];
@@ -4069,8 +4069,8 @@ function makeDemoApi(mode) {
       return { ok: true };
     }),
     about: () => later(() => ({
-      version: '1.4.0', python: '3.13.1', engine_rules: 412, known_bad_entries: 1873,
-      licenses_text: 'Ellis 1.4.0\n\nThird-party software included:\n\n  pywebview      BSD 3-Clause License\n  pystray        GNU LGPL v3\n  Pillow         MIT-CMU (HPND) License\n  PyInstaller    GPL v2 with bootloader exception\n  Python         PSF License Agreement\n\n(Preview text. The installed app shows the full licence texts here.)',
+      version: '1.4.1', python: '3.13.1', engine_rules: 412, known_bad_entries: 1873,
+      licenses_text: 'Ellis 1.4.1\n\nThird-party software included:\n\n  pywebview      BSD 3-Clause License\n  pystray        GNU LGPL v3\n  Pillow         MIT-CMU (HPND) License\n  PyInstaller    GPL v2 with bootloader exception\n  Python         PSF License Agreement\n\n(Preview text. The installed app shows the full licence texts here.)',
     })),
   };
 }

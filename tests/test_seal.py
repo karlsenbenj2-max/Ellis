@@ -171,3 +171,47 @@ class EllisFiles(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipUnless(os.name == 'nt', 'the seal uses Windows DPAPI')
+class Upgrade(unittest.TestCase):
+    """1.4.0 began sealing with whichever file it read first. That made the key, and every other file from the
+    version before then looked as if its seal had been deleted: the allow list and the restored list were set aside
+    on the first start after an upgrade."""
+
+    def setUp(self):
+        self.d = _env.work_dir('sealupgrade')
+        for target, name, value in ((E, 'APP_DIR', self.d), (E, 'ALLOW_FILE', os.path.join(self.d, 'allowed.json')),
+                                    (E, 'CACHE_FILE', os.path.join(self.d, 'scan-cache.json')),
+                                    (P, 'SETTINGS_FILE', os.path.join(self.d, 'settings.json')),
+                                    (seal, 'ENABLED', True), (seal.time, 'sleep', lambda s: None)):
+            p = mock.patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        seal._key.clear()
+        del seal.EVENTS[:]
+        self.addCleanup(seal._key.clear)
+        self.files = {}
+        for name, text in (('settings.json', '{"defender": true}'), ('allowed.json', '[{"sha256": "' + 'a' * 64 + '"}]'),
+                           ('restored.json', '{}'), ('scan-cache.json', '{}')):
+            self.files[name] = os.path.join(self.d, name)
+            with open(self.files[name], 'w', encoding='utf-8') as f:
+                f.write(text)
+
+    def test_every_file_from_the_version_before_is_taken_over_together(self):
+        seal.seal_now(self.files['settings.json'])              # what the first read of the settings does
+        for name, path in self.files.items():
+            self.assertEqual(seal.check(path), seal.OK, name)
+        self.assertEqual(seal.EVENTS, [])
+        self.assertEqual([n for n in os.listdir(self.d) if '.changed-' in n], [])
+
+    def test_an_edit_after_the_take_over_is_still_noticed(self):
+        seal.seal_now(self.files['settings.json'])
+        with open(self.files['allowed.json'], 'w', encoding='utf-8') as f:
+            f.write('[{"sha256": "' + 'b' * 64 + '"}]')
+        self.assertEqual(seal.check(self.files['allowed.json']), seal.CHANGED)
+
+    def test_a_seal_deleted_later_is_still_a_change(self):
+        seal.seal_now(self.files['settings.json'])
+        os.remove(self.files['restored.json'] + '.seal')
+        self.assertEqual(seal.check(self.files['restored.json']), seal.CHANGED)
