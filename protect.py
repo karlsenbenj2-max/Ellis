@@ -1539,6 +1539,8 @@ class Monitor(threading.Thread):
                 self.say('high', f'{p.get("name", c["pid"])} connected to {c["remote"]}:{c["rport"]} ({S.BAD_PORTS[c["rport"]]})',
                          p.get('path', ''), p.get('path', ''))
             path = (p.get('path') or '').lower()
+            if c['pid'] == os.getpid():                         # Ellis itself (threat lists, update check): only the
+                continue                                        # listed-server and bad-port checks above apply
             if path and E.user_writable(path):
                 self.chains.connected(c['pid'], p.get('path'), f'{c["remote"]}:{c["rport"]}')
             if path and E.user_writable(path) and ('net:' + path) not in self.checked_exes:

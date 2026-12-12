@@ -2,6 +2,10 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **Fixed:** Ellis warned about itself ("unsigned program from a user folder went online: Ellis.exe") when it fetched its threat lists or checked for an update. Ellis's own running program is no longer reported for going online. A connection from it to a listed malware server or a suspicious port is still reported, and so is any other program, whatever it is called.
+
 ## 1.5.0
 
 - **Rewind can be turned on (trial).** In Settings, "Keep earlier versions of my documents and pictures" is off until you turn it on. While real-time protection is on, Ellis then copies changed files from Documents, Desktop and Pictures into its own folder about every half hour. When the ransomware watch raises an alarm, saving stops, so what an attack wrote cannot replace the good versions, and the alert says how many files have an earlier version. In Settings you can see what would be put back for the last 10 minutes, hour, day or 7 days before the alarm, and put it back; Windows asks you to confirm, and Ellis keeps what it replaces. The copies are not encrypted and are on the same disk as your files, so this is not a backup: keep your backups or OneDrive version history.
