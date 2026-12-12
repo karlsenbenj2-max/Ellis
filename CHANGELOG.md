@@ -2,12 +2,13 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.5.2
 
 - **Rewind: put one file back.** Settings > Rewind has a search box: type part of a file's name, pick which saved version you want, and put that one back. Windows asks you to confirm, and Ellis keeps what it replaces.
 - **Rewind saves sooner.** A file in Documents, Desktop or Pictures is now saved about two minutes after you stop changing it, when the ransomware watch is on, instead of waiting for the half-hourly pass (which still runs).
 - **A program hidden in a disk image under a harmless name is found.** Files inside an `.iso`, `.vhd`, `.vhdx` or `.img` are now also judged by how they start, so a program named like a picture is opened and checked.
 - **Password-protected Office documents read "Could not fully scan"** instead of looking checked: nothing in them can be read without the password.
+- **Aegis, the learned check, was retrained** for longer on the same data. On files it had never seen it catches slightly more malware (89.1% against 88.3% at its mild setting) with about the same share of safe files flagged (0.15%). The model file is larger (6.5 MB, was 3.8 MB).
 - **More PDFs are read fully.** Parts packed with ASCII hex, ASCII 85, LZW or run-length are unpacked; a part that cannot be, and a password-protected PDF with encrypted objects, read "Could not fully scan".
 
 ## 1.5.1

@@ -14,6 +14,8 @@ Three more places where contents were passed over:
 
 Checked on this PC's own documents, PDFs and disk images: no file changed level, and none gained a "Could not fully scan".
 
+**Aegis model retrained** (released 2026-12-12T19:48Z). Same data (EMBER2024 features, 30% of the training weeks), same settings, but trained for 1,749 rounds; the 2026-12-08 model had stopped at its limit of 1,000. On the held-out test weeks: malware caught at the mild threshold 89.1% (was 88.3%) with 0.151% of safe files flagged (was 0.146%); at the strong threshold 83.0% (was 82.9%) with 0.048% flagged (was 0.053%); the challenge set 37.3% (was 36.3%). New thresholds: mild 0.9803, strong 0.9955. On 52,544 programs installed on one PC: no strong hit outside Ellis's own folder (which the engine skips), three mild hits (two unsigned uninstaller/tool programs and one Microsoft-signed library), the same kind as before. Ellis's feature reader matched EMBER2024's own on 1,995 of 1,995 programs. The file grows from 3.8 MB to 6.5 MB; scoring a program of up to 1 MB takes a median of 6.5 ms.
+
 ## 2026-12-13.1
 
 Looks in three more places:
