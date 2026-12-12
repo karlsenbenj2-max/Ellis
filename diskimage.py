@@ -111,6 +111,28 @@ def is_image(data):
     return bytes(data[:8]) in (b'conectix', b'vhdxfile') or bool(vhd_footer(data))
 
 
+def raw_start(data):
+    """True when the bytes start like a bare disk or volume with no VHD wrapping around it: a FAT, exFAT, NTFS or
+    BitLocker volume, a GPT disk, or an MBR disk whose partition holds one of those. Strict on purpose: it decides
+    whether a .img or .bin file is opened as a disk."""
+    b = bytes(data[:1024])
+    if len(b) < 512:
+        return False
+    if _fs_kind(b[:512]):
+        return True
+    if b[510:512] != b'\x55\xaa':
+        return False
+    if b[512:520] == b'EFI PART':
+        return True
+    for i in range(4):
+        e = b[446 + 16 * i:462 + 16 * i]
+        if e[4] and e[0] in (0, 0x80):
+            start = _u32(e, 8) * 512
+            if 0 < start < len(data) and _fs_kind(bytes(data[start:start + 512])):
+                return True
+    return False
+
+
 def open_image(data):
     """-> (disk, notes). Raises Unreadable when the image's own structures cannot be followed."""
     notes = []
@@ -565,11 +587,12 @@ def _ntfs_files(disk, base, b, prefix, out, work, notes):
 _READERS = {'fat': _fat_files, 'exfat': _exfat_files, 'ntfs': _ntfs_files}
 
 
-def files_in(data, expired=lambda: False):
+def files_in(data, expired=lambda: False, raw=False):
     """-> (files, notes). files: [(path inside the image, size, hidden, read)], where read(cap) returns up to `cap`
     bytes of the file or raises. notes: plain sentences about anything that could not be checked.
+    raw=True: the bytes are the disk itself (a .img made by a disk-copying tool), with no VHD or VHDX around it.
     Raises Unreadable when the image itself cannot be followed."""
-    disk, notes = open_image(data)
+    disk, notes = (_Disk(data, len(data), len(data), lambda i: 0), []) if raw else open_image(data)
     work, out = _Work(expired), []
 
     def note(text):

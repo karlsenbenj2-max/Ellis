@@ -4,6 +4,21 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-13.1
+
+Looks in three more places:
+
+- **Alternate data streams.** NTFS can keep extra content under a file's name that Explorer does not show and the file's size does not count. A program or shortcut kept in one (found by how it starts), or a script named as one, adds 30 points to the file that carries it ("a program is hidden in an alternate data stream of this file") and is checked like a file of its own. A small text stream is read as a script; if that alone would be Medium or above, the file gets 15 points and the script's reasons. The "downloaded from" mark and other ordinary streams change nothing. Full scan also picks up a harmless-looking file that carries a program this way. On 400,000 files of an ordinary PC, none had such a stream.
+- **Bare disk copies.** A `.img`, `.ima`, `.vfd`, `.flp`, `.dd`, `.raw`, `.dsk` or `.bin` file that starts like a disk or a FAT, exFAT or NTFS volume is opened and its files are checked, as for `.vhd`. It gets no points for being a disk image, because Windows does not open one on a double-click. `.ima` and `.vfd` are now among the file types a scan by name looks at.
+- **Very large programs.** A program's text was searched up to 48 MB. It is now searched up to 160 MB. Past that, a program with a signature Windows trusts gets a line in its details ("text checked"), and any other is shown as "Could not fully scan".
+
+Wording, with the same points:
+
+- **"Low risk".** A file with a reason against it that stays under 20 points now reads "Low risk". "No threats found" is kept for a file nothing was noted about.
+- **Addresses.** "a domain ending heavily used for malware and scams" now reads "an ending that often appears on threat lists", and "which imitates the brand ... on a throw-away domain" now reads "an address that uses the name ... on a ".xyz" site". A reason says what Ellis saw, not what somebody else is or meant.
+
+The disk-image reader added in 2026-12-12.3 was checked against 18 real images: FAT12, FAT16, FAT32, exFAT and NTFS volumes made with the standard Linux tools (bare, MBR and GPT; 512-byte to 64 KB clusters), as raw disks, fixed and dynamic VHD, and VHDX. Each held 631 files, among them fragmented, sparse and long- and Unicode-named ones; every file was listed and every content hash matched. Nothing had to be changed.
+
 ## 2026-12-12.3
 
 Looks inside more kinds of file:

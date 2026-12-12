@@ -8,6 +8,7 @@ import hashlib
 import os
 import time
 import unittest
+from unittest import mock
 
 from tests import _env
 from tests.test_ransom import make_files, simulate_encryptor
@@ -115,7 +116,7 @@ class Storage(unittest.TestCase):
         docs = os.path.join(work, 'Docs')
         os.makedirs(docs)
         clock = Clock()
-        v = RW.Vault(os.path.join(work, 'vault'), 40 * 1024, clock=clock)
+        v = RW.Vault(os.path.join(work, 'vault'), 40 * 1024, clock=clock, hold=0)
         p = os.path.join(docs, 'notes.txt')
         for i in range(8):
             with open(p, 'wb') as f:
@@ -139,6 +140,90 @@ class Storage(unittest.TestCase):
         v.snapshot([docs])
         objs = [f for d, ds, fs in os.walk(v.objects) for f in fs]
         self.assertEqual(len(objs), 1)
+
+
+class Safety(unittest.TestCase):
+    """What must hold before Rewind may be switched on: a program that rewrites every file cannot push the good
+    versions out of the store, snapshots stop once an alarm is raised, and cloud-only files are never opened."""
+
+    def setUp(self):
+        self.work = _env.work_dir('rewind-safety')
+        self.docs = os.path.join(self.work, 'Docs')
+        os.makedirs(self.docs)
+        self.clock = Clock()
+
+    def write(self, name, data, when):
+        p = os.path.join(self.docs, name)
+        with open(p, 'wb') as f:
+            f.write(data)
+        os.utime(p, (when, when))
+        return p
+
+    def test_rewriting_a_file_again_and_again_does_not_push_out_the_good_version(self):
+        v = RW.Vault(os.path.join(self.work, 'vault'), 40 * 1024, clock=self.clock)
+        good = b'Minutes of the spring meeting.\n' * 300
+        t0 = self.clock.t
+        p = self.write('minutes.txt', good, t0 - 50)
+        v.snapshot([self.docs])
+        for i in range(12):                                             # what an encryptor does, over and over
+            self.clock.t += 60
+            self.write('minutes.txt', os.urandom(12 * 1024), self.clock.t)
+            v.snapshot([self.docs])
+        vs = v.index[os.path.normcase(p)]['versions']
+        self.assertEqual(v._get(vs[0]['sha']), good)                   # still there, and still readable
+        self.assertGreater(v.full, 0)                                   # and the store says it stopped keeping more
+        plan = v.plan(t0 + 1, self.clock.t + 1)
+        self.assertEqual([it['path'] for it in plan['restore']], [p])
+        self.assertEqual(v.restore(plan['restore'])['ok'], [p])
+        with open(p, 'rb') as f:
+            self.assertEqual(f.read(), good)
+
+    def test_a_replaced_version_may_go_once_the_hold_is_over(self):
+        v = RW.Vault(os.path.join(self.work, 'vault'), 30 * 1024, clock=self.clock, hold=3600)
+        p = self.write('notes.txt', os.urandom(12 * 1024), 1000)
+        v.snapshot([self.docs])
+        for i in range(4):
+            self.write('notes.txt', os.urandom(12 * 1024), 2000 + i)
+            self.clock.t += 7200                                        # two hours between your own edits
+            v.snapshot([self.docs])
+        vs = v.index[os.path.normcase(p)]['versions']
+        self.assertLessEqual(v.used(), 30 * 1024 + 13 * 1024)
+        self.assertEqual(vs[-1]['mtime_ns'], 2003 * 10 ** 9)            # the newest is always kept
+        self.assertEqual(v.full, 0)
+
+    def test_a_frozen_store_takes_no_snapshots(self):
+        v = RW.Vault(os.path.join(self.work, 'vault'), 10 * 2 ** 20, clock=self.clock)
+        p = self.write('letter.txt', b'Dear Ms Okafor,\n' * 50, 1000)
+        self.assertEqual(v.snapshot([self.docs]), 1)
+        v.freeze('test alarm')
+        self.write('letter.txt', os.urandom(4096), 2000)
+        self.assertEqual(v.snapshot([self.docs]), 0)
+        self.assertEqual(len(v.index[os.path.normcase(p)]['versions']), 1)
+        self.assertTrue(RW.Vault(v.root, v.cap).frozen())               # it lasts over a restart
+        v.thaw()
+        self.assertEqual(v.snapshot([self.docs]), 1)
+
+    def test_files_that_are_not_on_this_pc_are_never_opened(self):
+        v = RW.Vault(os.path.join(self.work, 'vault'), 10 * 2 ** 20, clock=self.clock)
+        self.write('cloud.txt', b'kept online\n' * 50, 1000)
+        opened = []
+        real = RW.ransom.read_head
+        with mock.patch.object(RW, 'NOT_ON_DISK', 0xffffffff), \
+                mock.patch.object(RW.ransom, 'read_head', lambda *a: opened.append(a) or real(*a)):
+            self.assertEqual(v.snapshot([self.docs]), 0)
+        self.assertEqual(opened, [])
+        self.assertEqual(v.index, {})
+
+    def test_a_long_run_can_be_stopped_and_the_size_is_tracked(self):
+        v = RW.Vault(os.path.join(self.work, 'vault'), 10 * 2 ** 20, clock=self.clock)
+        for i in range(6):
+            self.write(f'n{i}.txt', os.urandom(2048), 1000 + i)
+        seen = []
+        self.assertEqual(v.snapshot([self.docs], stop=lambda: len(seen) >= 3 or seen.append(1)), 3)
+        self.assertEqual(v.snapshot([self.docs]), 3)
+        on_disk = sum(os.path.getsize(os.path.join(d, f)) for d, ds, fs in os.walk(v.objects) for f in fs)
+        self.assertEqual(v.used(), on_disk)
+        self.assertEqual(RW.Vault(v.root, v.cap).used(), on_disk)
 
 
 if __name__ == '__main__':

@@ -3831,8 +3831,8 @@ function makeDemoApi(mode) {
       if (!host || !host.includes('.')) return { ok: false, error: "That doesn't look like a web address." };
       const reasons = [];
       if ((u.split('/')[2] || '').includes('@')) reasons.push([30, 'hides the real address after an "@" (the part before it is ignored)', true]);
-      if (/\.(top|xyz|click|cfd|sbs|zip)$/.test(host)) reasons.push([15, 'leads to a ".' + host.split('.').pop() + '" site - a domain ending heavily used for malware and scams', false]);
-      if (/captcha|verify|login|secure-/.test(host)) reasons.push([25, 'imitates a sign-in or "verify you are human" page on a throw-away domain', false]);
+      if (/\.(top|xyz|click|cfd|sbs|zip)$/.test(host)) reasons.push([15, 'leads to a ".' + host.split('.').pop() + '" site - an ending that often appears on threat lists', false]);
+      if (/captcha|verify|login|secure-/.test(host)) reasons.push([25, 'the address is worded like a sign-in or "verify you are human" page', false]);
       if (/\.(exe|scr|zip|iso|js|vbs|hta|msi)(\?|$)/i.test(u)) reasons.push([15, 'downloads a file straight away', false]);
       if (/^http:/i.test(u)) reasons.push([3, 'is not encrypted (http instead of https)', false]);
       const score = Math.min(100, reasons.reduce((a, x) => a + x[0], 0));

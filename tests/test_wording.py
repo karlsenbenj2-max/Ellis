@@ -57,6 +57,58 @@ class Documents(unittest.TestCase):
         self.assertEqual(S.parse_launchers(''), [])
 
 
+class ReasonsAboutOthers(unittest.TestCase):
+    """A reason says what Ellis saw. It does not say what somebody else is or meant: an address "uses the name" of a
+    company, it does not "imitate" it, and a domain ending "often appears on threat lists", it is not "used for
+    malware"."""
+
+    def test_address_reasons_describe_what_was_seen(self):
+        import engine as E
+        r = E.new_result('x.exe')
+        E.judge_url(r, 'https://paypal-login.xyz/get.exe', 'downloaded from', True)
+        text = ' | '.join(t for p, t, h in r['reasons'])
+        self.assertIn('an address that uses the name "paypal" on a ".xyz" site', text)
+        self.assertIn('an ending that often appears on threat lists', text)
+        for word in ('imitates', 'throw-away', 'heavily used', 'scams'):
+            self.assertNotIn(word, text)
+
+    def test_the_words_are_gone_from_the_engine_and_the_page(self):
+        for name in ('engine.py', os.path.join('ui', 'app.js')):
+            with open(os.path.join(ROOT, name), encoding='utf-8') as f:
+                src = f.read()
+            for phrase in ('imitates the brand', 'throw-away domain', 'heavily used for malware'):
+                self.assertNotIn(phrase, src, name)
+
+
+class UpdateLimit(unittest.TestCase):
+    def test_the_setting_says_what_the_check_cannot_show(self):
+        page = read('ui', 'index.html')
+        self.assertIn('It cannot check who published that release, because Ellis is not code-signed', page)
+
+
+class LowVerdict(unittest.TestCase):
+    """"No threats found" is kept for a file nothing was noted about. A file with a reason against it that stays
+    under Medium reads "Low risk"."""
+
+    def verdict(self, *points):
+        import engine as E
+        r = E.new_result('x.bin')
+        for p in points:
+            E.add(r, p, f'reason worth {p}')
+        return E.finalize(r)['verdict']
+
+    def test_nothing_noted_reads_no_threats_found(self):
+        self.assertEqual(self.verdict(), 'No threats found')
+
+    def test_something_noted_under_medium_reads_low_risk(self):
+        self.assertEqual(self.verdict(5), 'Low risk')
+        self.assertEqual(self.verdict(10, 9), 'Low risk')
+        self.assertEqual(self.verdict(20), 'Suspicious')
+
+    def test_a_reason_cancelled_by_a_signature_leaves_no_threats_found(self):
+        self.assertEqual(self.verdict(5, -25), 'No threats found')
+
+
 if __name__ == '__main__':
     unittest.main()
 

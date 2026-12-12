@@ -77,7 +77,8 @@ SCRIPT = set('ps1 psm1 psd1 bat cmd vbs vbe js jse mjs wsf wsh hta py pyw reg ja
 # rules (analyze_launcher_file); they are not "dangerous" types, because an ordinary one is harmless.
 LAUNCHER = set('msc rdp iqy slk application appref-ms jnlp theme diagcab'.split())
 SHORTCUT = set('lnk url website'.split())
-ARCHIVE = set('zip gz tgz bz2 xz txz tar 7z rar cab iso img vhd vhdx one eml'.split())
+ARCHIVE = set('zip gz tgz bz2 xz txz tar 7z rar cab iso img ima vfd vhd vhdx one eml'.split())
+RAW_DISK_EXT = set('img ima vfd flp dd raw dsk bin'.split())       # names disk-copying tools give a bare disk
 WEB = set('html htm shtml xhtml svg mht mhtml'.split())
 OFFICE = set('doc docm docx dot dotm xls xlsm xlsx xlsb xlt xltm ppt pptm pptx potm rtf'.split())
 DANGEROUS = EXEC | SCRIPT | SHORTCUT
@@ -660,6 +661,25 @@ def u16_variant(s):
     return b''.join(bytes([c]) + b'\x00' for c in s)
 
 
+STR_NEAR = 48 * MB              # of a program's text is copied and searched in one piece
+STR_FAR = 160 * MB              # and up to here a piece at a time; past it the result says the text was not all checked
+
+
+def far_hits(m, start, end, needles):
+    """Which of the needles (lower-case bytes) occur between start and end, in ASCII or UTF-16. Reads 16 MB at a
+    time with an overlap, so a program of any size is searched without being copied whole."""
+    found, left, pos = set(), set(needles), start
+    while pos < end and left:
+        piece = bytes(m[max(start, pos - 512):min(end, pos + 16 * MB)]).lower()
+        wide = b'\x00' in piece
+        for n in list(left):
+            if n in piece or wide and u16_variant(n) in piece:
+                found.add(n)
+                left.discard(n)
+        pos += 16 * MB
+    return found
+
+
 def contains_any(blob, needles):
     """needles are lower-case bytes; blob already lower-cased. Checks ASCII and UTF-16 forms."""
     hits = []
@@ -737,6 +757,11 @@ def level_of(score):
 
 
 def finalize(r):
+    if r.get('text_cut') and not (r['signed_valid'] and r.get('sig_discount', True)):
+        # A very large program whose text was not all searched. With a signature Windows trusts that is a detail;
+        # without one, the unread part is somewhere to hide, and the result says so.
+        r['text_cut'] = False
+        incomplete(r, f"only the first {human(STR_FAR)} of this program's text was checked")
     hard = sum(p for p, t, h in r['reasons'] if h)
     heur = sum(p for p, t, h in r['reasons'] if not h and p > 0)
     neg = sum(p for p, t, h in r['reasons'] if p < 0)
@@ -765,6 +790,8 @@ def finalize(r):
         v = 'Could not fully scan'
     elif r['signed_valid'] and r.get('trusted_signer'):
         v = 'Trusted (signed)'
+    elif s:
+        v = 'Low risk'                  # something was noted, though too little to call the file suspicious
     else:
         v = 'No threats found'
     r['verdict'] = v
@@ -827,6 +854,8 @@ def sniff(data, name=''):
             return 'iso'
         if diskimage.vhd_footer(data):          # a fixed-size .vhd is the bare disk with its mark at the very end
             return 'disk'
+        if ext in RAW_DISK_EXT and diskimage.raw_start(data):
+            return 'rawdisk'
     except Exception:
         pass
     if h[:4] == b'\xca\xfe\xba\xbe':
@@ -1086,7 +1115,7 @@ def cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-12.3'          # bump whenever detection rules change
+RULES_REV = '2026-12-13.1'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -1291,14 +1320,99 @@ def judge_url(r, url, what='downloaded from', exec_like=True):
     if re.fullmatch(r'[\d.]+', hn) or ':' in hn:
         add(r, 15, f'{what} a bare IP address ({hn}) instead of a named website')
     elif tld in BAD_TLDS and exec_like:
-        add(r, 15, f'{what} a ".{tld}" site - a domain ending heavily used for malware and scams')
+        add(r, 15, f'{what} a ".{tld}" site - an ending that often appears on threat lists')
         flat = hn.replace('-', '').replace('.', '')
         for b in BRANDS:
             if b.replace('-', '') in flat:
-                add(r, 25, f'{what} "{hn}", which imitates the brand "{b}" on a throw-away domain', True)
+                add(r, 25, f'{what} "{hn}", an address that uses the name "{b}" on a ".{tld}" site', True)
                 break
     if exec_like and any(a in hn for a in ABUSED_HOSTS):
         add(r, 8, f'{what} a file-sharing site where anyone can upload programs ({hn})')
+
+
+_streams_api = None
+STREAM_QUIET = {'zone.identifier', 'smartscreen'}       # written by Windows and browsers on a downloaded file
+
+
+def alt_streams(path):
+    """The file's alternate data streams as [(name, size)], without its main content. NTFS can keep any number of
+    extra streams under one file name. Explorer and `dir` do not show them, the file's size does not count them, and
+    a program or script kept in one can be run from there. [] when there are none, off Windows, or on a drive
+    without streams."""
+    global _streams_api
+    if not IS_WINDOWS:
+        return []
+    try:
+        import ctypes
+        from ctypes import wintypes
+        if _streams_api is None:
+            class Found(ctypes.Structure):
+                _fields_ = [('size', ctypes.c_longlong), ('name', ctypes.c_wchar * 296)]
+            k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+            k32.FindFirstStreamW.restype = wintypes.HANDLE
+            k32.FindFirstStreamW.argtypes = [wintypes.LPCWSTR, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+            k32.FindNextStreamW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+            k32.FindClose.argtypes = [wintypes.HANDLE]
+            _streams_api = (k32, Found)
+        k32, Found = _streams_api
+        d, out = Found(), []
+        h = k32.FindFirstStreamW(path, 0, ctypes.byref(d), 0)
+        if h is None or h == wintypes.HANDLE(-1).value:
+            return out
+        try:
+            while len(out) < 64:
+                if d.name != '::$DATA' and d.name.startswith(':'):
+                    out.append((d.name[1:].rsplit(':', 1)[0], d.size))
+                if not k32.FindNextStreamW(h, ctypes.byref(d)):
+                    break
+        finally:
+            k32.FindClose(h)
+        return out
+    except Exception:
+        return []
+
+
+def stream_hides_program(path):
+    """True when one of the file's alternate data streams starts like a program or a shortcut (Full scan uses this to
+    pick up a harmless-looking file that carries one)."""
+    return any(size >= 64 and name.lower() not in STREAM_QUIET and starts_like_program(f'{path}:{name}')
+               for name, size in alt_streams(path))
+
+
+def stream_checks(r, path, ctx):
+    """Looks inside the file's alternate data streams. A program, shortcut or script kept in one is checked like a
+    file of its own and reported with the file that carries it. Other streams (the "downloaded from" mark, notes
+    left by sync tools) are left alone unless their text does what a harmful script does."""
+    members = []
+    for name, size in alt_streams(path)[:16]:
+        if name.lower() in STREAM_QUIET or size < 16:
+            continue
+        try:
+            with open(f'{path}:{name}', 'rb') as f:
+                data = f.read(min(size, 64 * MB))
+        except OSError:
+            incomplete(r, f'could not read the alternate data stream "{name[:60]}" of this file')
+            continue
+        ctx['budget'] -= len(data)
+        kind = sniff(data, name)
+        named = kind in ('pe', 'lnk', 'script', 'urlfile') or ext_of(name) in DANGEROUS
+        text = kind == 'other' and size <= MB and b'\x00\x00\x00' not in data[:4096]
+        if not (named or text or kind in ('zip', '7z', 'rar', 'cab', 'ole', 'iso', 'disk', 'chm', 'class', 'onenote')):
+            continue
+        sub = new_result(f'{path}!:{name}', size)
+        if len(data) >= size:
+            listed_hash(sub, data)
+        analyze_blob(sub, name, data, ctx, 1, size=size, kind='script' if text else kind)
+        finalize(sub)
+        if named:
+            what = {'pe': 'program', 'lnk': 'shortcut'}.get(kind, 'script')
+            add(r, 30, f'a {what} is hidden in an alternate data stream of this file ("{name[:60]}")')
+            members.append(sub)
+        elif sub['score'] >= 20:
+            add(r, 15, f'an alternate data stream of this file ("{name[:60]}") holds something suspicious')
+            members.append(sub)
+    if members:
+        merge_members(r, members)
 
 
 def motw_checks(r, path):
@@ -1312,12 +1426,12 @@ def motw_checks(r, path):
         r['details']['downloaded from'] = host or '(source not recorded)'
         if ref:
             r['details']['download page'] = ref
-        exec_like = r['kind'] in ('pe', 'script', 'lnk', 'urlfile', 'zip', '7z', 'rar', 'iso', 'disk', 'ole', 'cab',
+        exec_like = r['kind'] in ('pe', 'script', 'lnk', 'urlfile', 'zip', '7z', 'rar', 'iso', 'disk', 'rawdisk', 'ole', 'cab',
                                   'onenote', 'chm', 'web') or ext_of(path) in DANGEROUS
         for u, w in ((host, 'downloaded from'), (ref, 'download started on')):
             if u and not u.startswith(('about:', 'blob:about')):
                 judge_url(r, u, w, exec_like)
-        if r['kind'] in ('iso', 'disk') or ext_of(path) in ('iso', 'img', 'vhd', 'vhdx'):
+        if r['kind'] in ('iso', 'disk', 'rawdisk') or ext_of(path) in ('iso', 'img', 'vhd', 'vhdx'):
             add(r, 15, 'disk image from the internet - often used to dodge Windows "downloaded file" warnings')
 
 
@@ -1600,15 +1714,23 @@ def analyze_pe(r, m, size, truncated=False):
                 pts, text = pts // 2, text + ' (normal for the .NET runtime built into single-file apps, so it counts less)'
             add(r, pts, text)
     # strings
-    blob = bytes(m[:min(str_end, 48 * MB)]).lower()
+    blob = bytes(m[:min(str_end, STR_NEAR)]).lower()
+    far = set()
+    if str_end > STR_NEAR:                          # a very large program: the rest is searched a piece at a time
+        far = far_hits(m, STR_NEAR, min(str_end, STR_FAR),
+                       {n for rule in STR_RULES for n in rule[2]} | {x.encode() for x in IOCS['strings']})
+        if str_end > STR_FAR:                       # said in the details; finalize() decides whether it matters
+            r['text_cut'] = True
+            d['text checked'] = f'the first {human(STR_FAR)} of {human(str_end)}'
     for pts, text, needles, need in STR_RULES:
         hits = contains_any(blob, needles)
+        hits += [n.decode('latin1') for n in needles if n in far and n.decode('latin1') not in hits]
         if bundle and hits == ['amsiscanbuffer']:
             continue                                # the .NET runtime asks antivirus (AMSI) to check what it loads
         if len(hits) >= need:
             add(r, pts, f'{text} ({", ".join(hits[:3])})')
     pup_checks(r, blob)
-    iocs = [s for s in IOCS['strings'] if s.encode() in blob]
+    iocs = [s for s in IOCS['strings'] if s.encode() in blob or s.encode() in far]
     if iocs:
         add(r, 45, f'contains markers of known malware ({", ".join(iocs[:3])})', True)
     # version info
@@ -3218,16 +3340,19 @@ def image_files(r, entries, read, ctx, depth):
     merge_members(r, members)
 
 
-def analyze_disk(r, data, ctx, depth, truncated=False):
+def analyze_disk(r, data, ctx, depth, truncated=False, raw=False):
     """Virtual hard disks (.vhd of both kinds, .vhdx). Windows mounts one on a double-click and shows its files like
     a folder's, so they are found the way Windows finds them (partition table, then FAT, exFAT or NTFS) and each is
-    checked. Nothing is mounted. Whatever cannot be followed is said, and the result is then never "No threats found"."""
-    add(r, 10, 'virtual hard disk file - sometimes used to smuggle malware past security warnings')
+    checked. Nothing is mounted. Whatever cannot be followed is said, and the result is then never "No threats found".
+    raw=True: a bare copy of a disk (.img and the like). Windows does not mount one on a double-click, so it gets no
+    points for being one; its files are checked the same way."""
+    if not raw:
+        add(r, 10, 'virtual hard disk file - sometimes used to smuggle malware past security warnings')
     if depth > MAX_NEST:
         bomb(r, f'archives nested more than {MAX_NEST} levels deep')
         return
     try:
-        files, notes = diskimage.files_in(data, lambda: ctx_expired(ctx))
+        files, notes = diskimage.files_in(data, lambda: ctx_expired(ctx), raw=raw)
     except Exception:
         incomplete(r, 'this disk image could not be opened, so its contents were not checked')
         return
@@ -3550,6 +3675,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         _incomplete(r, f'{kind.upper()} contents were not checked')
     elif kind == 'disk':
         analyze_disk(r, data, ctx, depth, truncated)
+    elif kind == 'rawdisk':
+        analyze_disk(r, data, ctx, depth, truncated, raw=True)
     elif kind == 'rtf':
         analyze_rtf(r, data, ctx, depth)
     elif kind == 'eml':
@@ -3676,6 +3803,8 @@ def analyze_file(path, ctx=None):
         add(r, 8, 'is a hidden file')
     location_checks(r, path)
     motw_checks(r, path)
+    if not r['error']:
+        stream_checks(r, path, ctx)
     ioc_checks(r, path)
     return r
 
@@ -3985,8 +4114,9 @@ def iter_files(root, max_depth=99, only_interesting=False, skip_dirs=None):
                         yield e.path
                     elif by_content:
                         st = e.stat(follow_symlinks=False)
-                        if st.st_size >= 64 and not getattr(st, 'st_file_attributes', 0) & _NOT_ON_DISK \
-                                and starts_like_program(e.path):
+                        if getattr(st, 'st_file_attributes', 0) & _NOT_ON_DISK:
+                            continue
+                        if st.st_size >= 64 and starts_like_program(e.path) or stream_hides_program(e.path):
                             yield e.path
                 except OSError:
                     pass

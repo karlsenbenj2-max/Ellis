@@ -2,6 +2,17 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **Hidden streams are checked.** Windows can keep extra content under a file's name that Explorer does not show (an "alternate data stream"). Ellis now looks there: a program, shortcut or harmful script hidden in one is reported with the file that carries it, and Full scan finds such files whatever they are called.
+- **Bare disk copies are opened.** `.img` and similar files made by disk-copying tools are opened like `.vhd` files and their contents checked.
+- **Very large programs are searched further** (160 MB of text, up from 48 MB). An unsigned program larger than that is shown as "Could not fully scan".
+- **"Low risk" in place of "No threats found"** for a file that has a reason against it but stays under Medium. "No threats found" now means nothing was noted at all.
+- **Two reasons reworded** to say what Ellis saw and nothing about anyone's intent: an address "uses the name" of a company (was "imitates the brand"), and a domain ending "often appears on threat lists" (was "heavily used for malware and scams").
+- **Automatic updates: the limit is stated beside the setting.** Ellis checks that an update is the file in the official GitHub release; it cannot check who published the release, because Ellis is not code-signed.
+- **Disk-image reading checked on real disks.** The reader for `.vhd` and `.vhdx` files was compared, file by file, against 18 real FAT, exFAT and NTFS images. Everything matched.
+- **Rewind (not switched on yet) made safe to switch on later:** a program that rewrites every file can no longer push the good saved versions out of the store, saving stops when the ransomware watch raises an alarm, and cloud-only files are never opened.
+
 ## 1.4.2
 
 - **New logo.** Ellis's icon is now a white tick on a rust rounded-square tile, the shape modern app icons use, in place of the shield. You'll see it on the taskbar, in the Start menu, in the tray (the tile still changes colour to show Ellis's state), in notifications, in the app window and in Setup.

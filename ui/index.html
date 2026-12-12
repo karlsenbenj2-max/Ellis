@@ -364,7 +364,7 @@
           </div>
           <div class="row">
             <div class="row-label"><label for="set-update">Check automatically</label>
-              <p class="hint">Once a day while Ellis is running. It waits while you are on mobile data or a metered connection, on battery saver, in a full-screen game or video, or while a scan runs. <b>Install automatically</b> updates silently only if you have already agreed to the same rules; if a new version changes them, Setup opens so you can read them first.</p></div>
+              <p class="hint">Once a day while Ellis is running. It waits while you are on mobile data or a metered connection, on battery saver, in a full-screen game or video, or while a scan runs. <b>Install automatically</b> updates silently only if you have already agreed to the same rules; if a new version changes them, Setup opens so you can read them first. Before installing, Ellis checks that the download is the file in the official GitHub release (its SHA-256). It cannot check who published that release, because Ellis is not code-signed, so anyone who took over the project's GitHub account could publish an update. <b>Tell me</b> leaves the decision with you.</p></div>
             <div class="row-ctl"><select id="set-update" data-setting="update_check"><option value="off">Off</option><option value="notify">Tell me</option><option value="auto">Install automatically</option></select></div>
           </div>
           <details class="update-notes" id="update-notes" hidden><summary>What's new</summary><pre id="update-notes-text"></pre></details>

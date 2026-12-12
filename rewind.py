@@ -13,7 +13,11 @@ After an incident (a burst flagged by the ransomware watch, between two times), 
 and restore() writes back the earlier contents, checks each against its SHA-256, and first stores the damaged
 version too, so a restore can itself be undone.
 
-Storage stays under a cap: the oldest versions are removed first, never a file's only version while it has room.
+Storage stays under a cap. Only a version that was replaced by a newer one at least `hold` seconds ago (a week by
+default) is ever removed, oldest first, and a file's newest version never is. So a program that rewrites every file
+cannot push the good versions out: when nothing may be removed the store is full and new versions are not kept
+(`full` counts them). Snapshots also stop while the store is frozen (freeze(), for the ransomware watch to call when
+it raises an alarm), files that are not on this PC (cloud-only, offline) are never opened, and links are not followed.
 Built and tested in throwaway folders; not yet switched on in the app."""
 import hashlib
 import json
@@ -26,7 +30,9 @@ import ransom
 
 MAX_FILE = 256 * 2 ** 20         # files larger than this are not versioned
 KEEP_VERSIONS = 5                # versions kept per file
+HOLD = 7 * 86400                 # a replaced version is kept at least this long, whatever the cap
 SKIP_DIRS = {'node_modules', '.git', '$recycle.bin', 'appdata'}
+NOT_ON_DISK = 0x400 | 0x1000 | 0x40000 | 0x400000    # a link, offline, or fetched from the cloud when opened
 
 
 def sha256(b):
@@ -34,13 +40,15 @@ def sha256(b):
 
 
 class Vault:
-    def __init__(self, root, cap_bytes, clock=time.time):
-        self.root, self.cap, self.clock = root, int(cap_bytes), clock
+    def __init__(self, root, cap_bytes, clock=time.time, hold=HOLD):
+        self.root, self.cap, self.clock, self.hold = root, int(cap_bytes), clock, hold
+        self.full = 0                      # versions not kept in the last snapshot because the store was full
         self.objects = os.path.join(root, 'objects')
         self.index_path = os.path.join(root, 'index.json')
         self.lock = threading.Lock()
         os.makedirs(self.objects, exist_ok=True)
-        self.index = self._load()          # norm path -> {'path', 'versions': [{sha, size, mtime_ns, taken}]}
+        self.index = self._load()          # norm path -> {'path', 'versions': [{sha, size, mtime_ns, taken, until}]}
+        self._used = sum(os.path.getsize(os.path.join(d, f)) for d, ds, fs in os.walk(self.objects) for f in fs)
 
     # ------------------------------------------------------------------ storage
     def _load(self):
@@ -66,10 +74,21 @@ class Vault:
         if not os.path.exists(p):
             os.makedirs(os.path.dirname(p), exist_ok=True)
             tmp = p + '.tmp'
+            packed = zlib.compress(data, 6)
             with open(tmp, 'wb') as f:
-                f.write(zlib.compress(data, 6))
+                f.write(packed)
             os.replace(tmp, p)
+            self._used += len(packed)
         return sha
+
+    def _drop(self, sha):
+        p = self._obj(sha)
+        try:
+            n = os.path.getsize(p)
+            os.remove(p)
+            self._used -= n
+        except OSError:
+            pass
 
     def _get(self, sha):
         with open(self._obj(sha), 'rb') as f:
@@ -79,23 +98,47 @@ class Vault:
         return data
 
     def used(self):
-        n = 0
-        for d, ds, fs in os.walk(self.objects):
-            n += sum(os.path.getsize(os.path.join(d, f)) for f in fs)
-        return n
+        return self._used
+
+    # ------------------------------------------------------------------ freezing
+    def _frozen_mark(self):
+        return os.path.join(self.root, 'frozen')
+
+    def frozen(self):
+        return os.path.exists(self._frozen_mark())
+
+    def freeze(self, why=''):
+        """Stops snapshots until thaw(). Called when files look as if they are being encrypted: what is on disk now
+        must not be saved over the good versions' place."""
+        with open(self._frozen_mark(), 'w', encoding='utf-8') as f:
+            f.write(f'{self.clock()} {why}'[:300])
+
+    def thaw(self):
+        try:
+            os.remove(self._frozen_mark())
+        except OSError:
+            pass
 
     # ------------------------------------------------------------------ snapshots
-    def snapshot(self, folders):
-        """Stores a version of every file that changed since its last one. Returns how many were stored."""
+    def snapshot(self, folders, stop=lambda: False):
+        """Stores a version of every file that changed since its last one. Returns how many were stored. Does nothing
+        while frozen. stop() is asked before each file, so the caller can end a long run early."""
         stored = 0
         with self.lock:
-            for top in folders:
-                for d, ds, fs in os.walk(top):
-                    ds[:] = [x for x in ds if x.lower() not in SKIP_DIRS and not x.startswith('.')]
-                    for f in fs:
-                        stored += self._version(os.path.join(d, f))
-            self._prune()
-            self._save()
+            if self.frozen():
+                return 0
+            self.full = 0
+            try:
+                for top in folders:
+                    for d, ds, fs in os.walk(top):
+                        ds[:] = [x for x in ds if x.lower() not in SKIP_DIRS and not x.startswith('.')]
+                        for f in fs:
+                            if stop():
+                                return stored
+                            stored += self._version(os.path.join(d, f))
+            finally:
+                self._prune()
+                self._save()
         return stored
 
     def _version(self, path):
@@ -105,45 +148,57 @@ class Vault:
             return 0
         if st.st_size > MAX_FILE or ransom.ext_of(path) not in ransom.PERSONAL_EXTS:
             return 0
+        if getattr(st, 'st_file_attributes', 0) & NOT_ON_DISK or os.path.islink(path):
+            return 0                               # opening a cloud-only file would download it
         k = os.path.normcase(path)
         e = self.index.setdefault(k, {'path': path, 'versions': []})
         vs = e['versions']
         if vs and vs[-1]['size'] == st.st_size and vs[-1]['mtime_ns'] == st.st_mtime_ns:
             return 0
+        if self._used >= self.cap:
+            self._prune()
+            if self._used >= self.cap:
+                self.full += 1                     # nothing may be removed yet: the versions already kept stay
+                if not vs:
+                    del self.index[k]
+                return 0
         data = ransom.read_head(path, st.st_size + 1)
         if data is None or len(data) != st.st_size:
+            if not vs:
+                del self.index[k]
             return 0                               # changed or unreadable while reading: next time
         sha = self._put(data)
         if vs and vs[-1]['sha'] == sha:
             vs[-1].update(size=st.st_size, mtime_ns=st.st_mtime_ns)
             return 0
-        vs.append({'sha': sha, 'size': st.st_size, 'mtime_ns': st.st_mtime_ns, 'taken': self.clock()})
-        del vs[:-KEEP_VERSIONS]
+        now = self.clock()
+        if vs:
+            vs[-1]['until'] = now                  # when it stopped being the newest: the hold counts from here
+        vs.append({'sha': sha, 'size': st.st_size, 'mtime_ns': st.st_mtime_ns, 'taken': now})
         return 1
 
+    def _live(self):
+        return {v['sha'] for e in self.index.values() for v in e['versions']}
+
     def _prune(self):
-        """Removes the oldest versions until the store fits the cap. A file's newest version goes last."""
-        live = {v['sha'] for e in self.index.values() for v in e['versions']}
+        """Removes saved copies nothing refers to, then, while the store is over its cap, the oldest versions that may
+        go: replaced at least `hold` seconds ago, or beyond KEEP_VERSIONS and past the hold. Never a newest version."""
+        live = self._live()
         for d, ds, fs in os.walk(self.objects):
             for f in fs:
                 if f.endswith('.z') and f[:-2] not in live:
-                    os.remove(os.path.join(d, f))
-        while self.used() > self.cap:
-            older = [(v['taken'], k, i) for k, e in self.index.items() for i, v in enumerate(e['versions'])
-                     if len(e['versions']) > 1]
-            if not older:
-                older = [(e['versions'][0]['taken'], k, 0) for k, e in self.index.items() if e['versions']]
-            if not older:
-                break
-            t, k, i = min(older)
-            sha = self.index[k]['versions'].pop(i)['sha']
-            if not self.index[k]['versions']:
-                del self.index[k]
-            if sha not in {v['sha'] for e in self.index.values() for v in e['versions']}:
-                try:
-                    os.remove(self._obj(sha))
-                except OSError:
-                    pass
+                    self._drop(f[:-2])
+        now = self.clock()
+        may_go = sorted((v.get('until', v['taken']), k, v['sha']) for k, e in self.index.items()
+                        for v in e['versions'][:-1] if now - v.get('until', v['taken']) >= self.hold)
+        for until, k, sha in may_go:
+            vs = self.index[k]['versions']
+            extra = len(vs) > KEEP_VERSIONS
+            if self._used <= self.cap and not extra:
+                continue
+            vs[:] = [v for v in vs[:-1] if v['sha'] != sha] + vs[-1:]
+            if sha not in self._live():
+                self._drop(sha)
 
     # ------------------------------------------------------------------ recovery
     def plan(self, start, end):
