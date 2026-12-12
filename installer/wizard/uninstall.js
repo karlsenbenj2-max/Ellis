@@ -15,7 +15,7 @@
     const tasks = (f) => ['Close Ellis', 'Remove start-with-Windows entry', 'Remove tripwire files', 'Remove shortcuts',
       'Remove program files', 'Remove from Apps in Settings'].map((label, i) => ({ key: 'k' + i, label, state: f * 6 > i + 1 ? 'ok' : (f * 6 > i ? 'run' : 'wait') }));
     return {
-      info: async () => ({ version: '1.3.0', dir: 'C:\\Users\\you\\AppData\\Local\\Programs\\Ellis',
+      info: async () => ({ version: '1.4.0', dir: 'C:\\Users\\you\\AppData\\Local\\Programs\\Ellis',
         data_dir: 'C:\\Users\\you\\AppData\\Local\\Ellis', data_exists: true, quarantine_count: 3,
         hardening: q.get('hardening') ? { backup: true, script: true, folder: 'C:\\Users\\you\\AppData\\Local\\Ellis\\hardening' } : null,
         running: q.get('running') ? 1 : 0, log: 'C:\\Users\\you\\AppData\\Local\\Temp\\Ellis-uninstall.log' }),

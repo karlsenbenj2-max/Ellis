@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.4.0
 
 - **Full scan goes by what a file is, not only by its name.** A program or shortcut saved under another ending, such as `photo.jpg`, is now found and checked: Full scan reads the first bytes of every file. It also goes through folders it used to skip (`node_modules`, `.git`, `__pycache__`), because any program can make a folder with such a name. Full scan takes longer because of this. The other scan types are unchanged.
 - **Looks inside more kinds of file.** Virtual hard disks (`.vhd`, `.vhdx`), old-format tar archives, files embedded in RTF documents, and e-mail files (`.eml`) with their attachments are now opened and their contents checked. When Ellis cannot read part of one, the result says "Could not fully scan" and never "No threats found".
