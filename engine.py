@@ -444,8 +444,102 @@ def _opener(same_host):
     return urllib.request.build_opener(urllib.request.HTTPSHandler(context=_tls_context()), _SafeRedirect(same_host))
 
 
-_open_https = _opener(False).open           # https only (nothing that carries a key uses this one)
-_open_same_host = _opener(True).open        # requests carrying a key: same host only
+def _windows_fetch_roots(host, port=443):
+    """Asks Windows to build the certificate chain of host, which makes Windows fetch a trusted root it does not have
+    on this PC yet. Windows keeps only the roots it has needed so far and gets the others from Microsoft on demand;
+    Python sees only the ones already here, so a server under a root this PC never met fails with "unable to get
+    local issuer certificate" although every browser accepts it. Nothing is trusted because of this call: it only
+    lets Windows add what Microsoft's own root programme lists, and the connection is then checked again in full.
+    To read the chain, one handshake is made without checking it and closed at once; no request is sent on it."""
+    if os.name != 'nt':
+        return False
+    import ssl, socket, ctypes
+    from ctypes import wintypes
+    look = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    look.check_hostname, look.verify_mode = False, ssl.CERT_NONE
+    with socket.create_connection((host, port), timeout=20) as sock:
+        with look.wrap_socket(sock, server_hostname=host) as tls:
+            chain = [bytes(c) for c in (tls.get_unverified_chain() or [])] if hasattr(tls, 'get_unverified_chain') \
+                else [tls.getpeercert(True)]
+    if not chain or not chain[0]:
+        return False
+
+    class Usage(ctypes.Structure):
+        _fields_ = [('cUsageIdentifier', wintypes.DWORD), ('rgpszUsageIdentifier', ctypes.c_void_p)]
+
+    class Match(ctypes.Structure):
+        _fields_ = [('dwType', wintypes.DWORD), ('Usage', Usage)]
+
+    class Para(ctypes.Structure):
+        _fields_ = [('cbSize', wintypes.DWORD), ('RequestedUsage', Match)]
+
+    c32 = ctypes.WinDLL('crypt32', use_last_error=True)
+    c32.CertOpenStore.restype = ctypes.c_void_p
+    c32.CertOpenStore.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p]
+    c32.CertAddEncodedCertificateToStore.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.c_char_p, wintypes.DWORD,
+                                                     wintypes.DWORD, ctypes.c_void_p]
+    c32.CertCreateCertificateContext.restype = ctypes.c_void_p
+    c32.CertCreateCertificateContext.argtypes = [wintypes.DWORD, ctypes.c_char_p, wintypes.DWORD]
+    c32.CertGetCertificateChain.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                                            ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+    c32.CertFreeCertificateChain.argtypes = [ctypes.c_void_p]
+    c32.CertFreeCertificateContext.argtypes = [ctypes.c_void_p]
+    c32.CertCloseStore.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+    enc = 0x10001                                               # X.509 and PKCS #7
+    store = c32.CertOpenStore(ctypes.c_void_p(2), 0, None, 0, None)     # a store in memory, for the intermediates
+    leaf = c32.CertCreateCertificateContext(enc, chain[0], len(chain[0]))
+    built = ctypes.c_void_p()
+    try:
+        if not store or not leaf:
+            return False
+        for der in chain[1:]:
+            c32.CertAddEncodedCertificateToStore(store, enc, der, len(der), 4, None)
+        para = Para()
+        para.cbSize = ctypes.sizeof(Para)
+        return bool(c32.CertGetCertificateChain(None, leaf, None, store, ctypes.byref(para), 0, None, ctypes.byref(built)))
+    finally:
+        if built:
+            c32.CertFreeCertificateChain(built)
+        if leaf:
+            c32.CertFreeCertificateContext(leaf)
+        if store:
+            c32.CertCloseStore(store, 0)
+
+
+def _missing_root(err):
+    """True when err is a failed certificate check of the kind a root missing from this PC gives."""
+    import ssl
+    why = getattr(err, 'reason', err)
+    return isinstance(why, ssl.SSLCertVerificationError) and getattr(why, 'verify_code', None) in (19, 20, 21)
+
+
+def _open_checked(same_host):
+    """An opener's open(req, timeout=...). When the certificate check fails for want of a root, Windows is asked to
+    fetch it and the request is made once more with the store read afresh. The check is never skipped or loosened:
+    if it fails again, the first error is raised."""
+    box = [_opener(same_host)]
+
+    def open_(req, timeout=60):
+        try:
+            return box[0].open(req, timeout=timeout)
+        except OSError as e:
+            if not _missing_root(e):
+                raise
+            url = urllib.parse.urlsplit(req.full_url if hasattr(req, 'full_url') else str(req))
+            try:
+                _windows_fetch_roots(url.hostname, url.port or 443)
+            except Exception:
+                raise e from None
+            box[0] = _opener(same_host)                 # reads Windows' store again
+            try:
+                return box[0].open(req, timeout=timeout)
+            except OSError as again:
+                raise (e if _missing_root(again) else again) from None
+    return open_
+
+
+_open_https = _open_checked(False)          # https only (nothing that carries a key uses this one)
+_open_same_host = _open_checked(True)       # requests carrying a key: same host only
 
 
 def scrub_secret(text, *secrets):
