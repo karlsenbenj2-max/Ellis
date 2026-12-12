@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.5.1
 
 - **Fixed:** the threat lists could show "URLhaus: failed (certificate verify failed: unable to get local issuer certificate)" with a valid key. Windows keeps only the certificate authorities it has needed so far and fetches the others from Microsoft when asked; Ellis only saw the ones already on the PC, and read them once at start. When a certificate check fails for that reason, Ellis now asks Windows to fetch the missing authority and tries once more. The check itself is never skipped: if it fails again, the update fails as before. Windows may contact Microsoft for the certificate; Ellis contacts nothing new.
 - **Fixed:** Ellis warned about itself ("unsigned program from a user folder went online: Ellis.exe") when it fetched its threat lists or checked for an update. Ellis's own running program is no longer reported for going online. A connection from it to a listed malware server or a suspicious port is still reported, and so is any other program, whatever it is called.
