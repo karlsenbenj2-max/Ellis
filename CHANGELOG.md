@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.4.3
 
 - **Hidden streams are checked.** Windows can keep extra content under a file's name that Explorer does not show (an "alternate data stream"). Ellis now looks there: a program, shortcut or harmful script hidden in one is reported with the file that carries it, and Full scan finds such files whatever they are called.
 - **Bare disk copies are opened.** `.img` and similar files made by disk-copying tools are opened like `.vhd` files and their contents checked.
