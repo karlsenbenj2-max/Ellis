@@ -1442,7 +1442,11 @@ async function setRealtime(on) {
   sw.disabled = true;
   const r = await call('set_realtime', !!on);
   sw.disabled = false;
-  if (!isOk(r)) { notice('high', 'Could not switch real-time protection ' + (on ? 'on' : 'off') + ': ' + errText(r)); return; }
+  if (!isOk(r)) {
+    if (r && r.error === 'cancelled') { sw.checked = !on; return; }
+    notice('high', 'Could not switch real-time protection ' + (on ? 'on' : 'off') + ': ' + errText(r));
+    return;
+  }
   if (S.state) S.state.realtime_on = typeof r.on === 'boolean' ? r.on : !!on;
   mark('realtime', 'side', 'overview');
   refreshState();
@@ -1451,7 +1455,7 @@ async function setRealtime(on) {
 async function saveSetting(key, value, input) {
   const r = await call('set_setting', key, value);
   if (!isOk(r)) {
-    notice('high', 'Could not save the setting: ' + errText(r));
+    if (!(r && r.error === 'cancelled')) notice('high', 'Could not save the setting: ' + errText(r));
     if (input && input.type === 'checkbox') input.checked = !value;
     return false;
   }
@@ -1684,7 +1688,7 @@ async function restoreFlow(items) {
   for (const m of items) {
     const r = await call('quarantine_restore', m.id);
     if (isOk(r)) notice('low', 'Restored ' + m.name + (r.dest ? ' to ' + r.dest : '') + '.');
-    else notice('high', 'Could not restore ' + m.name + ': ' + errText(r));
+    else if (!(r && r.error === 'cancelled')) notice('high', 'Could not restore ' + m.name + ': ' + errText(r));
   }
   G.q.clear();
   await Promise.all([refreshQuarantine(), refreshState()]);
@@ -4245,7 +4249,7 @@ async function allowFlow(item) {
   });
   if (!ok) return;
   const r = await call('allow_item', item.id);
-  if (!isOk(r)) { notice('high', 'Could not allow the file: ' + errText(r)); return; }
+  if (!isOk(r)) { if (!(r && r.error === 'cancelled')) notice('high', 'Could not allow the file: ' + errText(r)); return; }
   item.allowed_level = item.level;
   item.allowed = true;
   item.level = 'clean';

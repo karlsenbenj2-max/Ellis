@@ -4,6 +4,7 @@
 import os, re, json, time, ctypes, struct, shutil, hashlib, threading, subprocess, datetime, collections
 from ctypes import wintypes
 import engine as E
+import seal
 import syscheck as S
 import elevate as V
 import singularity as SG
@@ -92,11 +93,16 @@ def unprotect_secret(value):
 
 def load_settings():
     s = dict(DEFAULTS)
+    state = seal.check(SETTINGS_FILE)
     try:
         with open(SETTINGS_FILE, encoding='utf-8') as f:
             s.update(json.load(f))
     except (OSError, ValueError):
         pass
+    if state == seal.CHANGED:                   # still used (it holds the keys and every choice), but the user is told
+        seal.note(SETTINGS_FILE, 'settings')
+    if state != seal.OK:
+        seal.seal_now(SETTINGS_FILE)
     plain = [k for k in SECRET_SETTINGS if isinstance(s.get(k), str) and s[k] and not s[k].startswith(SECRET_PREFIX)]
     for k in SECRET_SETTINGS:
         s[k] = unprotect_secret(s.get(k))
@@ -171,21 +177,42 @@ def scrub_stored_secrets(keys):
         pass
 
 
+def _old_plain_keys(d):
+    """(settings read from an earlier data folder, the names of the API keys it holds in plain text)."""
+    try:
+        with open(os.path.join(d, 'settings.json'), encoding='utf-8') as f:
+            old = json.load(f)
+    except (OSError, ValueError):
+        return None, []
+    if not isinstance(old, dict):
+        return None, []
+    return old, [k for k in SECRET_SETTINGS if isinstance(old.get(k), str) and old[k].strip()
+                 and not old[k].startswith(SECRET_PREFIX)]
+
+
 def old_plain_key_folders():
-    """Data folders from Ellis's earlier names whose settings file still holds an API key in plain text. Ellis copies
-    such a folder and leaves the original as it was, so the key stays readable there until the person deletes it.
-    Looked at only; never changed."""
-    out = []
+    """Data folders from Ellis's earlier names whose settings file still holds an API key in plain text."""
+    return [d for d in E.OLD_APP_DIRS if _old_plain_keys(d)[1]]
+
+
+def blank_old_plain_keys():
+    """Takes plain-text API keys out of the settings file in data folders from Ellis's earlier names. Ellis copied
+    such a folder when it was renamed and keeps its own encrypted copy of the keys, so the readable copy left behind
+    serves nothing. Only the key values are emptied; every other setting and file there stays as it was.
+    Returns (folders cleaned, folders that could not be written)."""
+    done, failed = [], []
     for d in E.OLD_APP_DIRS:
-        try:
-            with open(os.path.join(d, 'settings.json'), encoding='utf-8') as f:
-                old = json.load(f)
-        except (OSError, ValueError):
+        old, keys = _old_plain_keys(d)
+        if not keys:
             continue
-        if isinstance(old, dict) and any(isinstance(old.get(k), str) and old[k].strip()
-                                         and not old[k].startswith(SECRET_PREFIX) for k in SECRET_SETTINGS):
-            out.append(d)
-    return out
+        for k in keys:
+            old[k] = ''
+        try:
+            _write_synced(os.path.join(d, 'settings.json'), json.dumps(old, indent=1))
+            done.append(d)
+        except OSError:
+            failed.append(d)
+    return done, failed
 
 
 def save_settings(s):
@@ -200,7 +227,7 @@ def save_settings(s):
                                      'key, so it was not saved. It works until Ellis closes; add it again after that.')
     # written whole and then swapped in: a crash or a full disk mid-write must not leave half a file, which would
     # read back as "no settings" and lose both keys along with everything else
-    _write_synced(SETTINGS_FILE, json.dumps(out, indent=1))
+    _write_synced(SETTINGS_FILE, json.dumps(out, indent=1), sealed=True)
 
 
 LOG_MAX = 2 * 1024 * 1024                      # events.log is renamed to events.old.log past 2 MB, so it never grows forever
@@ -458,6 +485,12 @@ def _restored_path():
 
 
 def _restored_load():
+    state = seal.check(_restored_path())
+    if state == seal.CHANGED:                   # an entry here stops automatic quarantine of that file: not believed
+        seal.note(_restored_path(), seal.set_aside(_restored_path()))
+        return {}
+    if state == seal.UNSEALED:
+        seal.seal_now(_restored_path())
     try:
         with open(_restored_path(), encoding='utf-8') as f:
             d = json.load(f)
@@ -470,7 +503,7 @@ def _restored_save(d):
     keep = dict(sorted(d.items(), key=lambda kv: str(kv[1]))[-RESTORED_MAX:])
     try:
         os.makedirs(E.APP_DIR, exist_ok=True)
-        _write_synced(_restored_path(), json.dumps(keep))
+        _write_synced(_restored_path(), json.dumps(keep), sealed=True)
     except OSError:
         pass
 
@@ -501,14 +534,23 @@ class _Changed(Exception):
 CHANGED_MSG = ('the file changed after it was scanned, so Ellis left it where it is. Scan it again, then decide.')
 
 
-def _write_synced(path, data):
+def _write_synced(path, data, sealed=False):
     """Writes a small file so that it is really on the disk before the caller goes on (a power cut right after
-    quarantine removes the original must not leave an empty copy behind)."""
+    quarantine removes the original must not leave an empty copy behind). sealed=True also records its fingerprint
+    (seal.py), for the files Ellis checks were not changed by something else."""
     tmp = path + '.tmp'
-    with open(tmp, 'w', encoding='utf-8') as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
+    if sealed:
+        raw = data.encode('utf-8')
+        with open(tmp, 'wb') as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        seal.about_to_write(path, raw)
+    else:
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
     os.replace(tmp, path)
 
 

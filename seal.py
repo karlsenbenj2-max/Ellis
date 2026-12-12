@@ -1,0 +1,176 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Riza Karlsen
+"""Notices when one of Ellis's own files was changed by something other than Ellis.
+
+Ellis keeps a few small files that decide what it stays quiet about: the allow list, the settings, the list of files
+the user restored, and the cache of files already found clean. Any program running as the user can write to them.
+Each time Ellis writes one of them it also writes "<file>.seal": a keyed fingerprint (HMAC-SHA256) of the content. The
+key is 32 random bytes kept in the data folder, encrypted by Windows for this user account (DPAPI). When Ellis reads
+the file back and the fingerprint does not fit, the file was changed outside Ellis, and the caller decides what to do.
+
+What this does and does not give: an edit made with a text editor, a script or a copied-in file is noticed. A program
+that runs as the user and was written to attack Ellis can ask Windows for the key, as with anything else kept for the
+user without a password, and it can delete the key and every seal, which looks the same as a first start. So this
+raises the bar; it is not a lock.
+
+Off unless a program switches it on (ENABLED): the app and ellis-scan do, on Windows only. The seal file keeps the
+fingerprints of the last two versions, and is written before the file is swapped in, so another Ellis process reading
+at that moment, or a crash between the two writes, does not look like a change."""
+import base64
+import hashlib
+import hmac
+import os
+import time
+
+ENABLED = False
+KEY_NAME = '.seal-key'
+PREFIX = 'dpapi:'
+OK, CHANGED, UNSEALED = 'ok', 'changed', 'unsealed'
+EVENTS = []                                     # (path, what was done about it), for the app to tell the user once
+_key = {}
+
+
+def active():
+    return ENABLED and os.name == 'nt'
+
+
+def _dpapi(data, encrypt):
+    import ctypes
+    from ctypes import wintypes
+
+    class Blob(ctypes.Structure):
+        _fields_ = [('cbData', wintypes.DWORD), ('pbData', ctypes.POINTER(ctypes.c_char))]
+
+    crypt32, k32 = ctypes.WinDLL('crypt32'), ctypes.WinDLL('kernel32')
+    k32.LocalFree.argtypes = [ctypes.c_void_p]
+    buf = ctypes.create_string_buffer(data, len(data))
+    ent = ctypes.create_string_buffer(b'Ellis seal', 10)
+    blob_in = Blob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    entropy = Blob(10, ctypes.cast(ent, ctypes.POINTER(ctypes.c_char)))
+    out = Blob()
+    fn = crypt32.CryptProtectData if encrypt else crypt32.CryptUnprotectData
+    if not fn(ctypes.byref(blob_in), None, ctypes.byref(entropy), None, None, 0x1, ctypes.byref(out)):
+        raise OSError(ctypes.GetLastError(), 'DPAPI failed')
+    try:
+        return ctypes.string_at(out.pbData, out.cbData)
+    finally:
+        k32.LocalFree(ctypes.cast(out.pbData, ctypes.c_void_p))
+
+
+def _key_for(folder, create):
+    """The key kept in this data folder, or None. It is made only when Ellis first writes a sealed file."""
+    if folder in _key:
+        return _key[folder]
+    p = os.path.join(folder, KEY_NAME)
+    key = None
+    try:
+        with open(p, encoding='ascii') as f:
+            text = f.read().strip()
+        if text.startswith(PREFIX):
+            key = _dpapi(base64.b64decode(text[len(PREFIX):]), False)
+            if len(key) != 32:
+                key = None
+    except (OSError, ValueError):
+        key = None
+    if key is None and create:              # none yet, or one this account cannot read: start again with a new one
+        try:
+            key = os.urandom(32)
+            tmp = p + '.tmp'
+            with open(tmp, 'w', encoding='ascii') as f:
+                f.write(PREFIX + base64.b64encode(_dpapi(key, True)).decode('ascii'))
+            os.replace(tmp, p)
+        except OSError:
+            key = None
+    if key is not None:
+        _key[folder] = key
+    return key
+
+
+def _mac(key, data):
+    return hmac.new(key, data, hashlib.sha256).hexdigest()
+
+
+def _read_seal(path):
+    try:
+        with open(path + '.seal', encoding='ascii') as f:
+            return [x for x in f.read().split() if len(x) == 64][:2]
+    except (OSError, ValueError):
+        return None
+
+
+def about_to_write(path, data):
+    """Call with the exact bytes (or text, written as UTF-8) just before the file is swapped in."""
+    if not active():
+        return
+    key = _key_for(os.path.dirname(path), True)
+    if key is None:
+        return
+    if isinstance(data, str):
+        data = data.encode('utf-8')
+    new = _mac(key, data)
+    old = (_read_seal(path) or [''])[0]
+    try:
+        tmp = path + '.seal.tmp'
+        with open(tmp, 'w', encoding='ascii') as f:
+            f.write(new + ('\n' + old if old and old != new else '') + '\n')
+        os.replace(tmp, path + '.seal')
+    except OSError:
+        pass
+
+
+def seal_now(path):
+    """Seals the file as it is on disk (a file from before sealing began, or one the user has accepted)."""
+    try:
+        with open(path, 'rb') as f:
+            about_to_write(path, f.read())
+    except OSError:
+        pass
+
+
+def check(path):
+    """OK: the file is as Ellis wrote it, or there is no file. UNSEALED: sealing has not begun in this folder (first
+    start of a version that seals), so there is nothing to compare with. CHANGED: it differs from what Ellis wrote, or
+    its seal is gone although sealing had begun."""
+    if not active() or not os.path.exists(path):
+        return OK
+    folder = os.path.dirname(path)
+    if not os.path.exists(os.path.join(folder, KEY_NAME)):
+        return UNSEALED
+    key = _key_for(folder, False)
+    if key is None:
+        return CHANGED                          # the key cannot be read (copied from another PC or account, or damaged)
+    for attempt in range(2):
+        try:
+            with open(path, 'rb') as f:
+                mac = _mac(key, f.read())
+        except OSError:
+            return OK                           # unreadable right now: the caller's own reading will deal with it
+        if mac in (_read_seal(path) or []):
+            return OK
+        if attempt == 0:
+            time.sleep(0.15)                    # another Ellis process may be in the middle of writing it
+    return CHANGED
+
+
+def set_aside(path):
+    """Moves a changed file out of use, next to where it was, and returns the new path (None if that failed)."""
+    dest = f'{path}.changed-{time.strftime("%Y%m%d-%H%M%S")}'
+    try:
+        os.replace(path, dest)
+    except OSError:
+        return None
+    try:
+        os.remove(path + '.seal')
+    except OSError:
+        pass
+    return dest
+
+
+def note(path, what):
+    EVENTS.append((path, what))
+
+
+def take_events():
+    out = EVENTS[:]
+    del EVENTS[:]
+    return out

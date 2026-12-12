@@ -49,6 +49,7 @@ This repository contains no live malware or working exploits. Detection rules an
 ## What it does
 
 - **Scans files and folders** (Downloads, Desktop, start-up folders, or anything you pick) and rates each one, with the reasons.
+- **Full scan goes by content**: on every drive it checks the file types malware uses, and also any program or shortcut saved under another ending, such as `photo.jpg`.
 - **Checks Windows**: weak security settings, start-up entries, services, scheduled tasks, drivers, browser extensions and browser policies, plus traces of "ClickFix" copy-and-paste attacks.
 - **Real-time alerts (optional)**: watches the folders you choose and warns when something new and risky appears, including on USB sticks and SD cards.
 - **Aegis learned check**: a small model built into Ellis compares each program's structure with millions of known clean and malicious programs. It runs offline, adds a reason with its points, and never acts on its own. Details and measured error rates are in [DETECTIONS.md](DETECTIONS.md#aegis-learned-check).
@@ -59,6 +60,7 @@ This repository contains no live malware or working exploits. Detection rules an
 - **Harden Windows (optional)**: applies recommended Windows security settings only when you click Apply. It asks for administrator permission and saves your previous settings first, so Undo puts them back. Two things Undo leaves as they are: SMBv1 and PowerShell 2.0 stay removed, and a Windows protection that Apply switched on is never switched off again (you can do that yourself in Windows Security).
 - **Tools**: check a link without opening it, start a Microsoft Defender Offline scan, and see recommended add-ons from their official stores.
 - **Updates**: Settings > Updates checks the official GitHub releases, and **Update now** installs a newer version after checking its SHA-256 against the release's `SHA256.txt`. That shows the download is the file in the official release; Ellis is not code-signed, so it cannot show who published the release. Automatic daily checks are off until you turn them on.
+- **Guards its own choices**: before Ellis restores or allows a file rated High or Critical, or switches a protection off, Windows asks once more in a box outside the app. Ellis also notices when its allow list, settings or list of clean files were changed by something other than Ellis, and stops trusting the changed list. This catches hand edits and simple scripts; a program built to attack Ellis under your account can still get past it.
 - **Light on your PC**: scans run at low priority, pause while you type, and skip files that haven't changed since they were found clean.
 
 ## Screenshots

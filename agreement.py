@@ -10,7 +10,7 @@ import hashlib
 import os
 import time
 
-TERMS_VERSION = '3'
+TERMS_VERSION = '4'
 
 TITLE = 'Do you agree to these rules?'
 

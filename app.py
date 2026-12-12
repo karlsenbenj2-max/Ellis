@@ -97,6 +97,7 @@ import tzday as TZ          # noqa: E402  (time zones: when the daily check's da
 import streak as SK         # noqa: E402  (the signed daily-check record behind the streak)
 import elevate as V         # noqa: E402  (full paths of Windows programs, PowerShell from memory)
 import agreement            # noqa: E402  (the "Do you agree to these rules?" screen)
+import seal                 # noqa: E402  (notices changes made to Ellis's own files by something else)
 
 UI_DIR = os.path.join(BUNDLE, 'ui')
 UI_INDEX = os.path.join(UI_DIR, 'index.html')
@@ -220,6 +221,26 @@ def be_gentle():
         k.SetProcessInformation(h, 4, ctypes.byref(pt), ctypes.sizeof(pt))     # 4 = ProcessPowerThrottling
     except Exception:
         pass
+
+
+def native_confirm(title, text):
+    """A Yes/No question in a Windows box of its own, outside the page; No is the default. The page is only a view:
+    an action that lowers protection is confirmed here as well, so nothing that got into the page could do it alone."""
+    try:
+        MB_YESNO, MB_WARNING, MB_DEFBUTTON2, MB_TASKMODAL, MB_SETFOREGROUND, MB_TOPMOST = 4, 0x30, 0x100, 0x2000, 0x10000, 0x40000
+        return ctypes.windll.user32.MessageBoxW(None, text, title, MB_YESNO | MB_WARNING | MB_DEFBUTTON2 | MB_TASKMODAL
+                                                | MB_SETFOREGROUND | MB_TOPMOST) == 6
+    except Exception:
+        return False
+
+
+# Settings whose switching off lowers protection: the change is confirmed outside the page (Core.confirm).
+PROTECTIVE_SETTINGS = {'defender': 'the Microsoft Defender double-check', 'auto_quarantine': 'automatic quarantine of known malware',
+                       'rt_files': 'the watch on new files', 'rt_processes': 'the watch on programs that start',
+                       'rt_network': 'the watch on network connections', 'rt_persistence': 'the watch on start-up entries',
+                       'rt_clickfix': 'the watch for pasted commands', 'rt_defender': 'the watch on Microsoft Defender',
+                       'rt_ransom': 'the ransomware watch', 'rt_usb': 'the watch on USB drives',
+                       'realtime': 'real-time protection'}
 
 
 def quick_targets(settings=None):
@@ -790,6 +811,15 @@ ConvertTo-Json -Compress -InputObject $o
             if key == 'trusted_launchers':
                 return {'ok': False, 'error': 'List up to 10 signer names, separated by ";", each under 100 characters.'}
             return {'ok': False, 'error': f'{key} must be one of: {", ".join(P.CHOICES[key])}'}
+        with self.lock:
+            was = self.settings.get(key)
+        if key in PROTECTIVE_SETTINGS and value is False and was is not False and not self.confirm(
+                'Ellis: turn this protection off?', f'Turn off {PROTECTIVE_SETTINGS[key]}?\n\nChoose Yes only if you asked for this yourself.'):
+            return {'ok': False, 'error': 'cancelled'}
+        if key == 'trusted_launchers' and value and value != was and not self.confirm(
+                'Ellis: trust these signers?', 'Alerts about suspicious commands from programs signed by these names will be shown '
+                f'as information only:\n\n{value}\n\nChoose Yes only if you entered this yourself.'):
+            return {'ok': False, 'error': 'cancelled'}
         if key == 'explorer_menu':
             try:
                 P.set_explorer_menu(value, scan_command(), f'{sys.executable},0' if FROZEN else '')
@@ -909,6 +939,12 @@ ConvertTo-Json -Compress -InputObject $o
         return {'ok': True, 'on': self.realtime_on() if on else False}
 
     # ------------------------------------------------------------------ scanning
+    def confirm(self, title, text):
+        """Asks outside the page (native_confirm). With no window there is no page to doubt, so the answer is yes."""
+        if not self.window or self.smoke:
+            return True
+        return native_confirm(title, text)
+
     def pick(self, folder):
         if not self.window:
             return None
@@ -986,7 +1022,7 @@ ConvertTo-Json -Compress -InputObject $o
                     r['verdict'] += ' - QUARANTINED' if ok else ' (quarantine failed)'
                     r['_quarantined'] = ok
                     if ok:
-                        self.notice('high', f'{r["name"]} is known malware and was moved into quarantine.')
+                        self.notice('high', f'{r["name"]} matches known malware and was moved into quarantine.')
                 if r['level'] in ('medium', 'high', 'critical'):
                     P.history_add(r['level'], f'{label}: {r["name"]} - {r["verdict"]} ({r["score"]}/100)',
                                   E.report(r), r['path'], 'scan')
@@ -998,7 +1034,7 @@ ConvertTo-Json -Compress -InputObject $o
                 else:
                     tg = targets
                     if tg is None:
-                        tg = quick_targets(self.settings) if kind == 'quick' else [(d, 99, True) for d in drives()]
+                        tg = quick_targets(self.settings) if kind == 'quick' else [(d, 99, E.BY_CONTENT) for d in drives()]
                     last = 0.0
                     for p in gather(tg, cancel):
                         files.append(p)
@@ -1669,6 +1705,11 @@ ConvertTo-Json -Compress -InputObject $o
                 sha = h.hexdigest()
             except OSError as e:
                 return {'ok': False, 'error': f'Could not read the file to allow it: {e.strerror or e}'}
+        if r and (r.get('known_malware') or r.get('level') in ('High', 'Critical')) and not self.confirm(
+                'Ellis: allow this file?', f'{path}\n\nEllis rated this file {r.get("level") or "risky"}'
+                + (' and it matches known malware' if r.get('known_malware') else '') + '. Once allowed, Ellis stops '
+                'warning about it.\n\nChoose Yes only if you asked for this yourself and are sure the file is safe.'):
+            return {'ok': False, 'error': 'cancelled'}
         x = E.allow_add('file', path, sha, (r or {}).get('verdict', ''))
         P.log_event('action', f'allowed {path} (sha256 {sha or "none"})')
         if r is not None:
@@ -2065,6 +2106,12 @@ ConvertTo-Json -Compress -InputObject $o
     def quarantine_restore(self, qid):
         if not self._qid_ok(qid):
             return {'ok': False, 'error': 'not found in quarantine'}
+        m = next((x for x in P.quarantine_list() if x.get('id') == qid), None) or {}
+        if m.get('level') in ('High', 'Critical', None, '') and not self.confirm(
+                'Ellis: restore this file?', f'{m.get("name") or qid}\n\nEllis rated this file {m.get("level") or "risky"}. '
+                f'It goes back to {os.path.dirname(m.get("original_path") or "") or "its original folder"}.\n\n'
+                'Choose Yes only if you asked for this yourself and are sure the file is safe.'):
+            return {'ok': False, 'error': 'cancelled'}
         try:
             return {'ok': True, 'dest': P.quarantine_restore(qid)}
         except ValueError as e:
@@ -2485,6 +2532,9 @@ class Api:
 
     # real-time and settings
     def set_realtime(self, on):
+        if not on and self._c.settings.get('realtime') and not self._c.confirm(
+                'Ellis: turn this protection off?', 'Turn off real-time protection?\n\nChoose Yes only if you asked for this yourself.'):
+            return {'ok': False, 'error': 'cancelled'}
         return self._guard(self._c.set_realtime, on)
 
     def set_setting(self, key, value):
@@ -2816,10 +2866,32 @@ def run_app(tray_mode=False, smoke=False):
     if E.MIGRATED:
         core.notice('info', f'Settings, quarantine and hardening backup from {os.path.basename(E.OLD_APP_DIR)} were copied to {E.APP_DIR}. '
                             'The old folder was left untouched.')
-    for old in P.old_plain_key_folders():
-        core.notice('warning', f'An earlier version left an API key in plain text in {old}. Ellis now keeps its own '
-                               'encrypted copy and no longer uses that folder. Delete the folder if you no longer '
-                               'use the earlier version.')
+    E.allow_items()                             # read now, so a list changed outside Ellis is reported at start
+    P.was_restored('0' * 64)
+    for path, what in seal.take_events():
+        name = os.path.basename(path)
+        if what == 'settings':
+            P.log_event('warning', f'{name} was changed by something other than Ellis')
+            core.notice('warning', 'The settings file was changed by something other than Ellis. Ellis is still using '
+                                   'it. Check that Real-time protection and the switches in Settings are the way you left them.')
+        elif what == 'cache':
+            P.log_event('warning', f'{name} was changed by something other than Ellis; it was not used')
+        else:
+            which = 'allow list' if path == E.ALLOW_FILE else 'list of files you restored from quarantine'
+            P.log_event('warning', f'{name} was changed by something other than Ellis; it was not used'
+                                   + (f' and was moved to {what}' if what else ''))
+            core.notice('warning', f'The {which} was changed by something other than Ellis, so Ellis is not using it. '
+                                   + (f'The changed file was kept as {what}. ' if what else '')
+                                   + ('Allow again, in Ellis, anything that should stay allowed.' if path == E.ALLOW_FILE
+                                      else 'Files you restored earlier may be quarantined again if they match known malware.'))
+    cleaned, stuck = P.blank_old_plain_keys()
+    for old in cleaned:
+        P.log_event('action', f'removed a plain-text API key from the settings file in {old}')
+        core.notice('info', f'An earlier version left an API key in plain text in {old}. Ellis removed it from that '
+                            'file. Its own encrypted copy is unchanged, and nothing else in that folder was touched.')
+    for old in stuck:
+        core.notice('warning', f'An earlier version left an API key in plain text in {old}, and Ellis could not '
+                               'change that file. Delete the folder if you no longer use the earlier version.')
     if os.path.isfile(UI_INDEX):
         src = {'url': UI_INDEX}
     else:
@@ -2912,6 +2984,7 @@ def main():
     except OSError:
         pass
     be_gentle()
+    seal.ENABLED = True                         # from here on Ellis notices changes made to its own files by others
     if '--selftest' in args:
         return run_selftest_mode()
     smoke = '--smoketest' in args

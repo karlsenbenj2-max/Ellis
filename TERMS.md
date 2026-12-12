@@ -1,13 +1,13 @@
 ELLIS - TERMS OF USE AND DISCLAIMER
 ===================================
 
-Terms version 3, 8 December 2026
+Terms version 4, 12 December 2026
 
 Please read these terms before you download, install or use Ellis.
 
 By downloading, installing, running or using Ellis, you confirm that you have read these terms, understand them and accept them. If you do not accept them, do not download, install or use Ellis.
 
-"Ellis" means the Ellis software, its installer, its uninstaller, ellis-scan (its command-line file checker for Linux, macOS and Windows) and its documentation. "The authors" means Riza Karlsen and everyone who has contributed to Ellis.
+"Ellis" means the Ellis software, its installer, its uninstaller, ellis-scan (its command-line file checker, published for Linux and macOS) and its documentation. "The authors" means Riza Karlsen and everyone who has contributed to Ellis.
 
 Ellis is published by an individual in Australia. There is no company behind it. To contact the publisher, use the Ellis repository on GitHub: open an issue, or, for anything private (security problems, fake copies, legal notices), use Security > Report a vulnerability. See SECURITY.md.
 
@@ -60,7 +60,7 @@ You decide to download, install and use Ellis. You accept all risk that comes fr
   - uninstalling Ellis
 
   Ellis asks before it changes anything important, but the decision is yours. If your computer is managed by an employer, school or other organisation, ask its IT staff before changing security settings.
-- Automatic quarantine. Ellis moves a file to quarantine without asking only when all of these are true: it is rated Critical, it matches known malware (a threat list, Microsoft Defender or an online look-up), and it is in a folder your user account can write to. This is on by default. You can turn it off in Real-time protection, and you can restore any quarantined file from Quarantine until you delete it.
+- Automatic quarantine. Ellis moves a file to quarantine without asking only when all of these are true: it is rated Critical, it matches known malware as section 3 defines it (a threat list, Microsoft Defender, an online look-up or the published markers of a documented malware family), and it is in a folder your user account can write to. This is on by default. You can turn it off in Real-time protection, and you can restore any quarantined file from Quarantine until you delete it.
 
 Keep backups of anything that matters to you before you use Ellis.
 
@@ -73,7 +73,14 @@ Ellis is a second opinion, not a complete security product:
 - It does not replace Microsoft Defender or any other antivirus. Keep yours switched on.
 - It has not been certified or tested by any antivirus testing lab.
 
-Ellis's ratings and labels (such as "Suspicious" or "High risk") are automated opinions, made by published rules from the reasons Ellis shows. They are not statements of fact about any file, program, company or person. "Listed as known malware" reports what a third-party threat list or Microsoft Defender says about the file's fingerprint. How ratings work, and how to dispute one, is explained in DETECTIONS.md.
+Ellis's ratings, labels and messages (such as "Suspicious", "High risk" or "matches known malware") are automated opinions, made by published rules from the reasons Ellis shows. They are not statements of fact about any file, program, company or person, however shortly a message is worded.
+
+"Known malware" in Ellis means a match, and nothing more. Ellis uses the words when one of these is true:
+- The file's fingerprint is on a threat list (your own, or one from abuse.ch), or Microsoft Defender or an online look-up you switched on reports it as malware.
+- The file was downloaded from, or contains, a web address that a threat list gives as spreading malware, or a site on your own threat list.
+- The file contains the published markers of a documented malware family.
+
+A match reports what that list, service or marker says. Lists and services can be wrong or out of date, and a harmless file can contain a listed address or marker: a security article or a block list, for example. How ratings work, and how to dispute one, is explained in DETECTIONS.md.
 
 Nothing Ellis shows you is professional security, legal or technical advice.
 

@@ -96,7 +96,41 @@ class OldFolder(unittest.TestCase):
         with mock.patch.object(E, 'OLD_APP_DIRS', [a, b, c, os.path.join(d, 'missing')]):
             self.assertEqual(P.old_plain_key_folders(), [a])
         with open(os.path.join(a, 'settings.json'), encoding='utf-8') as f:
-            self.assertIn(VT, f.read())                         # looked at, never changed
+            self.assertIn(VT, f.read())                         # looking does not change it
+
+    def test_the_plain_key_is_taken_out_and_nothing_else(self):
+        d = _env.work_dir('oldblank')
+        a, b = os.path.join(d, 'A'), os.path.join(d, 'B')
+        for x in (a, b):
+            os.makedirs(x)
+        with open(os.path.join(a, 'settings.json'), 'w', encoding='utf-8') as f:
+            json.dump({'vt_key': VT, 'mb_key': '', 'theme': 'dark', 'future': [1, 2]}, f)
+        with open(os.path.join(a, 'events.log'), 'w', encoding='utf-8') as f:
+            f.write('kept\n')
+        enc = {'vt_key': P.SECRET_PREFIX + 'AAAA', 'mb_key': ''}
+        with open(os.path.join(b, 'settings.json'), 'w', encoding='utf-8') as f:
+            json.dump(enc, f)
+        with mock.patch.object(E, 'OLD_APP_DIRS', [a, b, os.path.join(d, 'missing')]):
+            self.assertEqual(P.blank_old_plain_keys(), ([a], []))
+            self.assertEqual(P.old_plain_key_folders(), [])
+            self.assertEqual(P.blank_old_plain_keys(), ([], []))          # nothing left to do the second time
+        with open(os.path.join(a, 'settings.json'), encoding='utf-8') as f:
+            text = f.read()
+        self.assertNotIn(VT, text)
+        self.assertEqual(json.loads(text), {'vt_key': '', 'mb_key': '', 'theme': 'dark', 'future': [1, 2]})
+        with open(os.path.join(a, 'events.log'), encoding='utf-8') as f:
+            self.assertEqual(f.read(), 'kept\n')
+        with open(os.path.join(b, 'settings.json'), encoding='utf-8') as f:
+            self.assertEqual(json.load(f), enc)                # an encrypted key is left alone
+
+    def test_a_file_that_cannot_be_written_is_reported(self):
+        d = _env.work_dir('oldstuck')
+        os.makedirs(os.path.join(d, 'A'))
+        with open(os.path.join(d, 'A', 'settings.json'), 'w', encoding='utf-8') as f:
+            json.dump({'vt_key': VT}, f)
+        with mock.patch.object(E, 'OLD_APP_DIRS', [os.path.join(d, 'A')]), \
+                mock.patch.object(P, '_write_synced', side_effect=PermissionError()):
+            self.assertEqual(P.blank_old_plain_keys(), ([], [os.path.join(d, 'A')]))
 
 
 class Redirects(unittest.TestCase):

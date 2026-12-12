@@ -92,6 +92,73 @@ class WindowToolkit(unittest.TestCase):
         self.assertEqual(points(r, 'can record keystrokes'), [10])
 
 
+TERMINAL = ['RegisterClassW', 'CreateWindowExW', 'SetWindowsHookExW', 'GetKeyboardState', 'BitBlt', 'GetClipboardData',
+            'CreateCompatibleBitmap', 'GetDesktopWindow', 'ImmGetContext', 'ImmReleaseContext', 'ImmSetCompositionWindow',
+            'ImmGetCompositionStringW', 'TranslateMessage', 'DispatchMessageW']
+
+
+class TextWindowProgram(unittest.TestCase):
+    """mintty.exe (the terminal in Git for Windows) was rated Medium 23 for keystrokes and screenshots (2026-12-12)."""
+
+    def test_a_program_with_its_own_text_window_counts_half(self):
+        r = scan('term.exe', pe(TERMINAL, dll=False))
+        self.assertEqual(points(r, 'can record keystrokes'), [5])
+        self.assertEqual(points(r, 'can take screenshots'), [4])
+
+    def test_without_input_method_support_it_counts_in_full(self):
+        r = scan('keys.exe', pe([f for f in TERMINAL if not f.startswith('Imm')], dll=False))
+        self.assertEqual(points(r, 'can record keystrokes'), [10])
+        self.assertEqual(points(r, 'can take screenshots'), [8])
+
+    def test_without_a_window_of_its_own_it_counts_in_full(self):
+        r = scan('keys2.exe', pe([f for f in TERMINAL if not f.startswith(('Register', 'Create'))], dll=False))
+        self.assertEqual(points(r, 'can record keystrokes'), [10])
+
+
+DEBUG_TOOL = ['WriteProcessMemory', 'SetThreadContext', 'WaitForDebugEvent', 'ContinueDebugEvent', 'CreateProcessA']
+
+
+class DebuggingTool(unittest.TestCase):
+    """ssp.exe (a profiler in Git for Windows) was rated Medium 29 for process injection (2026-12-11)."""
+
+    def test_a_debugging_tool_counts_half(self):
+        r = scan('prof.exe', pe(DEBUG_TOOL, dll=False))
+        self.assertEqual(points(r, 'can write code into other running programs'), [10])
+
+    def test_no_debugging_calls_counts_in_full(self):
+        r = scan('inj.exe', pe(['WriteProcessMemory', 'SetThreadContext', 'CreateProcessA'], dll=False))
+        self.assertEqual(points(r, 'can write code into other running programs'), [20])
+
+    def test_a_call_that_starts_code_in_a_running_program_counts_in_full(self):
+        for extra in ('CreateRemoteThread', 'VirtualAllocEx', 'QueueUserAPC'):
+            r = scan('inj2.exe', pe(DEBUG_TOOL + [extra], dll=False))
+            self.assertEqual(points(r, 'can write code into other running programs'), [20], extra)
+
+
+class NamesOnlyFile(unittest.TestCase):
+    """A .winmd in the Windows SDK (names only, no code) was rated Medium 30 for naming Microsoft without a signature."""
+
+    CLAIM = 'claims to be made by'
+
+    def result(self, no_code, status='NotSigned'):
+        r = E.new_result(os.path.join(_env.work_dir('winmd'), 'x.winmd')) if hasattr(E, 'new_result') else None
+        r = r or {'reasons': [], 'details': {}, 'kind': 'pe', 'downloaded': False, 'path': 'x.winmd', 'name': 'x.winmd'}
+        r.update(kind='pe', company='Microsoft Corporation', no_code=no_code)
+        E.apply_signature(r, status, '')
+        return [t for _, t, _ in r['reasons'] if t.startswith(self.CLAIM)]
+
+    def test_a_file_with_no_code_is_not_passing_itself_off(self):
+        self.assertEqual(self.result(True), [])
+
+    def test_a_program_naming_a_maker_without_their_signature_still_counts(self):
+        self.assertEqual(len(self.result(False)), 1)
+
+    def test_only_a_net_library_with_no_code_and_no_start_is_names_only(self):
+        import inspect
+        src = inspect.getsource(E.analyze_pe)
+        self.assertIn("r['no_code'] = bool(dotnet and is_dll and not size_code and not entry)", src)
+
+
 class LocalStateWords(unittest.TestCase):
     """git-bundle.html (Git's help page) was rated Medium as a password stealer for the words "local state"."""
 

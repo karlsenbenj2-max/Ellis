@@ -4,6 +4,23 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 
 ## Unreleased
 
+- **Full scan goes by what a file is, not only by its name.** A program or shortcut saved under another ending, such as `photo.jpg`, is now found and checked: Full scan reads the first bytes of every file. It also goes through folders it used to skip (`node_modules`, `.git`, `__pycache__`), because any program can make a folder with such a name. Full scan takes longer because of this. The other scan types are unchanged.
+- **Looks inside more kinds of file.** Virtual hard disks (`.vhd`, `.vhdx`), old-format tar archives, files embedded in RTF documents, and e-mail files (`.eml`) with their attachments are now opened and their contents checked. When Ellis cannot read part of one, the result says "Could not fully scan" and never "No threats found".
+- **Ellis notices when its own files were changed by something else.** The allow list, the settings, the list of files you restored and the list of files already found clean each get a keyed fingerprint when Ellis writes them.
+  - An allow list or restored list changed outside Ellis is not used. The changed file is kept beside the original, named `...changed-<date>`, and Ellis tells you.
+  - A changed list of clean files is thrown away, so those files are checked again.
+  - Changed settings are still used, and Ellis tells you to check your switches.
+  - This catches edits by hand, by a script or by a copied-in file. A program written to attack Ellis and running under your account can still get past it, as it can with any app that works without a password.
+- **A second question, outside the app's page, before protection is lowered.** Windows shows its own Yes/No box (No is the default) before Ellis restores a file rated High or Critical, allows a file that is rated High or Critical or matches known malware, switches off real-time protection, one of its watches, the Defender double-check or automatic quarantine, or adds a trusted signer. The page alone can no longer do these.
+- **Old plain-text API keys are removed.** If a data folder from one of Ellis's earlier names still holds a key in plain text, Ellis now empties that key in the old settings file and tells you. Nothing else in the old folder is touched, and Ellis's own encrypted copy is unchanged.
+- **Terms version 4.** Setup, the app and ellis-scan ask you to agree again. The numbered rules are the same. What changed in the full terms:
+  - "Known malware" is defined: a match with a threat list, Microsoft Defender, an online look-up, a listed web address the file came from or contains, or the published markers of a documented malware family. A match reports what that source says and can be wrong.
+  - Ratings, labels and messages are opinions however shortly they are worded.
+  - The automatic-quarantine sentence names every kind of match that counts.
+  - ellis-scan is described as published for Linux and macOS.
+- The notice after an automatic quarantine reads "matches known malware", not "is known malware".
+- **Three false alarms fixed** (details in DETECTION-CHANGES.md): the terminal `mintty.exe` and the profiler `ssp.exe` in Git for Windows, and Windows SDK `.winmd` files that hold names but no code. All three are now Low.
+- **Harden Windows says when a step failed.** Removing SMBv1 and PowerShell 2.0 used to hide any error. Each now reports "already removed", "not part of this Windows" or the reason Windows refused, and the last line says how many steps could not be applied.
 - **Harder to slip past.** Seven gaps found by testing Ellis with harmless imitations of evasion tricks are closed: scripts hidden with zero bytes or UTF-32, archive names ending in a dot, encrypted files in archives shown as clean, threat-list matches inside zips, shortcut command lines with extra switches, a driver-testing signature treated as a trusted publisher, and reused results on USB drives. Details are in DETECTION-CHANGES.md.
 - **Real-time protection** no longer passes over programs and scripts whose names start with `~$` (only Office's own lock files are skipped), and checks a program again when a different file is put at the same path.
 - **A false alarm fixed.** An archive whose files Ellis cannot unpack was rated higher for every file inside, so a game's pack of 48 pictures came out as Very high risk. It is now Low and shown as "Could not fully scan", with one line saying what was not opened. If the files that cannot be unpacked are programs or scripts, that still counts against the archive.

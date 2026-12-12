@@ -4,6 +4,25 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-12.3
+
+Looks inside more kinds of file:
+
+- **Virtual hard disks:** `.vhd` (fixed and dynamic) and `.vhdx` images are opened and the files on them are checked like the files in an archive (MBR or GPT; FAT, exFAT and NTFS). Before, such a file only got the note that it is a disk image. The two disc-image reasons ("contains hidden files", now for hidden programs and scripts only on these disks, and "a shortcut plus programs or scripts") apply to them too.
+- **Old-format tar archives** (without the `ustar` mark) are recognised and opened, also inside .gz, .bz2 and .xz.
+- **RTF documents:** files embedded in the document are read out and checked. An embedded program, script or shortcut adds 25 points. This covers `.doc` files that are really RTF.
+- **E-mail files (`.eml`):** attachments are checked, including those of a forwarded message. A mail saved under another name is recognised by its headers.
+- **Never "No threats found" when something was not read:** a disk image, an e-mail or an embedded object that Ellis cannot read (another file system, BitLocker, encrypted mail, a damaged or cut-short file) is shown as "Could not fully scan" with the reason.
+- **Dressed-up disks:** a `.vhd` or `.vhdx` that starts like another kind of file adds 15 points and is still opened as a disk.
+- **Files on a disc image (ISO)** are now also compared with your threat list and the abuse.ch list.
+- **Full scan** lists files by what they start with as well as by name, and goes through `node_modules`, `.git` and `__pycache__` (see CHANGELOG.md). The rules for each file are the same.
+
+Fewer false alarms:
+
+- **A program with a text window of its own** (a terminal, an editor): when a program makes its own window and supports typing through an input method, "can record keystrokes" and "can take screenshots and read the clipboard" count half. Found on `mintty.exe` in Git for Windows, Medium 23 to Low 14. Without input-method support, or without a window of its own, they count in full.
+- **A debugging tool:** when a program uses Windows's debugging calls and none of the calls that start code inside a program already running, "can write code into other running programs" counts half. Found on `ssp.exe` in Git for Windows, Medium 29 to Low 19.
+- **Files with names but no code:** a .NET library with no code and no starting point (a `.winmd`, for one) no longer gets "claims to be made by ... but is not signed by them". Found on Windows SDK metadata files, Medium 30 to Low 5. A program that names a maker without their signature still gets it.
+
 ## 2026-12-12.2
 
 Gaps found by testing Ellis with harmless imitations of known evasion tricks:

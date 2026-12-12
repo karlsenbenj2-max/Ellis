@@ -49,9 +49,9 @@ HARDEN_ITEMS = [  # key, label, default, PowerShell
     ('autorun', 'Disable AutoRun on all drives (USB autorun attacks)', True,
      "Set-GReg 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer' NoDriveTypeAutoRun 255 DWord"),
     ('smb1', 'Remove old SMBv1 file sharing', True,
-     'Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart -ErrorAction SilentlyContinue | Out-Null'),
+     "Remove-GFeature 'SMB1Protocol'"),
     ('ps2', 'Remove PowerShell 2.0 (used to bypass modern script scanning)', True,
-     'Disable-WindowsOptionalFeature -Online -FeatureName MicrosoftWindowsPowerShellV2Root -NoRestart -ErrorAction SilentlyContinue | Out-Null'),
+     "Remove-GFeature 'MicrosoftWindowsPowerShellV2Root'"),
     ('pslog', 'Record PowerShell script activity in the event log', True,
      "Set-GReg 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\PowerShell\\ScriptBlockLogging' EnableScriptBlockLogging 1 DWord"),
     ('uac', 'UAC: always ask on the secure desktop', True,
@@ -135,6 +135,14 @@ function Get-GRegVal($k, $n) { try { (Get-ItemProperty -LiteralPath $k -Name $n 
 function Set-GReg($k, $n, $v, $t) {
   if (-not (Test-Path -LiteralPath $k)) { New-Item -Path $k -Force -ErrorAction Stop | Out-Null }
   Set-ItemProperty -LiteralPath $k -Name $n -Value $v -Type $t -ErrorAction Stop
+}
+# Removes an optional Windows feature and says what happened. A feature this Windows does not have, or that is already
+# removed, is not a failure; a removal that Windows refuses is, and is reported like any other step that fails.
+function Remove-GFeature($n) {
+  $f = Get-WindowsOptionalFeature -Online -FeatureName $n -ErrorAction SilentlyContinue
+  if (-not $f) { Write-Host '   not part of this Windows, so there is nothing to remove'; return }
+  if ("$($f.State)" -like 'Disabled*') { Write-Host '   already removed'; return }
+  Disable-WindowsOptionalFeature -Online -FeatureName $n -NoRestart -ErrorAction Stop | Out-Null
 }
 $bk = @{ s = @{}; asr = @{} }
 function Read-GBackup($json) {
@@ -273,6 +281,7 @@ def build_harden_script(choices, folder):
              "catch { Write-Host \"Your current settings could not be saved, so nothing was changed: $_\"; Stop-G 2 }")
     L += drop_legacy
     L.append("Write-Host 'Your current settings are saved, so Undo in Ellis can put them back.'")
+    L.append('$failed = 0')
     for key, label, default, cmd in HARDEN_ITEMS:
         if not choices.get(key):
             continue
@@ -281,8 +290,10 @@ def build_harden_script(choices, folder):
             ids = ','.join(V.ps_quote(i) for i, a, l in ASR_RECOMMENDED)
             acts = ','.join(V.ps_quote(ASR_ACTION_WORD[a]) for i, a, l in ASR_RECOMMENDED)
             cmd = f'Add-MpPreference -AttackSurfaceReductionRules_Ids {ids} -AttackSurfaceReductionRules_Actions {acts} -ErrorAction Stop'
-        L.append(f'try {{ {cmd} }} catch {{ Write-Host "   could not apply: $_" }}')
-    L.append("Write-Host ''; Write-Host 'Done. Restart the PC to finish. If anything misbehaves, use Undo on the Harden Windows page in Ellis.'")
+        L.append(f'try {{ {cmd} }} catch {{ $failed++; Write-Host "   could not apply: $_" }}')
+    L.append("Write-Host ''; if ($failed) { Write-Host \"Done, but $failed of the steps above could not be applied. Their lines "
+             "say why; the rest are in place.\" } else { Write-Host 'Done.' }")
+    L.append("Write-Host 'Restart the PC to finish. If anything misbehaves, use Undo on the Harden Windows page in Ellis.'")
     return '\n'.join(L) + '\n'
 
 

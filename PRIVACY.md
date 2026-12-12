@@ -16,6 +16,7 @@ Everything Ellis keeps is in `%LOCALAPPDATA%\Ellis`, inside your own Windows use
 - quarantined files, which are stored scrambled so they can't run
 - the signed daily-check record
 - a record of when you agreed to the rules (`agreement.txt`: date, version and a fingerprint of the rules)
+- a keyed fingerprint beside the allow list, the settings, the restored list and the scan cache (`.seal` files), and the key for them (`.seal-key`, encrypted by Windows for your account). Ellis uses these to notice when one of those files was changed by something other than Ellis. They never leave your PC.
 
 Your VirusTotal and abuse.ch keys are encrypted with Windows (DPAPI) for your account, and are never shown to the app's page. If Windows can't encrypt a key, Ellis doesn't save it.
 

@@ -9,6 +9,8 @@ Low / Medium / High / Critical level.
 import os, re, io, sys, math, mmap, json, time, zlib, struct, bisect, shutil, hashlib, zipfile, gzip, bz2, lzma, tarfile
 import collections, subprocess, datetime, tempfile, threading, urllib.request, urllib.parse
 import elevate as V
+import diskimage
+import seal
 IS_WINDOWS = os.name == 'nt'
 try:
     import wintrust as WT                    # in-process Authenticode checks (offline)
@@ -75,7 +77,7 @@ SCRIPT = set('ps1 psm1 psd1 bat cmd vbs vbe js jse mjs wsf wsh hta py pyw reg ja
 # rules (analyze_launcher_file); they are not "dangerous" types, because an ordinary one is harmless.
 LAUNCHER = set('msc rdp iqy slk application appref-ms jnlp theme diagcab'.split())
 SHORTCUT = set('lnk url website'.split())
-ARCHIVE = set('zip gz tgz bz2 xz txz tar 7z rar cab iso img vhd vhdx one'.split())
+ARCHIVE = set('zip gz tgz bz2 xz txz tar 7z rar cab iso img vhd vhdx one eml'.split())
 WEB = set('html htm shtml xhtml svg mht mhtml'.split())
 OFFICE = set('doc docm docx dot dotm xls xlsm xlsx xlsb xlt xltm ppt pptm pptx potm rtf'.split())
 DANGEROUS = EXEC | SCRIPT | SHORTCUT
@@ -165,6 +167,11 @@ def allow_items():
     with _allow_lock:
         if _allow['items'] is None:
             items = []
+            state = seal.check(ALLOW_FILE)
+            if state == seal.CHANGED:
+                # Changed by something other than Ellis: an entry here silences warnings, so the list is not used.
+                # It is moved aside, not deleted, and the app tells the user where it is.
+                seal.note(ALLOW_FILE, seal.set_aside(ALLOW_FILE))
             try:
                 with open(ALLOW_FILE, encoding='utf-8') as f:
                     d = json.load(f)
@@ -172,14 +179,20 @@ def allow_items():
                          and isinstance(x.get('path'), str) and x['path']] if isinstance(d, list) else []
             except (OSError, ValueError):
                 pass
+            if state == seal.CHANGED:
+                items = []                      # also when it could not be moved aside
+            elif state == seal.UNSEALED:
+                seal.seal_now(ALLOW_FILE)
             _allow['items'] = items
         return [dict(x) for x in _allow['items']]
 
 
 def _allow_save(items):
     tmp = ALLOW_FILE + '.tmp'
-    with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(items, f, indent=1)
+    data = json.dumps(items, indent=1).encode('utf-8')
+    with open(tmp, 'wb') as f:
+        f.write(data)
+    seal.about_to_write(ALLOW_FILE, data)
     os.replace(tmp, ALLOW_FILE)
     with _allow_lock:
         _allow['items'] = [dict(x) for x in items]
@@ -807,11 +820,13 @@ def sniff(data, name=''):
         return 'onenote'
     if h[:8] in (b'conectix', b'vhdxfile'):
         return 'disk'
-    if len(h) > 262 and h[257:262] == b'ustar':
+    if tar_header(h):
         return 'tar'
     try:
         if len(data) > 0x8006 and bytes(data[0x8001:0x8006]) in (b'CD001', b'BEA01'):
             return 'iso'
+        if diskimage.vhd_footer(data):          # a fixed-size .vhd is the bare disk with its mark at the very end
+            return 'disk'
     except Exception:
         pass
     if h[:4] == b'\xca\xfe\xba\xbe':
@@ -825,11 +840,49 @@ def sniff(data, name=''):
         return 'zip'
     if b'%PDF-' in h[:1024]:
         return 'pdf'
+    if rtf_start(h):
+        return 'rtf'
     if ext in WEB:
         return 'web'
     if ext in SCRIPT or ext in SHORTCUT:
         return 'script' if ext not in ('url', 'website') else 'urlfile'
+    if ext == 'eml' or mail_start(data):
+        return 'eml'
     return 'other'
+
+
+def tar_header(h):
+    """True if these 512 bytes are the header of a tar entry. Newer tar files carry the word "ustar"; the old format
+    (still written by some tools, and opened by Windows and every unpacker) has no mark at all, only a checksum of
+    the header, so that is what is tested."""
+    h = bytes(h[:512])
+    if len(h) < 512:
+        return False
+    if h[257:262] == b'ustar':
+        return True
+    field = h[148:156].strip(b' \x00')
+    if h[0] < 0x20 or not re.fullmatch(rb'[0-7]{1,8}', field) or not re.fullmatch(rb'[0-7 \x00]{12}|[\x80\xff].{11}', h[124:136], re.S):
+        return False
+    rest = h[:148] + h[156:]
+    return int(field, 8) in (sum(rest) + 256, sum(rest) + 256 - 256 * sum(1 for c in rest if c > 127))
+
+
+def rtf_start(h):
+    """Word treats a file as RTF by these first characters, whatever the file is called (.doc included)."""
+    return bytes(h[:64]).lstrip(b' \t\r\n')[:4] == b'{\\rt'
+
+
+_MAIL_HEAD = re.compile(rb'(?:received|return-path|delivered-to|from|to|subject|date|message-id|mime-version|'
+                        rb'content-type|x-[a-z0-9-]{1,40}):[ \t]', re.I)
+
+
+def mail_start(data):
+    """An e-mail saved under another name: it starts with a mail header line and has the lines every message with
+    attachments has."""
+    if not _MAIL_HEAD.match(bytes(data[:64])):
+        return False
+    low = bytes(data[:16 * KB]).lower()
+    return b'\nmime-version:' in b'\n' + low and b'\ncontent-type:' in b'\n' + low
 
 
 def hash_all(r, m):
@@ -870,11 +923,18 @@ _fc_lock = threading.Lock()
 def _fcache():
     if _fc['data'] is None:
         d = None
+        state = seal.check(CACHE_FILE)
         try:
-            with open(CACHE_FILE, encoding='utf-8') as f:
-                d = json.load(f)
+            if state != seal.CHANGED:           # a cache changed outside Ellis is not believed: files are checked again
+                with open(CACHE_FILE, encoding='utf-8') as f:
+                    d = json.load(f)
         except (OSError, ValueError):
             pass
+        if state == seal.CHANGED:
+            seal.note(CACHE_FILE, 'cache')
+            _fc['dirty'] = 1
+        elif state == seal.UNSEALED:
+            seal.seal_now(CACHE_FILE)
         _fc['data'] = d['f'] if isinstance(d, dict) and d.get('v') == 1 and isinstance(d.get('f'), dict) else {}
     return _fc['data']
 
@@ -1015,6 +1075,7 @@ def cache_save():
     try:
         with open(tmp, 'w', encoding='utf-8') as fh:
             fh.write(snap)
+        seal.about_to_write(CACHE_FILE, snap)
         os.replace(tmp, CACHE_FILE)
     except OSError:
         pass
@@ -1025,7 +1086,7 @@ def cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-12.2'          # bump whenever detection rules change
+RULES_REV = '2026-12-12.3'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -1317,6 +1378,11 @@ def pup_checks(r, blob):
             r['pup'] = True
 
 TOOLKIT_NORMAL = {'can record keystrokes', 'can take screenshots and read the clipboard'}
+INPUT_METHOD = {'immgetcontext', 'immreleasecontext', 'immsetcompositionwindow', 'immsetcompositionfont',
+                'immgetcompositionstring', 'immsetopenstatus', 'immgetopenstatus'}
+INJECT_START = {'createremotethread', 'createremotethreadex', 'virtualallocex', 'queueuserapc', 'ntunmapviewofsection',
+                'zwunmapviewofsection', 'rtlcreateuserthread', 'ntcreatethreadex', 'ntqueueapcthread',
+                'ntwritevirtualmemory', 'nwritevirtualmemory'}
 
 STR_RULES = [
     (8, 'mentions browser password/cookie databases', [b'login data', b'\\local state', b'network\\cookies',
@@ -1392,6 +1458,13 @@ def analyze_pe(r, m, size, truncated=False):
         return
     is_dll, dotnet = bool(chars & 0x2000), dirs[14][1] > 0
     driver = subsystem == 1
+    try:
+        size_code, entry = struct.unpack_from('<I', m, opt + 4)[0], struct.unpack_from('<I', m, opt + 16)[0]
+    except struct.error:
+        size_code = entry = 1
+    # A .NET metadata file (a .winmd, for one): a list of names with no code and no starting point. Nothing in it
+    # can run, so a maker's name on it without a signature is not a program passing itself off as theirs.
+    r['no_code'] = bool(dotnet and is_dll and not size_code and not entry)
     d['program'] = f"{'64' if pe64 else '32'}-bit {'driver' if driver else 'DLL' if is_dll else 'program'}" \
                    f"{' (.NET)' if dotnet else ''}"
     if ts:
@@ -1506,12 +1579,23 @@ def analyze_pe(r, m, size, truncated=False):
             exports = struct.unpack_from('<I', m, eo + 24)[0] if eo is not None else 0
         except struct.error:
             exports = 0
-    toolkit = (is_dll and exports >= 200 and {'registerclass', 'registerclassex'} & anyform
-               and {'createwindowex', 'createwindow'} & anyform)
+    own_window = {'registerclass', 'registerclassex'} & anyform and {'createwindowex', 'createwindow'} & anyform
+    toolkit = is_dll and exports >= 200 and own_window
+    # A program with a text window of its own (a terminal, an editor) follows the keyboard and uses the clipboard
+    # and its own drawing surface for that window. What marks it out is support for typing in languages that need
+    # an input method, which is work no key recorder does. Those two reasons count half there.
+    text_window = not is_dll and own_window and len(INPUT_METHOD & anyform) >= 3
+    # A debugging tool starts another program, steps through it and changes its memory. It works through Windows's
+    # debugging calls and has none of the calls that start code inside a program that is already running.
+    debugger = {'waitfordebugevent', 'continuedebugevent'} <= anyform and not INJECT_START & anyform
     for pts, text, names, need in API_RULES:
         if len(anyform & names) >= need:
             if toolkit and text in TOOLKIT_NORMAL:
                 pts, text = pts // 2, text + ' (normal for a window toolkit library, so it counts less)'
+            elif text_window and text in TOOLKIT_NORMAL:
+                pts, text = pts // 2, text + ' (normal for a program with a text window of its own, so it counts less)'
+            elif debugger and text.startswith('can write code into other running programs'):
+                pts, text = pts // 2, text + ' (normal for a debugging tool, so it counts less)'
             elif bundle and text in RUNTIME_NORMAL:
                 pts, text = pts // 2, text + ' (normal for the .NET runtime built into single-file apps, so it counts less)'
             add(r, pts, text)
@@ -2599,7 +2683,7 @@ def analyze_stream(r, data, kind, name, ctx, depth, path=None):
     if (stopped and ratio > 100) or (total > 500 * MB and ratio > 300):
         bomb(r, f'{kind} data expands {ratio:,.0f}x ({human(csize)} -> {"over " if stopped else ""}{human(total)})')
     inner = re.sub(r'\.(gz|tgz|bz2|xz|txz)$', '', name, flags=re.I)
-    if bytes(head[257:262]) == b'ustar':
+    if tar_header(head):
         analyze_tar(r, io.BytesIO(bytes(head)), ctx, depth, partial=stopped or total > len(head))
     elif head:
         sub = new_result(r['path'] + '!' + os.path.basename(inner), total)
@@ -3094,6 +3178,12 @@ def analyze_iso(r, data, ctx, depth):
         add(r, 6, 'disk image is damaged')
         _incomplete(r, 'the disk image is damaged, so not all of it was checked')
         return
+    image_files(r, entries, lambda e: bytes(data[e[1] * 2048: e[1] * 2048 + min(e[2], 64 * MB)]), ctx, depth)
+
+
+def image_files(r, entries, read, ctx, depth):
+    """The files found in a disk image (.iso, .vhd, .vhdx): what the layout says, then each file that could carry an
+    attack is opened. entries: (name, anything `read` needs, size, hidden); read(entry) returns the file's bytes."""
     r['details']['image files'] = ', '.join(e[0] for e in entries[:12]) + (' ...' if len(entries) > 12 else '')
     hidden = [e for e in entries if e[3]]
     exts = {ext_of(e[0]) for e in entries}
@@ -3101,20 +3191,308 @@ def analyze_iso(r, data, ctx, depth):
         add(r, 20, f'disk image contains hidden files ({", ".join(e[0] for e in hidden[:4])})')
     if 'lnk' in exts and exts & {'dll', 'exe', 'bat', 'cmd', 'vbs', 'js', 'ps1'}:
         add(r, 30, 'disk image with a shortcut plus programs/scripts - the classic malware ISO layout')
-    members = []
+    members, unopened = [], []
     todo = sorted((e for e in entries if ext_of(e[0]) in INTERESTING_EXT), key=lambda e: ext_of(e[0]) not in DANGEROUS)
     if len(todo) > 100:
         incomplete(r, f'{len(todo) - 100:,} more files in the disk image were not opened (limit of 100)')
-    for k, (nm, elba, esz, hid) in enumerate(todo[:100]):
+    for k, e in enumerate(todo[:100]):
         if ctx_expired(ctx):
             incomplete(r, f'{len(todo) - k:,} files in the disk image were not opened (time/size limit)')
             break
-        blob = bytes(data[elba * 2048: elba * 2048 + min(esz, 64 * MB)])
+        nm, esz = e[0], e[2]
+        try:
+            blob = read(e)
+        except Exception:
+            unopened.append(nm)
+            continue
         ctx['budget'] -= len(blob)
         sub = new_result(r['path'] + '!' + nm, esz)
+        if len(blob) >= esz:
+            listed_hash(sub, blob)
         analyze_blob(sub, nm, blob, ctx, depth + 1, size=esz)
         finalize(sub)
         members.append(sub)
+    if unopened:
+        incomplete(r, f'could not open "{unopened[0][:60]}" in the disk image'
+                      + (f' and {len(unopened) - 1:,} more' if len(unopened) > 1 else ''))
+    merge_members(r, members)
+
+
+def analyze_disk(r, data, ctx, depth, truncated=False):
+    """Virtual hard disks (.vhd of both kinds, .vhdx). Windows mounts one on a double-click and shows its files like
+    a folder's, so they are found the way Windows finds them (partition table, then FAT, exFAT or NTFS) and each is
+    checked. Nothing is mounted. Whatever cannot be followed is said, and the result is then never "No threats found"."""
+    add(r, 10, 'virtual hard disk file - sometimes used to smuggle malware past security warnings')
+    if depth > MAX_NEST:
+        bomb(r, f'archives nested more than {MAX_NEST} levels deep')
+        return
+    try:
+        files, notes = diskimage.files_in(data, lambda: ctx_expired(ctx))
+    except Exception:
+        incomplete(r, 'this disk image could not be opened, so its contents were not checked')
+        return
+    for text in notes:
+        incomplete(r, text)
+    if truncated:
+        incomplete(r, f'only the first {human(len(data))} of this disk image was read')
+    # A Windows-formatted disk always has hidden housekeeping files of its own; only a hidden program is worth a word.
+    entries = [(nm, rd, size, hid and ext_of(nm) in DANGEROUS) for nm, size, hid, rd in files]
+    image_files(r, entries, lambda e: e[1](64 * MB), ctx, depth)
+
+
+RTF_READ = 32 * MB
+_RTF_TOKEN = re.compile(rb'([0-9a-fA-F]+)|\\bin(-?\d+) ?|\\[a-zA-Z]+(?:-?\d+)? ?|\\\'[0-9a-fA-F]{2}|\\.|[{}]|\\|[^0-9a-fA-F\\{}]+', re.S)
+
+
+def _rtf_hex(b, pos):
+    """The bytes written as hex after \\objdata, up to the end of its group -> (bytes, where it stopped). Word skips
+    line breaks, spaces, other control words and whole {\\*...} groups in between, so they are skipped here too."""
+    out, digits, depth, skip, n = [], [], 0, None, len(b)
+    while pos < n:
+        m = _RTF_TOKEN.match(b, pos)
+        if not m:
+            break
+        t = m.group()
+        pos = m.end()
+        c = t[0]
+        if c == 0x7b:                                       # {
+            depth += 1
+            if skip is None and b[pos:pos + 2] == b'\\*':
+                skip = depth
+        elif c == 0x7d:                                     # }
+            if depth == 0:
+                break
+            if skip == depth:
+                skip = None
+            depth -= 1
+        elif skip is not None:
+            continue
+        elif m.group(1) is not None:
+            digits.append(t)
+        elif m.group(2) is not None:                        # \binN: the next N bytes are the data as it is
+            raw = b[pos:pos + max(0, int(m.group(2)[:15]))]
+            hx = b''.join(digits)
+            out += [bytes.fromhex(hx[:len(hx) & ~1].decode()), raw]
+            digits = []
+            pos += len(raw)
+    hx = b''.join(digits)
+    out.append(bytes.fromhex(hx[:len(hx) & ~1].decode()))
+    return b''.join(out), pos
+
+
+def rtf_objects(b, limit=20):
+    """The contents of the objects embedded in an RTF document -> (list of bytes, True if there were more than
+    `limit`)."""
+    out, pos = [], 0
+    while True:
+        i = b.find(b'\\objdata', pos)
+        if i < 0:
+            return out, False
+        pos = i + 8
+        k = i
+        while k > 0 and b[k - 1] == 0x5c:
+            k -= 1
+        if (i - k) & 1 or b[pos:pos + 1].isalpha():         # "\\objdata" is the text \objdata; \objdatax another word
+            continue
+        if len(out) >= limit:
+            return out, True
+        raw, pos = _rtf_hex(b, pos)
+        out.append(raw)
+
+
+def _ole1_object(d):
+    """An embedded object as RTF stores it (OLE 1.0) -> (class name, contents or None for a link, True if cut short),
+    or None when it does not read as one."""
+    try:
+        _ver, fmt, n = struct.unpack_from('<III', d, 0)
+        if fmt not in (1, 2) or n > 256:
+            return None
+        cls = d[12:12 + n].split(b'\x00')[0].decode('latin1')
+        p = 12 + n
+        for _ in range(2):                                  # two more names, each with its length in front
+            p += 4 + struct.unpack_from('<I', d, p)[0]
+        if fmt == 1:
+            return cls, None, False
+        size = struct.unpack_from('<I', d, p)[0]
+        return cls, d[p + 4:p + 4 + size], p + 4 + size > len(d)
+    except struct.error:
+        return None
+
+
+def _ole_package(d):
+    """A "Package" object (a file dropped into a document) -> (file name, contents or None, True if cut short), or
+    None. It carries three names; if any of them is a program's, that is the one used."""
+    try:
+        if d[:2] != b'\x02\x00':
+            return None
+        e1 = d.index(b'\x00', 2)
+        e2 = d.index(b'\x00', e1 + 1)
+        kind, n = struct.unpack_from('<HI', d, e2 + 3)
+        names = [d[2:e1], d[e1 + 1:e2], d[e2 + 9:e2 + 9 + n].split(b'\x00')[0]]
+        names = [re.sub(r'[\x00-\x1f!]', '', x.decode('latin1').replace('\\', '/').rsplit('/', 1)[-1])[:120] for x in names]
+        name = next((x for x in names if ext_of(x) in DANGEROUS), names[0] or names[1] or 'packaged file')
+        if kind != 3:
+            return name, None, False
+        # the third name is followed by the file; its end is found by its stated length, or failing that by its end mark
+        for p in (e2 + 9 + n, d.find(b'\x00', e2 + 9) + 1):
+            if 0 < p <= len(d) - 4 and p + 4 + struct.unpack_from('<I', d, p)[0] <= len(d):
+                break
+        else:
+            p = e2 + 9 + n
+        size = struct.unpack_from('<I', d, p)[0]
+        return name, d[p + 4:p + 4 + size], p + 4 + size > len(d)
+    except (struct.error, ValueError):
+        return None
+
+
+_PACKAGE_HEAD = re.compile(rb'\x02\x00[^\x00]{1,260}\x00[^\x00]{1,260}\x00\x00\x00\x03\x00', re.S)
+
+
+def _carved_packages(b, limit=8):
+    """Files packaged inside an embedded document of the newer kind (a Compound File): found by the way a package
+    starts, wherever in the document it lies -> [(file name, contents)]."""
+    out, tries = [], 0
+    for m in _PACKAGE_HEAD.finditer(b):
+        tries += 1
+        pack = _ole_package(b[m.start():m.start() + 64 * MB])
+        if pack and pack[1] is not None and not pack[2]:
+            out.append(pack[:2])
+        if len(out) >= limit or tries >= 64:
+            break
+    return out
+
+
+def analyze_rtf(r, data, ctx, depth):
+    """Objects embedded in an RTF document: a file dropped into it (Word shows an icon; a double-click runs it) or
+    another document. Each is taken out of its hex text and checked like a file in an archive."""
+    objs, more = rtf_objects(bytes(data[:RTF_READ]))
+    if not objs:
+        return
+    r['details']['embedded objects'] = f'{len(objs)}' + ('+' if more else '')
+    if depth >= MAX_NEST:
+        incomplete(r, 'objects embedded in this document were not opened (nested too deep)')
+        return
+    found, members, unread = [], [], 0
+    for k, raw in enumerate(objs, 1):
+        obj = _ole1_object(raw)
+        if obj is None:
+            unread += 1
+            continue
+        cls, blob, short = obj
+        name = f'embedded object {k}' + (f' ({re.sub(r"[^A-Za-z0-9. _-]", "", cls)[:40]})' if cls else '')
+        if blob is not None and cls.lower() == 'package':
+            pack = _ole_package(blob)
+            if pack is None:
+                unread += 1
+                continue
+            name, blob, short = pack[0], pack[1], short or pack[2]
+        if blob is None:                                    # a link to a file elsewhere: nothing is stored here
+            continue
+        unread += short
+        found.append((name, blob))
+        if blob[:8] == b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1':
+            found += _carved_packages(blob)
+    for k, (name, blob) in enumerate(found):
+        if k >= 40 or ctx_expired(ctx):
+            incomplete(r, 'not every object embedded in this document was opened (time/size limit)')
+            break
+        ctx['budget'] -= len(blob)
+        name_checks(r, name, 'embedded object: ')
+        sub = new_result(r['path'] + '!' + name, len(blob))
+        sub['name'] = name
+        listed_hash(sub, blob)
+        try:
+            analyze_blob(sub, name, blob[:64 * MB], ctx, depth + 1, size=len(blob))
+        except Exception as e:
+            sub['error'] = str(e)[:100]
+        finalize(sub)
+        members.append(sub)
+        if sub['kind'] in ('pe', 'script', 'lnk', 'urlfile') or ext_of(name) in DANGEROUS:
+            add(r, 25, 'document has an embedded program or script')
+    if more:
+        incomplete(r, f'only the first {len(objs)} objects embedded in this document were opened')
+    if unread:
+        incomplete(r, f'{unread} object(s) embedded in this document could not be read, so they were not checked')
+    merge_members(r, members)
+
+
+MAIL_READ = 32 * MB
+
+
+def _mail_name(part):
+    """The file name of an attachment, as a mail program would show it."""
+    import email.header
+    try:
+        name = part.get_filename() or ''
+        if '=?' in name:
+            name = str(email.header.make_header(email.header.decode_header(name)))
+    except Exception:
+        name = ''
+    return re.sub(r'[\x00-\x1f!]', '', str(name).replace('\\', '/').rsplit('/', 1)[-1])[:200]
+
+
+def analyze_eml(r, data, ctx, depth):
+    """An e-mail saved as a file (.eml): its attachments, and those of any message forwarded inside it, are decoded
+    in memory and checked like the files in an archive."""
+    import email
+    todo, sealed, parts = [], False, 0
+    raw = bytes(data[:MAIL_READ])
+    if raw.count(b'\n--') > 20000:              # the mail reader cannot be stopped half-way, so it is not started
+        incomplete(r, 'this e-mail has too many parts to read, so its attachments were not checked')
+        return
+    try:
+        msg = email.message_from_bytes(raw)
+        for part in msg.walk():
+            parts += 1
+            if parts > 5000:
+                break
+            ctype = part.get_content_type()
+            if ctype in ('application/pkcs7-mime', 'application/x-pkcs7-mime', 'multipart/encrypted'):
+                sealed = True
+            if part.is_multipart():
+                continue
+            name = _mail_name(part)
+            disp = str(part.get('Content-Disposition') or '').lower()
+            if not name and (ctype.startswith('text/') and 'attachment' not in disp or 'pkcs7' in ctype or 'pgp' in ctype):
+                continue                                    # the message itself, or a signature
+            todo.append((name or f'attachment {len(todo) + 1}', part))
+    except Exception:
+        incomplete(r, 'this e-mail file could not be read, so its attachments were not checked')
+        return
+    if parts > 5000:
+        incomplete(r, 'this e-mail has more than 5,000 parts; the rest were not checked')
+    if sealed:
+        incomplete(r, 'this e-mail is encrypted or sealed, so what it carries could not be checked')
+    r['details']['attachments'] = ', '.join(n for n, _ in todo[:12]) + (' ...' if len(todo) > 12 else '') if todo else 'none'
+    dangerous_names = [n for n, _ in todo if ext_of(n) in DANGEROUS]
+    todo.sort(key=lambda x: (ext_of(x[0]) not in DANGEROUS, ext_of(x[0]) not in INTERESTING_EXT))
+    members, unopened = [], []
+    for k, (name, part) in enumerate(todo):
+        if k >= 200 or ctx_expired(ctx):
+            incomplete(r, f'{len(todo) - k:,} of {len(todo):,} attachments were not opened ' + ('(limit of 200)' if k >= 200 else '(time/size limit)'))
+            break
+        name_checks(r, name, 'attachment: ')
+        try:
+            blob = part.get_payload(decode=True)
+            if not isinstance(blob, bytes):
+                raise ValueError('no content')
+        except Exception:
+            unopened.append(name)
+            continue
+        ctx['budget'] -= len(blob)
+        sub = new_result(r['path'] + '!' + name, len(blob))
+        sub['name'] = name
+        listed_hash(sub, blob)
+        try:
+            analyze_blob(sub, name, blob[:64 * MB], ctx, depth + 1, size=len(blob))
+        except Exception as e:
+            sub['error'] = str(e)[:100]
+        finalize(sub)
+        members.append(sub)
+    if unopened:
+        incomplete(r, f'could not open the attachment "{unopened[0][:60]}"' + (f' and {len(unopened) - 1:,} more' if len(unopened) > 1 else ''))
+    if dangerous_names:
+        add(r, 5, f'contains {len(dangerous_names)} program/script file(s), e.g. {dangerous_names[0][:60]}')
     merge_members(r, members)
 
 
@@ -3125,14 +3503,14 @@ MAX_NEST = 4                    # archives inside archives: zip, gz/bz2/xz, tar 
 SCRIPT_READ = 32 * MB      # scripts are read in 4 MB windows up to this size
 DRESSED_EXT = (SCRIPT | WEB | {'url', 'website'}) - {'jar', 'chm'}
 READ_CAPS = {'script': SCRIPT_READ, 'urlfile': SCRIPT_READ, 'class': 4 * MB, 'lnk': 2 * MB, 'web': 16 * MB, 'pdf': 16 * MB,
-             'chm': 16 * MB, 'ole': 32 * MB, 'onenote': 64 * MB}
+             'chm': 16 * MB, 'ole': 32 * MB, 'onenote': 64 * MB, 'rtf': RTF_READ, 'eml': MAIL_READ}
 
 
 def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     size = len(data) if size is None else size
     kind = kind or sniff(data, name)
     r['kind'] = kind
-    if kind in ('zip', 'gz', 'bz2', 'xz', 'tar', 'iso') and depth > MAX_NEST:
+    if kind in ('zip', 'gz', 'bz2', 'xz', 'tar', 'iso', 'eml') and depth > MAX_NEST:
         bomb(r, f'archives nested more than {MAX_NEST} levels deep')
         return
     ext = ext_of(name)
@@ -3171,8 +3549,11 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         add(r, 10, f'contains a {kind.upper()} archive that could not be checked from here')
         _incomplete(r, f'{kind.upper()} contents were not checked')
     elif kind == 'disk':
-        r['details']['note'] = 'disk image contents are not opened; Ellis checks the files once you extract them'
-        add(r, 10, 'virtual hard disk file - sometimes used to smuggle malware past security warnings')
+        analyze_disk(r, data, ctx, depth, truncated)
+    elif kind == 'rtf':
+        analyze_rtf(r, data, ctx, depth)
+    elif kind == 'eml':
+        analyze_eml(r, data, ctx, depth)
     elif kind == 'lnk':
         analyze_lnk(r, data)
     elif kind == 'ole':
@@ -3219,6 +3600,16 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         elif ext in ('zip', 'jar'):
             add(r, 10, f'.{ext} file that is not a readable archive')
             _incomplete(r, 'the archive could not be opened, so its contents were not checked')
+    # A disk image is mounted by its name and found by the mark at its end, and Word reads RTF by its first
+    # characters, so one that also starts like (or is named as) another kind of file is still opened.
+    if ext in ('vhd', 'vhdx') and kind != 'disk':
+        if diskimage.is_image(data):
+            add(r, 15, f'.{ext} file whose content is dressed up as another kind of file ({kind})')
+            analyze_disk(r, data, ctx, depth, truncated)
+        elif truncated:
+            incomplete(r, f'only the first {human(len(data))} of this disk image was read, so its contents were not checked')
+    if kind not in ('rtf', 'pe') and rtf_start(data[:64]):
+        analyze_rtf(r, data, ctx, depth)
     # These kinds are read up to a fixed size. Anything beyond it was not checked, and the result says so.
     cap = READ_CAPS.get('script' if ext in DRESSED_EXT and ext not in WEB else kind)
     if cap and (size > cap or (truncated and kind != 'pe')):
@@ -3418,7 +3809,7 @@ def apply_signature(r, st, cn, typ='', flags=None):
         if r['downloaded']:
             add(r, 10, 'downloaded from the internet without a digital signature')
     comp = (r.get('company') or '').lower()
-    if comp and st != 'Valid':
+    if comp and st != 'Valid' and not r.get('no_code'):
         for b in ('microsoft', 'google', 'nvidia', 'adobe', 'apple', 'intel', 'valve', 'discord', 'mozilla', 'g.skill'):
             if b in comp:
                 add(r, 25, f'claims to be made by "{r["company"]}" but is not signed by them')
@@ -3539,9 +3930,33 @@ def online_checks(r, settings):
 # ----------------------------------------------------------------------------- batch scanning
 SKIP_DIRS = {'$recycle.bin', 'system volume information', 'winsxs', '$windows.~bt', '$windows.~ws',
              'windowsapps', 'node_modules', '.git', '__pycache__', 'servicing', 'assembly', 'softwaredistribution'}
+# A Full scan passes over only the folders that Windows itself owns. Folders that any program can make, such as
+# "node_modules" or ".git", are gone through like any other: a skipped folder name is a hiding place.
+FULL_SKIP_DIRS = SKIP_DIRS - {'node_modules', '.git', '__pycache__'}
+BY_CONTENT = 'content'                          # iter_files(only_interesting=BY_CONTENT): also go by what a file starts with
+_NOT_ON_DISK = 0x1000 | 0x40000 | 0x400000      # offline, or fetched from the cloud when opened: never opened here
 
 
-def iter_files(root, max_depth=99, only_interesting=False, skip_dirs=SKIP_DIRS):
+def starts_like_program(path):
+    """True when the file starts the way a Windows program or a shortcut does, whatever its name says. Reads 20 bytes."""
+    try:
+        with open(path, 'rb', buffering=0) as f:
+            h = f.read(20)
+    except OSError:
+        return False
+    return h[:2] == b'MZ' or h[:20] == LNK_MAGIC
+
+
+LNK_MAGIC = b'L\x00\x00\x00\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00F'
+
+
+def iter_files(root, max_depth=99, only_interesting=False, skip_dirs=None):
+    """The files under root. only_interesting=True keeps the file types that can carry an attack, judged by name.
+    only_interesting=BY_CONTENT (a Full scan) also keeps any other file that starts like a program or a shortcut, so
+    a program named "photo.jpg" is still checked, and it skips fewer folders."""
+    by_content = only_interesting == BY_CONTENT
+    if skip_dirs is None:
+        skip_dirs = FULL_SKIP_DIRS if by_content else SKIP_DIRS
     if os.path.isfile(root):
         yield root
         return
@@ -3568,6 +3983,11 @@ def iter_files(root, max_depth=99, only_interesting=False, skip_dirs=SKIP_DIRS):
                         continue            # pipes, sockets and devices: opening a pipe would wait forever
                     elif not only_interesting or ext_of(e.name) in INTERESTING_EXT:
                         yield e.path
+                    elif by_content:
+                        st = e.stat(follow_symlinks=False)
+                        if st.st_size >= 64 and not getattr(st, 'st_file_attributes', 0) & _NOT_ON_DISK \
+                                and starts_like_program(e.path):
+                            yield e.path
                 except OSError:
                     pass
 
