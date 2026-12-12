@@ -111,10 +111,10 @@ body:not(.booting) .boot-msg { display: none; }
 .brand-mark { display: block; line-height: 0; }
 .brand-name { font: 600 var(--t17)/1 var(--f-display); letter-spacing: .01em; padding-bottom: 3px; }
 
-/* pixel shield logo: SVG rects, crisp, integer scale */
+/* the logo: a white tick on a rounded-square tile (SVG, same shapes as logo.py) */
 svg.mark { display: block; overflow: visible; }
 .mk-body { fill: #d9532c; }
-.mk-tick { fill: none; stroke: var(--hole); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.mk-tick { fill: none; stroke: #ffffff; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
 /* Pixel (the buddy): one 104x70 canvas drawn from buddy-frames.png. The box is as tall as the body; the canvas
    reaches above it (the battlements and pennant use the full frame) and nothing around it clips. */
 .buddy { position: relative; height: 54px; }

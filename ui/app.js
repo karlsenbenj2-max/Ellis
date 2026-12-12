@@ -2948,25 +2948,25 @@ async function pollLoop() {
 
 
 /* ======================================================================= logo + buddy */
-/* The logo is a smooth shield with a tick (logo.py has the same shapes for the icons).
+/* The logo is a white tick on a rounded-square tile (logo.py has the same shapes for the icons).
    The sidebar companion is Pixel the gatekeeper (Ellis's own castle-tower buddy), drawn ONLY on one
    104x70 canvas from buddy-frames.png. One setTimeout chain drives Pixel; it stops while the window is hidden. */
 
 const SVGNS = 'http://www.w3.org/2000/svg';
-const MARK_SHIELD = 'M4.5 1.5H19.5Q22.5 1.5 22.5 4.5V12.5C22.5 19.2 18.2 23.9 12 26.6C5.8 23.9 1.5 19.2 1.5 12.5V4.5Q1.5 1.5 4.5 1.5Z';
-const MARK_TICK = 'M7 13.6 10.6 17.2 17.2 9.8';
+const MARK_TILE = 'M12 0.96C22.49 0.96 23.04 1.51 23.04 12C23.04 22.49 22.49 23.04 12 23.04C1.51 23.04 0.96 22.49 0.96 12C0.96 1.51 1.51 0.96 12 0.96Z';
+const MARK_TICK = 'M8.1 12.1 10.85 14.85 15.9 9.15';
 
 function makeSprite(host, scale) {
   const svg = document.createElementNS(SVGNS, 'svg');
   svg.setAttribute('class', 'mark');
-  svg.setAttribute('viewBox', '0 0 24 28');
-  svg.setAttribute('width', 12 * scale);
-  svg.setAttribute('height', 14 * scale);
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', 13 * scale);
+  svg.setAttribute('height', 13 * scale);
   svg.setAttribute('aria-hidden', 'true');
   svg.setAttribute('focusable', 'false');
   const body = document.createElementNS(SVGNS, 'path');
   body.setAttribute('class', 'mk-body');
-  body.setAttribute('d', MARK_SHIELD);
+  body.setAttribute('d', MARK_TILE);
   const tick = document.createElementNS(SVGNS, 'path');
   tick.setAttribute('class', 'mk-tick');
   tick.setAttribute('d', MARK_TICK);

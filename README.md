@@ -179,7 +179,7 @@ It comes with **no warranty**: see sections 15 and 16 of the licence. The entire
 
 Ellis includes third-party software under its own licences: Python, pywebview, pystray, Pillow, pythonnet, YARA and others. They're listed in [LICENSES.txt](LICENSES.txt), with full texts in [licenses/](licenses/).
 
-- **Name, logo and mascot:** the Ellis name, the shield logo and Pixel the gatekeeper are original to this project. The licence covers the code, not the right to use them as the name or brand of a modified version. See [TRADEMARKS.md](TRADEMARKS.md).
+- **Name, logo and mascot:** the Ellis name, the Ellis logo (a white tick on a rust tile) and Pixel the gatekeeper are original to this project. The licence covers the code, not the right to use them as the name or brand of a modified version. See [TRADEMARKS.md](TRADEMARKS.md).
 - **Trademarks:** Microsoft, Microsoft Defender and Windows are trademarks of the Microsoft group of companies. Ellis is not affiliated with or endorsed by Microsoft. Other names belong to their owners and are used only to identify their products.
 - **AI assistance:** Portions of Ellis were written with the help of an AI tool and reviewed and edited by the author, who licenses all copyright they hold under GPL-3.0-or-later. Copyright is claimed only as far as the law allows.
 - **Installing:** never turn off SmartScreen, Smart App Control or Microsoft Defender to install Ellis. If Windows blocks it, check the SHA-256 against the release page, or build it from source.

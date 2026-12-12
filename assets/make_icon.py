@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
-"""Draws the Ellis icons from the smooth shield logo (logo.py).
+"""Draws the Ellis icons from the logo in logo.py (a white tick on a rounded-square tile).
 
     python assets/make_icon.py
 
 Writes
   assets/ellis.ico       16, 20, 24, 32, 40, 48, 64, 128, 256 px
   assets/ellis-256.png   the 256 px icon (the notification sender image)
-  assets/buddy.png       256 x 256, the same shield (kept for the build script)
+  assets/buddy.png       256 x 256, the same logo (kept for the build script)
   ui/mark.svg            the logo as SVG (favicon, opening animation)
   build/icon-sheet.png   a contact sheet on light and dark backgrounds, for checking by eye
 

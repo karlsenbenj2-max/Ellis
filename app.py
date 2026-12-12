@@ -439,7 +439,7 @@ AMBER = (0xe6, 0xb8, 0x2e, 255)            # tray: real-time protection is runni
 
 
 def draw_mark(size=64, colour=RUST):
-    """The smooth shield logo (logo.py), centred on a transparent square. colour: RGB or RGBA of the shield."""
+    """The Ellis logo (logo.py): a white tick on a rounded-square tile. colour: RGB or RGBA of the tile."""
     import logo
     return logo.draw_mark(size, tuple(colour)[:3] + (255,))
 
