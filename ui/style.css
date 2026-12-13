@@ -1200,3 +1200,38 @@ html.no-intro .intro { display: none; }
 [data-theme="modern"] .w-n { display: none; }
 [data-theme="modern"] .w-points li { grid-template-columns: 1fr; }
 [data-theme="modern"] .w-step { font: 500 var(--t13)/1.2 var(--f-text); letter-spacing: 0; text-transform: none; }
+
+/* ------------------------------------------------------------------ small windows (2026-12-13)
+   Most people keep Ellis in a small window in the middle of the screen, often with Windows' display scaling on,
+   so the page can be much smaller than the 980x620 minimum. Nothing may be cut off:
+   - a page taller than the window scrolls (Real-time used to hide its event log and everything under the options);
+   - the lists on Scan, System check, Real-time and Quarantine keep at least 260px, so the page scrolls rather
+     than squeezing them to nothing;
+   - headers and toolbars wrap instead of pushing buttons off the right edge;
+   - the side bar scrolls if the window is too short for it.
+   tests/test_ui_small_window.py checks these rules are present. */
+.view { overflow-y: auto; position: relative; }   /* relative: hidden labels inside a page stay in its scroll area */
+.view > .split { min-height: 260px; }
+.main { overflow: clip; }   /* clip, not hidden: focusing something can't scroll the frame and strand the page off-screen */
+.side { overflow-y: auto; overflow-x: hidden; }
+.vh { flex-wrap: wrap; row-gap: 8px; }
+.toolbar { flex-wrap: wrap; row-gap: 6px; }
+.toolbar .tally { flex: 1 1 9em; }
+
+@media (max-width: 900px) {
+  :root { --detail: 240px; }
+  /* Home: "This PC" and Recent activity go under the main column instead of squeezing it */
+  .ov, [data-theme="modern"] .ov { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .ov-ledger { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 16px; }
+  [data-theme="modern"] .ov-ledger { border: 1px solid var(--line); padding: 18px 18px 10px; }
+  .opts { grid-template-columns: minmax(0, 1fr); }
+  .layer { grid-template-columns: minmax(0, 1fr) auto; }
+  .filter input, [data-theme="modern"] .filter input { width: 130px; }
+}
+@media (max-width: 700px) {
+  /* the details pane goes under the list */
+  .split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(200px, 1fr) auto; }
+  .split > .detail { border-left: 0; border-top: 1px solid var(--line); max-height: 45vh; }
+  .view > .split { min-height: 420px; }
+  .scan-pick { grid-template-columns: minmax(0, 1fr); }
+}
