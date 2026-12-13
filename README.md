@@ -6,7 +6,7 @@
 
 Ellis is a free, open-source security scanner for Windows 10 and 11. It looks through your files and your Windows settings, and when something looks wrong it tells you, in plain words, what it found and why. No account, no ads, no telemetry.
 
-It works alongside Microsoft Defender, not instead of it. **Microsoft Defender remains your antivirus**; Ellis is the friend who double-checks and explains. Pixel, a small pixel-art gatekeeper, keeps watch in the corner.
+It works alongside Microsoft Defender, not instead of it. **Microsoft Defender remains your antivirus**; Ellis is the friend who double-checks and explains. Akari, at her laptop in the corner, keeps watch and reacts to what Ellis is doing.
 
 ![Scan results in Ellis: each flagged file has a risk level, a score and the reasons behind it](docs/screenshots/results.png)
 
@@ -181,9 +181,10 @@ It comes with **no warranty**: see sections 15 and 16 of the licence. The entire
 
 Ellis includes third-party software under its own licences: Python, pywebview, pystray, Pillow, pythonnet, YARA and others. They're listed in [LICENSES.txt](LICENSES.txt), with full texts in [licenses/](licenses/).
 
-- **Name, logo and mascot:** the Ellis name, the Ellis logo (a white tick on a rust tile) and Pixel the gatekeeper are original to this project. The licence covers the code, not the right to use them as the name or brand of a modified version. See [TRADEMARKS.md](TRADEMARKS.md).
+- **Name, logo and mascot:** the Ellis name, the Ellis logo (a white tick on a rust tile) and the mascots, Akari and Pixel the gatekeeper before her, belong to this project. The licence covers the code, not the right to use them as the name or brand of a modified version. See [TRADEMARKS.md](TRADEMARKS.md).
 - **Trademarks:** Microsoft, Microsoft Defender and Windows are trademarks of the Microsoft group of companies. Ellis is not affiliated with or endorsed by Microsoft. Other names belong to their owners and are used only to identify their products.
 - **AI assistance:** Portions of Ellis were written with the help of an AI tool and reviewed and edited by the author, who licenses all copyright they hold under GPL-3.0-or-later. Copyright is claimed only as far as the law allows.
+- **Mascot artwork:** Akari's drawings and animations (`ui/akari/`) were made by the author with ChatGPT image generation. Where the law gives AI-assisted artwork no copyright, none is claimed, but she is still Ellis's mascot (see TRADEMARKS.md).
 - **Installing:** never turn off SmartScreen, Smart App Control or Microsoft Defender to install Ellis. If Windows blocks it, check the SHA-256 against the release page, or build it from source.
 
 Ellis is named after James Ellis, the British engineer who worked out public-key encryption in secret in 1970. The project has no connection to him or his family.

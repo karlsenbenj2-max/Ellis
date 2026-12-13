@@ -97,10 +97,15 @@
   content: "";
   position: absolute;
   inset: 0;
+  z-index: 1;
   pointer-events: none;
   background: repeating-linear-gradient(to bottom, rgba(255, 255, 255, .022) 0 1px, transparent 1px 3px);
 }
 .sv-canvas { display: block; width: 260px; height: 190px; }
+/* Akari stands in front of the rain, feet on the bottom edge of the well; the scanlines (::after) stay over both */
+.sv-akari { position: absolute; left: 50%; bottom: 13px; width: 180px; height: 180px; transform: translateX(-50%);
+  pointer-events: none; user-select: none; filter: drop-shadow(0 0 10px rgba(10, 12, 14, .9)); }
+.sv-root[data-sv-alert="1"] .sv-akari { filter: drop-shadow(0 0 10px rgba(10, 12, 14, .9)) drop-shadow(0 0 14px rgba(255, 155, 61, .18)); }
 
 .sv-stats {
   width: 292px;

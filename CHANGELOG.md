@@ -4,6 +4,9 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 
 ## Unreleased
 
+- **Meet Akari, the new buddy.** She replaces Pixel in the sidebar, on the scan screen and in the opening animation, and what she does follows what Ellis is doing: she types calmly while Ellis rests, her laptop lights up while a scan or system check runs, her shield flares when something risky turns up, and she has a think when a finished job leaves something for you to look at. Click her and she has a think too. With reduced motion turned on in Windows she stays still.
+- **A new scan screen animation.** Akari sits at her laptop in front of falling green 0s and 1s while a scan runs. The digits turn amber once something is found, and a bright sweep runs down the screen when a scan finishes clean.
+
 - **Fixed: parts of Ellis were cut off in a small window.** Real-time protection could not scroll, so in a small window (or with display scaling on) its event log and the lower options could not be reached. Pages now scroll when the window is too short, and the lists on Scan, System check, Real-time protection and Quarantine keep a usable height. Headers and toolbars wrap instead of pushing buttons off the edge. In a narrow window, Home puts "This PC" under the main panel and the details pane moves under the list.
 
 ## 1.6.0

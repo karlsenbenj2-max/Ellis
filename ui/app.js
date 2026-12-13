@@ -2945,8 +2945,8 @@ function handleEvent(ev) {
       const risky = (ev.counts && ((ev.counts.critical || 0) + (ev.counts.high || 0) + (ev.counts.medium || 0))) || 0;
       if (ev.stopped) buddySay('result', 'Scan stopped');
       else if (ev.failed) buddySay('result', 'Scan did not finish');
-      else if (risky) buddySay('result', 'Found ' + plural(risky, 'risky file'));
-      else if (unread) buddySay('result', plural(unread, 'file') + ' not scanned');
+      else if (risky) { buddySay('result', 'Found ' + plural(risky, 'risky file')); buddyReview(2 * AKARI.review); }
+      else if (unread) { buddySay('result', plural(unread, 'file') + ' not scanned'); buddyReview(AKARI.review); }
       else { buddySay('result', 'No problems found'); buddyHop(); }
       buddyTick();
       refreshState();
@@ -2983,6 +2983,7 @@ function handleEvent(ev) {
         const serious = [...S.findings.values()].filter((f) => rank(f.level) >= 3).length;
         if ([...S.findings.values()].some((f) => rank(f.level) >= 4)) buddyAlarm();
         buddySay('result', serious ? plural(serious, 'thing') + ' to look at' : 'No problems found');
+        if (serious) buddyReview(2 * AKARI.review);
         buddyTick();
       }
       break;
@@ -2994,7 +2995,7 @@ function handleEvent(ev) {
       S.events.push(e);
       if (S.events.length > 3000) S.events.splice(0, S.events.length - 3000);
       if (S.view !== 'realtime' && rank(e.level) >= 4) S.unseenAlerts++;
-      if (rank(e.level) >= 4) { buddyAlarm(); buddySay('rt:' + e._seq, /QUARANTINED automatically/.test(String(e.title || '')) ? 'Quarantined something' : 'Spotted something'); }
+      if (rank(e.level) >= 4) { buddyAlarm(); buddyReview(AKARI.burst + AKARI.review); buddySay('rt:' + e._seq, /QUARANTINED automatically/.test(String(e.title || '')) ? 'Quarantined something' : 'Spotted something'); }
       mark('rtlog', 'overview', 'navn');
       break;
     }
@@ -3079,8 +3080,7 @@ async function pollLoop() {
 
 /* ======================================================================= logo + buddy */
 /* The logo is a white tick on a rounded-square tile (logo.py has the same shapes for the icons).
-   The sidebar companion is Pixel the gatekeeper (Ellis's own castle-tower buddy), drawn ONLY on one
-   104x70 canvas from buddy-frames.png. One setTimeout chain drives Pixel; it stops while the window is hidden. */
+   The sidebar companion is Akari (see buddyTick below). */
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const MARK_TILE = 'M12 0.96C22.49 0.96 23.04 1.51 23.04 12C23.04 22.49 22.49 23.04 12 23.04C1.51 23.04 0.96 22.49 0.96 12C0.96 1.51 1.51 0.96 12 0.96Z';
@@ -3107,161 +3107,62 @@ function makeSprite(host, scale) {
 
 const reducedMotion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
 
-/* buddy-frames.png (drawn by assets/source/make_pixel.py): a horizontal sheet of 104x70 frames.
-   0-46 idle animation (breathes and looks around, then gets the laptop out, types, puts it away;
-   frame 0 is the standing pose), 47 blink, 48 walk-left, 49 walk-right, 50 alarm.
-   Frames past the sheet's width fall back to frame 0. */
-const PIXEL_SHEET = {
-  src: 'buddy-frames.png', w: 104, h: 70,
-  STAND: 0, BLINK: 47, WALK_L: 48, WALK_R: 49, ALARM: 50,
-  WORK_IN: 9, WORK_LOOP: [19, 41], WORK_OUT: [42, 46],    // while busy: get the laptop out and open it, type (19-41 loops), close it and put it away
-  dur: [70, 60, 70, 70, 60, 70, 70, 60, 70, 70, 60, 70, 70, 60, 70, 70, 60, 70, 70, 60, 70, 70, 60, 70, 70, 60, 70,
-        70, 60, 70, 70, 60, 70, 70, 60, 70, 70, 60, 70, 70, 60, 70, 70, 60, 70, 70, 70],
-};
+/* Akari, the sidebar buddy: one <img> pointed at the animation for what Ellis is doing.
+   ui/akari/<name>.webp are looping animations (240x240, 20 frames a second):
+     focus   calm typing                       the resting state
+     scan    the laptop lights up              a scan or system check is running
+     burst   fast typing, the shield flares    something risky was just found (one 3.2 s loop)
+     review  thinking "..."                    a finished job left something to look at, or she was clicked
+   still.png is the first frame of focus and is all she shows with reduced motion.
+   Setting a new src starts that animation from its first frame. */
+const AKARI = { still: 'akari/still.png', burst: 3200, review: 4800 };
+const akariSrc = (name) => (name === 'still' ? AKARI.still : 'akari/' + name + '.webp');
 
 const B = {
-  canvas: null, ctx: null, img: null, ready: false, frames: 0,
-  timer: 0, drawn: -1, hop: false,
-  look: false, walkAt: 0, blinkAt: 0, blinkUntil: 0, alarmUntil: 0, hopUntil: 0,
-  idle: -1, idleEnd: 0, idleAt: 0, work: -1, workEnd: 0,           // idle animation: current frame (-1 = not playing), when it ends, next start
+  img: null, clip: '', timer: 0, hop: false,
+  alarmUntil: 0, reviewUntil: 0, hopUntil: 0,
   say: '', sayKey: '', lastProgSay: 0,
 };
-
-/* Pixel is pixel art: each art pixel must cover a whole number of screen pixels, or the browser
-   stretches him unevenly and he looks soft. So the canvas is sized in real screen pixels
-   (k per art pixel, k a whole number close to scale x the display scaling) and its CSS size is
-   worked back from that. Called again when the window moves to a screen with other scaling. */
-function crispPixel(cv, scale) {
-  const dpr = window.devicePixelRatio || 1;
-  const k = Math.max(1, Math.round(scale * dpr));
-  if (cv.width !== PIXEL_SHEET.w * k) { cv.width = PIXEL_SHEET.w * k; cv.height = PIXEL_SHEET.h * k; }
-  cv.style.width = (PIXEL_SHEET.w * k / dpr) + 'px';
-  cv.style.height = (PIXEL_SHEET.h * k / dpr) + 'px';
-  const ctx = cv.getContext('2d');
-  ctx.setTransform(k, 0, 0, k, 0, 0);               // draw in art pixels; resizing a canvas resets these
-  ctx.imageSmoothingEnabled = false;
-  return ctx;
-}
-
-function onScalingChange(fn) {
-  if (!window.matchMedia) return;
-  const watch = () => {
-    const mq = window.matchMedia('(resolution: ' + (window.devicePixelRatio || 1) + 'dppx)');
-    const again = () => { mq.removeEventListener('change', again); fn(); watch(); };
-    mq.addEventListener('change', again);
-  };
-  watch();
-}
 
 function buddyInit() {
   makeSprite($('brand-buddy'), 3);
   makeSprite($('w-buddy'), 4);
   makeSprite($('agree-buddy'), 4);
-  const cv = $('buddy');
-  B.canvas = cv;
-  B.ctx = crispPixel(cv, 1);
-  onScalingChange(() => { B.ctx = crispPixel(cv, 1); B.drawn = -1; buddyTick(); });
-  const now = Date.now();
-  B.blinkAt = now + 4000 + Math.random() * 3000;
-  B.idleAt = now + 5000 + Math.random() * 5000;
-  B.img = new Image();
-  B.img.onload = () => {
-    B.frames = Math.floor(B.img.naturalWidth / PIXEL_SHEET.w);
-    B.ready = B.frames > 0;
-    B.drawn = -1;
-    buddyTick();
-  };
-  B.img.src = PIXEL_SHEET.src;
-  cv.addEventListener('click', () => {                                     // click Pixel to play
-    if (B.idle >= 0) return;
-    B.idleAt = 0;
-    buddyTick();
-  });
+  B.img = $('buddy');
+  if (!B.img) return;
+  for (const n of ['focus', 'scan', 'burst', 'review']) { const pre = new Image(); pre.src = akariSrc(n); }   // cached, so a swap never flashes empty
+  B.img.addEventListener('click', () => buddyReview(AKARI.review));            // click Akari: she has a think
   if (reducedMotion.addEventListener) reducedMotion.addEventListener('change', buddyTick);
-  document.addEventListener('visibilitychange', buddyTick);
+  buddyTick();
 }
 
-function pixelDraw(i) {
-  if (!B.ready) return;
-  const f = i >= 0 && i < B.frames ? i : PIXEL_SHEET.STAND;
-  if (f === B.drawn) return;
-  B.ctx.clearRect(0, 0, PIXEL_SHEET.w, PIXEL_SHEET.h);
-  B.ctx.drawImage(B.img, f * PIXEL_SHEET.w, 0, PIXEL_SHEET.w, PIXEL_SHEET.h, 0, 0, PIXEL_SHEET.w, PIXEL_SHEET.h);
-  B.drawn = f;
-}
-
-function idleStop() {
-  if (B.idle < 0) return;
-  B.idle = -1;
-  B.idleAt = Date.now() + 20000 + Math.random() * 20000;                    // again in 20-40 s while idle
+function buddyShow(name) {
+  if (name === B.clip) return;
+  B.clip = name;
+  B.img.src = akariSrc(name);
 }
 
 /* events call these */
-function buddyAlarm() { B.alarmUntil = Date.now() + 3000; buddyTick(); }
-function buddyHop() { if (!reducedMotion.matches) B.hopUntil = Date.now() + 120; buddyTick(); }
+function buddyAlarm() { B.alarmUntil = Date.now() + AKARI.burst; buddyTick(); }
+function buddyReview(ms) { B.reviewUntil = Math.max(B.reviewUntil, Date.now() + ms); buddyTick(); }
+function buddyHop() { if (!reducedMotion.matches) B.hopUntil = Date.now() + 160; buddyTick(); }
 
-/* the single timer: work out the frame for "now", draw it if it changed, schedule the next change */
+/* the single timer: pick the animation for "now", swap it if it changed, wake up when it should change again.
+   Order: an alarm beats a running job, a running job beats "something to look at", and that beats resting. */
 function buddyTick() {
   clearTimeout(B.timer);
   B.timer = 0;
-  if (!B.ctx) return;
-  if (document.hidden) { idleStop(); return; }                              // resumes on visibilitychange
+  if (!B.img) return;
   const now = Date.now();
-  const still = reducedMotion.matches;
-  const busy = S.scanning || S.checking;
-  const alarm = now < B.alarmUntil;
-  let frame = PIXEL_SHEET.STAND, next = null;
-  if (alarm || busy || still) idleStop();
-  if (alarm) {
-    frame = PIXEL_SHEET.ALARM;
-    next = B.alarmUntil - now;
-  } else if (busy && (still || !B.ready || B.frames < 47)) {
-    frame = PIXEL_SHEET.WALK_R;                                               // no GIF frames to work with
-    if (!still) {
-      if (now >= B.walkAt) { B.look = !B.look; B.walkAt = now + 300; }
-      frame = B.look ? PIXEL_SHEET.WALK_L : PIXEL_SHEET.WALK_R;
-      next = B.walkAt - now;
-    }
-  } else if (busy) {                                                        // working at the laptop until the job ends
-    const [a, z] = PIXEL_SHEET.WORK_LOOP;
-    if (B.work < 0 || B.work > z) { B.work = PIXEL_SHEET.WORK_IN; B.workEnd = now + PIXEL_SHEET.dur[B.work]; }
-    else if (now >= B.workEnd) {
-      B.work = B.work >= z ? a : B.work + 1;
-      B.workEnd = now + PIXEL_SHEET.dur[B.work];
-    }
-    frame = B.work;
-    next = B.workEnd - now;
-  } else if (!still && B.work >= 0) {                                       // job done: turn back from the laptop
-    const [a, z] = PIXEL_SHEET.WORK_OUT;
-    if (B.work < a) { B.work = a; B.workEnd = now + PIXEL_SHEET.dur[a]; }
-    else if (now >= B.workEnd) { B.work++; B.workEnd = now + (PIXEL_SHEET.dur[B.work] || 70); }
-    if (B.work > z) { B.work = -1; B.idleAt = Math.max(B.idleAt, now + 20000); frame = PIXEL_SHEET.STAND; next = 16; }
-    else { frame = B.work; next = B.workEnd - now; }
-  } else if (!still) {
-    if (B.idle < 0 && B.ready && now >= B.idleAt && now >= B.blinkUntil) {
-      B.idle = 0;
-      B.idleEnd = now + PIXEL_SHEET.dur[0];
-    } else if (B.idle >= 0 && now >= B.idleEnd) {
-      B.idle++;
-      if (B.idle >= PIXEL_SHEET.dur.length) idleStop();
-      else B.idleEnd = now + PIXEL_SHEET.dur[B.idle];
-    }
-    if (B.idle >= 0) { frame = B.idle; next = B.idleEnd - now; }
-    else if (now < B.blinkUntil) { frame = PIXEL_SHEET.BLINK; next = B.blinkUntil - now; }
-    else if (now >= B.blinkAt) {
-      frame = PIXEL_SHEET.BLINK;
-      B.blinkUntil = now + 140;
-      B.blinkAt = now + 4000 + Math.random() * 3000;
-      next = 140;
-    } else {
-      next = B.blinkAt - now;
-      if (B.ready) next = Math.min(next, Math.max(16, B.idleAt - now));    // wake up in time for the idle animation
-    }
-  }
-  const hop = !still && now < B.hopUntil;
+  let clip = 'focus', next = null;
+  if (reducedMotion.matches) clip = 'still';
+  else if (now < B.alarmUntil) { clip = 'burst'; next = B.alarmUntil - now; }
+  else if (S.scanning || S.checking) clip = 'scan';
+  else if (now < B.reviewUntil) { clip = 'review'; next = B.reviewUntil - now; }
+  buddyShow(clip);
+  const hop = now < B.hopUntil;
   if (hop) next = next == null ? B.hopUntil - now : Math.min(next, B.hopUntil - now);
-  pixelDraw(frame);
-  if (hop !== B.hop) { B.canvas.classList.toggle('hop', hop); B.hop = hop; }
+  if (hop !== B.hop) { B.img.classList.toggle('hop', hop); B.hop = hop; }
   if (next != null) B.timer = setTimeout(buddyTick, Math.max(16, next));
 }
 
@@ -4503,7 +4404,7 @@ function renderLink(r) {
 }
 
 /* ======================================================================= launch intro */
-// Pixel gets the laptop out and types, then the name, then the app. Skipped when Ellis starts hidden in the tray,
+// Akari types for a moment, then the name, then the app. Skipped when Ellis starts hidden in the tray,
 // with reduced motion, or with ?nointro=1. Any click or key skips it. It never holds the app up for more than 6 s.
 function playIntro(startedHidden) {
   const el = $('intro');
@@ -4519,27 +4420,14 @@ function playIntro(startedHidden) {
   el.addEventListener('click', end);
   window.addEventListener('keydown', end, { once: true });
   setTimeout(end, 6000);
-  const cv = $('intro-pixel');
-  const ctx = crispPixel(cv, 3);
-  const seq = [];
-  for (let f = PIXEL_SHEET.WORK_IN; f <= 33; f++) seq.push(f);
-  const img = new Image();
+  const img = $('intro-akari');
   const showName = () => { if (!finished) { el.classList.add('name'); setTimeout(end, 1150); } };
   img.onload = () => {
-    const frames = Math.floor(img.width / PIXEL_SHEET.w);
-    let i = 0;
-    const step = () => {
-      if (finished) return;
-      const f = seq[i] < frames ? seq[i] : 0;
-      ctx.clearRect(0, 0, PIXEL_SHEET.w, PIXEL_SHEET.h);
-      ctx.drawImage(img, f * PIXEL_SHEET.w, 0, PIXEL_SHEET.w, PIXEL_SHEET.h, 0, 0, PIXEL_SHEET.w, PIXEL_SHEET.h);
-      el.classList.add('play');
-      i++;
-      if (i < seq.length) setTimeout(step, PIXEL_SHEET.dur[seq[i - 1]] || 70);
-      else setTimeout(showName, 250);
-    };
-    step();
+    img.onload = null;
+    if (finished) return;
+    el.classList.add('play');
+    setTimeout(showName, 1900);
   };
   img.onerror = showName;
-  img.src = PIXEL_SHEET.src;
+  img.src = akariSrc('burst');
 }

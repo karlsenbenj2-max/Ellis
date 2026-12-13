@@ -27,11 +27,12 @@ hardening Windows and the other actions it offers change your PC; they ask
 first and can be undone, but you use them at your own risk. Ellis is not
 certified or tested by any antivirus testing lab.
 
-The little buddy in the app's sidebar, on the scan screen and in the opening
-animation is Pixel the gatekeeper, an original character made for Ellis.
-The Ellis name, the shield logo and Pixel are original to this project. The
-GPL covers the code. It gives no right to use them as the name or brand of a
-modified version (see TRADEMARKS.md).
+The buddy in the app's sidebar, on the scan screen and in the opening
+animation is Akari, a character made for Ellis by Riza Karlsen with ChatGPT
+image generation. Before her it was Pixel the gatekeeper. The Ellis name, the
+shield logo, Akari and Pixel belong to this project. The GPL covers the code.
+It gives no right to use them as the name or brand of a modified version (see
+TRADEMARKS.md).
 
 ADDITIONAL TERMS UNDER SECTION 7 OF THE GPL. Ellis's terms of use and
 disclaimer are in TERMS.txt next to this file (TERMS.md in the source code).

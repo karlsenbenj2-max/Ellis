@@ -3,16 +3,17 @@
 /* scanview.js: Ellis "Threat scan in progress" screen (SPEC v1.2).
  *
  * Standalone, no dependencies, no network. Exposes a global `ScanView`:
- *   ScanView.mount(hostEl, {api, onViewResults, onClose, sheetUrl})
+ *   ScanView.mount(hostEl, {api, onViewResults, onClose})
  *   ScanView.onEvent(evt)      scan_start | scan_stage | scan_progress | scan_paused | scan_done
  *   ScanView.show() / ScanView.hide()
  *   ScanView.setTheme('modern' | 'legacy')
  *   ScanView.getState()        read-only snapshot, for tests
  * Every class name and CSS variable starts with `sv-`.
  *
- * The "code Pixel" is Pixel the gatekeeper (Ellis's own buddy) drawn
- * as green 0/1 glyphs. The silhouette is sampled from frame 0 of buddy-frames.png. If the image
- * can't be read (a file:// page taints the canvas), a built-in copy of the same frame-0 mask is used.
+ * The screen: Akari (Ellis's buddy, ui/akari/*.webp) at her laptop in front of green 0/1 rain.
+ * Her animation follows the scan: scan while it runs, burst when something risky turns up, then review;
+ * focus after a clean finish (with a bright sweep through the rain); her still frame when paused or stopped
+ * and with reduced motion. The rain turns amber once there is a detection.
  */
 (function (global) {
   'use strict';
@@ -22,16 +23,11 @@
   const CELL = 9;                      // glyph cell, CSS px
   const FONT_PX = 10.5;                // glyph size, CSS px
   const FPS = 30;
-  const FRAME_W = 104, FRAME_H = 70;   // one frame of buddy-frames.png
   const SWEEP_S = 1.1;                 // done-clean sweep duration
-  const BASE_A = 0.58;                 // steady body glyph alpha while raining
-  const OUT_A = 0.17;                  // max alpha of rain outside the silhouette (spec: <= 0.18)
+  const RAIN_A = 0.5;                  // brightest rain glyph (she stands in front of it)
+  const FIELD_A = 0.1;                 // the still field of digits when nothing falls
+  const AKARI = { still: 'akari/still.png', burst: 3200 };
   const MONO = '"Cascadia Mono", "Cascadia Code", Consolas, "Courier New", monospace';
-
-  /* Frame 0 of buddy-frames.png, cropped to its bounding box (48x70): run-length rows,
-     '#' body, 'o' dark opaque (eyes, gate), '.' transparent; "*n" repeats a row. */
-  const FALLBACK_RLE =
-    '22.12#14.*2|22.10#16.*2|22.6#20.*2|22.2#24.*6|4.8#8.8#8.8#4.*8|4.40#4.*12|4.10#2o16#2o10#4.*2|4.8#4o14#4o10#4.*4|4.40#4.*6|20#6o22#*2|18#2o2#2o2#2o20#*4|48#*2|18#2o2#2o2#2o20#*2|4.40#4.*12|8.10#12.10#8.*4';
 
   const reducedMq = global.matchMedia ? global.matchMedia('(prefers-reduced-motion: reduce)') : null;
   const isReduced = () => !!(reducedMq && reducedMq.matches);
@@ -54,80 +50,10 @@
     return '…' + (slash > 0 && slash < cut + 16 ? p.slice(slash) : p.slice(cut));
   }
 
-  /* ------------------------------------------------------------------ silhouette mask */
-  function parseFallback() {
-    const rows = [];
-    for (const part of FALLBACK_RLE.split('|')) {
-      const bits = part.split('*');
-      let line = '';
-      bits[0].replace(/(\d+)([.#o])/g, (_, n, ch) => { line += ch.repeat(+n); return ''; });
-      const rep = bits[1] ? +bits[1] : 1;
-      for (let i = 0; i < rep; i++) rows.push(line);
-    }
-    const w = rows[0].length, h = rows.length, cls = new Uint8Array(w * h);
-    rows.forEach((line, y) => {
-      for (let x = 0; x < w; x++) cls[y * w + x] = line[x] === '#' ? 1 : line[x] === 'o' ? 2 : 0;
-    });
-    return { w, h, cls };
-  }
-
-  // 0 = transparent, 1 = body (alpha > 128, luminance > 60), 2 = dark opaque (eyes)
-  function classifyImage(img) {
-    const c = document.createElement('canvas');
-    c.width = FRAME_W; c.height = FRAME_H;
-    const x = c.getContext('2d', { willReadFrequently: true });
-    x.drawImage(img, 0, 0, FRAME_W, FRAME_H, 0, 0, FRAME_W, FRAME_H);
-    const d = x.getImageData(0, 0, FRAME_W, FRAME_H).data;   // throws on a tainted canvas
-    const cls = new Uint8Array(FRAME_W * FRAME_H);
-    for (let i = 0, p = 0; i < cls.length; i++, p += 4) {
-      if (d[p + 3] <= 128) continue;
-      const lum = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
-      cls[i] = lum > 60 ? 1 : 2;
-    }
-    return cropToContent({ w: FRAME_W, h: FRAME_H, cls });
-  }
-
-  function cropToContent(src) {
-    let x0 = src.w, y0 = src.h, x1 = -1, y1 = -1;
-    for (let y = 0; y < src.h; y++) for (let x = 0; x < src.w; x++) {
-      if (!src.cls[y * src.w + x]) continue;
-      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-    }
-    if (x1 < 0) return null;
-    const w = x1 - x0 + 1, h = y1 - y0 + 1, cls = new Uint8Array(w * h);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) cls[y * w + x] = src.cls[(y + y0) * src.w + x + x0];
-    return { w, h, cls };
-  }
-
-  // Area-sample the source into the cell grid, scaled to fill most of the canvas, centred.
-  // Cell value: 0 outside, 1 body, 2 eye (kept empty so the eyes read as holes).
-  function buildMask(src, cols, rows) {
-    const cw = Math.max(4, Math.min(cols - 4, Math.floor((rows - 4) * src.w / src.h)));
-    const s = src.w / cw;
-    const ch = Math.round(src.h / s);
-    const ox = Math.floor((cols - cw) / 2), oy = Math.floor((rows - ch) / 2);
-    const mask = new Uint8Array(cols * rows);
-    let body = 0;
-    for (let cy = 0; cy < ch; cy++) for (let cx = 0; cx < cw; cx++) {
-      const ax = Math.floor(cx * s), bx = Math.ceil((cx + 1) * s);
-      const ay = Math.floor(cy * s), by = Math.ceil((cy + 1) * s);
-      let n = 0, nb = 0, nd = 0;
-      for (let y = ay; y < by && y < src.h; y++) for (let x = ax; x < bx && x < src.w; x++) {
-        n++; const v = src.cls[y * src.w + x]; if (v === 1) nb++; else if (v === 2) nd++;
-      }
-      const gr = oy + cy, gc = ox + cx;
-      if (!n || gr < 0 || gr >= rows || gc < 0 || gc >= cols) continue;
-      const v = nd * 2 >= n ? 2 : nb * 2 >= n ? 1 : 0;
-      mask[gr * cols + gc] = v;
-      if (v === 1) body++;
-    }
-    return { mask, body };
-  }
-
-  /* ------------------------------------------------------------------ the code-Pixel canvas */
+  /* ------------------------------------------------------------------ the code rain */
   const cv = {
     canvas: null, ctx: null, dpr: 1, cols: 0, rows: 0, cellPx: 0, spx: 0, xs: null, ys: null,
-    atlas: null, backdrops: [null, null], src: null, mask: null, maskSource: 'none',
+    atlas: null,
     bits: null, inten: null, head: null, drops: [], hasRain: false,
     mode: 'idle', tint: 0, sweepT: 0, sweepRow: -1, raf: 0, last: 0, inView: true, io: null,
   };
@@ -163,7 +89,7 @@
     for (let i = 0; i < cols; i++) cv.xs[i] = Math.round(gx + i * cv.cellPx);
     for (let i = 0; i < rows; i++) cv.ys[i] = Math.round(gy + i * cv.cellPx);
     buildSprites();
-    if (cv.src) applyMask(cv.src, cv.maskSource);
+    if (!cv.drops.length) initDrops();
   }
 
   // Glyph sprites: rows = tint (green, amber); columns = body '0', body '1', head '0', head '1'.
@@ -180,47 +106,6 @@
     }
     cv.atlas = a;
     cv.colors = colors;
-    buildBackdrops();
-  }
-
-  // A very faint solid fill under the body cells, so the silhouette holds together between glyphs.
-  function buildBackdrops() {
-    if (!cv.mask || !cv.colors) return;
-    for (let t = 0; t < 2; t++) {
-      const b = document.createElement('canvas');
-      b.width = cv.canvas.width; b.height = cv.canvas.height;
-      const x = b.getContext('2d');
-      x.fillStyle = cv.colors[t][0];
-      const w = Math.ceil(cv.cellPx);
-      for (let r = 0; r < cv.rows; r++) for (let c = 0; c < cv.cols; c++) {
-        if (cv.mask[r * cv.cols + c] === 1) x.fillRect(cv.xs[c], cv.ys[r], w, w);
-      }
-      cv.backdrops[t] = b;
-    }
-  }
-
-  function applyMask(src, source) {
-    const m = buildMask(src, cv.cols, cv.rows);
-    if (m.body < 40) return false;
-    cv.src = src; cv.mask = m.mask; cv.maskSource = source;
-    cv.colBody = new Uint8Array(cv.cols);
-    for (let i = 0; i < m.mask.length; i++) if (m.mask[i] === 1) cv.colBody[i % cv.cols] = 1;
-    initDrops();
-    buildBackdrops();
-    draw();
-    return true;
-  }
-
-  function loadSheet(url) {
-    const img = new Image();
-    img.decoding = 'async';
-    img.onload = () => {
-      try {
-        const src = classifyImage(img);
-        if (src && applyMask(src, 'png')) return;
-      } catch (e) { /* tainted canvas (file://): keep the built-in mask */ }
-    };
-    img.src = url;
   }
 
   function newDrop(c, initial) {
@@ -235,10 +120,7 @@
   }
   function initDrops() {
     cv.drops = [];
-    for (let c = 0; c < cv.cols; c++) {
-      cv.drops.push(newDrop(c, true));
-      if (cv.colBody && cv.colBody[c]) cv.drops.push(newDrop(c, true));
-    }
+    for (let c = 0; c < cv.cols; c++) cv.drops.push(newDrop(c, true));
   }
 
   function stepRain(dt) {
@@ -284,49 +166,34 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.clearRect(0, 0, cv.canvas.width, cv.canvas.height);
-    if (!cv.mask) return;
 
     const motion = !isReduced();
-    const { cols, rows, mask, bits, inten, head, xs, ys, spx, atlas } = cv;
+    const { cols, rows, bits, inten, head, xs, ys, spx, atlas } = cv;
     const sy = cv.tint * spx;
-    let kind = 'static', staticA = 0.62, dim = 1;
+    let kind = 'static', staticA = FIELD_A, dim = 1;
     switch (cv.mode) {
-      case 'run': if (motion) kind = 'rain'; else staticA = 0.78; break;
-      case 'paused': if (motion && cv.hasRain) { kind = 'rain'; dim = 0.48; } else staticA = 0.42; break;
-      case 'sweep': if (motion) kind = 'sweep'; else staticA = 0.9; break;
-      case 'settled': staticA = 0.9; break;
-      case 'stopped': staticA = 0.36; break;
-      default: staticA = 0.62;
+      case 'run': if (motion) kind = 'rain'; else staticA = FIELD_A * 1.6; break;
+      case 'paused': if (motion && cv.hasRain) { kind = 'rain'; dim = 0.45; } break;
+      case 'sweep': if (motion) kind = 'sweep'; else staticA = FIELD_A * 1.8; break;
+      case 'settled': staticA = FIELD_A * 1.8; break;
+      case 'stopped': staticA = FIELD_A * 0.7; break;
+      default: break;
     }
-
-    const bd = cv.backdrops[cv.tint];
-    if (bd) { ctx.globalAlpha = (kind === 'static' ? staticA : 0.8) * 0.14 * dim; ctx.drawImage(bd, 0, 0); }
 
     const sweepH = kind === 'sweep' ? (cv.sweepT / SWEEP_S) * (rows + 5) : 0;
     for (let r = 0; r < rows; r++) {
       const y = ys[r];
       for (let c = 0; c < cols; c++) {
-        const i = r * cols + c, m = mask[i];
-        if (m === 2) continue;                        // eyes stay empty
-        let a = 0, hd = 0;
-        if (kind === 'static') {
-          if (m !== 1) continue;
-          a = staticA;
-        } else if (kind === 'rain') {
+        const i = r * cols + c;
+        let a = staticA, hd = 0;
+        if (kind === 'rain') {
           const I = inten[i];
-          if (m === 1) { a = BASE_A + (1 - BASE_A) * I; hd = head[i]; }
-          else { if (I < 0.05) continue; a = OUT_A * I; hd = head[i]; }
-          a *= dim;
-        } else {                                      // sweep: settled above the band, bright band, steady below
+          a = Math.max(FIELD_A * 0.6, RAIN_A * I) * dim; hd = head[i];
+        } else if (kind === 'sweep') {                 // a bright band falls; the field above it is a little brighter
           const d = sweepH - r;
-          if (m === 1) {
-            if (d < 0) a = BASE_A;
-            else if (d < 5) { a = 0.9 + 0.1 * (1 - d / 5); hd = d < 1.2 ? 1 : 0; }
-            else a = 0.9;
-          } else {
-            if (d < 0 || d >= 5) continue;
-            a = OUT_A * (1 - d / 5); hd = d < 1.2 ? 1 : 0;
-          }
+          if (d < 0) a = FIELD_A;
+          else if (d < 5) { a = FIELD_A + (RAIN_A + 0.3 - FIELD_A) * (1 - d / 5); hd = d < 1.2 ? 1 : 0; }
+          else a = FIELD_A * 1.8;
         }
         ctx.globalAlpha = a;
         ctx.drawImage(atlas, ((hd ? 2 : 0) + bits[i]) * spx, sy, spx, spx, xs[c], y, spx, spx);
@@ -336,7 +203,7 @@
   }
 
   function wantLoop() {
-    return !!(cv.ctx && cv.mask && view.visible && cv.inView && !document.hidden && !isReduced() &&
+    return !!(cv.ctx && view.visible && cv.inView && !document.hidden && !isReduced() &&
       (cv.mode === 'run' || cv.mode === 'sweep'));
   }
   function frame(ts) {
@@ -364,7 +231,28 @@
     }
     draw();
     kick();
+    akariScene();
   }
+
+  /* ------------------------------------------------------------------ Akari */
+  const ak = { img: null, clip: '', timer: 0, burstUntil: 0 };
+  const akariSrc = (name) => (name === 'still' ? AKARI.still : 'akari/' + name + '.webp');
+  function akariShow(name) {
+    if (!ak.img || name === ak.clip) return;
+    ak.clip = name;
+    ak.img.src = akariSrc(name);                     // a new src starts the animation from its first frame
+  }
+  function akariScene() {
+    clearTimeout(ak.timer); ak.timer = 0;
+    const now = Date.now(), ph = view.phase;
+    let clip;
+    if (isReduced() || ph === 'paused' || ph === 'stopped' || ph === 'idle') clip = 'still';
+    else if (now < ak.burstUntil) { clip = 'burst'; ak.timer = setTimeout(akariScene, ak.burstUntil - now + 16); }
+    else if (ph === 'running') clip = 'scan';
+    else clip = view.detections > 0 ? 'review' : 'focus';
+    akariShow(clip);
+  }
+  function akariBurst() { ak.burstUntil = Date.now() + AKARI.burst; akariScene(); }
 
   /* ------------------------------------------------------------------ the view */
   const view = {
@@ -380,7 +268,8 @@
   const TEMPLATE =
     '<div class="sv-left">' +
       '<figure class="sv-figure">' +
-        '<div class="sv-screen"><canvas class="sv-canvas" role="img" aria-label="Pixel drawn in falling binary digits"></canvas></div>' +
+        '<div class="sv-screen"><canvas class="sv-canvas" aria-hidden="true"></canvas>' +
+          '<img class="sv-akari" alt="Akari, Ellis\'s buddy, at her laptop" src="akari/still.png" width="180" height="180" draggable="false"></div>' +
       '</figure>' +
       '<dl class="sv-stats">' +
         '<div class="sv-stat"><dt>Scan duration</dt><dd data-sv="dur">0:00:00</dd></div>' +
@@ -442,9 +331,9 @@
     cv.canvas = root.querySelector('.sv-canvas');
     cv.canvas.style.width = CSS_W + 'px';
     cv.canvas.style.height = CSS_H + 'px';
+    ak.img = root.querySelector('.sv-akari');
+    ak.clip = 'still';
     setupCanvas();
-    applyMask(parseFallback(), 'builtin');
-    loadSheet(opts.sheetUrl || 'buddy-frames.png');
 
     if ('IntersectionObserver' in global) {
       cv.io = new IntersectionObserver((ents) => {
@@ -467,6 +356,7 @@
     cv.raf = 0;
     if (cv.io) cv.io.disconnect();
     cv.io = null;
+    clearTimeout(ak.timer); ak.timer = 0; ak.img = null; ak.clip = '';
     clearTimeout(view.clockT);
     document.removeEventListener('visibilitychange', onVisibility);
     global.removeEventListener('resize', onResize);
@@ -477,7 +367,7 @@
   }
 
   function onVisibility() { kick(); tickClock(); }
-  function onMotionPref() { draw(); kick(); }
+  function onMotionPref() { draw(); kick(); akariScene(); }
   function onResize() {
     const dpr = Math.max(1, Math.min(3, global.devicePixelRatio || 1));
     if (cv.canvas && dpr !== cv.dpr) { setupCanvas(); draw(); }
@@ -515,6 +405,7 @@
     view.total = (evt && isNum(evt.total)) ? evt.total : 0;
     view.path = ''; view.stages = null; view.stage = ''; view.counts = null; view.doneEvt = null;
     view.busyPause = false; view.stopping = false; view.note = '';
+    ak.burstUntil = 0;
     if (view.el.stages) view.el.stages.textContent = '';
     initDrops();
     setScene('run', 0);
@@ -549,7 +440,10 @@
         if (typeof evt.path === 'string') view.path = evt.path;
         if (isNum(evt.scanned)) view.scanned = evt.scanned;
         else if (!view.stages && isNum(evt.done)) view.scanned = Math.max(view.scanned, evt.done);   // old backends
-        if (isNum(evt.detections)) view.detections = evt.detections;
+        if (isNum(evt.detections)) {
+          if (evt.detections > (view.detections || 0)) akariBurst();      // something new turned up
+          view.detections = evt.detections;
+        }
         if (view.detections > 0 && cv.tint !== 1) setScene(null, 1);
         break;
       }
@@ -581,6 +475,7 @@
         }
         view.busyPause = false; view.stopping = false;
         const alert = view.detections > 0;
+        if (alert && !stopped && view.phase === 'done' && !ak.burstUntil) akariBurst();
         setScene(stopped ? 'stopped' : alert ? 'settled' : 'sweep', alert ? 1 : 0);
         break;
       }
@@ -761,21 +656,10 @@
       detections: view.detections, done: view.done, total: view.total,
       seconds: Math.round(elapsedSecs()), stages: view.stages ? view.stages.map((s) => ({ ...s })) : null,
       visible: view.visible, theme: view.theme,
-      canvas: { mode: cv.mode, tint: cv.tint ? 'amber' : 'green', looping: !!cv.raf, maskSource: cv.maskSource, cols: cv.cols, rows: cv.rows },
+      canvas: { mode: cv.mode, tint: cv.tint ? 'amber' : 'green', looping: !!cv.raf, cols: cv.cols, rows: cv.rows },
+      akari: ak.clip,
     };
   }
 
-  // Debug helper: the current mask as text ('#' body, 'o' eye, '.' empty).
-  function maskText() {
-    if (!cv.mask) return '';
-    const out = [];
-    for (let r = 0; r < cv.rows; r++) {
-      let s = '';
-      for (let c = 0; c < cv.cols; c++) s += '.#o'[cv.mask[r * cv.cols + c]];
-      out.push(s);
-    }
-    return out.join('\n');
-  }
-
-  global.ScanView = Object.freeze({ mount, onEvent, show, hide, setTheme, getState, _maskText: maskText });
+  global.ScanView = Object.freeze({ mount, onEvent, show, hide, setTheme, getState });
 })(window);

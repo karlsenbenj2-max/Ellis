@@ -115,11 +115,11 @@ body:not(.booting) .boot-msg { display: none; }
 svg.mark { display: block; overflow: visible; }
 .mk-body { fill: #d9532c; }
 .mk-tick { fill: none; stroke: #ffffff; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
-/* Pixel (the buddy): one 104x70 canvas drawn from buddy-frames.png. The box is as tall as the body; the canvas
-   reaches above it (the battlements and pennant use the full frame) and nothing around it clips. */
-.buddy { position: relative; height: 54px; }
-#buddy { position: absolute; left: 0; bottom: 2px; width: 104px; height: 70px; image-rendering: pixelated; cursor: pointer; }   /* feet stay put; at 150% scaling he is drawn larger and grows upward */
-#buddy.hop { transform: translateY(-6px); }
+/* Akari (the buddy): one <img> that app.js points at the animation for what Ellis is doing (ui/akari/*.webp).
+   The box is a fixed size, so swapping animations never moves anything around her. */
+.buddy { position: relative; height: 88px; margin-bottom: 2px; }
+#buddy { display: block; width: 88px; height: 88px; cursor: pointer; transition: transform 120ms var(--ease); user-select: none; }
+#buddy.hop { transform: translateY(-5px); }
 .buddy-say { font-size: var(--t12); color: var(--ink); min-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 6px; }
 
 .nav ul { list-style: none; margin: 0; padding: 0; }
@@ -701,7 +701,7 @@ select:disabled { opacity: .55; }
 @media (max-height: 560px) {
   .buddy-say, .side-demo { display: none; }
 }
-@media (max-height: 480px) {
+@media (max-height: 520px) {
   .buddy { display: none; }
 }
 
@@ -1103,10 +1103,10 @@ button.sp:focus-visible { outline: 2px solid var(--rust); outline-offset: 2px; }
 .intro.done { opacity: 0; pointer-events: none; }
 html.no-intro .intro { display: none; }
 .intro-stage { position: relative; width: 440px; height: 280px; display: grid; place-items: center; }
-#intro-pixel { width: 312px; height: 210px; image-rendering: pixelated; opacity: 0; transform: translateY(8px);
+#intro-akari { width: 220px; height: 220px; opacity: 0; transform: translateY(8px);
                transition: opacity .35s ease, transform .55s cubic-bezier(.2, .7, .2, 1); }
-.intro.play #intro-pixel { opacity: 1; transform: none; }
-.intro.name #intro-pixel { opacity: 0; transform: translateY(-26px) scale(.9); }
+.intro.play #intro-akari { opacity: 1; transform: none; }
+.intro.name #intro-akari { opacity: 0; transform: translateY(-26px) scale(.9); }
 .intro-name { position: absolute; display: flex; align-items: center; gap: 16px; opacity: 0; transform: translateY(14px);
               transition: opacity .5s ease .12s, transform .6s cubic-bezier(.2, .7, .2, 1) .12s; font: 700 46px/1 var(--f-mono, monospace); letter-spacing: .04em; }
 .intro-name img { width: 46px; height: 46px; }
@@ -1137,8 +1137,8 @@ html.no-intro .intro { display: none; }
    Who it is for: someone at home on Windows, not a security expert, who opens Ellis after a notice or
    once a day and wants to know in seconds: am I protected, does anything need me, what do I press.
    Decisions (each with its reason):
-   - Keep the graphite surfaces, the amber signal colour, the gauge, Pixel and the streak flame. They are
-     this app's own design; the flame and Pixel are its one personal touch.
+   - Keep the graphite surfaces, the amber signal colour, the gauge, the buddy (Akari since 2026-12-13, Pixel
+     before) and the streak flame. They are this app's own design; the flame and the buddy are its personal touch.
    - No grid-paper texture behind pages. It decorated, it told nothing, and it is a known generated look.
    - Labels and headings in the normal text face, sentence case, no letter-spacing, no "-" prefix.
      Monospace only for data people read character by character: times, paths, scores, counts, hashes.
