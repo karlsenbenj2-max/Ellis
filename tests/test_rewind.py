@@ -97,6 +97,30 @@ class Recovery(unittest.TestCase):
         self.assertEqual(v['sha'], damaged)
         self.assertTrue(v.get('replaced_by_restore'))
 
+    def test_damage_that_keeps_size_and_time_is_still_found(self):
+        # On 2026-12-13 test_restore_can_be_undone failed once on GitHub: the simulator's write landed in the same
+        # tick of the file clock as the original, so size and time matched and the file was called unchanged.
+        # Here the time is put back by hand to get the same state every run.
+        p = make_files(self.docs, 1)[0]
+        original = digest(p)
+        self.vault.snapshot([self.docs])
+        st = os.stat(p)
+        start = time.time() - 1
+        simulate_encryptor([p])
+        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))                 # the time is put back; the size never changed
+        self.assertEqual((os.stat(p).st_mtime_ns, os.path.getsize(p)), (st.st_mtime_ns, st.st_size))
+        plan = self.vault.plan(start, time.time() + 1)
+        self.assertEqual([i['path'] for i in plan['restore']], [p])
+        self.assertEqual(plan['unchanged'], [])
+        self.assertEqual(self.vault.restore(plan['restore'])['failed'], [])
+        self.assertEqual(digest(p), original)
+
+    def test_a_file_that_really_is_unchanged_stays_unchanged(self):
+        p = make_files(self.docs, 1)[0]
+        self.vault.snapshot([self.docs])
+        plan = self.vault.plan(time.time() - 1, time.time() + 1)
+        self.assertEqual((plan['unchanged'], plan['restore']), ([p], []))
+
     def test_damaged_saved_copy_is_refused(self):
         p = make_files(self.docs, 1)[0]
         self.vault.snapshot([self.docs])

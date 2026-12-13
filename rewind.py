@@ -249,7 +249,21 @@ class Vault:
                 st, mtime = None, None
             if st is not None and before and before[-1]['size'] == st.st_size and \
                     before[-1]['mtime_ns'] == st.st_mtime_ns:
-                out['unchanged'].append(path)
+                # Same size and same time is not proof when that time is inside the incident: encrypting in place
+                # keeps the size, and a write within one tick of the file clock keeps the time. Then the contents
+                # decide; a file that cannot be read counts as changed. Files last written well before the incident
+                # are not read, so a plan over a large folder stays quick.
+                same = True
+                if mtime >= start - 2:
+                    try:
+                        same = sha256(ransom.read_head(path, MAX_FILE + 1)) == before[-1]['sha']
+                    except OSError:
+                        same = False
+                if same:
+                    out['unchanged'].append(path)
+                    continue
+                out['restore'].append({'path': path, 'sha': before[-1]['sha'], 'size': before[-1]['size'],
+                                       'missing': False})
                 continue
             if st is not None and mtime > end:
                 out['changed_since'].append(path)          # edited after the incident: yours, left alone

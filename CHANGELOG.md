@@ -2,6 +2,10 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **Rewind: a file damaged in the same instant it was saved is no longer called unchanged.** Rewind decided a file was untouched when its size and time matched the saved version. Encrypting a file in place keeps its size, and a write that lands in the same tick of the file clock keeps its time, so such a file was left out of the restore list. For files written during the incident Rewind now compares the contents.
+
 ## 1.7.1
 
 - **The title bar matches the app.** The bar at the top of the window is now drawn in the app's own colours instead of Windows' white or grey, in both themes. It is still the Windows title bar, so dragging, snapping and the three buttons work as before. The colours need Windows 11.
