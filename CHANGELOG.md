@@ -2,8 +2,9 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.6.0
 
+- **Aegis, the learned check, was retrained on the whole training set** instead of 30% of it. On files it had never seen it catches more malware (90.4% against 89.1% at its mild setting) and flags fewer safe files (0.13% against 0.15%). The model file is larger (12.6 MB, was 6.5 MB).
 - **Gatekeeper (trial).** The fifth protection agent is built. It works without administrator rights, only on programs in your own folders, and never on Windows, installed programs in Program Files or programs with a valid signature. It starts in **Watch only**: nothing is paused or stopped, and the log says what it would have done. Choose **Block** in Settings > Gatekeeper to let it act:
   - A program file rated High risk or Critical is stopped from being started (Windows answers "Access is denied"). The file is not moved or changed, and "Allow it to run" in Settings undoes it after a confirmation.
   - A program that starts is paused while it is scanned, for 3 seconds at most. Low and Medium: it continues. High or Critical: it stays paused until you choose "Let it continue" or "Stop it". Ellis never ends a program by itself.

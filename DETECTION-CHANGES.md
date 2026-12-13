@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-13.3
+
+**Aegis model retrained on the whole training set** (released 2026-12-13T08:27Z). Until now the model saw 30% of EMBER2024's training weeks; this one saw all of them (4.32 million programs, with the last four weeks held back to choose the thresholds) and trained for 3,447 rounds. Same features, same settings. On the held-out test weeks: malware caught at the mild threshold 90.4% (was 89.1%) with 0.133% of safe files flagged (was 0.151%); at the strong threshold 84.7% (was 83.0%) with 0.031% flagged (was 0.048%); safe .NET programs flagged at mild 0.33% (was 0.49%). On the challenge set, mild 38.7% (was 37.3%) and strong 29.8% (was 33.2%: the strong threshold is higher). New thresholds: mild 0.9828, strong 0.9967. On 52,544 programs installed on one PC: no strong hit outside Ellis's own folder (which the engine skips), and two mild hits, both Microsoft-signed (`powershell_ise.exe` and an Intel network driver). The feature reader is unchanged since it matched EMBER2024's own on 1,995 of 1,995 programs. The file grows from 6.5 MB to 12.6 MB; scoring a program of up to 1 MB takes a median of 8.1 ms (was 6.5 ms).
+
 ## 2026-12-13.2
 
 Three more places where contents were passed over:
