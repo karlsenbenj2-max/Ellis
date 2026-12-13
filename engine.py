@@ -1209,7 +1209,7 @@ def cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-13.4'          # bump whenever detection rules change
+RULES_REV = '2026-12-14.1'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4203,10 +4203,18 @@ def defender_scan(path):
                            capture_output=True, text=True, timeout=900, creationflags=NOWIN)
     except Exception as e:
         return ('error', [str(e)[:100]])
-    out = (p.stdout or '') + (p.stderr or '')
-    if p.returncode == 2:
-        return ('threat', re.findall(r'Threat\s*:\s*(.+)', out) or ['(unnamed threat)'])
-    if p.returncode == 0:
+    return defender_answer(p.returncode, (p.stdout or '') + (p.stderr or ''))
+
+
+def defender_answer(code, out):
+    """What a finished Defender scan said. Exit code 2 means "a threat was found" but also "the scan failed" (the
+    file was gone or locked, Defender was busy): only output that names a threat or counts one is a detection.
+    Before 2026-12-14 every code 2 counted, so a file deleted during its scan was reported as known malware."""
+    names = [n.strip() for n in re.findall(r'Threat\s*:\s*(.+)', out)]
+    found = re.search(r'found\s+(\d+)\s+threats?', out, re.I)
+    if code == 2 and (names or found and int(found.group(1)) > 0):
+        return ('threat', names or ['(unnamed threat)'])
+    if code == 0:
         return ('clean', [])
     return ('error', [out.strip()[-160:]])
 

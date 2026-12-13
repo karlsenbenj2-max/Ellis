@@ -2,6 +2,10 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **Fixed: a failed Microsoft Defender scan was reported as known malware.** When Ellis asks Defender about a risky program and Defender's scan fails (the file was deleted or locked meanwhile), Ellis read the answer as a detection: "Listed as known malware", Critical, with the reason "(unnamed threat)", and real-time protection tried to quarantine the file. Now only an answer in which Defender names or counts a threat is a detection. Rules version 2026-12-14.1.
+
 ## 1.7.4
 
 - **Smoother scrolling.** Turning the mouse wheel made a page jump in large steps, which looked like stutter on long pages such as Settings. Pages now glide to where the wheel sends them. The wheel also no longer changes a drop-down list that happens to be under the pointer while a page scrolls. Lists that scroll by row (scan results, the event log) are unchanged.

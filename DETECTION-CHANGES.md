@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-14.1
+
+**A failed Microsoft Defender scan is no longer read as a detection.** Ellis asks Defender for a second opinion on risky programs. Defender's scan tool ends with the same code (2) when it finds a threat and when the scan itself fails, for example because the file was deleted or locked while it was being scanned. Ellis counted every such answer as a detection, so the file was rated "Listed as known malware" (Critical) with the reason "Microsoft Defender identifies it as (unnamed threat)", and real-time protection tried to quarantine it. Seen on 2026-12-14 on a harmless program that was deleted seconds after it started; Defender itself found nothing in that same file when asked again.
+
+Now the answer counts as a detection only when Defender's output names a threat or says it found one or more. A failed scan is shown as "could not run" in the details and adds nothing to the score. A real Defender detection is rated as before.
+
 ## 2026-12-13.4
 
 **Aegis model retrained with the eight newest usable weeks added** (released 2026-12-13). The previous model caught about 91% of malware in the first weeks after its training data ended and about 88 to 90% eleven weeks later: it fades as files get newer. This model was trained on all 52 training weeks of EMBER2024 plus the first 8 of its 12 test weeks (5.4 million programs, 3,347 rounds, same features and settings), with the last 4 weeks held back to choose the stopping point and the thresholds.
