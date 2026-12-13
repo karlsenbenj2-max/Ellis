@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.7.4
 
 - **Smoother scrolling.** Turning the mouse wheel made a page jump in large steps, which looked like stutter on long pages such as Settings. Pages now glide to where the wheel sends them. The wheel also no longer changes a drop-down list that happens to be under the pointer while a page scrolls. Lists that scroll by row (scan results, the event log) are unchanged.
 

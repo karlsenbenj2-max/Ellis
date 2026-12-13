@@ -26,7 +26,7 @@
     return {
       terms: async () => 'ELLIS - TERMS OF USE AND DISCLAIMER\n\n(demo preview: Setup shows the full TERMS.md here)\n\n'
         + '1. FREE SOFTWARE, PROVIDED "AS IS"\n\nEllis is free software ...\n'.repeat(12),
-      info: async () => ({ version: '1.7.3', dir: 'C:\\Users\\you\\AppData\\Local\\Programs\\Ellis',
+      info: async () => ({ version: '1.7.4', dir: 'C:\\Users\\you\\AppData\\Local\\Programs\\Ellis',
         need: '62 MB', data_dir: 'C:\\Users\\you\\AppData\\Local\\Ellis', existing,
         start_menu: true, desktop: false, autostart: false, log: 'C:\\Users\\you\\AppData\\Local\\Temp\\Ellis-setup.log' }),
       check: async (p) => {
