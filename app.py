@@ -2069,7 +2069,7 @@ ConvertTo-Json -Compress -InputObject $o
         import gatekeeper as GK
         g = self._gate()
         with self.lock:
-            mode = self.settings.get('gatekeeper', 'watch')
+            mode = self.settings.get('gatekeeper', P.DEFAULTS['gatekeeper'])
             watching = bool(self.settings.get('rt_processes', True))
         return {'ok': True, 'mode': mode, 'realtime_on': self.realtime_on(), 'programs_watch': watching,
                 'held': g.status() if g else [], 'locked': GK.locked_files(), 'allowed': GK.allowed_list(),

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
 """Ellis protection: settings, quarantine, real-time monitor, ransomware tripwire, Windows hardening script."""
-import os, re, json, time, ctypes, struct, shutil, hashlib, threading, subprocess, datetime, collections
+import os, re, sys, json, time, ctypes, struct, shutil, hashlib, threading, subprocess, datetime, collections
 from ctypes import wintypes
 import engine as E
 import seal
@@ -26,7 +26,8 @@ DEFAULTS = {'defender': True, 'online': False, 'aegis': True, 'vt_key': '', 'mb_
             'time_zone': '',                            # the daily check's day: '' not chosen yet, 'auto' = Windows' zone, or a Windows zone key
             'prevalence': True,                         # Spectre: remember how new/common each program is on this PC (local only)
             'rewind': False,                            # Rewind (trial): keep earlier versions of personal files on this PC
-            'gatekeeper': 'watch',                      # Gatekeeper: 'off', 'watch' (log what it would stop) or 'block' (GK.MODES)
+            'gatekeeper': 'block',                      # Gatekeeper: 'off', 'watch' (log what it would stop) or 'block' (pause
+                                                        # and ask; the default since 1.7.3) (GK.MODES)
             'rewind_cap': '2',                          # GB of disk Rewind may use (REWIND_CAPS)
             'update_check': 'off',                      # Ellis updates: 'off', 'notify' (daily check, tell me) or 'auto' (daily check, install when idle)
             'trusted_launchers': ''}                    # signer names whose medium "suspicious command" alerts show as info (DETECTIONS.md)
@@ -95,6 +96,15 @@ def unprotect_secret(value):
         return _dpapi(base64.b64decode(value[len(SECRET_PREFIX):]), False).decode('utf-8')
     except (OSError, ValueError):
         return ''
+
+
+def own_program(path):
+    """True if path is the program file this Ellis is running from, so a second process of the same installed Ellis
+    (a right-click scan, an update check from the window while the tray copy watches) counts as Ellis itself.
+    Only in the built app: from source the program is python.exe, which is not Ellis."""
+    if not path or not getattr(sys, 'frozen', False):
+        return False
+    return os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(sys.executable))
 
 
 def load_settings():
@@ -1337,7 +1347,7 @@ class Monitor(threading.Thread):
     # --- Gatekeeper (gatekeeper.py): pause a starting program while it is scanned; the user decides about a risky one
     def gate_mode(self):
         s = self.settings
-        mode = s.get('gatekeeper', 'watch')
+        mode = s.get('gatekeeper', DEFAULTS['gatekeeper'])
         return mode if mode in GK.MODES and s.get('rt_processes', True) else 'off'
 
     def gate_claim(self, path):
@@ -1615,7 +1625,7 @@ class Monitor(threading.Thread):
                 self.say('high', f'{p.get("name", c["pid"])} connected to {c["remote"]}:{c["rport"]} ({S.BAD_PORTS[c["rport"]]})',
                          p.get('path', ''), p.get('path', ''))
             path = (p.get('path') or '').lower()
-            if c['pid'] == os.getpid():                         # Ellis itself (threat lists, update check): only the
+            if c['pid'] == os.getpid() or own_program(path):    # Ellis itself (threat lists, update check): only the
                 continue                                        # listed-server and bad-port checks above apply
             if path and E.user_writable(path):
                 self.chains.connected(c['pid'], p.get('path'), f'{c["remote"]}:{c["rport"]}')

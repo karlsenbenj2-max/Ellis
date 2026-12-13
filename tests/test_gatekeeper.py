@@ -597,8 +597,10 @@ class InTheMonitor(Base):
         self.addCleanup(p.stop)
         return P.Monitor(dict(P.DEFAULTS, gatekeeper=mode), lambda e: None)
 
-    def test_default_is_watch_only(self):
-        self.assertEqual(P.DEFAULTS['gatekeeper'], 'watch')
+    def test_default_is_pause_and_ask(self):
+        # Watch only was the default while Gatekeeper was on trial; the owner made "Pause and ask" the default in 1.7.3.
+        self.assertEqual(P.DEFAULTS['gatekeeper'], 'block')
+        self.assertTrue(P.valid_choice('gatekeeper', 'watch'))
         self.assertTrue(P.valid_choice('gatekeeper', 'block'))
         self.assertFalse(P.valid_choice('gatekeeper', 'everything'))
 
@@ -657,7 +659,7 @@ class InTheApp(Base):
 
     def test_status_with_protection_off(self):
         st = self.core(True).gate_status()
-        self.assertEqual((st['mode'], st['held'], st['locked'], st['allowed'], st['realtime_on']), ('watch', [], [], [], False))
+        self.assertEqual((st['mode'], st['held'], st['locked'], st['allowed'], st['realtime_on']), ('block', [], [], [], False))
         self.assertIn('Ellis could be completely wrong', st['caution'])
         self.assertFalse(self.core(True).gate_release(5)['ok'])
         self.assertFalse(self.core(True).gate_end(True)['ok'])

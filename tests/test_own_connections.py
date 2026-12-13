@@ -40,6 +40,20 @@ class OwnConnections(unittest.TestCase):
         self.assertEqual(said, [])
         mon.chains.connected.assert_not_called()
 
+    def test_a_second_process_of_the_same_installed_ellis_is_not_reported(self):
+        # 5 Dec 2026 on the owner's PC: "went online: Ellis.exe -> 185.194.93.128:443". The address is
+        # hashlookup.circl.lu (Ellis's own known-file lookup), made by another process of the same Ellis.exe.
+        with mock.patch.object(P.sys, 'frozen', True, create=True), mock.patch.object(P.sys, 'executable', EXE):
+            said, mon = run(os.getpid() + 1)
+        self.assertEqual(said, [])
+        mon.chains.connected.assert_not_called()
+
+    def test_a_copy_of_ellis_somewhere_else_is_still_reported(self):
+        with mock.patch.object(P.sys, 'frozen', True, create=True), \
+                mock.patch.object(P.sys, 'executable', r'C:\Users\example\Downloads\Ellis.exe'):
+            said, _ = run(os.getpid() + 1)
+        self.assertEqual([l for l, t in said], ['medium'])
+
     def test_another_program_is_still_reported_even_with_the_same_name(self):
         said, mon = run(os.getpid() + 1)
         self.assertEqual([l for l, t in said], ['medium'])
