@@ -1,23 +1,29 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
-"""Gatekeeper: keeps a risky program from running, without administrator rights.
+"""Gatekeeper: pauses a risky program as it starts and asks the user, without administrator rights.
 
-Two parts, both undoable, both only for programs in folders the user can write to:
+Only for programs in folders the user can write to, and everything can be undone:
 
-1. The file lock. A program file rated High or Critical gets one extra permission entry, "Everyone: deny execute".
-   Windows then refuses to start it ("Access is denied"). The file is not moved, changed or hidden, it can still be
-   read, scanned, quarantined and deleted, and unlock_file() takes the entry off again.
-2. The pause. A program that starts from a user folder is paused (suspended) while it is scanned, for at most
-   HOLD_DEADLINE seconds. Low and Medium: it continues. High or Critical: it stays paused until the user chooses
-   "let it continue" or "stop it". It is noticed by looking at the process list every POLL seconds, so it has
-   already run for up to that long: this is a pause shortly after the start, not a block before it.
+1. The pause. A program that starts from a user folder is paused (suspended) while it is scanned, for at most
+   HOLD_DEADLINE seconds. Low and Medium: it continues. High or Critical: it stays paused and the user is asked,
+   with the reasons for the rating and a plain warning that Ellis can be wrong:
+     Allow - after a second "are you sure", it continues, and that program (by its SHA-256) is not paused again.
+     Block - it is closed and its file goes on the blocked list (part 2).
+     Later - it stays paused; the same two choices are in the app.
+   It is noticed by looking at the process list every POLL seconds, so it has already run for up to that long:
+   this is a pause shortly after the start, not a block before it.
+2. The blocked list. A blocked program file gets one extra permission entry, "Everyone: deny execute" (gatelock.py).
+   Windows then refuses to start it ("Access is denied"). The file is not moved, changed or hidden, it can still
+   be read, scanned, quarantined and deleted, and unblocking takes the entry off again. Nothing is put on this
+   list without the user choosing Block.
 
-Modes (the 'gatekeeper' setting): 'off'; 'watch' does every step except the lock and the pause themselves, and
-writes what it would have done to the log; 'block' does them.
+Modes (the 'gatekeeper' setting): 'off'; 'watch' pauses nothing and writes what it would have done to the log;
+'block' pauses and asks.
 
 What it never does: touch a program outside user folders (Windows, Program Files), one with a valid signature,
-one on the allow list, Ellis itself or a program Ellis started; end a program by itself; keep anything paused once
-real-time protection stops (everything is released). A scan that is not finished in time lets the program go.
+one on the allow list, Ellis itself or a program Ellis started; end or block a program by itself; keep anything
+paused once real-time protection stops (everything is released). A scan that is not finished in time lets the
+program go.
 """
 import os, json, time, threading, ctypes
 from ctypes import wintypes as W
@@ -45,11 +51,12 @@ def _load():
         if isinstance(d, dict):
             d.setdefault('locks', {})
             d.setdefault('held', [])
-            if isinstance(d['locks'], dict) and isinstance(d['held'], list):
+            d.setdefault('allowed', {})
+            if isinstance(d['locks'], dict) and isinstance(d['held'], list) and isinstance(d['allowed'], dict):
                 return d
     except (OSError, ValueError):
         pass
-    return {'locks': {}, 'held': []}
+    return {'locks': {}, 'held': [], 'allowed': {}}
 
 
 def _save(d):
@@ -64,7 +71,54 @@ def _key(path):
     return os.path.normcase(os.path.normpath(path))
 
 
-# ----------------------------------------------------------------------------- part 1: the file lock
+def reasons_of(r, limit=6):
+    """The strongest reasons behind a scan result, as plain sentences, for the question and the blocked list."""
+    out = []
+    for item in sorted(r.get('reasons') or [], key=lambda x: -(x[0] if isinstance(x, (list, tuple)) and x else 0)):
+        if isinstance(item, (list, tuple)) and len(item) > 1 and isinstance(item[0], (int, float)) and item[0] > 0:
+            out.append(str(item[1])[:300])
+    return out[:limit]
+
+
+def _pkey(path):
+    """One program file as it is now: path, size and modified time. A different file at the same path is new."""
+    try:
+        st = os.stat(path)
+        return f'{_key(path)}|{st.st_size}|{st.st_mtime_ns}'
+    except OSError:
+        return _key(path)
+
+
+# ----------------------------------------------------------------------------- programs the user allowed
+def allow_add(sha256, info=None):
+    if not sha256:
+        return
+    with _state_lock:
+        d = _load()
+        d['allowed'][sha256] = dict(info or {}, sha256=sha256, at=time.time())
+        while len(d['allowed']) > LOCKS_MAX:
+            d['allowed'].pop(min(d['allowed'], key=lambda k: d['allowed'][k].get('at', 0)))
+        _save(d)
+
+
+def allow_has(sha256):
+    return bool(sha256) and sha256 in _load()['allowed']
+
+
+def allow_remove(sha256):
+    with _state_lock:
+        d = _load()
+        gone = d['allowed'].pop(sha256, None) is not None
+        if gone:
+            _save(d)
+    return gone
+
+
+def allowed_list():
+    return sorted(_load()['allowed'].values(), key=lambda v: -v.get('at', 0))
+
+
+# ----------------------------------------------------------------------------- part 2: the blocked list
 is_locked = GL.has
 
 
@@ -225,12 +279,15 @@ class Gate(threading.Thread):
     scan(path, why)   -> the scan result dict (or None); may take long, so it runs on its own thread
     say(level, title, detail, path) -> shows and logs a finding
     log(level, text)  -> log only
-    claim(path)       -> True if this program has not been taken for scanning yet (and marks it taken)
+    claim(path)       -> tells the rest of real-time protection that this program's scan is taken care of
+    ask(info)         -> 'allow', 'block' or anything else for "later"; shown to the user, may take as long as they
+                         like. info: {pid, name, path, verdict, level, score, reasons, sha256}
     """
 
-    def __init__(self, mode, scan, say, log, claim=lambda path: True, win=None, own_pid=None):
+    def __init__(self, mode, scan, say, log, claim=lambda path: True, win=None, own_pid=None, ask=None):
         super().__init__(daemon=True, name='gatekeeper')
-        self.mode, self.scan, self.say, self.log, self.claim = mode, scan, say, log, claim
+        self.mode, self.scan, self.say, self.log, self.claim, self.ask = mode, scan, say, log, claim, ask
+        self.cleared = set()             # programs (by _pkey) scanned Low or Medium, or allowed: not paused again
         self.win = win or Win()
         self.own_pid = os.getpid() if own_pid is None else own_pid
         self.stop_ev = threading.Event()
@@ -281,13 +338,15 @@ class Gate(threading.Thread):
             path = self.win.path(pid)
             if not path or not E.user_writable(path):
                 continue
-            if self.win.parent(pid) == self.own_pid or not self.claim(path):     # a program Ellis itself started
+            if _pkey(path) in self.cleared or self.win.parent(pid) == self.own_pid:   # known, or Ellis started it
                 continue
+            self.claim(path)
             self.take(pid, path, mode)
 
     def take(self, pid, path, mode):
         name = os.path.basename(path)
-        it = {'h': None, 'pid': pid, 'path': path, 'name': name, 'at': time.time(), 'state': 'checking', 'mode': mode}
+        it = {'h': None, 'pid': pid, 'path': path, 'name': name, 'at': time.time(), 'state': 'checking', 'mode': mode,
+              'key': _pkey(path)}
         if mode == 'block':
             with self.lock:
                 room = len(self.held) < MAX_HELD
@@ -318,27 +377,42 @@ class Gate(threading.Thread):
                              + '. The scan carries on and reports as usual.')
             return
         risky = bool(r) and r.get('level') in LOCK_LEVELS and not r.get('allowed') and not r.get('signed_valid')
-        if not risky:
+        okayed = risky and allow_has(r.get('sha256'))
+        if not risky or okayed:
+            self.cleared.add(it['key'])
             if paused:
                 self.release(it['pid'], quiet=True)
             self.log('info', f'Gatekeeper{"" if it["mode"] == "block" else " (watch only)"}: {it["name"]} '
                              + ('was paused' if paused else 'would have been paused') + f' for {took * 1000:.0f} ms '
-                             'while it was scanned, then continued.')
+                             'while it was scanned, then continued'
+                             + (' (you allowed this program before).' if okayed else '.'))
             return
         verdict = f'{r.get("verdict", "")} ({r.get("score", 0)}/100)'
         if not paused:
             why = 'watch only' if it['mode'] != 'block' else 'it could not be paused'
-            self.log('info', f'Gatekeeper ({why}): {it["name"]} would have been kept paused - {verdict} [{it["path"]}]')
+            self.log('info', f'Gatekeeper ({why}): {it["name"]} would have been kept paused and you would have been '
+                             f'asked - {verdict} [{it["path"]}]')
             return
         with self.lock:
             cur = self.held.get(it['pid'])
             if cur is not it:
                 return                       # released or gone meanwhile
-            it.update(state='held', level=r.get('level'), verdict=verdict)
+            it.update(state='held', level=r.get('level'), verdict=verdict, score=r.get('score', 0),
+                      sha256=r.get('sha256', ''), reasons=reasons_of(r))
         self.say(r.get('level'), f'Gatekeeper paused {it["name"]} - {verdict}',
-                 'It is paused, not stopped: nothing it was doing is lost. Open Ellis > Settings > Gatekeeper and '
-                 'choose "Let it continue" or "Stop it". It continues by itself if real-time protection is turned off.',
-                 it['path'])
+                 'It is paused, not closed: nothing it was doing is lost. Choose Allow or Block in the question Ellis '
+                 'shows, or later on the Blocked programs page. It continues by itself if real-time protection is '
+                 'turned off.', it['path'])
+        if self.ask:
+            try:
+                choice = self.ask(self._public(it))
+            except Exception as e:
+                self.log('error', f'gatekeeper question: {e.__class__.__name__}: {e}')
+                choice = None
+            if choice == 'allow':
+                self.allow(it['pid'])
+            elif choice == 'block':
+                self.block(it['pid'])
 
     # --- what is paused
     def sweep(self):
@@ -384,11 +458,42 @@ class Gate(threading.Thread):
         if pids:
             self.log('info', f'Gatekeeper: {len(pids)} paused program(s) let continue because {why}.')
 
+    def allow(self, pid):
+        """The user's Allow: it continues, and this program (by its SHA-256) is not paused again."""
+        with self.lock:
+            it = self.held.get(pid)
+        if not it or it['state'] != 'held':
+            return False
+        allow_add(it.get('sha256'), {'name': it['name'], 'path': it['path'], 'verdict': it.get('verdict', ''),
+                                     'level': it.get('level', ''), 'reasons': it.get('reasons', [])})
+        self.cleared.add(it['key'])
+        return self.release(pid)
+
+    def block(self, pid):
+        """The user's Block: the program is closed and its file goes on the blocked list. (ok, why)"""
+        with self.lock:
+            it = self.held.get(pid)
+        if not it or it['state'] != 'held':
+            return False, 'that program is no longer paused'
+        if not self.end(pid):
+            return False, 'Windows would not close it, so it was let continue'
+        ok, why = lock_file(it['path'], {'name': it['name'], 'sha256': it.get('sha256', ''), 'level': it.get('level', ''),
+                                         'verdict': it.get('verdict', ''), 'score': it.get('score', 0),
+                                         'reasons': it.get('reasons', [])})
+        if ok:
+            self.log('action', f'Gatekeeper: {it["name"]} is blocked from starting [{it["path"]}]')
+        else:
+            self.log('error', f'Gatekeeper: {it["name"]} was closed but could not be blocked from starting again: {why}')
+        return ok, why
+
+    def _public(self, it):
+        return {'pid': it['pid'], 'name': it['name'], 'path': it['path'], 'since': it['at'],
+                'level': it.get('level', ''), 'verdict': it.get('verdict', ''), 'score': it.get('score', 0),
+                'sha256': it.get('sha256', ''), 'reasons': list(it.get('reasons', []))}
+
     def status(self):
         with self.lock:
-            return [{'pid': it['pid'], 'name': it['name'], 'path': it['path'], 'since': it['at'],
-                     'level': it.get('level', ''), 'verdict': it.get('verdict', '')}
-                    for it in self.held.values() if it['state'] == 'held']
+            return [self._public(it) for it in self.held.values() if it['state'] == 'held']
 
     def _remember(self):
         """Writes which programs are paused, so that a later start of Ellis can let them go after a crash."""

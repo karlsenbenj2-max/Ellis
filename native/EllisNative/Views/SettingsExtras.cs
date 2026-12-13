@@ -15,20 +15,19 @@ public sealed partial class SettingsView
     // ================================================================= Gatekeeper (trial)
 
     TextBlock _gateState = null!;
-    StackPanel _gateHeld = null!, _gateLocked = null!;
 
     void BuildGate()
     {
         var f = Section("Gatekeeper (trial)");
         _gateState = Hint("Not checked yet.");
         AutomationProperties.SetLiveSetting(_gateState, AutomationLiveSetting.Polite);
-        _gateHeld = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
-        _gateLocked = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
-        Row(f, "Pause and stop risky programs", new[]
+        Row(f, "Pause risky programs and ask me", new[]
         {
-            "Works on programs in your own folders (Downloads, Desktop and so on), never on Windows, on installed programs in Program Files or on programs with a valid signature. **Watch only** changes nothing and writes in the log what it would have done. **Block** does two things. A program file rated High risk is stopped from being started; you can allow it again below. A program that starts is paused while it is scanned, for 3 seconds at most, and one rated High risk stays paused until you choose. Ellis notices a program a moment after it starts, so this is not a block before launch, and scripts are not stopped. Needs real-time protection and its watch on programs.",
-        }, Sel("gatekeeper", "Pause and stop risky programs", ("off", "Off"), ("watch", "Watch only"), ("block", "Block")),
-        _gateState, _gateHeld, _gateLocked);
+            "Works on programs in your own folders (Downloads, Desktop and so on), never on Windows, on installed programs in Program Files or on programs with a valid signature. **Watch only** pauses nothing and writes in the log what it would have done. **Pause and ask** pauses a program as it starts, for at most 3 seconds, while it is scanned. If it is rated High or Critical it stays paused and Ellis asks you, with the reasons: **Allow** (asked twice) lets it carry on and it is not paused again; **Block** closes it and stops the file from being started until you unblock it on the Blocked programs page.",
+            "Ellis could be completely wrong about a program: safe programs sometimes look like malware. That is why it asks instead of deciding, and why nothing is deleted.",
+            "The limits: Ellis notices a program a moment after it has started (up to about 0.2 seconds), so this is a pause, not a block before the first instruction. Everything paused continues by itself when real-time protection is turned off.",
+        }, Sel("gatekeeper", "Pause risky programs and ask me", ("off", "Off"), ("watch", "Watch only"), ("block", "Pause and ask")),
+        _gateState, Small("Open Blocked programs", () => S.Go("blocked")));
     }
 
     /// <summary>A line of .rewind-files: the name (path as tooltip) and buttons.</summary>
@@ -55,45 +54,20 @@ public sealed partial class SettingsView
 
     async Task RenderGate()
     {
-        var r = await S.Call("gate_status");
-        if (J.IsErr(r)) { _gateState.Text = J.ErrText(r); return; }
-        async void Act(string method, JsonNode? arg, string done)
-        {
-            var res = await S.Call(method, arg);
-            if (J.IsOk(res)) S.Notice("info", done);
-            else if (J.Str(res, "error") != "cancelled") S.Notice("medium", J.ErrText(res));
-            _ = RenderGate();
-        }
-        var held = J.Arr(r, "held").OfType<JsonObject>().ToList();
-        var locked = J.Arr(r, "locked").OfType<JsonObject>().ToList();
+        await S.RefreshGate();
+        var r = S.Gate;
+        if (r == null) return;
         var mode = J.Str(r, "mode");
+        int held = S.GateHeld, locked = S.GateLocked;
         var parts = new List<string>();
         if (mode == "off") parts.Add("Off.");
         else if (!J.Bool(r, "realtime_on")) parts.Add("Real-time protection is off, so Gatekeeper is not running.");
         else if (!J.Bool(r, "programs_watch")) parts.Add("The watch on programs that start is off, so Gatekeeper is not running.");
-        else parts.Add(mode == "block" ? "On: it pauses and stops risky programs." : "Watching only: nothing is paused or stopped. See the log (Activity) for what it would have done.");
+        else parts.Add(mode == "block" ? "On: it pauses risky programs and asks you." : "Watching only: nothing is paused. See the log (Activity) for what it would have done.");
         if (J.Str(r, "error") is { Length: > 0 } err) parts.Add("It has a problem: " + err);
-        if (held.Count > 0) parts.Add(held.Count == 1 ? "One program is paused:" : held.Count + " programs are paused:");
-        else if (locked.Count > 0) parts.Add(locked.Count == 1 ? "One file is stopped from running:" : locked.Count + " files are stopped from running:");
+        if (held > 0) parts.Add(held == 1 ? "One program is paused and waiting for your answer." : held + " programs are paused and waiting for your answer.");
+        if (locked > 0) parts.Add(locked == 1 ? "One program is blocked." : locked + " programs are blocked.");
         _gateState.Text = string.Join(" ", parts);
-        _gateHeld.Children.Clear();
-        foreach (var p in held)
-        {
-            var name = J.Str(p, "name");
-            var pid = p["pid"]?.DeepClone();
-            _gateHeld.Children.Add(FileLine(J.Str(p, "path"), name + " (paused) · " + J.Str(p, "verdict"),
-                Small("Let it continue…", () => Act("gate_release", pid, name + " continues.")),
-                Small("Stop it…", () => Act("gate_end", pid, name + " was stopped."))));
-        }
-        _gateLocked.Children.Clear();
-        foreach (var fl in locked)
-        {
-            var path = J.Str(fl, "path");
-            var name = J.Str(fl, "name");
-            var verdict = J.Str(fl, "verdict") is { Length: > 0 } v ? v : J.Str(fl, "level");
-            _gateLocked.Children.Add(FileLine(path, (name != "" ? name : Fmt.BaseOf(path)) + " (cannot be started) · " + verdict,
-                Small("Allow it to run…", () => Act("gate_unlock", JsonValue.Create(path), "Windows can start " + (name != "" ? name : "the file") + " again."))));
-        }
     }
 
     // ================================================================= Rewind (trial)

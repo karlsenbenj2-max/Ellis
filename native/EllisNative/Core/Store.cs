@@ -39,6 +39,9 @@ public sealed class Store
     public int UnseenAlerts;
     // quarantine
     public List<JsonObject> QItems = new();
+    // Gatekeeper (gate_status): paused programs waiting for an answer, blocked files, allowed programs
+    public JsonObject? Gate;
+    public int GateHeld, GateLocked;
     // daily/weekly/streak (from get_state, kept while a run is going)
     public JsonObject? Daily, Weekly, Streak;
     // tools page (updates) – the count of pending app updates shows in the sidebar
@@ -131,6 +134,24 @@ public sealed class Store
             if (State != null) State["quarantine_count"] = QItems.Count;
             Mark("quarantine", "navn", "overview");
         }
+    }
+
+    bool _gateBusy;
+    public async Task RefreshGate()
+    {
+        if (_gateBusy) return;
+        _gateBusy = true;
+        try
+        {
+            if (await Call("gate_status") is JsonObject o && !J.IsErr(o))
+            {
+                Gate = o;
+                GateHeld = J.Arr(o, "held").Count;
+                GateLocked = J.Arr(o, "locked").Count;
+                Mark("blocked", "navn", "settings");
+            }
+        }
+        finally { _gateBusy = false; }
     }
 
     // ---- protection (shared by the status bar, the sidebar, Home and the tray)
@@ -325,7 +346,11 @@ public sealed class Store
                         Buddy.Say("rt:" + J.Long(e, "_seq"), J.Str(e, "title").Contains("QUARANTINED automatically") ? "Quarantined something" : "Spotted something");
                     }
                     Mark("rtlog", "overview", "navn");
+                    if (J.Str(e, "title").Contains("Gatekeeper")) _ = RefreshGate();
                 }
+                break;
+            case "gate":
+                _ = RefreshGate();
                 break;
             case "protection":
                 if (State != null && ev["protection"] is JsonObject pr)
@@ -338,6 +363,7 @@ public sealed class Store
                 break;
             case "rt_state":
                 if (State != null) State["realtime_on"] = J.Bool(ev, "on");
+                _ = RefreshGate();
                 Buddy.ResetSay();
                 Mark("realtime", "side", "overview");
                 break;
@@ -361,5 +387,5 @@ public sealed class Store
 
 public static class ViewKeys
 {
-    public static readonly string[] All = { "overview", "scan", "check", "realtime", "quarantine", "harden", "settings", "other" };
+    public static readonly string[] All = { "overview", "scan", "check", "realtime", "quarantine", "blocked", "harden", "settings", "other" };
 }

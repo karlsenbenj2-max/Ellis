@@ -1852,16 +1852,16 @@ async function renderGate() {
   if (r.mode === 'off') parts.push('Off.');
   else if (!r.realtime_on) parts.push('Real-time protection is off, so Gatekeeper is not running.');
   else if (!r.programs_watch) parts.push('The watch on programs that start is off, so Gatekeeper is not running.');
-  else parts.push(r.mode === 'block' ? 'On: it pauses and stops risky programs.' : 'Watching only: nothing is paused or stopped. See the log (Activity) for what it would have done.');
+  else parts.push(r.mode === 'block' ? 'On: it pauses risky programs and asks you.' : 'Watching only: nothing is paused. See the log (Activity) for what it would have done.');
   if (r.error) parts.push('It has a problem: ' + r.error);
-  if (r.held.length) parts.push(r.held.length === 1 ? 'One program is paused:' : r.held.length + ' programs are paused:');
-  else if (r.locked.length) parts.push(r.locked.length === 1 ? 'One file is stopped from running:' : r.locked.length + ' files are stopped from running:');
+  if (r.held.length) parts.push(r.held.length === 1 ? 'One program is paused and waiting for your answer:' : r.held.length + ' programs are paused and waiting for your answer:');
+  else if (r.locked.length) parts.push(r.locked.length === 1 ? 'One program is blocked:' : r.locked.length + ' programs are blocked:');
   box.textContent = parts.join(' ');
   $('gate-held').replaceChildren(...r.held.map((p) => row(p.path, p.name + ' (paused) · ' + p.verdict,
-    btn('Let it continue…', () => act('gate_release', p.pid, p.name + ' continues.')),
-    btn('Stop it…', () => act('gate_end', p.pid, p.name + ' was stopped.')))));
-  $('gate-locked').replaceChildren(...r.locked.map((f) => row(f.path, (f.name || f.path.split('\\').pop()) + ' (cannot be started) · ' + (f.verdict || f.level || ''),
-    h('span', null), btn('Allow it to run…', () => act('gate_unlock', f.path, 'Windows can start ' + (f.name || 'the file') + ' again.')))));
+    btn('Allow…', () => act('gate_release', p.pid, p.name + ' continues.')),
+    btn('Block', () => act('gate_end', p.pid, p.name + ' was closed and is blocked.')))));
+  $('gate-locked').replaceChildren(...r.locked.map((f) => row(f.path, (f.name || f.path.split('\\').pop()) + ' (blocked) · ' + (f.verdict || f.level || ''),
+    h('span', null), btn('Unblock…', () => act('gate_unlock', f.path, (f.name || 'The file') + ' can be started again.')))));
 }
 
 function setupRewind() {
@@ -3562,7 +3562,7 @@ function makeDemoApi(mode) {
     layers: [
       { name: 'Aegis', role: 'File scanner', can: 'detects', state: 'on', what: 'Scans new files, USB drives and programs you run, with the rules and the learned check.' },
       { name: 'Sentinel', role: 'Behaviour monitoring', can: 'detects', state: 'on', what: 'Watches programs as they start, start-up entries, connections and mass file changes. It warns after something has started; it does not stop it.' },
-      { name: 'Gatekeeper', role: 'Pauses risky programs (trial)', can: 'pauses', state: 'watching', what: 'Stops a High-risk program file from being started and pauses a starting program while it is scanned. Watching only until you choose Block in Settings.' },
+      { name: 'Gatekeeper', role: 'Pauses risky programs (trial)', can: 'pauses', state: 'watching', what: 'Pauses a program that starts from your own folders while it is scanned. One rated High risk stays paused and Ellis asks you, with the reasons: Allow or Block. A blocked program is on the Blocked programs list and can be unblocked there. Watching only until you choose Pause and ask in Settings.' },
       { name: 'Rewind', role: 'Ransomware recovery', can: 'planned', state: 'planned', what: 'Not built into the app yet. Keep backups or OneDrive version history.' },
       { name: 'Spectre', role: 'New and rare software', can: 'planned', state: 'planned', what: 'Not built yet.' },
     ], scanning: false, checking: false,
@@ -4085,12 +4085,13 @@ function makeDemoApi(mode) {
     rewind_files: (q) => later(() => { const fs = [['Documents\\Budget.xlsx', 2], ['Documents\\Letter.docx', 1], ['Pictures\\Holiday.jpg', 1]].filter((x) => x[0].toLowerCase().includes(String(q || '').toLowerCase())).map((x, i) => ({ path: U + '\\' + x[0], versions: Array.from({ length: x[1] }, (_, k) => ({ taken: Date.now() / 1000 - 3600 * (i + 1) - 86400 * k, size: 48213 + 1000 * k })) })); return { ok: true, files: fs, total: fs.length }; }),
     rewind_restore_one: () => later(() => ({ ok: true })),
     rewind_clear: () => later(() => { settings.rewind = false; return { ok: true }; }),
-    gate_status: () => later(() => ({ ok: true, mode: settings.gatekeeper, realtime_on: true, programs_watch: true, error: '',
+    gate_status: () => later(() => ({ ok: true, mode: settings.gatekeeper, realtime_on: true, programs_watch: true, error: '', allowed: [], caution: 'Ellis could be completely wrong about this program.',
       held: settings.gatekeeper === 'block' ? [{ pid: 4242, name: 'invoice_viewer.exe', path: 'C:\\Users\\example\\Downloads\\invoice_viewer.exe', since: Date.now() / 1000 - 40, level: 'high', verdict: 'High risk (78/100)' }] : [],
       locked: settings.gatekeeper === 'block' ? [{ name: 'free_game_setup.exe', path: 'C:\\Users\\example\\Downloads\\free_game_setup.exe', level: 'high', verdict: 'High risk' }] : [] })),
     gate_release: () => later(() => ({ ok: true })),
     gate_end: () => later(() => ({ ok: true })),
     gate_unlock: () => later(() => ({ ok: true })),
+    gate_disallow: () => later(() => ({ ok: true })),
     settings_import_pick: () => later(() => ({ ok: true, changes: [['rt_network', true, false], ['watch_folders', 'downloads,desktop', 'downloads,desktop,documents']], skipped: ['old_option'] })),
     settings_import_apply: () => later(() => { settings.rt_network = false; settings.watch_folders = 'downloads,desktop,documents'; return { ok: true, applied: ['rt_network', 'watch_folders'], failed: [] }; }),
     security_picks: () => later(() => ({ ok: true, browsers: ['Chrome', 'Edge'],

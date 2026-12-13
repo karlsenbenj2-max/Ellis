@@ -355,12 +355,12 @@
         <h2 class="h-sec set-h">Gatekeeper <span class="mut">(trial)</span></h2>
         <div class="form">
           <div class="row">
-            <div class="row-label"><label for="set-gatekeeper">Pause and stop risky programs</label>
-              <p class="hint">Works on programs in your own folders (Downloads, Desktop and so on), never on Windows, on installed programs in Program Files or on programs with a valid signature. <b>Watch only</b> changes nothing and writes in the log what it would have done. <b>Block</b> does two things. A program file rated High risk is stopped from being started; you can allow it again below. A program that starts is paused while it is scanned, for 3 seconds at most, and one rated High risk stays paused until you choose. Ellis notices a program a moment after it starts, so this is not a block before launch, and scripts are not stopped. Needs real-time protection and its watch on programs.</p>
+            <div class="row-label"><label for="set-gatekeeper">Pause risky programs and ask me</label>
+              <p class="hint">Works on programs in your own folders (Downloads, Desktop and so on), never on Windows, on installed programs in Program Files or on programs with a valid signature. <b>Watch only</b> pauses nothing and writes in the log what it would have done. <b>Pause and ask</b> pauses a program as it starts, for 3 seconds at most, while it is scanned. One rated High risk stays paused and Ellis asks you, with the reasons: <b>Allow</b> (asked twice) lets it carry on and it is not paused again; <b>Block</b> closes it and stops the file from being started until you unblock it below. Ellis could be completely wrong about a program, which is why it asks and deletes nothing. Ellis notices a program a moment after it starts, so this is a pause, not a block before launch. Needs real-time protection and its watch on programs.</p>
               <p class="hint" id="gate-state" role="status">Not checked yet.</p>
               <ul class="rewind-files" id="gate-held" aria-live="polite"></ul>
               <ul class="rewind-files" id="gate-locked"></ul></div>
-            <div class="row-ctl"><select id="set-gatekeeper" data-setting="gatekeeper"><option value="off">Off</option><option value="watch">Watch only</option><option value="block">Block</option></select></div>
+            <div class="row-ctl"><select id="set-gatekeeper" data-setting="gatekeeper"><option value="off">Off</option><option value="watch">Watch only</option><option value="block">Pause and ask</option></select></div>
           </div>
         </div>
 

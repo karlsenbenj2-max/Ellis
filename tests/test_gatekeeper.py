@@ -375,6 +375,146 @@ class FileLock(Base):
         self.assertFalse(GK.wants_lock(dict(r, path=script)))           # "deny execute" does not stop a script
 
 
+HIGH = {'level': 'high', 'verdict': 'High risk', 'score': 80, 'sha256': 'ab' * 32,
+        'reasons': [[30, 'It is not signed'], [0, 'Checked 3 things'], [45, 'The learned check (Aegis) scores it 0.99'],
+                    [-10, 'It is common']]}
+
+
+class AskTheUser(Base):
+    """A High-risk program stays paused and the user is asked: Allow, Block, or later."""
+
+    def gate(self, answer, result=HIGH):
+        self.win, self.said, self.logged, self.asked = FakeWin(), [], [], []
+        g = GK.Gate(lambda: 'block', lambda path, why: dict(result), lambda *a: self.said.append(a),
+                    lambda lvl, text: self.logged.append(text), win=self.win, own_pid=999,
+                    ask=lambda info: (self.asked.append(info), answer)[1])
+        self.win.start(10, r'C:\Windows\explorer.exe')
+        g.look()
+        return g
+
+    def start(self, g, pid):
+        self.win.start(pid, self.prog)
+        g.look()
+        self.assertTrue(wait_for(lambda: len(self.asked) >= 1))
+
+    def test_the_question_carries_the_reasons_strongest_first(self):
+        g = self.gate(None)
+        self.start(g, 60)
+        info = self.asked[0]
+        self.assertEqual((info['name'], info['path'], info['pid']), ('tool.exe', self.prog, 60))
+        self.assertEqual(info['reasons'], ['The learned check (Aegis) scores it 0.99', 'It is not signed'])
+        self.assertIn('High risk', info['verdict'])
+
+    def test_later_keeps_it_paused_and_blocks_nothing(self):
+        g = self.gate(None)
+        self.start(g, 61)
+        time.sleep(0.1)
+        self.assertEqual((len(g.status()), self.win.resumed, self.win.ended), (1, [], []))
+        self.assertFalse(GK.is_locked(self.prog))
+        self.assertEqual(g.status()[0]['reasons'][0], 'The learned check (Aegis) scores it 0.99')
+
+    def test_allow_lets_it_continue_and_it_is_not_paused_again(self):
+        g = self.gate('allow')
+        self.start(g, 62)
+        self.assertTrue(wait_for(lambda: self.win.resumed == [62]))
+        self.assertEqual((g.status(), self.win.ended, GK.is_locked(self.prog)), ([], [], False))
+        self.assertTrue(GK.allow_has(HIGH['sha256']))
+        self.assertEqual(GK.allowed_list()[0]['name'], 'tool.exe')
+        self.win.start(63, self.prog)               # started again: left alone, not asked
+        g.look()
+        time.sleep(0.1)
+        self.assertEqual((self.win.suspended, len(self.asked)), ([62], 1))
+
+    def test_an_allowed_program_is_recognised_by_its_content_after_a_restart(self):
+        GK.allow_add(HIGH['sha256'], {'name': 'tool.exe'})
+        g = self.gate('block')
+        self.win.start(64, self.prog)
+        g.look()
+        self.assertTrue(wait_for(lambda: self.win.resumed == [64]))
+        self.assertEqual((self.asked, self.win.ended), ([], []))
+        self.assertTrue(GK.allow_remove(HIGH['sha256']))        # "Ask again"
+        self.assertFalse(GK.allow_has(HIGH['sha256']))
+
+    def test_block_closes_it_and_puts_the_file_on_the_blocked_list_with_the_reasons(self):
+        g = self.gate('block')
+        self.start(g, 65)
+        self.assertTrue(wait_for(lambda: GK.is_locked(self.prog)))
+        self.addCleanup(GK.unlock_file, self.prog)
+        self.assertEqual((self.win.ended, self.win.resumed, g.status()), ([65], [], []))
+        entry = GK.locked_files()[0]
+        self.assertEqual((entry['name'], entry['level'], entry['sha256']), ('tool.exe', 'high', HIGH['sha256']))
+        self.assertEqual(entry['reasons'], ['The learned check (Aegis) scores it 0.99', 'It is not signed'])
+        self.assertIn('High risk', entry['verdict'])
+        self.assertFalse(GK.allow_has(HIGH['sha256']))
+        ok, _ = GK.unlock_file(self.prog)           # unblock: off the list, and not on the allowed list either
+        self.assertTrue(ok)
+        self.assertEqual((GK.is_locked(self.prog), GK.locked_files()), (False, []))
+
+    def test_a_question_that_fails_leaves_it_paused(self):
+        self.win, self.said, self.logged = FakeWin(), [], []
+        g = GK.Gate(lambda: 'block', lambda path, why: dict(HIGH), lambda *a: None, lambda lvl, text: self.logged.append(text),
+                    win=self.win, own_pid=999, ask=lambda info: 1 / 0)
+        g.look()
+        self.win.start(66, self.prog)
+        g.look()
+        self.assertTrue(wait_for(lambda: any('gatekeeper question' in t for t in self.logged)))
+        self.assertEqual((len(g.status()), self.win.resumed, self.win.ended, GK.is_locked(self.prog)), (1, [], [], False))
+
+    def test_a_low_risk_program_is_not_asked_about_and_is_paused_once(self):
+        g = self.gate('block', result={'level': 'low', 'verdict': 'Low risk', 'score': 2})
+        self.win.start(67, self.prog)
+        g.look()
+        self.assertTrue(wait_for(lambda: self.win.resumed == [67]))
+        self.win.start(68, self.prog)
+        g.look()
+        time.sleep(0.1)
+        self.assertEqual((self.win.suspended, self.asked, self.win.ended), ([67], [], []))
+
+    def test_watch_only_says_it_would_have_asked(self):
+        self.win, self.logged, asked = FakeWin(), [], []
+        g = GK.Gate(lambda: 'watch', lambda path, why: dict(HIGH), lambda *a: None, lambda lvl, text: self.logged.append(text),
+                    win=self.win, own_pid=999, ask=asked.append)
+        g.look()
+        self.win.start(69, self.prog)
+        g.look()
+        self.assertTrue(wait_for(lambda: any('you would have been asked' in t for t in self.logged)))
+        self.assertEqual((self.win.suspended, asked, GK.is_locked(self.prog)), ([], [], False))
+
+
+class TheQuestion(unittest.TestCase):
+    INFO = {'name': 'tool.exe', 'path': r'C:\Users\x\Downloads\tool.exe', 'verdict': 'High risk (80/100)',
+            'reasons': ['It is not signed', 'Aegis scores it 0.99']}
+
+    def test_it_says_why_and_that_ellis_could_be_completely_wrong(self):
+        heading, body = A.gate_text(self.INFO)
+        self.assertIn('tool.exe', heading)
+        for part in (self.INFO['path'], 'High risk (80/100)', 'It is not signed', 'Aegis scores it 0.99',
+                     'Ellis could be completely wrong', 'paused, not closed'):
+            self.assertIn(part, body)
+
+    def test_doing_nothing_is_the_default_and_allow_is_asked_twice(self):
+        self.assertEqual([c for _, c, _ in A.GATE_BUTTONS], ['allow', 'block', None])
+        c = A.Core.__new__(A.Core)
+        c.window, c.smoke = object(), False
+        for first, sure, want, asks in (('allow', False, 'block', 2), ('allow', True, 'allow', 1), ('block', None, 'block', 1),
+                                        (None, None, None, 1)):
+            answers = [first, 'block']
+            confirms = []
+            with mock.patch.object(A, 'gate_question', lambda info: answers.pop(0)), \
+                    mock.patch.object(A, 'native_confirm', lambda t, x: (confirms.append(t), sure)[1]):
+                self.assertEqual(c.gate_ask(self.INFO), want)
+            self.assertEqual(2 - len(answers), asks)
+            self.assertEqual(len(confirms), 1 if first == 'allow' else 0)
+            if confirms:
+                self.assertIn('are you sure', confirms[0])
+
+    def test_with_no_window_nobody_is_asked(self):
+        c = A.Core.__new__(A.Core)
+        c.window, c.smoke = None, False
+        with mock.patch.object(A, 'gate_question', lambda info: self.fail('asked')):
+            self.assertIsNone(c.gate_ask(self.INFO))
+
+
 class InTheMonitor(Base):
     def monitor(self, mode):
         self.logged = []
@@ -388,24 +528,21 @@ class InTheMonitor(Base):
         self.assertTrue(P.valid_choice('gatekeeper', 'block'))
         self.assertFalse(P.valid_choice('gatekeeper', 'everything'))
 
-    def test_watch_only_changes_nothing(self):
-        m = self.monitor('watch')
-        self.assertEqual(m.gate_lock({'level': 'high', 'path': self.prog, 'name': 'tool.exe'}), '')
-        self.assertFalse(GK.is_locked(self.prog))
-        self.assertTrue(any('would have stopped tool.exe' in t for t in self.logged))
+    def test_a_scan_alone_never_blocks_a_file(self):
+        # Before: a High rating in Block mode put "deny execute" on the file by itself. Now only the user's Block does.
+        for mode in ('watch', 'off', 'block'):
+            m = self.monitor(mode)
+            self.assertFalse(hasattr(m, 'gate_lock'))
+            with mock.patch.object(P.E, 'scan_files', lambda paths, *a, **k: [{'level': 'high', 'score': 80, 'verdict': 'High risk',
+                                                                               'path': paths[0], 'name': 'tool.exe', 'reasons': []}]), \
+                    mock.patch.object(P, 'should_auto_quarantine', lambda r, s: False), \
+                    mock.patch.object(P.E, 'report', lambda r: ''):
+                m.scan_one(self.prog, 'created')
+            self.assertFalse(GK.is_locked(self.prog), mode)
+            self.assertEqual(GK.locked_files(), [])
 
-    def test_off_does_nothing_at_all(self):
-        m = self.monitor('off')
-        self.assertEqual(m.gate_lock({'level': 'high', 'path': self.prog, 'name': 'tool.exe'}), '')
-        self.assertEqual((GK.is_locked(self.prog), self.logged), (False, []))
-        self.assertEqual(m.gate_mode(), 'off')
-
-    def test_block_stops_the_file_and_says_so(self):
-        m = self.monitor('block')
-        self.assertIn('stopped it from running', m.gate_lock({'level': 'high', 'path': self.prog, 'name': 'tool.exe'}))
-        self.assertTrue(GK.is_locked(self.prog))
-        self.assertEqual(m.gate_lock({'level': 'medium', 'path': self.prog, 'name': 'tool.exe'}), '')
-        GK.unlock_file(self.prog)
+    def test_off_is_off(self):
+        self.assertEqual(self.monitor('off').gate_mode(), 'off')
 
     def test_pause_needs_the_watch_on_programs(self):
         m = self.monitor('block')
@@ -446,9 +583,47 @@ class InTheApp(Base):
 
     def test_status_with_protection_off(self):
         st = self.core(True).gate_status()
-        self.assertEqual((st['mode'], st['held'], st['locked'], st['realtime_on']), ('watch', [], [], False))
+        self.assertEqual((st['mode'], st['held'], st['locked'], st['allowed'], st['realtime_on']), ('watch', [], [], [], False))
+        self.assertIn('Ellis could be completely wrong', st['caution'])
         self.assertFalse(self.core(True).gate_release(5)['ok'])
         self.assertFalse(self.core(True).gate_end(True)['ok'])
+
+    def held(self, answer):
+        """A Core whose real-time protection holds one paused High-risk program (pid 70)."""
+        c = self.core(answer)
+        self.win = FakeWin()
+        g = GK.Gate(lambda: 'block', lambda path, why: dict(HIGH), lambda *a: None, lambda *a: None, win=self.win, own_pid=999)
+        g.look()
+        self.win.start(70, self.prog)
+        g.look()
+        self.assertTrue(wait_for(lambda: len(g.status()) == 1))
+        c.monitor = mock.Mock(gate=g)
+        c.realtime_on = lambda: True
+        return c, g
+
+    def test_allow_from_the_list_asks_are_you_sure(self):
+        c, g = self.held(False)
+        self.assertEqual(c.gate_release(70), {'ok': False, 'error': 'cancelled'})
+        self.assertEqual((len(g.status()), self.win.resumed), (1, []))
+        self.assertIn('are you sure', c.asked[0])
+        c.confirm = lambda title, text: True
+        self.assertEqual(c.gate_release(70), {'ok': True})
+        self.assertEqual((g.status(), self.win.resumed, self.win.ended), ([], [70], []))
+        self.assertTrue(GK.allow_has(HIGH['sha256']))
+        self.assertEqual(c.gate_status()['allowed'][0]['name'], 'tool.exe')
+        self.assertEqual(c.gate_disallow(HIGH['sha256']), {'ok': True})      # "Ask again" needs no confirmation
+        self.assertFalse(GK.allow_has(HIGH['sha256']))
+        self.assertFalse(c.gate_disallow('not a hash')['ok'])
+
+    def test_block_from_the_list_closes_it_and_lists_it_with_the_reasons(self):
+        c, g = self.held(True)
+        self.assertEqual(c.gate_end(70), {'ok': True})
+        self.addCleanup(GK.unlock_file, self.prog)
+        self.assertEqual(self.win.ended, [70])
+        locked = c.gate_status()['locked']
+        self.assertEqual((locked[0]['path'], locked[0]['reasons'][0]), (self.prog, 'The learned check (Aegis) scores it 0.99'))
+        self.assertEqual(c.gate_unlock(self.prog), {'ok': True})
+        self.assertEqual(c.gate_status()['locked'], [])
 
 
 if __name__ == '__main__':

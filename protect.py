@@ -1199,6 +1199,7 @@ class Monitor(threading.Thread):
         self.ransom_alarms = []
         self.ransom = None
         self.gate = None
+        self.gate_ask = None                # set by the app: asks the user Allow / Block about a paused program
         self.drives_seen = None
         self.watchers, self.dirty, self.last_listing = {}, threading.Event(), 0.0
 
@@ -1327,40 +1328,17 @@ class Monitor(threading.Thread):
                        'title': f'{why}: {r["name"]} - {r["verdict"]}', 'detail': '', 'path': path, 'result': r})
             return r
         msg = f'{why}: {r["name"]} - {r["verdict"]} ({r["score"]}/100)'
-        moved = False
         if should_auto_quarantine(r, self.settings):
-            moved, info = quarantine(path, r)
-            msg += ' - QUARANTINED automatically' if moved else f' - could not quarantine: {info}'
-        if not moved:
-            msg += self.gate_lock(r)
+            ok, info = quarantine(path, r)
+            msg += ' - QUARANTINED automatically' if ok else f' - could not quarantine: {info}'
         self.say(r['level'], msg, E.report(r), path, r)
         return r
 
-    # --- Gatekeeper (gatekeeper.py): stop a risky program file from running, pause a starting program while it is scanned
+    # --- Gatekeeper (gatekeeper.py): pause a starting program while it is scanned; the user decides about a risky one
     def gate_mode(self):
         s = self.settings
         mode = s.get('gatekeeper', 'watch')
         return mode if mode in GK.MODES and s.get('rt_processes', True) else 'off'
-
-    def gate_lock(self, r):
-        """After a High or Critical result: in 'block' mode the program file is stopped from running; in 'watch' mode
-        the log says it would have been. Returns what to add to the alert."""
-        mode = self.settings.get('gatekeeper', 'watch')
-        try:
-            if mode not in ('watch', 'block') or not GK.wants_lock(r, quarantine_refused, was_restored):
-                return ''
-            if mode == 'watch':
-                log_event('info', f'Gatekeeper (watch only): would have stopped {r.get("name")} from running [{r.get("path")}]')
-                return ''
-            ok, why = GK.lock_file(r['path'], {'name': r.get('name', ''), 'sha256': r.get('sha256', ''),
-                                               'level': r.get('level', ''), 'verdict': r.get('verdict', '')})
-            if ok:
-                log_event('action', f'Gatekeeper: stopped {r.get("name")} from running [{r.get("path")}]')
-                return ' - Gatekeeper stopped it from running (undo in Settings)'
-            log_event('error', f'Gatekeeper: could not stop {r.get("name")} from running: {why} [{r.get("path")}]')
-        except Exception as e:
-            log_event('error', f'Gatekeeper: {e.__class__.__name__}: {e}')
-        return ''
 
     def gate_claim(self, path):
         """True if this started program has not been taken for scanning yet; it is then marked as taken, so the
@@ -1396,7 +1374,8 @@ class Monitor(threading.Thread):
             self.say('info', f'monitor start-up problem: {e}')
         self.scan_thread = threading.Thread(target=self._scan_loop, name='monitor-scan', daemon=True)
         self.scan_thread.start()
-        self.gate = GK.Gate(self.gate_mode, self.scan_one, self.say, log_event, self.gate_claim)
+        self.gate = GK.Gate(self.gate_mode, self.scan_one, self.say, log_event, self.gate_claim,
+                            ask=lambda info: self.gate_ask(info) if self.gate_ask else None)
         self.gate.start()
         self.say('info', 'Real-time protection started')
         tick = 0

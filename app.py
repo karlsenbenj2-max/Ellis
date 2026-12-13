@@ -244,6 +244,122 @@ PROTECTIVE_SETTINGS = {'defender': 'the Microsoft Defender double-check', 'auto_
                        'rewind': 'Rewind (saving earlier versions of your files)'}
 
 
+GATE_CAUTION = ('Ellis could be completely wrong about this program. It judges by patterns that malware often has; '
+                'it does not know this program, and safe programs sometimes look the same.')
+
+
+class _TDBUTTON(ctypes.Structure):
+    _pack_ = 1
+    _fields_ = [('id', ctypes.c_int), ('text', ctypes.c_wchar_p)]
+
+
+class _TDCONFIG(ctypes.Structure):
+    _pack_ = 1
+    _fields_ = [('cbSize', ctypes.c_uint), ('hwndParent', ctypes.c_void_p), ('hInstance', ctypes.c_void_p),
+                ('dwFlags', ctypes.c_int), ('dwCommonButtons', ctypes.c_int), ('pszWindowTitle', ctypes.c_wchar_p),
+                ('mainIcon', ctypes.c_void_p), ('pszMainInstruction', ctypes.c_wchar_p), ('pszContent', ctypes.c_wchar_p),
+                ('cButtons', ctypes.c_uint), ('pButtons', ctypes.POINTER(_TDBUTTON)), ('nDefaultButton', ctypes.c_int),
+                ('cRadioButtons', ctypes.c_uint), ('pRadioButtons', ctypes.c_void_p), ('nDefaultRadioButton', ctypes.c_int),
+                ('pszVerificationText', ctypes.c_wchar_p), ('pszExpandedInformation', ctypes.c_wchar_p),
+                ('pszExpandedControlText', ctypes.c_wchar_p), ('pszCollapsedControlText', ctypes.c_wchar_p),
+                ('footerIcon', ctypes.c_void_p), ('pszFooter', ctypes.c_wchar_p), ('pfCallback', ctypes.c_void_p),
+                ('lpCallbackData', ctypes.c_void_p), ('cxWidth', ctypes.c_uint)]
+
+
+class _ACTCTX(ctypes.Structure):
+    _fields_ = [('cbSize', ctypes.c_ulong), ('dwFlags', ctypes.c_ulong), ('lpSource', ctypes.c_wchar_p),
+                ('wProcessorArchitecture', ctypes.c_ushort), ('wLangId', ctypes.c_ushort),
+                ('lpAssemblyDirectory', ctypes.c_wchar_p), ('lpResourceName', ctypes.c_void_p),
+                ('lpApplicationName', ctypes.c_wchar_p), ('hModule', ctypes.c_void_p)]
+
+
+GATE_TITLE = 'Ellis Gatekeeper'
+GATE_BUTTONS = ((101, 'allow', 'Allow it to run\nOnly if you know where it came from and trust it. Ellis asks once more.'),
+                (102, 'block', 'Block it\nIt is closed and cannot be started until you unblock it in Ellis > Blocked programs.'),
+                (103, None, 'Decide later\nIt stays paused. Nothing is lost. You can choose in Ellis > Blocked programs.'))
+
+
+def gate_text(info):
+    """(heading, body) of the question about a paused program: what, where, the rating, why, and the caution."""
+    reasons = [str(t) for t in (info.get('reasons') or [])][:6]
+    body = [str(info.get('path', '')), '', f'Rated: {info.get("verdict", "")}']
+    if reasons:
+        body += ['', 'Why Ellis paused it:'] + ['  \u2022 ' + t for t in reasons]
+    body += ['', GATE_CAUTION, '', 'It is paused, not closed: nothing it was doing is lost while you decide.']
+    return f'Ellis paused {info.get("name", "a program")} before it could go on', '\n'.join(body)
+
+
+def _task_dialog(title, heading, body, buttons, default):
+    """Windows' task dialog with big labelled choices. Returns the chosen button id, or None if this Windows or this
+    process cannot show one (then the caller falls back to a plain message box)."""
+    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    u32 = ctypes.WinDLL('user32', use_last_error=True)
+    cookie, ctx = ctypes.c_void_p(), None
+    try:
+        # The task dialog lives in version 6 of the common controls. A program gets that version from its manifest;
+        # to not depend on which program hosts the engine, borrow the manifest Windows ships inside shell32.dll.
+        sysdir = ctypes.create_unicode_buffer(300)
+        k32.GetSystemDirectoryW(sysdir, 300)
+        ac = _ACTCTX(ctypes.sizeof(_ACTCTX), 0x8, os.path.join(sysdir.value, 'shell32.dll'), 0, 0, None, 124, None, None)
+        k32.CreateActCtxW.restype = ctypes.c_void_p
+        k32.CreateActCtxW.argtypes = [ctypes.POINTER(_ACTCTX)]
+        k32.ActivateActCtx.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        k32.DeactivateActCtx.argtypes = [ctypes.c_ulong, ctypes.c_void_p]
+        k32.ReleaseActCtx.argtypes = [ctypes.c_void_p]
+        h = k32.CreateActCtxW(ctypes.byref(ac))
+        if h and h != ctypes.c_void_p(-1).value and k32.ActivateActCtx(h, ctypes.byref(cookie)):
+            ctx = h
+        comctl = ctypes.WinDLL('comctl32', use_last_error=True)
+        fn = comctl.TaskDialogIndirect
+        fn.restype = ctypes.c_long
+        fn.argtypes = [ctypes.POINTER(_TDCONFIG), ctypes.POINTER(ctypes.c_int), ctypes.c_void_p, ctypes.c_void_p]
+        u32.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                     ctypes.c_int, ctypes.c_uint]
+        u32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+
+        @ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t, ctypes.c_void_p)
+        def created(hwnd, msg, wp, lp, data):
+            if msg == 0:                                    # TDN_CREATED: keep it above other windows
+                u32.SetWindowPos(hwnd, ctypes.c_void_p(-1), 0, 0, 0, 0, 0x0003)
+                u32.SetForegroundWindow(hwnd)
+            return 0
+
+        arr = (_TDBUTTON * len(buttons))(*[_TDBUTTON(i, t) for i, t in buttons])
+        cfg = _TDCONFIG()
+        cfg.cbSize = ctypes.sizeof(_TDCONFIG)
+        cfg.dwFlags = 0x0010 | 0x0008 | 0x01000000          # command links, Esc/close allowed, size to content
+        cfg.pszWindowTitle, cfg.pszMainInstruction, cfg.pszContent = title, heading, body
+        cfg.mainIcon = 0xFFFF                               # the standard warning icon
+        cfg.cButtons, cfg.pButtons, cfg.nDefaultButton = len(buttons), arr, default
+        cfg.pfCallback = ctypes.cast(created, ctypes.c_void_p)
+        chosen = ctypes.c_int(0)
+        if fn(ctypes.byref(cfg), ctypes.byref(chosen), None, None) != 0:
+            return None
+        return chosen.value
+    except Exception:
+        return None
+    finally:
+        if ctx:
+            k32.DeactivateActCtx(0, cookie)
+            k32.ReleaseActCtx(ctx)
+
+
+def gate_question(info):
+    """Asks about a paused program in a Windows box of its own: 'allow', 'block' or None (later, or the box was
+    closed). "Decide later" is the default, so Enter or Esc changes nothing."""
+    heading, body = gate_text(info)
+    got = _task_dialog(GATE_TITLE, heading, body, [(i, t) for i, _, t in GATE_BUTTONS], 103)
+    if got is None:
+        try:                                                # plain box: Yes = allow, No = block, Cancel = later
+            MB_YESNOCANCEL, MB_WARNING, MB_DEFBUTTON3, MB_TASKMODAL, MB_SETFOREGROUND, MB_TOPMOST = 3, 0x30, 0x200, 0x2000, 0x10000, 0x40000
+            got = {6: 101, 7: 102}.get(ctypes.windll.user32.MessageBoxW(
+                None, heading + '\n\n' + body + '\n\nYes = allow it to run.   No = block it.   Cancel = decide later (it stays paused).',
+                GATE_TITLE, MB_YESNOCANCEL | MB_WARNING | MB_DEFBUTTON3 | MB_TASKMODAL | MB_SETFOREGROUND | MB_TOPMOST), 103)
+        except Exception:
+            return None
+    return {i: c for i, c, _ in GATE_BUTTONS}.get(got)
+
+
 def quick_targets(settings=None):
     h = E.HOME
     la, ra, pd = os.environ.get('LOCALAPPDATA', ''), os.environ.get('APPDATA', ''), os.environ.get('ProgramData', r'C:\ProgramData')
@@ -916,6 +1032,7 @@ ConvertTo-Json -Compress -InputObject $o
             if self.realtime_on():
                 return True
             self.monitor = P.Monitor(self.settings, self.on_rt_event)
+            self.monitor.gate_ask = self.gate_ask
             self.monitor.start()
         self.emit('rt_state', on=True)
         self.update_tray()
@@ -1927,11 +2044,26 @@ ConvertTo-Json -Compress -InputObject $o
         return out
 
     # ------------------------------------------------------------------ settings to and from a file
-    # --- Gatekeeper (trial): what it has paused and what it has stopped from running. Letting something run again,
-    # or ending a program, is only done when the user asks and confirms outside the page.
+    # --- Gatekeeper (trial): a risky program is paused as it starts and the user is asked. Allowing, blocking and
+    # unblocking are only done on the user's own answer, given in a Windows box outside the page.
     def _gate(self):
         m = self.monitor
         return m.gate if self.realtime_on() and m and m.gate else None
+
+    def gate_ask(self, info):
+        """The question Gatekeeper puts when it has paused a High-risk program: 'allow', 'block' or None (later).
+        Allow is asked twice. With no window (tests, the command line) nobody can answer, so it is "later"."""
+        if not self.window or self.smoke:
+            return None
+        while True:
+            choice = gate_question(info)
+            if choice != 'allow':
+                return choice
+            if native_confirm('Ellis: are you sure you want to allow it?',
+                              f'{info.get("path", "")}\n\nEllis rated it: {info.get("verdict", "")}.\n\n'
+                              'If you allow it, it carries on running now, and Ellis will not pause this program '
+                              'again.\n\nChoose Yes only if you know where it came from and trust it.'):
+                return 'allow'
 
     def gate_status(self):
         import gatekeeper as GK
@@ -1940,7 +2072,8 @@ ConvertTo-Json -Compress -InputObject $o
             mode = self.settings.get('gatekeeper', 'watch')
             watching = bool(self.settings.get('rt_processes', True))
         return {'ok': True, 'mode': mode, 'realtime_on': self.realtime_on(), 'programs_watch': watching,
-                'held': g.status() if g else [], 'locked': GK.locked_files(), 'error': g.error if g else ''}
+                'held': g.status() if g else [], 'locked': GK.locked_files(), 'allowed': GK.allowed_list(),
+                'error': g.error if g else '', 'caution': GATE_CAUTION}
 
     def _held(self, pid):
         g = self._gate()
@@ -1949,38 +2082,58 @@ ConvertTo-Json -Compress -InputObject $o
         return g, next((it for it in g.status() if it['pid'] == pid), None)
 
     def gate_release(self, pid):
+        """Allow a paused program (from the app's list). Asked outside the page."""
         g, it = self._held(pid)
         if not it:
             return {'ok': False, 'error': 'That program is no longer paused.'}
-        if not self.confirm('Ellis: let this program continue?',
-                            f'{it["path"]}\n\nEllis rated it: {it["verdict"]}.\n\nIt will carry on running from where it '
-                            'was paused.\n\nChoose Yes only if you asked for this yourself and trust this program.'):
+        if not self.confirm('Ellis: are you sure you want to allow it?',
+                            f'{it["path"]}\n\nEllis rated it: {it["verdict"]}.\n\nIf you allow it, it carries on running '
+                            'from where it was paused, and Ellis will not pause this program again.\n\nChoose Yes only if '
+                            'you asked for this yourself, know where the program came from and trust it.'):
             return {'ok': False, 'error': 'cancelled'}
-        return {'ok': bool(g.release(pid))}
+        return {'ok': bool(g.allow(pid))}
 
     def gate_end(self, pid):
+        """Block a paused program (from the app's list): it is closed and its file goes on the blocked list."""
         g, it = self._held(pid)
         if not it:
             return {'ok': False, 'error': 'That program is no longer paused.'}
-        if not self.confirm('Ellis: stop this program?',
-                            f'{it["path"]}\n\nEllis rated it: {it["verdict"]}.\n\nThe program will be closed. Anything it '
-                            'had not saved is lost. The file itself is not deleted.'):
+        if not self.confirm('Ellis: block this program?',
+                            f'{it["path"]}\n\nEllis rated it: {it["verdict"]}.\n\nThe program will be closed, and Windows '
+                            'will refuse to start this file until you unblock it in Ellis. Anything it had not saved is '
+                            'lost. The file itself is not deleted.'):
             return {'ok': False, 'error': 'cancelled'}
-        return {'ok': bool(g.end(pid))}
+        ok, why = g.block(pid)
+        return {'ok': True} if ok else {'ok': False, 'error': why}
 
     def gate_unlock(self, path):
         import gatekeeper as GK
         it = next((v for v in GK.locked_files() if v.get('path') == path), None) if isinstance(path, str) else None
         if not it:
-            return {'ok': False, 'error': 'Gatekeeper is not stopping that file.'}
-        if not self.confirm('Ellis: allow this file to run again?',
+            return {'ok': False, 'error': 'That file is not on the blocked list.'}
+        if not self.confirm('Ellis: unblock this program?',
                             f'{path}\n\nEllis rated it: {it.get("verdict") or it.get("level") or "High"}.\n\nWindows will be '
-                            'able to start it again.\n\nChoose Yes only if you asked for this yourself and trust this file.'):
+                            'able to start it again. Ellis will still pause it and ask when it starts.\n\nChoose Yes only '
+                            'if you asked for this yourself.'):
             return {'ok': False, 'error': 'cancelled'}
         ok, why = GK.unlock_file(path)
         if ok:
-            P.log_event('action', f'Gatekeeper: {os.path.basename(path)} may run again [{path}]')
+            P.log_event('action', f'Gatekeeper: {os.path.basename(path)} was unblocked [{path}]')
         return {'ok': ok, 'error': why} if not ok else {'ok': True}
+
+    def gate_disallow(self, sha256):
+        """Take back an Allow: the program is paused and asked about again the next time it starts. This raises
+        protection, so it needs no confirmation."""
+        import gatekeeper as GK
+        if not isinstance(sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', sha256):
+            return {'ok': False, 'error': 'bad request'}
+        if not GK.allow_remove(sha256):
+            return {'ok': False, 'error': 'That program is not on the allowed list.'}
+        g = self._gate()
+        if g:
+            g.cleared.clear()
+        P.log_event('action', f'Gatekeeper: an allowed program will be asked about again ({sha256[:12]}...)')
+        return {'ok': True}
 
     # --- Rewind (trial): earlier versions of personal files. Ellis copies files into its store by itself; a file is
     # only ever put back when the user asks and confirms outside the page.
@@ -2655,6 +2808,9 @@ class Api:
 
     def gate_unlock(self, path):
         return self._guard(self._c.gate_unlock, path)
+
+    def gate_disallow(self, sha256):
+        return self._guard(self._c.gate_disallow, sha256)
 
     def settings_import_pick(self):
         return self._guard(self._c.settings_import_pick)

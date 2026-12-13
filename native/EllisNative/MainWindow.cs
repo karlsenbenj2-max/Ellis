@@ -122,7 +122,7 @@ public sealed class MainWindow : Window
         (string key, string label)[] items =
         {
             ("overview", "Home"), ("scan", "Scan"), ("check", "System check"), ("realtime", "Real-time protection"),
-            ("quarantine", "Quarantine"), ("other", "Tools"), ("harden", "Harden Windows"), ("settings", "Settings"),
+            ("quarantine", "Quarantine"), ("blocked", "Blocked programs"), ("other", "Tools"), ("harden", "Harden Windows"), ("settings", "Settings"),
         };
         int i = 0;
         foreach (var (key, label) in items)
@@ -397,6 +397,7 @@ public sealed class MainWindow : Window
                 "check" => new CheckView(),
                 "realtime" => new RealtimeView(),
                 "quarantine" => new QuarantineView(),
+                "blocked" => new BlockedView(),
                 "harden" => new HardenView(),
                 "settings" => new SettingsView(),
                 _ => new ToolsView(),
@@ -442,6 +443,7 @@ public sealed class MainWindow : Window
         Set("check", S.SeriousFindings(), true);
         Set("realtime", S.UnseenAlerts, true);
         Set("quarantine", J.Long(S.State, "quarantine_count"), false);
+        Set("blocked", S.GateHeld > 0 ? S.GateHeld : S.GateLocked, S.GateHeld > 0);
         Set("other", S.UpdatesPending, false);
     }
 
