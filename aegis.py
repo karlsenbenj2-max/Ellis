@@ -18,7 +18,7 @@ MB = 1024 * 1024
 BYTES_CAP = 4 * MB          # byte/string statistics only for files up to this size; above it they are "missing"
 MAX_FILE = 256 * MB         # Aegis does not look at bigger programs (or ones Ellis only read in part)
 MODEL_FILE = os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__))), 'aegis_model.json')
-MODEL_SHA256 = '17fff63424047d6f5f7a2da6c3feeac60a2eae4c98acadc14f56b1a473c88168'           # pinned when the model is exported; a mismatch disables Aegis
+MODEL_SHA256 = 'b7d4c08a035687f984085d6fca787b53fcc55830e530edb2f62d0916c548bc7a'           # pinned when the model is exported; a mismatch disables Aegis
 
 # ---------------------------------------------------------------------------------------------------- name tables
 MACHINES = ['UNKNOWN', 'I386', 'R3000', 'R4000', 'R10000', 'WCEMIPSV2', 'ALPHA', 'SH3', 'SH3DSP', 'SH3E', 'SH4',
