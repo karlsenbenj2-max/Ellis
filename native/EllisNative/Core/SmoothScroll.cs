@@ -24,13 +24,29 @@ public static class SmoothScroll
     sealed class State { public double Target, LastSet = double.NaN; public long LastTicks; public bool Running; public EventHandler? Tick; }
     static readonly ConditionalWeakTable<ScrollViewer, State> States = new();
 
+    // One turn of the wheel stays with the area it started in. Settings has small scrolling boxes inside the page
+    // (the allowed list, the licence text): without this the page stopped and a box scrolled instead whenever the
+    // pointer passed over one mid-scroll, which felt like a glitch. A pause of half a second lets go.
+    const double LatchSeconds = 0.5;
+    static WeakReference<ScrollViewer>? _latched;
+    static long _lastWheel;
+
     public static void Attach(Window w) => w.PreviewMouseWheel += OnWheel;
 
     static void OnWheel(object sender, MouseWheelEventArgs e)
     {
         if (e.Handled || e.Delta == 0 || Keyboard.Modifiers != ModifierKeys.None) return;
-        var sv = Find(e.OriginalSource as DependencyObject, e.Delta, out bool leave);
-        if (leave || sv == null) return;
+        long nowTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+        bool recent = (nowTicks - _lastWheel) / (double)System.Diagnostics.Stopwatch.Frequency < LatchSeconds;
+        ScrollViewer? sv = null;
+        if (recent && _latched != null && _latched.TryGetTarget(out var held) && held.IsVisible) sv = held;
+        if (sv == null)
+        {
+            sv = Find(e.OriginalSource as DependencyObject, e.Delta, out bool leave);
+            if (leave || sv == null) { _latched = null; return; }
+            _latched = new WeakReference<ScrollViewer>(sv);
+        }
+        _lastWheel = nowTicks;
         e.Handled = true;
         var st = States.GetOrCreateValue(sv);
         // start from where the page really is if it is at rest or was moved some other way (scroll bar, keyboard)
@@ -60,6 +76,12 @@ public static class SmoothScroll
             return;
         }
         double next = at + diff * (1 - Math.Exp(-dt / Tau));
+        // whole screen pixels only: at 125% or 150% scaling a position between pixels makes each line of text and
+        // each border round its own way from frame to frame, which shows as shimmer while the page moves
+        double px = VisualTreeHelper.GetDpi(sv).DpiScaleY;
+        double snapped = Math.Round(next * px) / px;
+        if (Math.Abs(snapped - at) < 0.5 / px) snapped = at + Math.Sign(diff) / px;     // always move at least a pixel
+        next = Math.Clamp(snapped, 0, sv.ScrollableHeight);
         sv.ScrollToVerticalOffset(next);
         st.LastSet = next;
     }

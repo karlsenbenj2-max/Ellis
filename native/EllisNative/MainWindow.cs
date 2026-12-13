@@ -373,7 +373,58 @@ public sealed class MainWindow : Window
         for (int i = 0; i < 20; i++) { await Task.Delay(30); down.Add(sv.VerticalOffset.ToString("0")); }
         for (int i = 0; i < 5; i++) Turn(120);
         for (int i = 0; i < 20; i++) { await Task.Delay(30); up.Add(sv.VerticalOffset.ToString("0")); }
-        File.WriteAllLines(file, new[] { "height " + sv.ScrollableHeight.ToString("0"), "down: " + string.Join(" ", down), "up: " + string.Join(" ", up) });
+        var lines = new List<string> { "height " + sv.ScrollableHeight.ToString("0"), "down: " + string.Join(" ", down), "up: " + string.Join(" ", up) };
+        // a small scrolling box inside the page: mid-scroll the wheel stays with the page; after a pause the box gets it
+        ScrollViewer? box = null;
+        void Inner(DependencyObject d)
+        {
+            for (int i = 0, n = VisualTreeHelper.GetChildrenCount(d); i < n && box == null; i++)
+            {
+                var c = VisualTreeHelper.GetChild(d, i);
+                if (c is ScrollViewer s && s != sv && s.IsVisible && s.ScrollableHeight > 40 && !s.CanContentScroll) { box = s; return; }
+                Inner(c);
+            }
+        }
+        Inner(sv);
+        if (box == null)
+        {
+            // an empty test folder has nothing in the page's own boxes, so put a test box at the top of the page
+            Panel? host = null;
+            void FirstPanel(DependencyObject d)
+            {
+                for (int i = 0, n = VisualTreeHelper.GetChildrenCount(d); i < n && host == null; i++)
+                {
+                    var c = VisualTreeHelper.GetChild(d, i);
+                    if (c is StackPanel p && p.Orientation == Orientation.Vertical && p.Children.Count > 2) { host = p; return; }
+                    FirstPanel(c);
+                }
+            }
+            FirstPanel(sv);
+            if (host != null)
+            {
+                box = new ScrollViewer { Height = 80, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = new Border { Height = 600, Background = Brushes.Transparent } };
+                host.Children.Insert(0, box);
+                await Task.Delay(500);
+                sv.ScrollToVerticalOffset(0);
+                await Task.Delay(300);
+            }
+        }
+        if (box == null) lines.Add("no inner box with something to scroll on this page");
+        else
+        {
+            var inside = (UIElement)box.Content;
+            await Task.Delay(700);
+            Turn(-120);                                                             // starts on the page
+            inside.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = PreviewMouseWheelEvent });
+            await Task.Delay(500);
+            lines.Add($"mid-scroll over a box: page {sv.VerticalOffset:0} (want 192), box {box.VerticalOffset:0} (want 0)");
+            sv.ScrollToVerticalOffset(0);
+            await Task.Delay(700);
+            inside.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = PreviewMouseWheelEvent });
+            await Task.Delay(500);
+            lines.Add($"after a pause, over the box: page {sv.VerticalOffset:0} (want 0), box {box.VerticalOffset:0} (want 96 or its end {box.ScrollableHeight:0})");
+        }
+        File.WriteAllLines(file, lines);
     }
 
     void Save(string path)

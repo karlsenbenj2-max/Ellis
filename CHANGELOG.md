@@ -2,6 +2,11 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **Scrolling Settings no longer catches on the boxes inside it.** Settings has small scrolling boxes in the page (the allowed list, the licence text). When the pointer passed over one while you scrolled, the page stopped and the box scrolled instead. One turn of the wheel now stays with whatever it started on; after half a second's pause the box under the pointer takes the wheel as before.
+- **Steadier text while a page glides.** The page now moves in whole screen pixels, so text and lines no longer shimmer at 125% or 150% display scaling.
+
 ## 1.7.5
 
 - **Fixed: the event log stopped showing events.** Once more than 60 saved events had to be loaded, the list failed on every update: it kept its first few rows, showed nothing new, and the failures made the whole app slow. The saved history itself was complete. The list now takes any number of events.
