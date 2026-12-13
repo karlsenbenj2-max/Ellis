@@ -9,6 +9,12 @@ param([Parameter(Mandatory = $true)][string]$Exe)
 $ErrorActionPreference = 'Continue'
 $Exe = (Resolve-Path -LiteralPath $Exe).Path
 $s = Join-Path $env:TEMP ('ellis-setup-e2e-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+# %TEMP% can be a short 8.3 name (it is on GitHub's build machines). Setup writes full names to the registry
+# and the shortcuts, so compare against the full name of the same folder.
+New-Item -ItemType Directory $s -Force | Out-Null
+Add-Type -Namespace EllisTest -Name Paths -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern uint GetLongPathName(string s, System.Text.StringBuilder b, uint n);'
+$long = New-Object System.Text.StringBuilder 1024
+if ([EllisTest.Paths]::GetLongPathName($s, $long, 1024) -gt 0) { $s = $long.ToString() }
 $sb = "$s\sandbox"; $dd = "$s\data"
 Remove-Item $sb, $dd -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item 'HKCU:\Software\EllisSetupSandbox' -Recurse -Force -ErrorAction SilentlyContinue
