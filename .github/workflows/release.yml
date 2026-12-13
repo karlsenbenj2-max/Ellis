@@ -78,19 +78,29 @@ jobs:
           & '${{ steps.py.outputs.python-path }}' -m unittest discover -s tests -t .
           if ($LASTEXITCODE -ne 0) { throw 'The tests failed' }
 
-      - name: Build the app and the installer
+      # Since 1.7.0 Ellis is the native Windows app (C#, WPF on .NET 8) with the Python engine inside it. Ellis.exe is
+      # also its own Setup, so the installer is that one file. native\release.ps1 builds it and installs, updates and
+      # uninstalls it in a sandbox (its own registry key and folders).
+      - name: Show the .NET SDK
         run: |
-          $env:ELLIS_PYTHON = '${{ steps.py.outputs.python-path }}'
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'build.ps1 failed' }
-          if (-not (Test-Path "dist\Ellis-Setup-$env:VERSION.exe")) { throw 'The installer was not produced' }
+          dotnet --list-sdks
+          if ($LASTEXITCODE -ne 0) { throw 'The .NET SDK was not found' }
 
-      - name: Self-test the built app
+      - name: Build the app (it is its own installer) and test Setup
         run: |
-          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'ellis-selftest'
-          New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null
-          $p = Start-Process -FilePath 'dist\Ellis\Ellis.exe' -ArgumentList '--selftest' -Wait -PassThru
-          $report = Join-Path $env:LOCALAPPDATA 'Ellis\selftest.txt'
+          powershell -NoProfile -ExecutionPolicy Bypass -File native\release.ps1 -Py '${{ steps.py.outputs.python-path }}'
+          if ($LASTEXITCODE -ne 0) { throw 'native\release.ps1 failed' }
+          if (-not (Test-Path "native\dist\Ellis-Setup-$env:VERSION.exe")) { throw 'The installer was not produced' }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "native\dist\Ellis-Setup-$env:VERSION.exe" "dist\Ellis-Setup-$env:VERSION.exe"
+
+      - name: Self-test the engine that was packed into the app
+        run: |
+          $env:ELLIS_DATA_DIR = Join-Path $env:RUNNER_TEMP 'ellis-selftest'
+          New-Item -ItemType Directory -Force $env:ELLIS_DATA_DIR | Out-Null
+          $engine = 'native\build\engine\ellis-engine'
+          $p = Start-Process -FilePath "$engine\ellis-engine.exe" -ArgumentList "`"$PWD\$engine\app\app.py`"", '--selftest' -Wait -PassThru -NoNewWindow
+          $report = Join-Path $env:ELLIS_DATA_DIR 'selftest.txt'
           if (Test-Path $report) { Get-Content $report }
           if ($p.ExitCode -ne 0) { throw "The self-test failed (exit code $($p.ExitCode))" }
 

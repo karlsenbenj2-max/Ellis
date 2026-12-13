@@ -127,16 +127,16 @@ Known-good file data comes from [CIRCL hashlookup](https://www.circl.lu/services
 
 ## Building from source
 
-You need Windows 10 or 11 and Python 3.13. Install the exact build tools, then build:
+Since 1.7.0 Ellis is a native Windows program: the window is C# (WPF on .NET 8) and the scanning engine is Python, packed inside it. You need Windows 10 or 11, Python 3.13 and the .NET 8 SDK. Install the exact build tools, then build:
 
 ```powershell
 py -3.13 -m pip install --require-hashes -r requirements-build.txt
 ```
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File native\release.ps1
 ```
 
-`requirements-build.txt` pins every build tool and dependency by version and SHA-256. Releases are built the same way by [`.github/workflows/release.yml`](.github/workflows/release.yml) whenever a release is published.
+The installer appears in `native\dist`. `requirements-build.txt` pins every Python build tool and dependency by version and SHA-256. Releases are built the same way by [`.github/workflows/release.yml`](.github/workflows/release.yml) whenever a release is published. `build.ps1` still builds the earlier version with the web-page interface, for testing.
 
 The build uses `py -3.13`. To use a different Python, set `ELLIS_PYTHON` to its full path. The installer, the app folder and the SHA-256 end up in `dist\`.
 
