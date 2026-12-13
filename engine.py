@@ -1209,7 +1209,7 @@ def cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-14.2'          # bump whenever detection rules change
+RULES_REV = '2026-12-14.3'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -1882,12 +1882,25 @@ def analyze_pe(r, m, size, truncated=False):
 # Ellis's own installed files: Aegis does not judge the running copy of Ellis (an unsigned, packed Python program
 # looks much like the packed malware the model learned from). Every other check still applies to them.
 OWN_DIR = os.path.normcase(os.path.dirname(os.path.abspath(sys.executable))) if getattr(sys, 'frozen', False) else None
+# Since 1.7.0 the window (Ellis.exe) and the engine are two programs in two folders, and the rule above only covered
+# the engine's: Ellis.exe itself got "Aegis: 70.9% similar to malware" in its details. The window names its own file
+# when it starts the engine.
+OWN_UI = os.path.normcase(os.path.abspath(os.environ['ELLIS_UI_EXE'])) \
+    if getattr(sys, 'frozen', False) and os.environ.get('ELLIS_UI_EXE') else None
+
+
+def own_file(path):
+    """Is this one of the running Ellis's own program files (not something inside an archive)?"""
+    if not path or '!' in path:
+        return False
+    p = os.path.normcase(os.path.abspath(path))
+    return bool(OWN_DIR and os.path.dirname(p) == OWN_DIR) or bool(OWN_UI and p == OWN_UI)
 
 
 def aegis_check(r, data, size, path=None):
     """Aegis, the offline learned check (aegis.py): soft points only, so a valid signature discounts them and they
     never outweigh or replace hard evidence. Nothing leaves the PC."""
-    if OWN_DIR and path and '!' not in path and os.path.normcase(os.path.dirname(os.path.abspath(path))) == OWN_DIR:
+    if own_file(path):
         return
     try:
         import aegis

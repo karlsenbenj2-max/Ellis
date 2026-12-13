@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-14.3
+
+**Aegis no longer judges Ellis's own window program.** Aegis has always skipped the running copy of Ellis: an unsigned program that carries its own runtime looks much like the packed malware the model learned from. Since 1.7.0 Ellis is two programs in two folders, and the rule only covered the engine's folder, so `Ellis.exe` got "Aegis: 70.9% similar to malware" in its details (below the level that adds points). The rule now also covers the exact `Ellis.exe` that started the engine, and nothing else in its folder. Every other check still applies to it.
+
 ## 2026-12-14.2
 
 **Files built into a .NET program are no longer measured as its code.** A .NET program keeps its built-in files (pictures, a zip of its own parts) in the same section as its code. Ellis measured that whole section, so any .NET program with compressed files built in was told "its code is compressed or encrypted" (12 points, and more for the program that contains it). Ellis said this about its own `Ellis.dll`, which carries its engine as a zip, and rated its own program Medium (33).

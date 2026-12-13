@@ -263,6 +263,30 @@ class InEllis(unittest.TestCase):
         sc.assert_not_called()
         self.assertEqual(self.aegis_reasons(r), [])
 
+    def test_the_window_program_is_skipped_too(self):
+        # 1.7.0 to 1.7.6: the window (Ellis.exe) lives in another folder than the engine, so the rule above missed it
+        from unittest import mock
+        with mock.patch.object(self.E, 'OWN_DIR', os.path.normcase(os.path.join(self.dir, 'engine'))), \
+                mock.patch.object(self.E, 'OWN_UI', os.path.normcase(os.path.abspath(self.path))), \
+                mock.patch.object(A, 'score', return_value=(0.709, [])) as sc:
+            r = self.E.analyze_file(self.path)
+        sc.assert_not_called()
+        self.assertNotIn('Aegis', r['details'])
+
+    def test_only_that_exact_file_and_nothing_inside_an_archive(self):
+        from unittest import mock
+        other = os.path.join(self.dir, 'other.exe')
+        with open(other, 'wb') as f:
+            f.write(tiny_pe())
+        with mock.patch.object(self.E, 'OWN_DIR', None), \
+                mock.patch.object(self.E, 'OWN_UI', os.path.normcase(os.path.abspath(self.path))):
+            self.assertTrue(self.E.own_file(self.path))
+            self.assertFalse(self.E.own_file(other))                       # a neighbour in the same folder
+            self.assertFalse(self.E.own_file(self.path + '!inner.dll'))
+            with mock.patch.object(A, 'score', return_value=(0.9999, ['its section layout'])):
+                r = self.E.analyze_file(other)
+        self.assertEqual(len(self.aegis_reasons(r)), 1)
+
 
 if __name__ == '__main__':
     unittest.main()
