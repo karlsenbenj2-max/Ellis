@@ -309,6 +309,7 @@ public sealed class MainWindow : Window
         ShowOverlay(new WelcomeView(HideOverlay)); await Task.Delay(2500); Save(System.IO.Path.Combine(dir, "welcome.png"));
         HideOverlay();
         Width = 980; Height = 620; Go("realtime"); await Task.Delay(2000); Save(System.IO.Path.Combine(dir, "small-realtime.png"));
+        RealtimeView.WantLog = true; Go("realtime"); await Task.Delay(2000); Save(System.IO.Path.Combine(dir, "small-realtime-log.png"));
         Go("settings"); await Task.Delay(2000); Save(System.IO.Path.Combine(dir, "small-settings.png"));
         Go("scan"); await Task.Delay(1500); Save(System.IO.Path.Combine(dir, "small-scan.png"));
         if (Environment.GetCommandLineArgs().Contains("--snap-scan"))

@@ -32,6 +32,12 @@ public sealed class RealtimeView : ViewBase
     readonly StackPanel _detail;
     readonly ScrollViewer _detailScroll;
     bool _syncing;
+    readonly RadioButton _tabProtect, _tabLog;
+    readonly TextBlock _tabLogText;
+    readonly FrameworkElement _protectPane, _logPane;
+
+    /// <summary>Set before going to this page to land on the Event log tab (the Home page's "Open log").</summary>
+    public static bool WantLog;
 
     public RealtimeView()
     {
@@ -139,22 +145,35 @@ public sealed class RealtimeView : ViewBase
         (_detailScroll, _detail) = DetailA.Pane("Details");
         var split = DetailA.Split(main, _detailScroll);
 
-        // ---- the page: heading, top (scrolls), a splitter, the log, the apply bar
+        // ---- the page: heading, two tabs (Protection, Event log), the chosen tab's part, the apply bar.
+        // The settings and the log used to share the page, one above the other, and neither had room.
+        _protectPane = topScroll;
+        _logPane = split;
+        _tabProtect = Tab("Protection", true);
+        _tabLog = Tab("Event log", false);
+        _tabLogText = (TextBlock)_tabLog.Content;
+        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(24, 0, 24, 8) };
+        tabs.Children.Add(_tabProtect);
+        tabs.Children.Add(_tabLog);
+        var tabLine = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Child = tabs };
+        tabLine.SetResourceReference(Border.BorderBrushProperty, "Line");
+        _tabProtect.Checked += (_, _) => ShowTab();
+        _tabLog.Checked += (_, _) => ShowTab();
+
         var page = new Grid();
         page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        page.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 90 });
         page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        page.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1.25, GridUnitType.Star), MinHeight = 220 });
+        page.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetRow(header, 0); page.Children.Add(header);
-        Grid.SetRow(topScroll, 1); page.Children.Add(topScroll);
-        var hs = new GridSplitter { Height = 5, HorizontalAlignment = HorizontalAlignment.Stretch, ResizeDirection = GridResizeDirection.Rows, Focusable = false };
-        hs.SetResourceReference(BackgroundProperty, "Line2");
-        Grid.SetRow(hs, 2); page.Children.Add(hs);
-        Grid.SetRow(split, 3); page.Children.Add(split);
+        Grid.SetRow(tabLine, 1); page.Children.Add(tabLine);
+        top.Margin = new Thickness(24, 10, 24, 8);
+        Grid.SetRow(topScroll, 2); page.Children.Add(topScroll);
+        Grid.SetRow(split, 2); page.Children.Add(split);
         var bar = Pending.ApplyBar();
-        Grid.SetRow(bar, 4); page.Children.Add(bar);
+        Grid.SetRow(bar, 3); page.Children.Add(bar);
         Content = page;
+        ShowTab();
 
         Pending.Reset += SyncOpts;
         Pending.Changed += SyncOpts;
@@ -162,6 +181,61 @@ public sealed class RealtimeView : ViewBase
         RtDetail(new List<JsonObject>());
         RenderTally();
         _ = LoadHistory();
+    }
+
+    // ------------------------------------------------------------------ the two tabs
+
+    RadioButton Tab(string label, bool on)
+    {
+        var tpl = new ControlTemplate(typeof(RadioButton));
+        var bd = new FrameworkElementFactory(typeof(Border));
+        bd.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+        bd.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
+        bd.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
+        bd.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
+        var cp = new FrameworkElementFactory(typeof(ContentPresenter));
+        cp.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+        bd.AppendChild(cp);
+        tpl.VisualTree = bd;
+        var rb = new RadioButton
+        {
+            Template = tpl, GroupName = "realtime-tab", IsChecked = on, Padding = new Thickness(14, 6, 14, 6),
+            BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, -1, 0), Cursor = Cursors.Hand, FontSize = 13,
+            Content = new TextBlock { Text = label },
+        };
+        AutomationProps(rb, label);
+        rb.MouseEnter += (_, _) => TabLook();
+        rb.MouseLeave += (_, _) => TabLook();
+        rb.GotKeyboardFocus += (_, _) => TabLook();
+        rb.LostKeyboardFocus += (_, _) => TabLook();
+        return rb;
+    }
+
+    void TabLook()
+    {
+        foreach (var rb in new[] { _tabProtect, _tabLog })
+        {
+            if (rb == null) continue;
+            bool on = rb.IsChecked == true, hot = rb.IsMouseOver || rb.IsKeyboardFocused;
+            rb.SetResourceReference(BackgroundProperty, on || hot ? "Raised" : "Surface");
+            rb.SetResourceReference(BorderBrushProperty, on || rb.IsKeyboardFocused ? "Line3" : "Line");
+            if (rb.Content is TextBlock t)
+            {
+                t.SetResourceReference(TextBlock.ForegroundProperty, on ? "Ink" : "Ink2");
+                t.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
+            }
+            Panel.SetZIndex(rb, on ? 1 : 0);
+        }
+    }
+
+    void ShowTab()
+    {
+        if (_tabLog == null || _logPane == null) return;
+        bool log = _tabLog.IsChecked == true;
+        _protectPane.Visibility = log ? Visibility.Collapsed : Visibility.Visible;
+        _logPane.Visibility = log ? Visibility.Visible : Visibility.Collapsed;
+        TabLook();
+        if (log) RenderRtLog();
     }
 
     static void AutomationProps(UIElement e, string name) => System.Windows.Automation.AutomationProperties.SetName(e, name);
@@ -181,6 +255,7 @@ public sealed class RealtimeView : ViewBase
 
     public override void Shown()
     {
+        if (WantLog) { WantLog = false; _tabLog.IsChecked = true; }
         RenderRealtime();
         RenderRtLog();
     }
@@ -293,6 +368,7 @@ public sealed class RealtimeView : ViewBase
     void RenderTally()
     {
         _tally.Children.Clear();
+        if (_tabLogText != null) _tabLogText.Text = S.Events.Count == 0 ? "Event log" : "Event log (" + Fmt.Num(S.Events.Count) + ")";
         var t = Ui.T("Event log", "Body", wrap: false);
         t.FontWeight = FontWeights.SemiBold;
         t.Margin = new Thickness(0, 0, 16, 0);

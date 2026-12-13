@@ -321,7 +321,7 @@ public sealed class OverviewView : ViewBase
         if (fs.Count > 0)
             o.Add(new(J.Str(fs[0], "level"), Fmt.Plural(fs.Count, "system check finding"), J.Str(fs[0], "title"), "Review", () => S.Go("check")));
         if (S.UnseenAlerts > 0)
-            o.Add(new("high", Fmt.Plural(S.UnseenAlerts, "real-time alert") + " since you last looked", "", "Open log", () => S.Go("realtime")));
+            o.Add(new("high", Fmt.Plural(S.UnseenAlerts, "real-time alert") + " since you last looked", "", "Open log", () => { RealtimeView.WantLog = true; S.Go("realtime"); }));
         bool reminders = !(Pending.Saved("check_reminders") is JsonValue rv && rv.TryGetValue(out bool rb) && !rb);
         if (reminders && !firstRun)
         {
