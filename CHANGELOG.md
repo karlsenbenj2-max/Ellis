@@ -2,6 +2,13 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **Gatekeeper (trial).** The fifth protection agent is built. It works without administrator rights, only on programs in your own folders, and never on Windows, installed programs in Program Files or programs with a valid signature. It starts in **Watch only**: nothing is paused or stopped, and the log says what it would have done. Choose **Block** in Settings > Gatekeeper to let it act:
+  - A program file rated High risk or Critical is stopped from being started (Windows answers "Access is denied"). The file is not moved or changed, and "Allow it to run" in Settings undoes it after a confirmation.
+  - A program that starts is paused while it is scanned, for 3 seconds at most. Low and Medium: it continues. High or Critical: it stays paused until you choose "Let it continue" or "Stop it". Ellis never ends a program by itself.
+  - Limits, said plainly: Ellis notices a program about a fifth of a second after it starts, so this is not a block before launch. Scripts are not stopped. Everything paused continues when real-time protection is turned off or Ellis closes. The uninstaller lets every stopped file run again.
+
 ## 1.5.2
 
 - **Rewind: put one file back.** Settings > Rewind has a search box: type part of a file's name, pick which saved version you want, and put that one back. Windows asks you to confirm, and Ellis keeps what it replaces.

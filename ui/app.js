@@ -1485,8 +1485,8 @@ function renderRealtime() {
   renderLayers();
 }
 
-const LAYER_CAN = { detects: 'Detects after the fact', blocks: 'Blocks before it runs', restores: 'Restores files', planned: 'Not built yet' };
-const LAYER_STATE = { on: ['ok', 'On'], off: ['', 'Off'], offline: ['warn', 'Offline'], planned: ['', 'Planned'] };
+const LAYER_CAN = { detects: 'Detects after the fact', pauses: 'Pauses just after the start', blocks: 'Blocks before it runs', restores: 'Restores files', planned: 'Not built yet' };
+const LAYER_STATE = { on: ['ok', 'On'], watching: ['', 'Watching only'], off: ['', 'Off'], offline: ['warn', 'Offline'], planned: ['', 'Planned'] };
 function renderLayers() {
   const list = $('layer-list');
   if (!list) return;
@@ -1832,6 +1832,36 @@ async function renderRewind() {
   $('rewind-clear').hidden = !r.exists;
   $('rewind-one-row').hidden = !r.exists;
   if (!r.exists) { $('rewind-restore').hidden = true; $('rewind-plan').hidden = true; }
+}
+
+// Gatekeeper: what is paused right now and which files are stopped from running, each with its way back.
+async function renderGate() {
+  const box = $('gate-state');
+  if (!box) return;
+  const r = await call('gate_status');
+  if (!isOk(r)) { box.textContent = errText(r); return; }
+  const act = async (method, arg, done) => {
+    const res = await call(method, arg);
+    if (isOk(res)) notice('info', done);
+    else if (!res || res.error !== 'cancelled') notice('medium', errText(res));
+    renderGate();
+  };
+  const row = (path, text, ...btns) => h('li', null, h('span', { class: 'rf-name', title: path }, text), ...btns);
+  const btn = (label, fn) => { const b = h('button', { type: 'button', class: 'btn small' }, label); b.addEventListener('click', fn); return b; };
+  const parts = [];
+  if (r.mode === 'off') parts.push('Off.');
+  else if (!r.realtime_on) parts.push('Real-time protection is off, so Gatekeeper is not running.');
+  else if (!r.programs_watch) parts.push('The watch on programs that start is off, so Gatekeeper is not running.');
+  else parts.push(r.mode === 'block' ? 'On: it pauses and stops risky programs.' : 'Watching only: nothing is paused or stopped. See the log (Activity) for what it would have done.');
+  if (r.error) parts.push('It has a problem: ' + r.error);
+  if (r.held.length) parts.push(r.held.length === 1 ? 'One program is paused:' : r.held.length + ' programs are paused:');
+  else if (r.locked.length) parts.push(r.locked.length === 1 ? 'One file is stopped from running:' : r.locked.length + ' files are stopped from running:');
+  box.textContent = parts.join(' ');
+  $('gate-held').replaceChildren(...r.held.map((p) => row(p.path, p.name + ' (paused) · ' + p.verdict,
+    btn('Let it continue…', () => act('gate_release', p.pid, p.name + ' continues.')),
+    btn('Stop it…', () => act('gate_end', p.pid, p.name + ' was stopped.')))));
+  $('gate-locked').replaceChildren(...r.locked.map((f) => row(f.path, (f.name || f.path.split('\\').pop()) + ' (cannot be started) · ' + (f.verdict || f.level || ''),
+    h('span', null), btn('Allow it to run…', () => act('gate_unlock', f.path, 'Windows can start ' + (f.name || 'the file') + ' again.')))));
 }
 
 function setupRewind() {
@@ -2278,6 +2308,7 @@ function renderSettings() {
   renderUpdate();
   renderAllowed();
   renderApplyBars();
+  renderGate();
   renderRewind();
   for (const inp of document.querySelectorAll('#view-settings input[data-setting]')) {
     const k = inp.dataset.setting;
@@ -3605,7 +3636,7 @@ function makeDemoApi(mode) {
   // preview: ?demo=1&theme=legacy picks the theme; otherwise the last one used in this browser
   let theme0 = new URLSearchParams(location.search).get('theme');
   if (!THEMES.includes(theme0)) { try { theme0 = localStorage.getItem('ellis.theme'); } catch (e) { theme0 = null; } }
-  const settings = { defender: true, online: false, aegis: true, prevalence: true, rewind: false, rewind_cap: '2', update_check: 'off', vt_key: '', mb_key: '', auto_quarantine: true, rt_files: true, rt_processes: true, rt_network: true, rt_persistence: true, rt_clickfix: true, rt_defender: true, rt_ransom: true, tripwire: false, notify: true, start_with_windows: !first, show_clean: false, realtime: !first, ui_theme: THEMES.includes(theme0) ? theme0 : 'modern', daily_tasks: 'threat,check', rt_usb: true, explorer_menu: true, watch_folders: 'downloads,desktop', auto_intel: true, quiet_mode: true, check_reminders: true, time_zone: first ? '' : 'auto', trusted_launchers: '' };
+  const settings = { defender: true, online: false, aegis: true, prevalence: true, rewind: false, rewind_cap: '2', gatekeeper: 'watch', update_check: 'off', vt_key: '', mb_key: '', auto_quarantine: true, rt_files: true, rt_processes: true, rt_network: true, rt_persistence: true, rt_clickfix: true, rt_defender: true, rt_ransom: true, tripwire: false, notify: true, start_with_windows: !first, show_clean: false, realtime: !first, ui_theme: THEMES.includes(theme0) ? theme0 : 'modern', daily_tasks: 'threat,check', rt_usb: true, explorer_menu: true, watch_folders: 'downloads,desktop', auto_intel: true, quiet_mode: true, check_reminders: true, time_zone: first ? '' : 'auto', trusted_launchers: '' };
   const ZONES = [['Dateline Standard Time', '(UTC-12:00) International Date Line West'], ['Hawaiian Standard Time', '(UTC-10:00) Hawaii'],
     ['Pacific Standard Time', '(UTC-08:00) Pacific Time (US & Canada)'], ['Eastern Standard Time', '(UTC-05:00) Eastern Time (US & Canada)'],
     ['GMT Standard Time', '(UTC+00:00) Dublin, Edinburgh, Lisbon, London'], ['W. Europe Standard Time', '(UTC+01:00) Amsterdam, Berlin, Bern, Rome, Stockholm, Vienna'],
@@ -3630,7 +3661,7 @@ function makeDemoApi(mode) {
     layers: [
       { name: 'Aegis', role: 'File scanner', can: 'detects', state: 'on', what: 'Scans new files, USB drives and programs you run, with the rules and the learned check.' },
       { name: 'Sentinel', role: 'Behaviour monitoring', can: 'detects', state: 'on', what: 'Watches programs as they start, start-up entries, connections and mass file changes. It warns after something has started; it does not stop it.' },
-      { name: 'Gatekeeper', role: 'Checks before a program runs', can: 'planned', state: 'planned', what: 'Not built yet.' },
+      { name: 'Gatekeeper', role: 'Pauses risky programs (trial)', can: 'pauses', state: 'watching', what: 'Stops a High-risk program file from being started and pauses a starting program while it is scanned. Watching only until you choose Block in Settings.' },
       { name: 'Rewind', role: 'Ransomware recovery', can: 'planned', state: 'planned', what: 'Not built into the app yet. Keep backups or OneDrive version history.' },
       { name: 'Spectre', role: 'New and rare software', can: 'planned', state: 'planned', what: 'Not built yet.' },
     ], scanning: false, checking: false,
@@ -4153,6 +4184,12 @@ function makeDemoApi(mode) {
     rewind_files: (q) => later(() => { const fs = [['Documents\\Budget.xlsx', 2], ['Documents\\Letter.docx', 1], ['Pictures\\Holiday.jpg', 1]].filter((x) => x[0].toLowerCase().includes(String(q || '').toLowerCase())).map((x, i) => ({ path: U + '\\' + x[0], versions: Array.from({ length: x[1] }, (_, k) => ({ taken: Date.now() / 1000 - 3600 * (i + 1) - 86400 * k, size: 48213 + 1000 * k })) })); return { ok: true, files: fs, total: fs.length }; }),
     rewind_restore_one: () => later(() => ({ ok: true })),
     rewind_clear: () => later(() => { settings.rewind = false; return { ok: true }; }),
+    gate_status: () => later(() => ({ ok: true, mode: settings.gatekeeper, realtime_on: true, programs_watch: true, error: '',
+      held: settings.gatekeeper === 'block' ? [{ pid: 4242, name: 'invoice_viewer.exe', path: 'C:\\Users\\example\\Downloads\\invoice_viewer.exe', since: Date.now() / 1000 - 40, level: 'high', verdict: 'High risk (78/100)' }] : [],
+      locked: settings.gatekeeper === 'block' ? [{ name: 'free_game_setup.exe', path: 'C:\\Users\\example\\Downloads\\free_game_setup.exe', level: 'high', verdict: 'High risk' }] : [] })),
+    gate_release: () => later(() => ({ ok: true })),
+    gate_end: () => later(() => ({ ok: true })),
+    gate_unlock: () => later(() => ({ ok: true })),
     settings_import_pick: () => later(() => ({ ok: true, changes: [['rt_network', true, false], ['watch_folders', 'downloads,desktop', 'downloads,desktop,documents']], skipped: ['old_option'] })),
     settings_import_apply: () => later(() => { settings.rt_network = false; settings.watch_folders = 'downloads,desktop,documents'; return { ok: true, applied: ['rt_network', 'watch_folders'], failed: [] }; }),
     security_picks: () => later(() => ({ ok: true, browsers: ['Chrome', 'Edge'],

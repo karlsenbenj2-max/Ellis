@@ -9,6 +9,7 @@ import syscheck as S
 import elevate as V
 import singularity as SG
 import chains as CH
+import gatekeeper as GK
 
 SETTINGS_FILE = os.path.join(E.APP_DIR, 'settings.json')
 LOG_FILE = os.path.join(E.APP_DIR, 'events.log')
@@ -25,11 +26,13 @@ DEFAULTS = {'defender': True, 'online': False, 'aegis': True, 'vt_key': '', 'mb_
             'time_zone': '',                            # the daily check's day: '' not chosen yet, 'auto' = Windows' zone, or a Windows zone key
             'prevalence': True,                         # Spectre: remember how new/common each program is on this PC (local only)
             'rewind': False,                            # Rewind (trial): keep earlier versions of personal files on this PC
+            'gatekeeper': 'watch',                      # Gatekeeper: 'off', 'watch' (log what it would stop) or 'block' (GK.MODES)
             'rewind_cap': '2',                          # GB of disk Rewind may use (REWIND_CAPS)
             'update_check': 'off',                      # Ellis updates: 'off', 'notify' (daily check, tell me) or 'auto' (daily check, install when idle)
             'trusted_launchers': ''}                    # signer names whose medium "suspicious command" alerts show as info (DETECTIONS.md)
 REWIND_CAPS = ('1', '2', '5', '10', '20')
-CHOICES = {'ui_theme': ('modern', 'legacy'), 'update_check': ('off', 'notify', 'auto'), 'rewind_cap': REWIND_CAPS}            # settings that only take one of a fixed set of values
+CHOICES = {'ui_theme': ('modern', 'legacy'), 'update_check': ('off', 'notify', 'auto'), 'rewind_cap': REWIND_CAPS,
+           'gatekeeper': ('off', 'watch', 'block')}            # settings that only take one of a fixed set of values
 DAILY_TASKS = ('intel', 'threat', 'quick', 'check', 'updates')
 WEEKLY_TASKS = ('intel', 'restore', 'temp', 'full', 'check', 'updates')   # fixed order: lists first, restore point before clean-up
 WATCH_CHOICES = ('downloads', 'desktop', 'documents', 'onedrive')
@@ -1195,6 +1198,7 @@ class Monitor(threading.Thread):
         self.recent_changes = []
         self.ransom_alarms = []
         self.ransom = None
+        self.gate = None
         self.drives_seen = None
         self.watchers, self.dirty, self.last_listing = {}, threading.Event(), 0.0
 
@@ -1323,11 +1327,49 @@ class Monitor(threading.Thread):
                        'title': f'{why}: {r["name"]} - {r["verdict"]}', 'detail': '', 'path': path, 'result': r})
             return r
         msg = f'{why}: {r["name"]} - {r["verdict"]} ({r["score"]}/100)'
+        moved = False
         if should_auto_quarantine(r, self.settings):
-            ok, info = quarantine(path, r)
-            msg += ' - QUARANTINED automatically' if ok else f' - could not quarantine: {info}'
+            moved, info = quarantine(path, r)
+            msg += ' - QUARANTINED automatically' if moved else f' - could not quarantine: {info}'
+        if not moved:
+            msg += self.gate_lock(r)
         self.say(r['level'], msg, E.report(r), path, r)
         return r
+
+    # --- Gatekeeper (gatekeeper.py): stop a risky program file from running, pause a starting program while it is scanned
+    def gate_mode(self):
+        s = self.settings
+        mode = s.get('gatekeeper', 'watch')
+        return mode if mode in GK.MODES and s.get('rt_processes', True) else 'off'
+
+    def gate_lock(self, r):
+        """After a High or Critical result: in 'block' mode the program file is stopped from running; in 'watch' mode
+        the log says it would have been. Returns what to add to the alert."""
+        mode = self.settings.get('gatekeeper', 'watch')
+        try:
+            if mode not in ('watch', 'block') or not GK.wants_lock(r, quarantine_refused, was_restored):
+                return ''
+            if mode == 'watch':
+                log_event('info', f'Gatekeeper (watch only): would have stopped {r.get("name")} from running [{r.get("path")}]')
+                return ''
+            ok, why = GK.lock_file(r['path'], {'name': r.get('name', ''), 'sha256': r.get('sha256', ''),
+                                               'level': r.get('level', ''), 'verdict': r.get('verdict', '')})
+            if ok:
+                log_event('action', f'Gatekeeper: stopped {r.get("name")} from running [{r.get("path")}]')
+                return ' - Gatekeeper stopped it from running (undo in Settings)'
+            log_event('error', f'Gatekeeper: could not stop {r.get("name")} from running: {why} [{r.get("path")}]')
+        except Exception as e:
+            log_event('error', f'Gatekeeper: {e.__class__.__name__}: {e}')
+        return ''
+
+    def gate_claim(self, path):
+        """True if this started program has not been taken for scanning yet; it is then marked as taken, so the
+        check of programs as they start does not scan it a second time."""
+        key = program_key(path)
+        if key in self.checked_exes:
+            return False
+        self.checked_exes[key] = True
+        return True
 
     def snapshot_files(self, roots=None):
         """Size and time of every watched file, read from the folder listings. No file is opened, so this stays
@@ -1354,6 +1396,8 @@ class Monitor(threading.Thread):
             self.say('info', f'monitor start-up problem: {e}')
         self.scan_thread = threading.Thread(target=self._scan_loop, name='monitor-scan', daemon=True)
         self.scan_thread.start()
+        self.gate = GK.Gate(self.gate_mode, self.scan_one, self.say, log_event, self.gate_claim)
+        self.gate.start()
         self.say('info', 'Real-time protection started')
         tick = 0
         try:
@@ -1380,6 +1424,8 @@ class Monitor(threading.Thread):
             with self.scan_cv:
                 self.scan_cv.notify_all()
             self.stop_watchers()
+            if self.gate:
+                self.gate.stop()                # lets every paused program continue
             if self.ransom:
                 self.ransom.stop()
             self.say('info', 'Real-time protection stopped')

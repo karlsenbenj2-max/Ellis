@@ -109,9 +109,30 @@ def run():
     print('\n' + line)
     rewind_ok, line = rewind_check()
     print(line)
+    gate_ok, line = gate_check()
+    print(line)
     print(f'\n{ok}/{len(exp)} passed in {time.time() - t0:.0f} s')
     shutil.rmtree(D, ignore_errors=True)
-    return ok == len(exp) and rules_ok and rewind_ok
+    return ok == len(exp) and rules_ok and rewind_ok and gate_ok
+
+
+def gate_check():
+    """(passed, line) for Gatekeeper's file lock: on a harmless file in a temporary folder, add the entry, see it, take
+    it off, and see that it is gone. Nothing is started and nothing else is touched."""
+    import tempfile
+    tmp = tempfile.mkdtemp(prefix='ellis-selftest-gate-')
+    try:
+        import gatelock
+        p = os.path.join(tmp, 'harmless.exe')
+        with open(p, 'wb') as f:
+            f.write(b'MZ' + b'\0' * 64)
+        good = (not gatelock.has(p) and gatelock.add(p)[0] and gatelock.has(p)
+                and gatelock.remove(p)[0] and not gatelock.has(p))
+        return good, f"{'PASS' if good else 'FAIL'}  Gatekeeper stops a file from running and allows it again"
+    except Exception as e:
+        return False, f'FAIL  Gatekeeper: {e.__class__.__name__}: {e}'
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def rewind_check():

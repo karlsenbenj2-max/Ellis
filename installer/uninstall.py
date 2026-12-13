@@ -77,6 +77,28 @@ def tripwire_files():
     return out
 
 
+def release_gatekeeper():
+    """Files that Gatekeeper stopped from being started carry one extra permission entry. With Ellis gone nothing
+    could take it off again, so the uninstaller does. Returns (released, [paths that could not be])."""
+    import json
+    try:
+        with open(os.path.join(C.data_dir(), 'gatekeeper.json'), encoding='utf-8') as f:
+            locks = json.load(f).get('locks') or {}
+        paths = [v.get('path') for v in locks.values() if isinstance(v, dict) and isinstance(v.get('path'), str)]
+    except (OSError, ValueError, AttributeError):
+        return 0, []
+    import gatelock
+    done, left = 0, []
+    for p in paths:
+        if not os.path.isfile(p) or not gatelock.has(p):
+            continue
+        if gatelock.remove(p)[0]:
+            done += 1
+        else:
+            left.append(p)
+    return done, left
+
+
 def hardening_info():
     hd = os.path.join(C.data_dir(), 'hardening')
     try:
@@ -213,6 +235,11 @@ class Uninstaller:
                 left = [p for p in tripwire_files() if not _rm_file(p, tries=4)]
                 for p in left:
                     C.log('tripwire file could not be removed:', p)
+                freed, stuck = release_gatekeeper()
+                C.log('gatekeeper: files allowed to run again', freed, 'not released', stuck)
+                if freed or stuck:
+                    summary.append(('Gatekeeper', f'{freed} file(s) it had stopped from running can be started again.'
+                                    + (f' {len(stuck)} could not be released: ' + '; '.join(stuck[:3]) if stuck else '')))
                 self.task('trip', 'bad' if left else 'ok')
 
                 self.task('lnk', 'run')

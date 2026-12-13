@@ -86,7 +86,12 @@ class Layers(unittest.TestCase):
         self.assertEqual(ls['Aegis']['state'], 'on')
         self.assertEqual(ls['Sentinel']['can'], 'detects')          # never claims to block
         self.assertFalse(any(l['can'] == 'blocks' for l in ls.values()))
-        self.assertEqual(ls['Gatekeeper']['state'], 'planned')
+        self.assertEqual(ls['Gatekeeper']['can'], 'pauses')         # and Gatekeeper says "pauses", not "blocks"
+        self.assertEqual(ls['Gatekeeper']['state'], 'watching')     # until the user chooses Block
+        on = {l['name']: l for l in SG.layers({'gatekeeper': 'block'}, self.status(), {})}
+        self.assertEqual(on['Gatekeeper']['state'], 'on')
+        off = {l['name']: l for l in SG.layers({'gatekeeper': 'block'}, None, {})}
+        self.assertEqual(off['Gatekeeper']['state'], 'off')         # real-time protection is not running
 
     def test_failing_or_paused_check_shows_offline(self):
         ls = {l['name']: l for l in SG.layers({}, self.status(network={'enabled': True, 'ok': False}), {})}

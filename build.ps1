@@ -130,6 +130,7 @@ $appArgs = $common + @('--onedir', '--name', 'Ellis', '--icon', $Ico,
     '--hidden-import', 'updater',
     '--hidden-import', 'ransom',
     '--hidden-import', 'rewind',
+    '--hidden-import', 'gatekeeper', '--hidden-import', 'gatelock',
     '--hidden-import', 'singularity',
     '--hidden-import', 'chains',
     '--hidden-import', 'spectre',
@@ -166,7 +167,7 @@ $unArgs = $common + $slim + @('--onefile', '--name', 'uninstall', '--icon', $Ico
     '--version-file', (Join-Path $Root 'assets\version-uninstall.txt'),
     '--distpath', $UnDist, '--paths', (Join-Path $Root 'installer'), '--paths', $Root,
     '--add-data', "$Wizard;wizard",
-    '--hidden-import', 'hardening', '--hidden-import', 'elevate',
+    '--hidden-import', 'hardening', '--hidden-import', 'elevate', '--hidden-import', 'gatelock',
     (Join-Path $Root 'installer\uninstall.py'))
 Run-PyInstaller $unArgs 'uninstall.exe'
 Copy-Item -LiteralPath (Join-Path $UnDist 'uninstall.exe') -Destination (Join-Path $AppDir 'uninstall.exe') -Force

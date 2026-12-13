@@ -817,6 +817,10 @@ ConvertTo-Json -Compress -InputObject $o
         if key in PROTECTIVE_SETTINGS and value is False and was is not False and not self.confirm(
                 'Ellis: turn this protection off?', f'Turn off {PROTECTIVE_SETTINGS[key]}?\n\nChoose Yes only if you asked for this yourself.'):
             return {'ok': False, 'error': 'cancelled'}
+        if key == 'gatekeeper' and was == 'block' and value != 'block' and not self.confirm(
+                'Ellis: stop Gatekeeper acting?', 'Gatekeeper will no longer pause risky programs or stop risky files from '
+                'running. Programs it has paused will continue.\n\nChoose Yes only if you asked for this yourself.'):
+            return {'ok': False, 'error': 'cancelled'}
         if key == 'trusted_launchers' and value and value != was and not self.confirm(
                 'Ellis: trust these signers?', 'Alerts about suspicious commands from programs signed by these names will be shown '
                 f'as information only:\n\n{value}\n\nChoose Yes only if you entered this yourself.'):
@@ -1923,6 +1927,61 @@ ConvertTo-Json -Compress -InputObject $o
         return out
 
     # ------------------------------------------------------------------ settings to and from a file
+    # --- Gatekeeper (trial): what it has paused and what it has stopped from running. Letting something run again,
+    # or ending a program, is only done when the user asks and confirms outside the page.
+    def _gate(self):
+        m = self.monitor
+        return m.gate if self.realtime_on() and m and m.gate else None
+
+    def gate_status(self):
+        import gatekeeper as GK
+        g = self._gate()
+        with self.lock:
+            mode = self.settings.get('gatekeeper', 'watch')
+            watching = bool(self.settings.get('rt_processes', True))
+        return {'ok': True, 'mode': mode, 'realtime_on': self.realtime_on(), 'programs_watch': watching,
+                'held': g.status() if g else [], 'locked': GK.locked_files(), 'error': g.error if g else ''}
+
+    def _held(self, pid):
+        g = self._gate()
+        if not g or isinstance(pid, bool) or not isinstance(pid, int):
+            return None, None
+        return g, next((it for it in g.status() if it['pid'] == pid), None)
+
+    def gate_release(self, pid):
+        g, it = self._held(pid)
+        if not it:
+            return {'ok': False, 'error': 'That program is no longer paused.'}
+        if not self.confirm('Ellis: let this program continue?',
+                            f'{it["path"]}\n\nEllis rated it: {it["verdict"]}.\n\nIt will carry on running from where it '
+                            'was paused.\n\nChoose Yes only if you asked for this yourself and trust this program.'):
+            return {'ok': False, 'error': 'cancelled'}
+        return {'ok': bool(g.release(pid))}
+
+    def gate_end(self, pid):
+        g, it = self._held(pid)
+        if not it:
+            return {'ok': False, 'error': 'That program is no longer paused.'}
+        if not self.confirm('Ellis: stop this program?',
+                            f'{it["path"]}\n\nEllis rated it: {it["verdict"]}.\n\nThe program will be closed. Anything it '
+                            'had not saved is lost. The file itself is not deleted.'):
+            return {'ok': False, 'error': 'cancelled'}
+        return {'ok': bool(g.end(pid))}
+
+    def gate_unlock(self, path):
+        import gatekeeper as GK
+        it = next((v for v in GK.locked_files() if v.get('path') == path), None) if isinstance(path, str) else None
+        if not it:
+            return {'ok': False, 'error': 'Gatekeeper is not stopping that file.'}
+        if not self.confirm('Ellis: allow this file to run again?',
+                            f'{path}\n\nEllis rated it: {it.get("verdict") or it.get("level") or "High"}.\n\nWindows will be '
+                            'able to start it again.\n\nChoose Yes only if you asked for this yourself and trust this file.'):
+            return {'ok': False, 'error': 'cancelled'}
+        ok, why = GK.unlock_file(path)
+        if ok:
+            P.log_event('action', f'Gatekeeper: {os.path.basename(path)} may run again [{path}]')
+        return {'ok': ok, 'error': why} if not ok else {'ok': True}
+
     # --- Rewind (trial): earlier versions of personal files. Ellis copies files into its store by itself; a file is
     # only ever put back when the user asks and confirms outside the page.
     def rewind_status(self):
@@ -2584,6 +2643,18 @@ class Api:
 
     def rewind_clear(self):
         return self._guard(self._c.rewind_clear)
+
+    def gate_status(self):
+        return self._guard(self._c.gate_status)
+
+    def gate_release(self, pid):
+        return self._guard(self._c.gate_release, pid)
+
+    def gate_end(self, pid):
+        return self._guard(self._c.gate_end, pid)
+
+    def gate_unlock(self, path):
+        return self._guard(self._c.gate_unlock, path)
 
     def settings_import_pick(self):
         return self._guard(self._c.settings_import_pick)

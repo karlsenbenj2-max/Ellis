@@ -18,6 +18,7 @@ import time
 #   'detects'  - sees threats after a file appears or a program has started
 #   'restores' - can put files back
 #   'blocks'   - can stop a program before it runs
+#   'pauses'   - pauses a program just after it starts and stops a risky file from starting; not a block before launch
 #   'planned'  - not built yet
 AGENTS = {
     'Aegis': {'role': 'File scanner', 'can': 'detects', 'checks': ('files', 'drives'),
@@ -26,9 +27,11 @@ AGENTS = {
                  'checks': ('processes', 'clickfix', 'network', 'persistence', 'defender', 'ransom', 'tripwire'),
                  'what': 'Watches programs as they start, start-up entries, connections and mass file changes. '
                          'It warns after something has started; it does not stop it.'},
-    'Gatekeeper': {'role': 'Checks before a program runs', 'can': 'planned', 'checks': (),
-                   'what': 'Not built yet. Windows offers no way to stop a program starting without a driver or '
-                           'App Control policies, which need your permission (see the backlog, milestone M2).'},
+    'Gatekeeper': {'role': 'Pauses risky programs (trial)', 'can': 'pauses', 'checks': (), 'mode': 'gatekeeper',
+                   'what': 'Stops a program file rated High risk from being started, and pauses a program that starts '
+                           'from your own folders while it is scanned. It notices a program a moment after it starts, '
+                           'so it is not a block before launch. "Watching" means it only writes down what it would '
+                           'have done; choose Block in Settings to let it act.'},
     'Rewind': {'role': 'Ransomware recovery (trial)', 'can': 'restores', 'checks': ('rewind',), 'setting': 'rewind', 'default': False,
                'what': 'Keeps earlier versions of your documents and pictures on this PC while real-time protection '
                        'is on, and puts them back when you ask. Off until you turn it on in Settings. It is new: '
@@ -120,6 +123,11 @@ def layers(settings, mon_status, breaker_paused):
     for name, info in AGENTS.items():
         if info['can'] == 'planned':
             state = 'planned'
+        elif info.get('mode'):
+            # a three-way setting: acting ('block'), only writing down ('watch') or off; it needs the watch on programs
+            mode = (settings or {}).get(info['mode'], 'watch')
+            running = alive and (checks.get('processes') or {}).get('enabled', True)
+            state = 'off' if mode == 'off' or not running else 'on' if mode == 'block' else 'watching'
         elif info.get('setting'):
             state = 'on' if (settings or {}).get(info['setting'], info.get('default', True)) else 'off'
         elif not alive:
