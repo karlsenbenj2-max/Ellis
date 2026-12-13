@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.7.2
 
 - **The event log has its own tab.** The Real-time protection page now has two tabs, Protection and Event log, instead of showing the settings and the log squeezed one above the other. The Event log tab shows how many events there are, and "Open log" on the Home page goes straight to it.
 - **Rewind: a file damaged in the same instant it was saved is no longer called unchanged.** Rewind decided a file was untouched when its size and time matched the saved version. Encrypting a file in place keeps its size, and a write that lands in the same tick of the file clock keeps its time, so such a file was left out of the restore list. For files written during the incident Rewind now compares the contents.
