@@ -2,16 +2,13 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
-
 ## 1.6.1
 
 - **Aegis, the learned check, was retrained with eight newer weeks of data added.** On four later weeks that neither model trained on, it catches 91.6% of malware at its mild setting against 89.3% for the 1.6.0 model, and flags fewer safe files (0.10% against 0.13%).
 
-- **Fixed: parts of Ellis were cut off in a small window.** Real-time protection could not scroll, so in a small window (or with display scaling on) its event log and the lower options could not be reached. Pages now scroll when the window is too short, and the lists on Scan, System check, Real-time protection and Quarantine keep a usable height. Headers and toolbars wrap instead of pushing buttons off the edge. In a narrow window, Home puts "This PC" under the main panel and the details pane moves under the list.
-
 ## 1.6.0
 
+- **Fixed: parts of Ellis were cut off in a small window.** Real-time protection could not scroll, so in a small window (or with display scaling on) its event log and the lower options could not be reached. Pages now scroll when the window is too short, and the lists on Scan, System check, Real-time protection and Quarantine keep a usable height. Headers and toolbars wrap instead of pushing buttons off the edge. In a narrow window, Home puts "This PC" under the main panel and the details pane moves under the list.
 - **Aegis, the learned check, was retrained on the whole training set** instead of 30% of it. On files it had never seen it catches more malware (90.4% against 89.1% at its mild setting) and flags fewer safe files (0.13% against 0.15%). The model file is larger (12.6 MB, was 6.5 MB).
 - **Gatekeeper (trial).** The fifth protection agent is built. It works without administrator rights, only on programs in your own folders, and never on Windows, installed programs in Program Files or programs with a valid signature. It starts in **Watch only**: nothing is paused or stopped, and the log says what it would have done. Choose **Block** in Settings > Gatekeeper to let it act:
   - A program file rated High risk or Critical is stopped from being started (Windows answers "Access is denied"). The file is not moved or changed, and "Allow it to run" in Settings undoes it after a confirmation.
