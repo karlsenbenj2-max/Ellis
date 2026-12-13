@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Riza Karlsen
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
+
+namespace Ellis.Core;
+
+/// <summary>Small builders for code-made UI, the native counterpart of app.js's h() helpers.</summary>
+public static class Ui
+{
+    public static Style S(string key) => (Style)Application.Current.Resources[key];
+    public static FontFamily Mono => (FontFamily)Application.Current.Resources["FMono"];
+
+    public static TextBlock T(string text, string? style = null, double? size = null, string? brush = null, bool wrap = true, FontWeight? weight = null)
+    {
+        var t = new TextBlock { Text = text ?? "" };
+        if (style != null) t.Style = S(style);
+        if (size != null) t.FontSize = size.Value;
+        if (brush != null) t.SetResourceReference(TextBlock.ForegroundProperty, brush);
+        else if (style == null) t.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+        t.TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        if (!wrap) t.TextTrimming = TextTrimming.CharacterEllipsis;
+        if (weight != null) t.FontWeight = weight.Value;
+        return t;
+    }
+
+    /// <summary>.h-sec: small mono capitals with a short rule before them (Modern).</summary>
+    public static FrameworkElement HSec(string text, Thickness? margin = null)
+    {
+        var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = margin ?? new Thickness(0, 18, 0, 10) };
+        var rule = new Rectangle { Width = 10, Height = 1, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        rule.SetResourceReference(Shape.FillProperty, "Ink3");
+        sp.Children.Add(rule);
+        var t = T(text.ToUpperInvariant(), "HSec", wrap: false);
+        t.Margin = new Thickness(0);
+        sp.Children.Add(t);
+        return sp;
+    }
+
+    /// <summary>riskEl(): a coloured square and the level name in mono capitals.</summary>
+    public static FrameworkElement Risk(string? level, string? label = null)
+    {
+        var l = Fmt.Lvl((level ?? "").ToLowerInvariant());
+        var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var sq = new Rectangle { Width = 7, Height = 7, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center, Fill = Fmt.LevelBrush(l) };
+        sp.Children.Add(sq);
+        var t = new TextBlock
+        {
+            Text = (label ?? Fmt.LevelLabel[l]).ToUpperInvariant(), FontFamily = Mono, FontSize = 11,
+            FontWeight = l is "critical" or "high" ? FontWeights.Bold : FontWeights.Medium,
+            Foreground = Fmt.LevelBrush(l), VerticalAlignment = VerticalAlignment.Center,
+        };
+        sp.Children.Add(t);
+        return sp;
+    }
+
+    public static Button Btn(string text, Action onClick, string style = "Btn", string? tip = null)
+    {
+        var b = new Button { Content = text, Style = S(style) };
+        if (tip != null) b.ToolTip = tip;
+        b.Click += (_, _) => onClick();
+        return b;
+    }
+
+    public static Button Link(string text, Action onClick)
+    {
+        var b = new Button { Content = text, Style = S("BtnLink") };
+        b.Click += (_, _) => onClick();
+        return b;
+    }
+
+    public static WrapPanel Row(params UIElement[] kids)
+    {
+        var w = new WrapPanel { Orientation = Orientation.Horizontal };
+        foreach (var k in kids)
+        {
+            if (k is FrameworkElement fe && fe.Margin == default) fe.Margin = new Thickness(0, 0, 8, 6);
+            w.Children.Add(k);
+        }
+        return w;
+    }
+
+    public static StackPanel Stack(params UIElement[] kids)
+    {
+        var s = new StackPanel();
+        foreach (var k in kids) if (k != null) s.Children.Add(k);
+        return s;
+    }
+
+    /// <summary>A text with the file name always visible: trims the start (middle ellipsis approximation) and
+    /// shows the full text as a tooltip, like midEl().</summary>
+    public static TextBlock Mid(string text, bool mono = false)
+    {
+        var t = new TextBlock { Text = text ?? "", TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = text, TextWrapping = TextWrapping.NoWrap };
+        if (mono) { t.FontFamily = Mono; t.FontSize = 12; }
+        t.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+        return t;
+    }
+
+    /// <summary>A two-column facts list (.facts / .ledger): label in mono capitals, value text.</summary>
+    public static Grid Facts(IEnumerable<(string label, object value)> rows, double labelWidth = 110)
+    {
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(labelWidth) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        int r = 0;
+        foreach (var (label, value) in rows)
+        {
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            // style.css repair pass (2026-12-13): labels in plain text, sentence case, 12 px, second ink
+            var lt = new TextBlock { Text = label, FontSize = 12, Margin = new Thickness(0, 3, 8, 3), TextWrapping = TextWrapping.Wrap };
+            lt.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
+            Grid.SetRow(lt, r); g.Children.Add(lt);
+            UIElement v = value switch
+            {
+                UIElement e => e,
+                _ => new TextBlock { Text = value?.ToString() ?? "", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 3), FontSize = 13 },
+            };
+            if (v is TextBlock vt && vt.ReadLocalValue(TextBlock.ForegroundProperty) == DependencyProperty.UnsetValue)
+                vt.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+            if (v is FrameworkElement fe && fe.Margin == default) fe.Margin = new Thickness(0, 3, 0, 3);
+            Grid.SetRow(v, r); Grid.SetColumn(v, 1); g.Children.Add(v);
+            r++;
+        }
+        return g;
+    }
+
+    /// <summary>nameList(): the first few names (with their risk) and "and N more".</summary>
+    public static FrameworkElement NameList(IEnumerable<(string name, string? level, string? path)> items, int max = 6)
+    {
+        var list = items.ToList();
+        var sp = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+        foreach (var (name, level, path) in list.Take(max))
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+            if (level != null) { var r = Risk(level); r.Margin = new Thickness(0, 0, 10, 0); DockPanel.SetDock(r, Dock.Left); row.Children.Add(r); }
+            var t = Mid(name); t.ToolTip = path ?? name; row.Children.Add(t);
+            sp.Children.Add(row);
+        }
+        if (list.Count > max) sp.Children.Add(T("and " + Fmt.Num(list.Count - max) + " more", brush: "Ink3"));
+        return sp;
+    }
+
+    /// <summary>The confirm sheet (dialog.sheet). Body items are strings (paragraphs) or elements.</summary>
+    public static Task<bool> Confirm(string title, IEnumerable<object?>? body = null, string ok = "OK", bool danger = false, bool focusCancel = false)
+    {
+        var owner = Application.Current.MainWindow;
+        var w = new SheetWindow(title, body ?? Array.Empty<object?>(), ok, danger, focusCancel);
+        if (owner != null && owner.IsVisible) w.Owner = owner;
+        else w.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        bool res = w.ShowDialog() == true;
+        return Task.FromResult(res);
+    }
+
+    public static TextBlock P(string text, string brush = "Ink2")
+    {
+        var t = T(text, "Body");
+        t.SetResourceReference(TextBlock.ForegroundProperty, brush);
+        t.Margin = new Thickness(0, 0, 0, 8);
+        return t;
+    }
+
+    /// <summary>A text with **bold** spans (the page used &lt;b&gt; in a few hints).</summary>
+    public static TextBlock Rich(string text, string style = "Hint")
+    {
+        var t = new TextBlock { Style = S(style) };
+        var parts = text.Split("**");
+        for (int i = 0; i < parts.Length; i++)
+        {
+            var run = new Run(parts[i]);
+            if (i % 2 == 1) run.FontWeight = FontWeights.SemiBold;
+            t.Inlines.Add(run);
+        }
+        return t;
+    }
+
+    public static Border Sep(double top = 0, double bottom = 0)
+    {
+        var b = new Border { Height = 1, Margin = new Thickness(0, top, 0, bottom) };
+        b.SetResourceReference(Border.BackgroundProperty, "Line2");
+        return b;
+    }
+}
+
+/// <summary>The modal confirm sheet: title, body, Cancel and OK. Modern shows the two corner brackets.</summary>
+public sealed class SheetWindow : Window
+{
+    public SheetWindow(string title, IEnumerable<object?> body, string ok, bool danger, bool focusCancel)
+    {
+        Title = title;
+        WindowStyle = WindowStyle.None;
+        ResizeMode = ResizeMode.NoResize;
+        AllowsTransparency = true;
+        Background = Brushes.Transparent;
+        ShowInTaskbar = false;
+        SizeToContent = SizeToContent.Height;
+        Width = 480;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        var outer = new Grid { Margin = new Thickness(8) };
+        var card = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(24, 20, 24, 18) };
+        card.SetResourceReference(Border.BackgroundProperty, "Surface");
+        card.SetResourceReference(Border.BorderBrushProperty, "Line3");
+        card.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 24, ShadowDepth = 6, Opacity = 0.45 };
+        outer.Children.Add(card);
+        if (Theme.IsModern)
+        {
+            string key = danger ? "Critical" : "Rust";
+            outer.Children.Add(Corner(key, true));
+            outer.Children.Add(Corner(key, false));
+        }
+        var sp = new StackPanel();
+        var h = Ui.T(title, "H2");
+        h.Margin = new Thickness(0, 0, 0, 12);
+        sp.Children.Add(h);
+        var bodyPanel = new StackPanel();
+        foreach (var x in body)
+        {
+            if (x == null) continue;
+            if (x is UIElement e) bodyPanel.Children.Add(e);
+            else bodyPanel.Children.Add(Ui.P(x.ToString() ?? "", "Ink"));
+        }
+        sp.Children.Add(new ScrollViewer { Content = bodyPanel, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
+        var cancel = new Button { Content = "Cancel", Style = Ui.S("Btn"), Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
+        var okb = new Button { Content = ok, Style = Ui.S(danger ? "BtnDanger" : "BtnPrimary"), IsDefault = !focusCancel };
+        cancel.Click += (_, _) => { DialogResult = false; };
+        okb.Click += (_, _) => { DialogResult = true; };
+        btns.Children.Add(cancel); btns.Children.Add(okb);
+        sp.Children.Add(btns);
+        card.Child = sp;
+        Content = outer;
+        Loaded += (_, _) => (focusCancel ? (UIElement)cancel : okb).Focus();
+        MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch { } };
+    }
+
+    static FrameworkElement Corner(string brush, bool topLeft)
+    {
+        var b = new Border
+        {
+            Width = 14, Height = 14,
+            HorizontalAlignment = topLeft ? HorizontalAlignment.Left : HorizontalAlignment.Right,
+            VerticalAlignment = topLeft ? VerticalAlignment.Top : VerticalAlignment.Bottom,
+            BorderThickness = topLeft ? new Thickness(2, 2, 0, 0) : new Thickness(0, 0, 2, 2),
+            IsHitTestVisible = false,
+        };
+        b.SetResourceReference(Border.BorderBrushProperty, brush);
+        return b;
+    }
+}
+
+/// <summary>Every page implements this. Render is called with the parts marked dirty since the last flush;
+/// Shown when the user opens the page (go()).</summary>
+public interface IView
+{
+    string Key { get; }
+    void Render(HashSet<string> dirty);
+    void Shown();
+}

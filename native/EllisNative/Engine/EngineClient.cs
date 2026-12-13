@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Riza Karlsen
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Ellis.Engine;
+
+/// <summary>
+/// Runs the Ellis engine (the same Python engine as the web version, see engine\engine_host.py) as a hidden child
+/// process and talks to it in JSON lines over its standard input and output. Every engine method returns JSON and
+/// never throws; a call that cannot be made returns {"ok": false, "error": ...} like the web page's call() did.
+/// </summary>
+public sealed class EngineClient : IDisposable
+{
+    public static EngineClient Instance { get; private set; } = null!;
+
+    readonly object _lock = new();
+    readonly Dictionary<long, TaskCompletionSource<JsonNode?>> _pending = new();
+    long _next;
+    Process? _proc;
+    StreamWriter? _in;
+
+    /// <summary>{"ui": ...} messages: show, hide, quit, tray, hello, already_running.</summary>
+    public event Action<JsonObject>? UiMessage;
+    /// <summary>A file dialog the engine needs (export, import, pick files). Return the chosen paths, or null.</summary>
+    public Func<JsonObject, string[]?>? DialogHandler;
+    /// <summary>The engine process ended (crash or quit).</summary>
+    public event Action<int>? Exited;
+
+    public string AppDir { get; private set; } = DataDir.Path;
+    public bool Running => _proc is { HasExited: false };
+
+    public EngineClient() { Instance = this; }
+
+    /// <summary>Unpacks the embedded engine once per build into %LOCALAPPDATA%\Ellis\native\engine-HASH and starts it.</summary>
+    public void Start(bool trayMode)
+    {
+        var dir = Unpack();
+        var exe = System.IO.Path.Combine(dir, "ellis-engine.exe");
+        var psi = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardInputEncoding = new UTF8Encoding(false),
+            WorkingDirectory = dir,
+        };
+        psi.ArgumentList.Add("-X");
+        psi.ArgumentList.Add("utf8");
+        psi.ArgumentList.Add(System.IO.Path.Combine(dir, "app", "engine_host.py"));
+        if (trayMode) psi.ArgumentList.Add("--tray");
+        psi.Environment["ELLIS_UI_EXE"] = Environment.ProcessPath ?? "";
+        psi.Environment["PYTHONDONTWRITEBYTECODE"] = "1";
+        _proc = Process.Start(psi) ?? throw new InvalidOperationException("The Ellis engine did not start.");
+        _in = _proc.StandardInput;
+        _in.AutoFlush = true;
+        var p = _proc;
+        new Thread(() => ReadLoop(p)) { IsBackground = true, Name = "engine-out" }.Start();
+        new Thread(() => DrainErr(p)) { IsBackground = true, Name = "engine-err" }.Start();
+    }
+
+    public static string Unpack()
+    {
+        var asm = Assembly.GetExecutingAssembly();
+        using var s = asm.GetManifestResourceStream("engine.zip") ?? throw new InvalidOperationException("engine.zip is missing from Ellis.exe");
+        string hash;
+        using (var sha = SHA256.Create()) hash = Convert.ToHexString(sha.ComputeHash(s))[..12].ToLowerInvariant();
+        var root = System.IO.Path.Combine(DataDir.Path, "native");
+        var dir = System.IO.Path.Combine(root, "engine-" + hash);
+        var done = System.IO.Path.Combine(dir, ".complete");
+        if (File.Exists(done)) return dir;
+        Directory.CreateDirectory(root);
+        var tmp = dir + ".part-" + Environment.ProcessId;
+        if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+        s.Position = 0;
+        using (var zip = new ZipArchive(s, ZipArchiveMode.Read)) zip.ExtractToDirectory(tmp);
+        File.WriteAllText(System.IO.Path.Combine(tmp, ".complete"), hash);
+        if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        Directory.Move(tmp, dir);
+        // Older unpacked engines (from earlier builds) are removed: they are only ever this program's own copies.
+        foreach (var old in Directory.GetDirectories(root, "engine-*"))
+            if (!string.Equals(old, dir, StringComparison.OrdinalIgnoreCase))
+                try { Directory.Delete(old, true); } catch { /* in use by another copy: left for next time */ }
+        return dir;
+    }
+
+    void ReadLoop(Process p)
+    {
+        try
+        {
+            string? line;
+            while ((line = p.StandardOutput.ReadLine()) != null)
+            {
+                JsonObject? msg;
+                try { msg = JsonNode.Parse(line) as JsonObject; } catch { continue; }
+                if (msg == null) continue;
+                if (msg.TryGetPropertyValue("id", out var idn) && idn != null && msg.ContainsKey("r"))
+                {
+                    long id = idn.GetValue<long>();
+                    TaskCompletionSource<JsonNode?>? tcs;
+                    lock (_lock) { _pending.Remove(id, out tcs); }
+                    tcs?.TrySetResult(msg["r"]?.DeepClone());
+                }
+                else if (msg.TryGetPropertyValue("ask", out var ask) && ask != null)
+                {
+                    long n = ask.GetValue<long>();
+                    var dlg = msg["dialog"] as JsonObject ?? new JsonObject();
+                    var app = System.Windows.Application.Current;
+                    string[]? res = null;
+                    try { res = app?.Dispatcher.Invoke(() => DialogHandler?.Invoke(dlg)); } catch { res = null; }
+                    var arr = res == null ? null : new JsonArray(res.Select(x => (JsonNode?)JsonValue.Create(x)).ToArray());
+                    Send(new JsonObject { ["answer"] = n, ["r"] = arr });
+                }
+                else if (msg.ContainsKey("ui"))
+                {
+                    var app = System.Windows.Application.Current;
+                    app?.Dispatcher.BeginInvoke(() => UiMessage?.Invoke(msg));
+                }
+            }
+        }
+        catch { /* pipe closed */ }
+        int code = -1;
+        try { p.WaitForExit(2000); code = p.HasExited ? p.ExitCode : -1; } catch { }
+        lock (_lock)
+        {
+            foreach (var t in _pending.Values) t.TrySetResult(new JsonObject { ["ok"] = false, ["error"] = "The Ellis engine stopped." });
+            _pending.Clear();
+        }
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => Exited?.Invoke(code));
+    }
+
+    static void DrainErr(Process p)
+    {
+        try
+        {
+            var log = System.IO.Path.Combine(DataDir.Path, "native", "engine-stderr.log");
+            string? line;
+            var buf = new List<string>();
+            while ((line = p.StandardError.ReadLine()) != null)
+            {
+                buf.Add(line);
+                if (buf.Count > 400) buf.RemoveRange(0, 200);
+                try { File.WriteAllLines(log, buf); } catch { }
+            }
+        }
+        catch { }
+    }
+
+    void Send(JsonObject msg)
+    {
+        var w = _in;
+        if (w == null) return;
+        var line = msg.ToJsonString();
+        lock (_lock)
+        {
+            try { w.WriteLine(line); } catch { }
+        }
+    }
+
+    /// <summary>Calls one engine method. Never throws. Null replies become {"ok": true}, as in the web page.</summary>
+    public async Task<JsonNode> Call(string name, params object?[] args)
+    {
+        if (!Running) return Err("The Ellis engine is not running.");
+        var tcs = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        long id;
+        lock (_lock) { id = ++_next; _pending[id] = tcs; }
+        var a = new JsonArray();
+        foreach (var x in args) a.Add(ToNode(x));
+        Send(new JsonObject { ["id"] = id, ["m"] = name, ["a"] = a });
+        JsonNode? r;
+        try { r = await tcs.Task.ConfigureAwait(true); }
+        catch (Exception e) { return Err(e.Message); }
+        return r ?? new JsonObject { ["ok"] = true };
+    }
+
+    public static JsonNode? ToNode(object? x) => x switch
+    {
+        null => null,
+        JsonNode n => n.DeepClone(),
+        string s => JsonValue.Create(s),
+        bool b => JsonValue.Create(b),
+        int i => JsonValue.Create(i),
+        long l => JsonValue.Create(l),
+        double d => JsonValue.Create(d),
+        IEnumerable<string> ss => new JsonArray(ss.Select(v => (JsonNode?)JsonValue.Create(v)).ToArray()),
+        IEnumerable<long> ls => new JsonArray(ls.Select(v => (JsonNode?)JsonValue.Create(v)).ToArray()),
+        IEnumerable<int> iis => new JsonArray(iis.Select(v => (JsonNode?)JsonValue.Create(v)).ToArray()),
+        IEnumerable<object?> os => new JsonArray(os.Select(ToNode).ToArray()),
+        _ => JsonSerializer.SerializeToNode(x),
+    };
+
+    static JsonObject Err(string text) => new() { ["ok"] = false, ["error"] = text };
+
+    /// <summary>Asks the engine to stop (monitor, scans) and exit, then waits briefly.</summary>
+    public void Quit()
+    {
+        try
+        {
+            if (Running)
+            {
+                Send(new JsonObject { ["id"] = 0, ["m"] = "host_quit", ["a"] = new JsonArray() });
+                _proc!.WaitForExit(4000);
+                if (!_proc.HasExited) _proc.Kill(true);
+            }
+        }
+        catch { }
+    }
+
+    public void Dispose() => Quit();
+}
+
+/// <summary>Where Ellis keeps its data: %LOCALAPPDATA%\Ellis, the same folder as the web version, so settings,
+/// quarantine and history carry over. ELLIS_DATA_DIR overrides it (tests, and trying a build side by side).</summary>
+public static class DataDir
+{
+    public static string Path
+    {
+        get
+        {
+            var o = Environment.GetEnvironmentVariable("ELLIS_DATA_DIR");
+            if (!string.IsNullOrEmpty(o)) return o;
+            return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ellis");
+        }
+    }
+
+    /// <summary>Same suffix rule as engine_host.py, so a separate data folder is a separate single instance.</summary>
+    public static string InstanceSuffix
+    {
+        get
+        {
+            var o = Environment.GetEnvironmentVariable("ELLIS_DATA_DIR");
+            if (string.IsNullOrEmpty(o)) return "";
+            var norm = System.IO.Path.GetFullPath(o).Replace('/', '\\').ToLowerInvariant();
+            var h = SHA1.HashData(Encoding.UTF8.GetBytes(norm));
+            return "." + Convert.ToHexString(h)[..8].ToLowerInvariant();
+        }
+    }
+}

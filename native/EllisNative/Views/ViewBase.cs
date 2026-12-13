@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Riza Karlsen
+using System.Windows;
+using System.Windows.Controls;
+
+namespace Ellis.Views;
+
+/// <summary>Shared base for the pages: the store, a heading row (.vh) and helpers.</summary>
+public abstract class ViewBase : UserControl, IView
+{
+    protected Store S => Store.I;
+    public abstract string Key { get; }
+    public abstract void Render(HashSet<string> dirty);
+    public virtual void Shown() { }
+    protected bool Visible => S.View == Key;
+
+    /// <summary>The page heading with optional buttons on the right (index.html .vh).</summary>
+    protected static FrameworkElement Header(string title, string? sub, params UIElement[] right)
+    {
+        var dp = new DockPanel { Margin = new Thickness(24, 20, 24, 14), LastChildFill = true };
+        var rp = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
+        foreach (var r in right) { if (r is FrameworkElement fe) fe.Margin = new Thickness(8, 0, 0, 6); rp.Children.Add(r); }
+        DockPanel.SetDock(rp, Dock.Right);
+        dp.Children.Add(rp);
+        var left = new StackPanel();
+        left.Children.Add(Ui.T(title, "H1"));
+        if (!string.IsNullOrEmpty(sub)) { var s = Ui.T(sub, "Lede"); s.Margin = new Thickness(0, 4, 0, 0); left.Children.Add(s); }
+        dp.Children.Add(left);
+        return dp;
+    }
+
+    /// <summary>A page that scrolls as a whole (Overview, Harden, Settings, Tools...).</summary>
+    protected static ScrollViewer Scroller(UIElement content, double maxWidth = double.PositiveInfinity)
+    {
+        if (content is FrameworkElement fe && !double.IsInfinity(maxWidth)) { fe.MaxWidth = maxWidth; fe.HorizontalAlignment = HorizontalAlignment.Left; }
+        return new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
+    }
+}

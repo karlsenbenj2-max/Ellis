@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Riza Karlsen
+using System.Windows;
+using System.Windows.Threading;
+
+namespace Ellis.Core;
+
+/// <summary>
+/// The window's shared state: the port of the web page's S object, its render scheduling (mark/flush) and the
+/// shared half of handleEvent. Views keep their own view-only state and subscribe to <see cref="Flushed"/> (dirty
+/// parts, as in mark()) and <see cref="EventArrived"/> (every engine event, after the shared handling below).
+/// Everything here runs on the UI thread.
+/// </summary>
+public sealed class Store
+{
+    public static Store I { get; } = new();
+
+    public EngineClient Api => EngineClient.Instance;
+
+    // ---- the S object
+    public JsonObject? State;                       // get_state()
+    public string View = "overview";
+    // scan
+    public readonly Dictionary<long, JsonObject> Results = new();     // id -> scan_result item
+    public bool Scanning;
+    public string ScanLabel = "";
+    public JsonObject? ScanProg;                    // {done,total,path}
+    public JsonObject? ScanDone;                    // the scan_done event
+    public bool ShowClean;
+    // check
+    public readonly Dictionary<long, JsonObject> Findings = new();
+    public bool Checking;
+    public JsonObject? CheckProg;                   // {step,steps,name}
+    public string CheckWhich = "all";
+    public bool CheckStartedHere;
+    // real-time
+    public readonly List<JsonObject> Events = new();
+    public long Seq;
+    public int UnseenAlerts;
+    // quarantine
+    public List<JsonObject> QItems = new();
+    // daily/weekly/streak (from get_state, kept while a run is going)
+    public JsonObject? Daily, Weekly, Streak;
+    // tools page (updates) – the count of pending app updates shows in the sidebar
+    public int UpdatesPending;
+    public bool UpdInstalling;
+    // misc
+    public readonly Dictionary<long, JsonNode> ReportCache = new();
+    public DateTime LastStateAt = DateTime.MinValue;
+    public DateTime LastOkAt = DateTime.MinValue;
+    public bool Lost;
+    public const int LostAfterMs = 45000;
+
+    /// <summary>Parts that need drawing again: side, navn, overview, scan, scanprog, check, checkprog, realtime,
+    /// rtlog, quarantine, harden, settings, other, statusbar.</summary>
+    public event Action<HashSet<string>>? Flushed;
+    /// <summary>Every engine event (from poll), after the shared handling.</summary>
+    public event Action<JsonObject>? EventArrived;
+    /// <summary>A notice for the notice area: (level, text, sticky).</summary>
+    public event Action<string, string, bool>? NoticeRaised;
+    /// <summary>Asks the main window to show a view.</summary>
+    public event Action<string>? GoRequested;
+
+    HashSet<string> _dirty = new();
+    bool _flushQueued;
+
+    public void Mark(params string[] parts)
+    {
+        foreach (var p in parts) _dirty.Add(p);
+        if (_flushQueued) return;
+        _flushQueued = true;
+        Application.Current.Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(Flush));
+    }
+
+    void Flush()
+    {
+        _flushQueued = false;
+        var d = _dirty;
+        _dirty = new HashSet<string>();
+        if (State == null) return;
+        if (d.Contains("side") || d.Contains("overview") || d.Contains("scanprog") || d.Contains("checkprog")) d.Add("statusbar");
+        Flushed?.Invoke(d);
+    }
+
+    public void Notice(string level, string text, bool sticky = false) => NoticeRaised?.Invoke(level ?? "info", text ?? "", sticky);
+    public void Go(string view) => GoRequested?.Invoke(view);
+
+    public Task<JsonNode> Call(string name, params object?[] args) => Api.Call(name, args);
+
+    // ---- state
+    public void Heard()
+    {
+        LastOkAt = DateTime.UtcNow;
+        if (Lost) { Lost = false; Mark("side", "overview"); }
+    }
+
+    public event Action? StateRefreshed;
+
+    public async Task<JsonObject?> RefreshState()
+    {
+        var r = await Call("get_state");
+        if (r is not JsonObject st || J.IsErr(st)) return State;
+        State = st;
+        Heard();
+        if (st["daily"] is JsonObject dd)
+            Daily = Daily != null && J.Bool(Daily, "running") && J.Bool(dd, "running") ? Merge(dd, Daily, "step", "steps", "name") : dd;
+        if (st["weekly"] is JsonObject ww)
+            Weekly = Weekly != null && J.Bool(Weekly, "running") && J.Bool(ww, "running") ? Merge(ww, Weekly, "step", "steps", "name") : ww;
+        if (st["streak"] is JsonObject sk) Streak = sk;
+        LastStateAt = DateTime.UtcNow;
+        if (st["settings"] is JsonObject s && s["show_clean"] is JsonValue sc && sc.TryGetValue(out bool b)) ShowClean = b;
+        Theme.Apply(J.Str(st["settings"], "ui_theme"));
+        Mark("overview", "side", "realtime", "settings", "harden", "navn");
+        StateRefreshed?.Invoke();
+        return st;
+    }
+
+    static JsonObject Merge(JsonObject fresh, JsonObject old, params string[] keep)
+    {
+        var o = (JsonObject)fresh.DeepClone();
+        foreach (var k in keep) o[k] = old[k]?.DeepClone();
+        return o;
+    }
+
+    public async Task RefreshQuarantine()
+    {
+        var r = await Call("quarantine_list");
+        if (r is JsonArray a)
+        {
+            QItems = a.OfType<JsonObject>().ToList();
+            if (State != null) State["quarantine_count"] = QItems.Count;
+            Mark("quarantine", "navn", "overview");
+        }
+    }
+
+    // ---- protection (shared by the status bar, the sidebar, Home and the tray)
+    public (string state, List<string> problems) Protection()
+    {
+        var st = State;
+        if (st == null) return ("checking", new());
+        if (Lost) return ("partial", new() { "This window has stopped getting answers from Ellis, so the status may be out of date. Close Ellis from the tray icon and open it again." });
+        bool rt = J.Bool(st, "realtime_on");
+        if (st["protection"] is JsonObject p && p["state"] is JsonValue && p["problems"] is JsonArray pa && (J.Str(p, "state") == "off") == !rt)
+            return (J.Str(p, "state"), pa.Select(x => x?.ToString() ?? "").ToList());
+        if (!rt) return ("off", new() { "Real-time protection is off." });
+        var dm = J.Str(st, "defender_mode");
+        if (dm == "off") return ("partial", new() { "No antivirus is active: Microsoft Defender is off and no other antivirus was found." });
+        if (dm != "active" && dm != "passive") return ("partial", new() { "Ellis could not confirm that an antivirus is active." });
+        return ("protected", new());
+    }
+
+    /// <summary>armed | partial | checking | off</summary>
+    public string ShieldMode()
+    {
+        var s = Protection().state;
+        return s == "protected" ? "armed" : s == "off" ? "off" : s == "checking" ? "checking" : "partial";
+    }
+
+    public static readonly Dictionary<string, string> ShieldWords = new()
+    { ["armed"] = "Protection on", ["partial"] = "Partly protected", ["checking"] = "Checking…", ["off"] = "Protection off" };
+
+    public int OpenThreats() => Results.Values.Count(r => !J.Bool(r, "quarantined") && Fmt.Rank(J.Str(r, "level")) >= 4);
+    public int SeriousFindings() => Findings.Values.Count(f => Fmt.Rank(J.Str(f, "level")) >= 4);
+
+    // ---- checks (shared because events start and end them)
+    public event Action<bool>? CheckBegan;          // here?
+    public event Action? CheckEnded;
+
+    public void BeginCheck(bool here)
+    {
+        Checking = true;
+        CheckStartedHere = here;
+        CheckProg = null;
+        Findings.Clear();
+        Buddy.Tick();
+        CheckBegan?.Invoke(here);
+        Mark("check", "checkprog", "overview", "navn");
+    }
+
+    public void EndCheck()
+    {
+        Checking = false;
+        CheckProg = null;
+        Buddy.Tick();
+        CheckEnded?.Invoke();
+        Mark("check", "checkprog", "overview", "navn");
+    }
+
+    // ---- poll loop (port of pollLoop)
+    bool _polling;
+    public async void PollLoop()
+    {
+        if (_polling) return;
+        _polling = true;
+        try
+        {
+            while (Api.Running)
+            {
+                var evs = await Call("poll");
+                if (evs is JsonArray arr)
+                {
+                    Heard();
+                    foreach (var e in arr.OfType<JsonObject>())
+                    {
+                        try { HandleEvent(e); } catch (Exception ex) { App.LogUi("event " + J.Str(e, "type"), ex); }
+                    }
+                }
+                if ((DateTime.UtcNow - LastStateAt).TotalMilliseconds > (Checking ? 20000 : 30000))
+                {
+                    var st = await RefreshState();
+                    if (st != null && st["checking"] is JsonValue cv && cv.TryGetValue(out bool c) && !c && Checking) EndCheck();
+                }
+                await Task.Delay(Scanning || Checking ? 300 : 1000);
+            }
+        }
+        finally { _polling = false; }
+    }
+
+    /// <summary>The shared part of handleEvent: state that more than one view (or the sidebar) reads.</summary>
+    public void HandleEvent(JsonObject ev)
+    {
+        var type = J.Str(ev, "type");
+        switch (type)
+        {
+            case "scan_start":
+                Scanning = true;
+                ScanLabel = J.Str(ev, "label", "Scan");
+                ScanProg = new JsonObject { ["done"] = 0, ["total"] = J.Long(ev, "total"), ["path"] = "" };
+                ScanDone = null;
+                Results.Clear();
+                ReportCache.Clear();
+                Buddy.Say("scanstart", ScanLabel + " started");
+                Buddy.Tick();
+                Mark("scan", "scanprog", "overview");
+                break;
+            case "scan_progress":
+                if (!Scanning) { Scanning = true; Mark("overview"); Buddy.Tick(); }
+                ScanProg = new JsonObject { ["done"] = J.Long(ev, "done"), ["total"] = J.Long(ev, "total"), ["path"] = J.Str(ev, "path") };
+                if (J.Long(ev, "total") > 0) Buddy.Say("scan", "Scanning " + Fmt.Num(J.Long(ev, "done")) + " of " + Fmt.Num(J.Long(ev, "total")));
+                else Buddy.Say("listing", "Listing files");
+                Mark("scanprog");
+                break;
+            case "scan_result":
+                if (ev["item"] is JsonObject r && r["id"] != null)
+                {
+                    r = (JsonObject)r.DeepClone();
+                    long id = J.Long(r, "id");
+                    if (string.IsNullOrEmpty(J.Str(r, "name"))) r["name"] = Fmt.BaseOf(J.Str(r, "path"));
+                    if (r["folder"] == null) r["folder"] = Fmt.ParentOf(J.Str(r, "path"));
+                    r["level"] = J.Str(r, "level", "low").ToLowerInvariant();
+                    bool fresh = !Results.ContainsKey(id);
+                    Results[id] = r;
+                    if (fresh && Fmt.Rank(J.Str(r, "level")) >= 4 && !J.Bool(r, "quarantined")) Buddy.Alarm();
+                    Mark("scan", "navn");
+                }
+                break;
+            case "scan_done":
+            {
+                Scanning = false;
+                ScanDone = (JsonObject)ev.DeepClone();
+                var counts = ev["counts"] as JsonObject;
+                long risky = J.Long(counts, "critical") + J.Long(counts, "high") + J.Long(counts, "medium");
+                long unread = J.Long(ev, "errors");
+                if (J.Bool(ev, "stopped")) Buddy.Say("result", "Scan stopped");
+                else if (J.Bool(ev, "failed")) Buddy.Say("result", "Scan did not finish");
+                else if (risky > 0) { Buddy.Say("result", "Found " + Fmt.Plural(risky, "risky file")); Buddy.Review(2 * Buddy.ReviewMs); }
+                else if (unread > 0) { Buddy.Say("result", Fmt.Plural(unread, "file") + " not scanned"); Buddy.Review(Buddy.ReviewMs); }
+                else { Buddy.Say("result", "No problems found"); Buddy.Hop(); }
+                Buddy.Tick();
+                Mark("scan", "scanprog", "overview", "navn");
+                _ = RefreshState();
+                break;
+            }
+            case "check_progress":
+                if (!Checking) BeginCheck(false);
+                CheckProg = new JsonObject { ["step"] = J.Long(ev, "step"), ["steps"] = J.Long(ev, "steps"), ["name"] = J.Str(ev, "name") };
+                Buddy.Say("check:" + J.Str(ev, "name"), "Checking " + (J.Str(ev, "name") is { Length: > 0 } n ? n.ToLowerInvariant() : "this PC"));
+                Mark("checkprog");
+                break;
+            case "score":
+                if (State != null)
+                {
+                    State["score"] = ev["score"]?.DeepClone();
+                    State["last_check"] = new JsonObject { ["when"] = DateTime.Now.ToString("s"), ["score"] = ev["score"]?.DeepClone() };
+                }
+                Mark("overview");
+                break;
+            case "findings":
+            {
+                if (!Checking) BeginCheck(false);
+                Findings.Clear();
+                foreach (var f0 in (ev["items"] as JsonArray ?? new JsonArray()).OfType<JsonObject>())
+                {
+                    if (f0["id"] == null) continue;
+                    var f = (JsonObject)f0.DeepClone();
+                    f["level"] = J.Str(f, "level", "info").ToLowerInvariant();
+                    f["kindOf"] = "finding";
+                    f["_seq"] = ++Seq;
+                    if (string.IsNullOrEmpty(J.Str(f, "area"))) f["area"] = J.Str(ev, "label");
+                    f["name"] = !string.IsNullOrEmpty(J.Str(f, "path")) ? Fmt.BaseOf(J.Str(f, "path")) : J.Str(f, "title");
+                    Findings[J.Long(f, "id")] = f;
+                }
+                EndCheck();
+                int serious = Findings.Values.Count(x => Fmt.Rank(J.Str(x, "level")) >= 3);
+                if (Findings.Values.Any(x => Fmt.Rank(J.Str(x, "level")) >= 4)) Buddy.Alarm();
+                Buddy.Say("result", serious > 0 ? Fmt.Plural(serious, "thing") + " to look at" : "No problems found");
+                if (serious > 0) Buddy.Review(2 * Buddy.ReviewMs);
+                Buddy.Tick();
+                break;
+            }
+            case "rt_event":
+                if (ev["item"] is JsonObject e0)
+                {
+                    var e = (JsonObject)e0.DeepClone();
+                    e["level"] = J.Str(e, "level", "info").ToLowerInvariant();
+                    e["_seq"] = ++Seq;
+                    Events.Add(e);
+                    if (Events.Count > 3000) Events.RemoveRange(0, Events.Count - 3000);
+                    int rk = Fmt.Rank(J.Str(e, "level"));
+                    if (View != "realtime" && rk >= 4) UnseenAlerts++;
+                    if (rk >= 4)
+                    {
+                        Buddy.Alarm();
+                        Buddy.Review(Buddy.BurstMs + Buddy.ReviewMs);
+                        Buddy.Say("rt:" + J.Long(e, "_seq"), J.Str(e, "title").Contains("QUARANTINED automatically") ? "Quarantined something" : "Spotted something");
+                    }
+                    Mark("rtlog", "overview", "navn");
+                }
+                break;
+            case "protection":
+                if (State != null && ev["protection"] is JsonObject pr)
+                {
+                    State["protection"] = pr.DeepClone();
+                    if (ev["realtime_on"] is JsonValue rv && rv.TryGetValue(out bool ron)) State["realtime_on"] = ron;
+                    if (!string.IsNullOrEmpty(J.Str(ev, "defender_mode"))) { State["defender_mode"] = J.Str(ev, "defender_mode"); State["av_name"] = J.Str(ev, "av_name"); }
+                    Mark("realtime", "side", "overview");
+                }
+                break;
+            case "rt_state":
+                if (State != null) State["realtime_on"] = J.Bool(ev, "on");
+                Buddy.ResetSay();
+                Mark("realtime", "side", "overview");
+                break;
+            case "notice":
+                Notice(J.Str(ev, "level", "info"), J.Str(ev, "text"));
+                break;
+            case "update_state":
+                if (State != null && ev["update"] is JsonObject up) { State["update"] = up.DeepClone(); Mark("settings"); }
+                break;
+            case "intel_state":
+                if (State != null && ev["intel"] is JsonObject it) { State["intel"] = it.DeepClone(); Mark("settings"); }
+                break;
+            case "goto":
+                var v = J.Str(ev, "view");
+                if (ViewKeys.All.Contains(v)) Go(v);
+                break;
+        }
+        EventArrived?.Invoke(ev);
+    }
+}
+
+public static class ViewKeys
+{
+    public static readonly string[] All = { "overview", "scan", "check", "realtime", "quarantine", "harden", "settings", "other" };
+}

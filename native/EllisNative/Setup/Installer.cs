@@ -1,0 +1,273 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Riza Karlsen
+using System.Text;
+
+namespace Ellis.Setup;
+
+public sealed class TaskItem
+{
+    public string Key = "", Label = "", State = "wait";       // wait | run | ok | skip | bad
+}
+
+/// <summary>A snapshot of Setup's or the uninstaller's progress, read by the window a few times a second.</summary>
+public sealed class Progress
+{
+    public string State = "idle";                              // idle | running | done | error
+    public long Done, Total;
+    public int Files, FilesTotal;
+    public string File = "", Error = "";
+    public List<TaskItem> Tasks = new();
+    public List<(string, string)> Summary = new();
+}
+
+/// <summary>
+/// installer/setup.py's Installer. The program Setup installs is this very exe: Ellis-Setup-&lt;version&gt;.exe is
+/// Ellis.exe under another name, so the payload is one file, copied to &lt;folder&gt;\Ellis.exe. Steps and safety are
+/// unchanged: unpack into a staging folder, swap the old version out and the new one in (or change nothing), then
+/// the Apps entry, shortcuts and start-up entry, all per-user.
+/// </summary>
+public sealed class Installer
+{
+    readonly object _lock = new();
+    readonly Progress _p = new();
+    public readonly string Payload;
+    public readonly long Total;
+
+    public Installer(string? payload = null)
+    {
+        Payload = payload ?? Environment.ProcessPath ?? "";
+        try { Total = new FileInfo(Payload).Length; } catch { Total = 0; }
+    }
+
+    void Task(string key, string state) { lock (_lock) foreach (var t in _p.Tasks) if (t.Key == key) t.State = state; }
+
+    public Progress Snapshot()
+    {
+        lock (_lock)
+            return new Progress
+            {
+                State = _p.State, Done = _p.Done, Total = _p.Total, Files = _p.Files, FilesTotal = _p.FilesTotal, File = _p.File,
+                Error = _p.Error, Tasks = _p.Tasks.Select(t => new TaskItem { Key = t.Key, Label = t.Label, State = t.State }).ToList(),
+            };
+    }
+
+    public bool Run(string folder, bool startMenu = true, bool desktop = false, bool autostart = false, bool register = true)
+    {
+        folder = System.IO.Path.GetFullPath(folder.Trim().Trim('"'));
+        var tasks = new List<TaskItem> { new() { Key = "copy", Label = "Copy program files" } };
+        var old = register ? Inst.OldInstallFolder() : null;
+        if (old != null) tasks.Add(new() { Key = "old", Label = "Remove the old " + Inst.OldName + " version (keeps your data)" });
+        if (register)
+        {
+            tasks.Add(new() { Key = "reg", Label = "Add to Apps in Settings" });
+            tasks.Add(new() { Key = "lnk", Label = "Create shortcuts" });
+            tasks.Add(new() { Key = "run", Label = "Start with Windows" });
+        }
+        lock (_lock) { _p.State = "running"; _p.Done = 0; _p.Total = Total; _p.Files = 0; _p.FilesTotal = 1; _p.Tasks = tasks; _p.Error = ""; _p.File = ""; }
+        Inst.Log("install to", folder, $"start_menu={startMenu} desktop={desktop} autostart={autostart} register={register}");
+        bool created = false;
+        var staging = System.IO.Path.Combine(folder, Inst.Staging);
+        try
+        {
+            if (Total <= 0 || !File.Exists(Payload)) throw new SetupError("This copy of Setup is damaged (its program file is missing). Download it again.");
+            if (Inst.InstallDirProblem(folder) is { } problem) throw new SetupError(problem);
+            if (Inst.FreeBytes(folder) < Total + 16L * 1024 * 1024) throw new SetupError($"Not enough free space. Ellis needs {Inst.FmtSize(Total)}.");
+            if (Inst.FindRunning(folder).Count > 0 && !Inst.TerminateRunning(folder))
+                throw new SetupError("Ellis is still running from this folder and could not be closed. Quit it from its tray icon and try again.");
+            Task("copy", "run");
+            if (!Directory.Exists(folder)) { Directory.CreateDirectory(folder); created = true; }
+            if (!Inst.CanWrite(folder)) throw new SetupError("Setup cannot write to that folder. Choose a folder in your own user profile.");
+            // Outside your own profile a new folder inherits its permissions, which usually let every account on the PC
+            // change the program Ellis starts at sign-in. Close it to everyone else.
+            if (!Inst.LockDown(folder))
+            {
+                Inst.Log("could not restrict access to", folder);
+                if (created) throw new SetupError("Setup could not keep other accounts on this PC out of that folder. Choose a folder in your own user profile.");
+            }
+
+            // 1. into a staging folder, so a failure leaves any existing install untouched
+            if (Directory.Exists(staging)) Remove(staging);
+            Directory.CreateDirectory(staging);
+            var rels = Extract(staging);
+
+            // 2. swap: the previous version moves aside, the new one moves in, and only then is the old one deleted
+            if (Inst.FindRunning(folder).Count > 0 && !Inst.TerminateRunning(folder))
+                throw new SetupError("Ellis started again and could not be closed. Quit it from its tray icon and try again.");
+            SwapIn(folder, staging);
+            Directory.Delete(staging);
+            Inst.WriteManifest(folder, rels);
+            long sizeKb = rels.Sum(r => SizeOf(System.IO.Path.Combine(folder, r))) / 1024;
+            Task("copy", "ok");
+            Inst.Log("copied", rels.Count, "files,", sizeKb, "KB");
+
+            // 3. the same app under its previous name: its own quiet uninstaller removes it, data stays
+            if (old != null)
+            {
+                Task("old", "run");
+                bool gone = Inst.RetireOldInstall(old);
+                Inst.Log("old install", old, gone ? "removed" : "NOT removed");
+                Task("old", gone ? "ok" : "bad");
+            }
+
+            // 4. Windows integration (HKCU only)
+            if (register)
+            {
+                Task("reg", "run");
+                Inst.WriteUninstallEntry(folder, sizeKb);
+                Task("reg", "ok");
+
+                Task("lnk", "run");
+                var want = new List<string>(); var drop = new List<string>();
+                (startMenu ? want : drop).Add(Inst.StartMenuLnk());
+                (desktop ? want : drop).Add(Inst.DesktopLnk());
+                Inst.RemoveShortcutsIfOurs(folder, drop);
+                bool ok = Inst.CreateShortcuts(folder, want);
+                Task("lnk", want.Count == 0 ? "skip" : ok ? "ok" : "bad");
+
+                Task("run", "run");
+                if (autostart) { Inst.SetRun(folder); Task("run", "ok"); }
+                else { Inst.RemoveRunIfOurs(folder); Task("run", "skip"); }
+            }
+            lock (_lock) { _p.State = "done"; _p.File = ""; _p.Done = Total; }
+            Inst.Log("done");
+            return true;
+        }
+        catch (Exception e)
+        {
+            Inst.Log("FAILED:", e.ToString());
+            var msg = e is SetupError ? e.Message : Plain(e);
+            try
+            {
+                if (Directory.Exists(staging)) Remove(staging);
+                if (created && Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);
+            }
+            catch { }
+            lock (_lock)
+            {
+                foreach (var t in _p.Tasks) if (t.State == "run") t.State = "bad";
+                _p.State = "error"; _p.Error = msg;
+            }
+            return false;
+        }
+    }
+
+    /// <summary>The payload is this exe: copied to staging\Ellis.exe in 1 MB steps for the progress bar.</summary>
+    List<string> Extract(string dest)
+    {
+        var outPath = System.IO.Path.Combine(dest, Inst.ExeName);
+        lock (_lock) _p.File = Inst.ExeName;
+        using (var src = new FileStream(Payload, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+        using (var dst = new FileStream(outPath, FileMode.CreateNew, FileAccess.Write))
+        {
+            var buf = new byte[1 << 20];
+            int n;
+            while ((n = src.Read(buf, 0, buf.Length)) > 0)
+            {
+                dst.Write(buf, 0, n);
+                lock (_lock) _p.Done += n;
+            }
+        }
+        if (new FileInfo(outPath).Length != Total) throw new SetupError("The program file was not copied completely. Check the disk and try again.");
+        lock (_lock) _p.Files = 1;
+        return new List<string> { Inst.ExeName };
+    }
+
+    /// <summary>Top-level names in the install folder that belong to the version being replaced: the fixed ones, the first
+    /// part of each path in its file list, and whatever the new version is about to put in the same place. Only plain
+    /// names inside the folder: a file list is never trusted to point anywhere else.</summary>
+    static List<string> PreviousNames(string folder, string staging)
+    {
+        var names = new HashSet<string>(Directory.EnumerateFileSystemEntries(staging).Select(System.IO.Path.GetFileName)!, StringComparer.OrdinalIgnoreCase);
+        if (File.Exists(System.IO.Path.Combine(folder, Inst.ExeName)) || File.Exists(System.IO.Path.Combine(folder, Inst.Manifest)))
+        {
+            foreach (var n in new[] { "_internal", Inst.ExeName, Inst.OldUninstaller, Inst.Manifest }) names.Add(n);
+            foreach (var rel in Inst.ReadManifest(folder).rels ?? new()) names.Add(rel.Split('\\')[0]);
+        }
+        return names.Where(n => n.Length > 0 && n != "." && n != ".." && !n.Contains(':') && !n.Contains('\\') && !n.Contains('/')
+                                && !n.Equals(Inst.Staging, StringComparison.OrdinalIgnoreCase) && !n.Equals(Inst.OldFiles, StringComparison.OrdinalIgnoreCase)
+                                && Exists(System.IO.Path.Combine(folder, n)))
+                    .OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    static bool Exists(string p) => File.Exists(p) || Directory.Exists(p);
+
+    /// <summary>
+    /// Replaces the installed version with the one in staging, or changes nothing. The old files are moved into a holding
+    /// folder (moving a folder fails as a whole if anything inside is in use), the new ones moved in, and the old ones
+    /// deleted last. Any failure puts everything back as it was.
+    /// </summary>
+    public static void SwapIn(string folder, string staging)
+    {
+        var old = System.IO.Path.Combine(folder, Inst.OldFiles);
+        if (Exists(old)) Remove(old);
+        Directory.CreateDirectory(old);
+        var names = PreviousNames(folder, staging);
+        names = names.OrderBy(n => n.Equals(Inst.ExeName, StringComparison.OrdinalIgnoreCase)).ToList();   // Ellis.exe leaves last, comes back first
+        var moved = new List<string>(); var placed = new List<string>();
+        try
+        {
+            foreach (var n in names) { Retry(() => Move(System.IO.Path.Combine(folder, n), System.IO.Path.Combine(old, n))); moved.Add(n); }
+            foreach (var e in Directory.EnumerateFileSystemEntries(staging).Select(System.IO.Path.GetFileName).ToList())
+            { Retry(() => Move(System.IO.Path.Combine(staging, e!), System.IO.Path.Combine(folder, e!))); placed.Add(e!); }
+        }
+        catch
+        {
+            Inst.Log("swap failed; putting the previous version back");
+            foreach (var e in placed)
+                try { Retry(() => Move(System.IO.Path.Combine(folder, e), System.IO.Path.Combine(staging, e))); } catch (Exception x) { Inst.Log("could not take back", e, x.Message); }
+            foreach (var n in Enumerable.Reverse(moved))
+                try { Retry(() => Move(System.IO.Path.Combine(old, n), System.IO.Path.Combine(folder, n))); } catch (Exception x) { Inst.Log("could not put back", n, x.Message); }
+            try { Directory.Delete(old); } catch { }
+            throw;
+        }
+        try { Remove(old); }
+        catch (Exception x) { Inst.Log("old files not fully removed:", x.Message); }   // removed by the next Setup or the uninstaller
+    }
+
+    static void Move(string a, string b)
+    {
+        if (Directory.Exists(a) && (File.GetAttributes(a) & FileAttributes.ReparsePoint) == 0) Directory.Move(a, b);
+        else File.Move(a, b);
+    }
+
+    static long SizeOf(string p) { try { return new FileInfo(p).Length; } catch { return 0; } }
+
+    static void Retry(Action a, int tries = 12, int delayMs = 250)
+    {
+        for (int i = 0; ; i++)
+        {
+            try { a(); return; }
+            catch (Exception e) when ((e is UnauthorizedAccessException || e is IOException) && i < tries - 1) { Thread.Sleep(delayMs); }
+        }
+    }
+
+    /// <summary>Deletes a file or a folder tree (read-only flags cleared; links are removed, never followed).</summary>
+    public static void Remove(string p)
+    {
+        Retry(() =>
+        {
+            if (Directory.Exists(p) && (File.GetAttributes(p) & FileAttributes.ReparsePoint) == 0) DeleteTree(p);
+            else if (Exists(p)) { File.SetAttributes(p, FileAttributes.Normal); if (Directory.Exists(p)) Directory.Delete(p); else File.Delete(p); }
+        });
+    }
+
+    static void DeleteTree(string dir)
+    {
+        foreach (var e in new DirectoryInfo(dir).EnumerateFileSystemInfos())
+        {
+            if (e is DirectoryInfo d && (d.Attributes & FileAttributes.ReparsePoint) == 0) DeleteTree(d.FullName);
+            else { e.Attributes = FileAttributes.Normal; e.Delete(); }
+        }
+        new DirectoryInfo(dir) { Attributes = FileAttributes.Directory }.Delete();
+    }
+
+    static string Plain(Exception e)
+    {
+        if (e is UnauthorizedAccessException) return $"A file is in use or access was denied ({e.Message}). Close Ellis and try again.";
+        if (e is IOException io && (io.HResult & 0xFFFF) == 112) return "The disk is full.";
+        if (e is IOException) return $"A file is in use ({e.Message}). Close Ellis and try again.";
+        return $"{e.GetType().Name}: {e.Message}";
+    }
+}
+
+public sealed class SetupError : Exception { public SetupError(string m) : base(m) { } }

@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Riza Karlsen
+using System.Windows;
+using System.Windows.Media;
+using Microsoft.Win32;
+
+namespace Ellis.Core;
+
+/// <summary>
+/// The two looks from style.css as brush resources: Modern (dark, compact; the default) and Legacy (the paper look,
+/// light or dark following Windows). XAML uses {DynamicResource Ink} etc., so switching repaints everything.
+/// </summary>
+public static class Theme
+{
+    public static string Current { get; private set; } = "";
+    public static bool IsModern => Current != "legacy";
+    public static event Action? Changed;
+
+    static readonly Dictionary<string, string> Modern = new()
+    {
+        ["Paper"] = "#0e1012", ["Surface"] = "#15181b", ["Raised"] = "#1b1f23", ["Raised2"] = "#22272c",
+        ["Ink"] = "#e4e8eb", ["Ink2"] = "#a3adb6", ["Ink3"] = "#7d8790",
+        ["Line"] = "#2a3036", ["Line2"] = "#1f2428", ["Line3"] = "#3a424a",
+        ["Rust"] = "#ff7a2f", ["RustHover"] = "#ff9152", ["OnRust"] = "#0e1012",
+        ["Hover"] = "#1b1f23", ["Sel"] = "#2a1f16", ["SelLine"] = "#5c3b22", ["Backdrop"] = "#B8050607",
+        ["Ok"] = "#3fd68a", ["Critical"] = "#ff5a52", ["High"] = "#ff9b3d", ["Medium"] = "#f2c94c", ["Low"] = "#3fd68a", ["Info"] = "#8b96a0",
+        ["Logo"] = "#d9532c",
+    };
+    static readonly Dictionary<string, string> LegacyLight = new()
+    {
+        ["Paper"] = "#f6f4ef", ["Surface"] = "#fbfaf7", ["Raised"] = "#efece5", ["Raised2"] = "#e8e4dc",
+        ["Ink"] = "#1d1d1b", ["Ink2"] = "#5c5a55", ["Ink3"] = "#8a877f",
+        ["Line"] = "#dcd8cf", ["Line2"] = "#e8e4dc", ["Line3"] = "#cfcac0",
+        ["Rust"] = "#b4471f", ["RustHover"] = "#9a3b18", ["OnRust"] = "#ffffff",
+        ["Hover"] = "#efece5", ["Sel"] = "#ebe2d6", ["SelLine"] = "#d9c6b2", ["Backdrop"] = "#471d1d1b",
+        ["Ok"] = "#4f6b4a", ["Critical"] = "#b3261e", ["High"] = "#c2610c", ["Medium"] = "#a68a00", ["Low"] = "#4f6b4a", ["Info"] = "#5c5a55",
+        ["Logo"] = "#d9532c",
+    };
+    static readonly Dictionary<string, string> LegacyDark = new()
+    {
+        ["Paper"] = "#1b1a18", ["Surface"] = "#222120", ["Raised"] = "#282724", ["Raised2"] = "#2f2e2b",
+        ["Ink"] = "#e9e6df", ["Ink2"] = "#aba79e", ["Ink3"] = "#7f7b73",
+        ["Line"] = "#34322e", ["Line2"] = "#2b2a27", ["Line3"] = "#45423d",
+        ["Rust"] = "#d0643a", ["RustHover"] = "#de7a52", ["OnRust"] = "#1b1a18",
+        ["Hover"] = "#282724", ["Sel"] = "#3a2c24", ["SelLine"] = "#5a3e2e", ["Backdrop"] = "#73000000",
+        ["Ok"] = "#8fae86", ["Critical"] = "#e5584f", ["High"] = "#e0893f", ["Medium"] = "#cdb23a", ["Low"] = "#8fae86", ["Info"] = "#aba79e",
+        ["Logo"] = "#d9532c",
+    };
+
+    /// <summary>Applies "modern" or "legacy"; anything else means Modern, as in applyTheme().</summary>
+    public static void Apply(string? t)
+    {
+        var v = t == "legacy" ? "legacy" : "modern";
+        bool dark = WindowsDark();
+        var key = v + (v == "legacy" && dark ? "-dark" : "");
+        if (key == _appliedKey) return;
+        _appliedKey = key;
+        Current = v;
+        var pal = v == "modern" ? Modern : dark ? LegacyDark : LegacyLight;
+        var res = Application.Current.Resources;
+        foreach (var (k, hex) in pal)
+        {
+            var c = (Color)ColorConverter.ConvertFromString(hex);
+            var b = new SolidColorBrush(c); b.Freeze();
+            res[k] = b;
+            res[k + "Color"] = c;
+        }
+        // tints used for hovers and badges
+        Tint(res, "RustSoft", pal["Rust"], 0x26);
+        Tint(res, "CriticalSoft", pal["Critical"], 0x22);
+        Tint(res, "HighSoft", pal["High"], 0x22);
+        Tint(res, "OkSoft", pal["Ok"], 0x22);
+        Changed?.Invoke();
+    }
+    static string _appliedKey = "";
+
+    static void Tint(ResourceDictionary res, string key, string hex, byte a)
+    {
+        var c = (Color)ColorConverter.ConvertFromString(hex);
+        c.A = a;
+        var b = new SolidColorBrush(c); b.Freeze();
+        res[key] = b;
+    }
+
+    public static Brush Brush(string key) => Application.Current.Resources[key] as Brush ?? Brushes.Gray;
+    public static Color Color(string key) => Application.Current.Resources[key + "Color"] is Color c ? c : Colors.Gray;
+
+    public static bool WindowsDark()
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return k?.GetValue("AppsUseLightTheme") is int i && i == 0;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Call when Windows switches light/dark (Legacy follows it).</summary>
+    public static void Reapply() { var c = Current; _appliedKey = ""; Apply(c); }
+}

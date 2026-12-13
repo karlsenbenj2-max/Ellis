@@ -1,0 +1,880 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Riza Karlsen
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace Ellis.Views;
+
+/// <summary>Gatekeeper, Rewind, updates, threat lists and keys, the allow list, appearance, data and about.</summary>
+public sealed partial class SettingsView
+{
+    // ================================================================= Gatekeeper (trial)
+
+    TextBlock _gateState = null!;
+    StackPanel _gateHeld = null!, _gateLocked = null!;
+
+    void BuildGate()
+    {
+        var f = Section("Gatekeeper (trial)");
+        _gateState = Hint("Not checked yet.");
+        AutomationProperties.SetLiveSetting(_gateState, AutomationLiveSetting.Polite);
+        _gateHeld = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        _gateLocked = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        Row(f, "Pause and stop risky programs", new[]
+        {
+            "Works on programs in your own folders (Downloads, Desktop and so on), never on Windows, on installed programs in Program Files or on programs with a valid signature. **Watch only** changes nothing and writes in the log what it would have done. **Block** does two things. A program file rated High risk is stopped from being started; you can allow it again below. A program that starts is paused while it is scanned, for 3 seconds at most, and one rated High risk stays paused until you choose. Ellis notices a program a moment after it starts, so this is not a block before launch, and scripts are not stopped. Needs real-time protection and its watch on programs.",
+        }, Sel("gatekeeper", "Pause and stop risky programs", ("off", "Off"), ("watch", "Watch only"), ("block", "Block")),
+        _gateState, _gateHeld, _gateLocked);
+    }
+
+    /// <summary>A line of .rewind-files: the name (path as tooltip) and buttons.</summary>
+    static FrameworkElement FileLine(string path, string text, params UIElement[] right)
+    {
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var name = Ui.T(text, null, 13, wrap: false);
+        name.ToolTip = path;
+        name.VerticalAlignment = VerticalAlignment.Center;
+        g.Children.Add(name);
+        int c = 1;
+        foreach (var r in right)
+        {
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            if (r is FrameworkElement fe) { fe.Margin = new Thickness(8, 0, 0, 0); fe.VerticalAlignment = VerticalAlignment.Center; }
+            Grid.SetColumn(r, c++);
+            g.Children.Add(r);
+        }
+        var b = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 6, 0, 6), Child = g };
+        b.SetResourceReference(Border.BorderBrushProperty, "Line2");
+        return b;
+    }
+
+    async Task RenderGate()
+    {
+        var r = await S.Call("gate_status");
+        if (J.IsErr(r)) { _gateState.Text = J.ErrText(r); return; }
+        async void Act(string method, JsonNode? arg, string done)
+        {
+            var res = await S.Call(method, arg);
+            if (J.IsOk(res)) S.Notice("info", done);
+            else if (J.Str(res, "error") != "cancelled") S.Notice("medium", J.ErrText(res));
+            _ = RenderGate();
+        }
+        var held = J.Arr(r, "held").OfType<JsonObject>().ToList();
+        var locked = J.Arr(r, "locked").OfType<JsonObject>().ToList();
+        var mode = J.Str(r, "mode");
+        var parts = new List<string>();
+        if (mode == "off") parts.Add("Off.");
+        else if (!J.Bool(r, "realtime_on")) parts.Add("Real-time protection is off, so Gatekeeper is not running.");
+        else if (!J.Bool(r, "programs_watch")) parts.Add("The watch on programs that start is off, so Gatekeeper is not running.");
+        else parts.Add(mode == "block" ? "On: it pauses and stops risky programs." : "Watching only: nothing is paused or stopped. See the log (Activity) for what it would have done.");
+        if (J.Str(r, "error") is { Length: > 0 } err) parts.Add("It has a problem: " + err);
+        if (held.Count > 0) parts.Add(held.Count == 1 ? "One program is paused:" : held.Count + " programs are paused:");
+        else if (locked.Count > 0) parts.Add(locked.Count == 1 ? "One file is stopped from running:" : locked.Count + " files are stopped from running:");
+        _gateState.Text = string.Join(" ", parts);
+        _gateHeld.Children.Clear();
+        foreach (var p in held)
+        {
+            var name = J.Str(p, "name");
+            var pid = p["pid"]?.DeepClone();
+            _gateHeld.Children.Add(FileLine(J.Str(p, "path"), name + " (paused) · " + J.Str(p, "verdict"),
+                Small("Let it continue…", () => Act("gate_release", pid, name + " continues.")),
+                Small("Stop it…", () => Act("gate_end", pid, name + " was stopped."))));
+        }
+        _gateLocked.Children.Clear();
+        foreach (var fl in locked)
+        {
+            var path = J.Str(fl, "path");
+            var name = J.Str(fl, "name");
+            var verdict = J.Str(fl, "verdict") is { Length: > 0 } v ? v : J.Str(fl, "level");
+            _gateLocked.Children.Add(FileLine(path, (name != "" ? name : Fmt.BaseOf(path)) + " (cannot be started) · " + verdict,
+                Small("Allow it to run…", () => Act("gate_unlock", JsonValue.Create(path), "Windows can start " + (name != "" ? name : "the file") + " again."))));
+        }
+    }
+
+    // ================================================================= Rewind (trial)
+
+    TextBlock _rwState = null!, _rwPlan = null!, _rwNote = null!;
+    ComboBox _rwSpan = null!;
+    Button _rwLook = null!, _rwRestore = null!, _rwResume = null!, _rwClear = null!;
+    Border _rwOneRow = null!;
+    StackPanel _rwFiles = null!;
+    TextBox _rwFind = null!;
+
+    void BuildRewind()
+    {
+        var f = Section("Rewind (trial)");
+        Row(f, "Keep earlier versions of my documents and pictures", new[]
+        {
+            "While real-time protection is on, Ellis copies changed files from Documents, Desktop and Pictures into its own folder on this PC about every half hour, so they can be put back after ransomware. Nothing is sent anywhere. The copies are not encrypted and count toward the size below. Files kept only in the cloud and files over 256 MB are left out. Saving stops by itself when the ransomware watch raises an alarm. This is new: keep your backups or OneDrive version history as well.",
+        }, Chk("rewind", "Keep earlier versions of my documents and pictures"));
+        Row(f, "Disk space Rewind may use", new[]
+        {
+            "When it is full, versions replaced more than 7 days ago go first. The newest saved version of a file is never removed to make room.",
+        }, Sel("rewind_cap", "Disk space Rewind may use", ("1", "1 GB"), ("2", "2 GB"), ("5", "5 GB"), ("10", "10 GB"), ("20", "20 GB")));
+
+        _rwState = Hint("Not checked yet.");
+        AutomationProperties.SetLiveSetting(_rwState, AutomationLiveSetting.Polite);
+        _rwPlan = Hint("");
+        _rwPlan.Visibility = Visibility.Collapsed;
+        _rwSpan = new ComboBox { MinWidth = 110 };
+        AutomationProperties.SetName(_rwSpan, "How far back to go");
+        foreach (var (v, t) in new[] { (10, "10 minutes"), (60, "1 hour"), (1440, "1 day"), (10080, "7 days") })
+            _rwSpan.Items.Add(new ComboBoxItem { Content = t, Tag = v, IsSelected = v == 60 });
+        _rwSpan.SelectionChanged += (_, _) => { _rwRestore.Visibility = Visibility.Collapsed; _rwPlan.Visibility = Visibility.Collapsed; };
+        _rwLook = Small("See what can be put back", RewindLook);
+        _rwRestore = Small("Put back…", RewindRestore);
+        _rwResume = Small("Save again…", RewindResume);
+        _rwClear = Small("Delete saved versions…", RewindClear);
+        _rwRestore.Visibility = _rwResume.Visibility = _rwClear.Visibility = Visibility.Collapsed;
+        Row(f, "Saved versions", Array.Empty<string>(), Ui.Row(_rwSpan, _rwLook, _rwRestore, _rwResume, _rwClear), _rwState, _rwPlan);
+
+        _rwFiles = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        _rwNote = Hint("");
+        _rwNote.Visibility = Visibility.Collapsed;
+        _rwFind = new TextBox { Tag = "File name", MinWidth = 160, Width = 200 };
+        AutomationProperties.SetName(_rwFind, "Put back one file");
+        _rwFind.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) { e.Handled = true; RewindFind(); } };
+        _rwOneRow = Row(f, "Put back one file", new[]
+        {
+            "Type part of a file's name, pick which saved version you want, then press Put back. Windows asks you to confirm, and Ellis keeps what it replaces.",
+        }, Ui.Row(_rwFind, Small("Find", RewindFind)), _rwFiles, _rwNote);
+        _rwOneRow.Visibility = Visibility.Collapsed;
+    }
+
+    int RwSpan() => _rwSpan.SelectedItem is ComboBoxItem it ? (int)it.Tag : 60;
+
+    static string SecTime(JsonObject? o, string k) => Fmt.TimeOf(JsonValue.Create((J.Num(o, k) ?? 0) * 1000));
+
+    async Task RenderRewind()
+    {
+        var r = await S.Call("rewind_status");
+        if (J.IsErr(r)) { _rwState.Text = J.ErrText(r); return; }
+        bool exists = J.Bool(r, "exists"), on = J.Bool(r, "on");
+        var parts = new List<string>();
+        if (!exists) parts.Add(on ? "Nothing saved yet. The first run starts within a minute of real-time protection being on." : "Off. Nothing is saved.");
+        else parts.Add(Fmt.Num(J.Long(r, "files")) + " files, " + Fmt.Num(J.Long(r, "versions")) + " versions, " + Fmt.Human(J.Num(r, "used")) + " of " + Fmt.Human(J.Num(r, "cap")) + " used.");
+        if (on && !J.Bool(r, "realtime_on")) parts.Add("Real-time protection is off, so nothing new is being saved.");
+        if (J.Bool(r, "busy")) parts.Add("Saving now.");
+        else if ((J.Num(r, "last") ?? 0) != 0 && exists) parts.Add("Last saved " + SecTime(r as JsonObject, "last") + ".");
+        if (J.Bool(r, "frozen"))
+        {
+            var inc = J.Obj(r, "incident");
+            parts.Add("Saving stopped when the ransomware watch raised an alarm" + (inc != null ? " at " + SecTime(inc, "at") : "") + ". Time spans below count back from that alarm.");
+        }
+        if (J.Long(r, "full") > 0) parts.Add("Full: " + Fmt.Num(J.Long(r, "full")) + " changed files were not saved.");
+        if (exists && !on) parts.Add("Rewind is off; what was saved is kept until you delete it.");
+        _rwState.Text = string.Join(" ", parts);
+        var vis = exists ? Visibility.Visible : Visibility.Collapsed;
+        _rwLook.Visibility = vis;
+        _rwSpan.Visibility = vis;
+        _rwResume.Visibility = J.Bool(r, "frozen") ? Visibility.Visible : Visibility.Collapsed;
+        _rwClear.Visibility = vis;
+        _rwOneRow.Visibility = vis;
+        if (!exists) { _rwRestore.Visibility = Visibility.Collapsed; _rwPlan.Visibility = Visibility.Collapsed; }
+    }
+
+    void ShowPlan(string text) { _rwPlan.Visibility = Visibility.Visible; _rwPlan.Text = text; }
+
+    async void RewindLook()
+    {
+        var r = await S.Call("rewind_plan", RwSpan());
+        if (J.IsErr(r)) { ShowPlan(J.ErrText(r)); _rwRestore.Visibility = Visibility.Collapsed; return; }
+        long restore = J.Long(r, "restore");
+        var start = SecTime(r as JsonObject, "start");
+        var names = J.Arr(r, "sample").Take(8).Select(p => Fmt.BaseOf(p?.ToString())).ToList();
+        ShowPlan(restore > 0
+            ? Fmt.Num(restore) + " files changed since " + start + " have an earlier version (" + Fmt.Human(J.Num(r, "bytes")) + "): "
+              + string.Join(", ", names) + (restore > names.Count ? " and " + Fmt.Num(restore - names.Count) + " more" : "") + "."
+              + (J.Long(r, "no_version") > 0 ? " " + Fmt.Num(J.Long(r, "no_version")) + " changed files have no earlier version." : "")
+              + (J.Long(r, "changed_since") > 0 ? " " + Fmt.Num(J.Long(r, "changed_since")) + " files changed after the alarm are left alone." : "")
+              + " Nothing has been changed yet."
+            : "No file changed since " + start + " has an earlier version to put back.");
+        _rwRestore.Visibility = restore > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    async void RewindRestore()
+    {
+        var r = await S.Call("rewind_restore", RwSpan());
+        if (J.IsOk(r))
+        {
+            long failed = J.Long(r, "failed_count");
+            S.Notice(failed > 0 ? "medium" : "info", "Put back " + Fmt.Num(J.Long(r, "restored")) + " files."
+                + (failed > 0 ? " " + Fmt.Num(failed) + " could not be put back: " + string.Join("; ", J.Arr(r, "failed").Take(3).Select(x => x?.ToString() ?? "")) : ""));
+            _rwRestore.Visibility = Visibility.Collapsed;
+            _rwPlan.Visibility = Visibility.Collapsed;
+        }
+        else if (J.Str(r, "error") != "cancelled") S.Notice("medium", J.ErrText(r));
+        _ = RenderRewind();
+    }
+
+    async void RewindFind()
+    {
+        var r = await S.Call("rewind_files", _rwFind.Text.Trim());
+        if (J.IsErr(r)) { _rwFiles.Children.Clear(); _rwNote.Visibility = Visibility.Visible; _rwNote.Text = J.ErrText(r); return; }
+        var shown = J.Arr(r, "files").OfType<JsonObject>().Take(30).ToList();
+        _rwFiles.Children.Clear();
+        foreach (var fo in shown)
+        {
+            var path = J.Str(fo, "path");
+            var sel = new ComboBox { MinWidth = 150 };
+            AutomationProperties.SetName(sel, "Saved version of " + path);
+            foreach (var v in J.Arr(fo, "versions").OfType<JsonObject>())
+                sel.Items.Add(new ComboBoxItem { Content = DayTime(JsonValue.Create((J.Num(v, "taken") ?? 0) * 1000), false) + " · " + Fmt.Human(J.Num(v, "size")), Tag = v["taken"]?.DeepClone() });
+            if (sel.Items.Count > 0) sel.SelectedIndex = 0;
+            var btn = Small("Put back…", async () =>
+            {
+                if (sel.SelectedItem is not ComboBoxItem it) return;
+                var res = await S.Call("rewind_restore_one", path, ((JsonNode?)it.Tag)?.DeepClone());
+                if (J.IsOk(res)) { S.Notice("info", "Put back " + Fmt.BaseOf(path) + "."); RewindFind(); }
+                else if (J.Str(res, "error") != "cancelled") S.Notice("medium", J.ErrText(res));
+            });
+            var segs = path.Split('\\');
+            _rwFiles.Children.Add(FileLine(path, string.Join("\\", segs.Skip(Math.Max(0, segs.Length - 2))), sel, btn));
+        }
+        long total = J.Long(r, "total");
+        _rwNote.Visibility = Visibility.Visible;
+        _rwNote.Text = total == 0 ? "No saved file matches that."
+            : total > shown.Count ? "Showing the " + shown.Count + " most recently changed of " + Fmt.Num(total) + ". Type more of the name to narrow it down."
+            : total + (total == 1 ? " file." : " files.");
+    }
+
+    async void RewindResume()
+    {
+        var r = await S.Call("rewind_resume");
+        if (J.IsErr(r) && J.Str(r, "error") != "cancelled") S.Notice("medium", J.ErrText(r));
+        _ = RenderRewind();
+    }
+
+    async void RewindClear()
+    {
+        var r = await S.Call("rewind_clear");
+        if (J.IsOk(r)) S.Notice("info", "All saved versions were deleted and Rewind is off.");
+        else if (J.Str(r, "error") != "cancelled") S.Notice("medium", J.ErrText(r));
+        _ = RenderRewind();
+    }
+
+    // ================================================================= Updates
+
+    TextBlock _updStatus = null!, _updNotesText = null!;
+    Button _updCheck = null!, _updInstall = null!;
+    Expander _updNotes = null!;
+    bool _updChecking;
+    int? _updPct;
+    string _updError = "";
+
+    void BuildUpdates()
+    {
+        var f = Section("Updates");
+        _updStatus = Status();
+        _updCheck = Small("Check for updates", UpdateCheck);
+        _updInstall = Small("Update now", UpdateInstall, primary: true);
+        _updInstall.ToolTip = "Opens the release page on GitHub, where you can download the new version.";
+        _updInstall.Visibility = Visibility.Collapsed;
+        var ctl = new StackPanel();
+        _updStatus.Margin = new Thickness(0, 0, 0, 8);
+        ctl.Children.Add(_updStatus);
+        ctl.Children.Add(Ui.Row(_updCheck, _updInstall));
+        Row(f, "Ellis version", new[]
+        {
+            "Checks the official Ellis releases on GitHub. An update is downloaded only when you choose, and Setup runs only after the installer matches the SHA-256 published with that release. GitHub sees your internet address; nothing about your files is sent.",
+        }, ctl);
+        Row(f, "Check automatically", new[]
+        {
+            "Once a day while Ellis is running. It waits while you are on mobile data or a metered connection, on battery saver, in a full-screen game or video, or while a scan runs. **Install automatically** updates silently only if you have already agreed to the same rules; if a new version changes them, Setup opens so you can read them first. Before installing, Ellis checks that the download is the file in the official GitHub release (its SHA-256). It cannot check who published that release, because Ellis is not code-signed, so anyone who took over the project's GitHub account could publish an update. **Tell me** leaves the decision with you.",
+        }, Sel("update_check", "Check automatically", ("off", "Off"), ("notify", "Tell me"), ("auto", "Install automatically")));
+        _updNotesText = new TextBlock { TextWrapping = TextWrapping.Wrap, FontFamily = Ui.Mono, FontSize = 12, Margin = new Thickness(10) };
+        _updNotesText.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+        var box = new Border { BorderThickness = new Thickness(1), Margin = new Thickness(0, 10, 0, 0), Child = new ScrollViewer { Content = _updNotesText, MaxHeight = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
+        box.SetResourceReference(Border.BackgroundProperty, "Paper");
+        box.SetResourceReference(Border.BorderBrushProperty, "Line");
+        _updNotes = new Expander { Header = Ui.T("What's new", null, 13, "Rust"), Content = box, Margin = new Thickness(0, 12, 0, 4), Visibility = Visibility.Collapsed };
+        f.Children.Add(_updNotes);
+    }
+
+    void RenderUpdate()
+    {
+        if (S.State == null) return;
+        var u = J.Obj(S.State, "update");
+        var info = J.Obj(u, "info");
+        bool busy = J.Bool(u, "busy");
+        _updCheck.IsEnabled = !busy;
+        _updCheck.Content = _updChecking ? "Checking…" : "Check for updates";
+        bool newer = info != null && J.Bool(info, "newer");
+        _updInstall.Visibility = newer && J.Bool(info, "can_install") ? Visibility.Visible : Visibility.Collapsed;
+        _updInstall.IsEnabled = !busy;
+        _updInstall.Content = J.Bool(u, "busy") ? (_updPct != null ? "Downloading… " + _updPct + "%" : "Downloading…") : "Update now";
+        var t = _updStatus;
+        t.Inlines.Clear();
+        t.Inlines.Add(new Run("This is Ellis " + J.Str(S.State, "version") + "."));
+        if (info != null && J.Bool(info, "ok") && newer)
+        {
+            t.Inlines.Add(new Run(" Ellis " + J.Str(info, "latest") + " is available."));
+            if (!J.Bool(info, "can_install"))
+            {
+                t.Inlines.Add(new Run(" "));
+                var link = new Hyperlink(new Run("Open the release page")) { Cursor = System.Windows.Input.Cursors.Hand };
+                link.SetResourceReference(TextElement.ForegroundProperty, "Rust");
+                link.Click += async (_, _) => { var r = await S.Call("open_release_page"); if (J.IsErr(r)) { _updError = J.ErrText(r); RenderUpdate(); } };
+                t.Inlines.Add(link);
+                t.Inlines.Add(new Run("."));
+            }
+        }
+        else if (info != null && J.Bool(info, "ok")) t.Inlines.Add(new Run(" It is up to date."));
+        if (J.Str(u, "checked") is { Length: > 0 })
+        {
+            t.Inlines.Add(new LineBreak());
+            t.Inlines.Add(Colored("Last checked " + DayTime(u!["checked"], false) + ".", "Ink3"));
+        }
+        if (_updError != "") { t.Inlines.Add(new LineBreak()); t.Inlines.Add(Colored(_updError, "Critical")); }
+        var notes = J.Str(info, "notes");
+        _updNotes.Visibility = newer && notes != "" ? Visibility.Visible : Visibility.Collapsed;
+        _updNotesText.Text = notes;
+    }
+
+    async void UpdateCheck()
+    {
+        _updChecking = true;
+        _updError = "";
+        RenderUpdate();
+        var r = await S.Call("update_check");
+        _updChecking = false;
+        if (J.IsErr(r)) _updError = "Could not check: " + J.ErrText(r);
+        else if (S.State != null)
+        {
+            var u = (J.Obj(S.State, "update")?.DeepClone() as JsonObject) ?? new JsonObject();
+            u["info"] = r.DeepClone();
+            u["checked"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+            S.State["update"] = u;
+        }
+        RenderUpdate();
+    }
+
+    /// <summary>updateInstall() in app.js: the engine downloads Ellis-Setup-&lt;version&gt;.exe from the release, checks its
+    /// SHA-256 against the release's SHA256.txt, and starts it. Setup shows the rules, closes Ellis and installs.</summary>
+    async void UpdateInstall()
+    {
+        var info = J.Obj(J.Obj(S.State, "update"), "info");
+        if (info == null || !J.Bool(info, "newer")) return;
+        var ok = await Ui.Confirm("Update to Ellis " + J.Str(info, "latest") + "?", new object?[]
+        {
+            "Ellis downloads the installer from GitHub and checks it against the SHA-256 published with the release. Then Setup opens: it shows the rules, closes Ellis, and installs the update. Your settings, quarantine and history are kept.",
+        }, "Download and update");
+        if (!ok) return;
+        _updError = "";
+        _updPct = null;
+        if (S.State != null && J.Obj(S.State, "update") is JsonObject u0) u0["busy"] = true;
+        RenderUpdate();
+        var r = await S.Call("update_install");
+        _updPct = null;
+        if (J.IsErr(r)) _updError = J.ErrText(r);
+        else S.Notice("low", "Setup for Ellis " + J.Str(r, "version") + " is opening. Follow its steps to finish the update.");
+        RenderUpdate();
+    }
+
+    // ================================================================= Threat lists and keys
+
+    TextBlock _intelStatus = null!;
+    Button _intelBtn = null!;
+    bool _intelBusy;
+    readonly Dictionary<string, KeyRow> _keys = new();
+
+    void BuildIntel()
+    {
+        var f = Section("Threat lists and keys");
+        Pending.Names["mb_key"] = "abuse.ch Auth-Key";
+        Pending.Names["vt_key"] = "VirusTotal API key";
+        _keys["mb_key"] = new KeyRow("mb_key", "abuse.ch Auth-Key");
+        Row(f, "abuse.ch Auth-Key", new[]
+        {
+            "Optional and free from auth.abuse.ch. Turns on the threat lists below and MalwareBazaar look-ups. Stored encrypted by Windows for your user account.",
+        }, _keys["mb_key"].Root);
+
+        _intelStatus = Status();
+        _intelStatus.Margin = new Thickness(0, 0, 0, 8);
+        _intelBtn = Small("Update now", IntelUpdate);
+        var ctl = new StackPanel();
+        ctl.Children.Add(_intelStatus);
+        ctl.Children.Add(Ui.Row(_intelBtn));
+        Row(f, "Threat lists", new[]
+        {
+            "The newest malware fingerprints (MalwareBazaar), malware links (URLhaus), and malware sites and control servers with the family's name (ThreatFox). Scans, Check a link and real-time protection use them. Only the lists are downloaded. abuse.ch sees your key and internet address; nothing about your files is sent.",
+        }, ctl);
+        Row(f, "Update threat lists automatically", new[]
+        {
+            "Every 6 hours while Ellis is running, starting 5 minutes after it opens. It waits while you are on mobile data or a metered connection, on battery saver, in a full-screen game or video, or while a scan runs.",
+        }, Chk("auto_intel", "Update threat lists automatically"));
+        _keys["vt_key"] = new KeyRow("vt_key", "VirusTotal API key");
+        Row(f, "VirusTotal API key", new[]
+        {
+            "Optional. A free personal key from virustotal.com, used by Online reputation look-ups. Free keys are for personal, non-commercial use only (4 look-ups a minute, 500 a day). VirusTotal sees the fingerprints you look up.",
+        }, _keys["vt_key"].Root);
+    }
+
+    void RenderIntel()
+    {
+        if (S.State == null) return;
+        var s = J.Obj(S.State, "settings");
+        var it = J.Obj(S.State, "intel");
+        bool has = J.Bool(s, "has_mb_key");
+        _intelBtn.IsEnabled = has && !_intelBusy;
+        _intelBtn.Content = _intelBusy ? "Updating…" : "Update now";
+        var t = _intelStatus;
+        t.Inlines.Clear();
+        bool updated = it?["updated"] is JsonValue uv && !(uv.TryGetValue(out string? us) && string.IsNullOrEmpty(us));
+        if (!has) t.Inlines.Add(new Run("Add your abuse.ch key above (and apply it) to turn this on."));
+        else if (updated)
+        {
+            long dom = J.Long(it, "domains"), c2 = J.Long(it, "c2");
+            t.Inlines.Add(new Run(Fmt.Num(J.Long(it, "hashes")) + " malware fingerprints, " + Fmt.Num(J.Long(it, "urls")) + " malware links"
+                + (dom > 0 || c2 > 0 ? ", " + Fmt.Num(dom) + " malware sites and " + Fmt.Num(c2) + " control servers" : "")
+                + " on file. Updated " + DayTime(it!["updated"], false) + "."));
+        }
+        else t.Inlines.Add(new Run("Not downloaded yet. Press Update now, or tick it in the daily check."));
+        if (J.Str(it, "error") is { Length: > 0 } err) { t.Inlines.Add(new LineBreak()); t.Inlines.Add(Colored("Last try: " + err, "Critical")); }
+        var feeds = J.Obj(it, "feeds");
+        if (has && feeds != null && feeds.Count > 0)
+        {
+            t.Inlines.Add(new LineBreak());
+            int i = 0;
+            foreach (var (name, fn) in feeds)
+            {
+                if (i++ > 0) t.Inlines.Add(new Run(" · "));
+                var fe = J.Str(fn, "error");
+                var okv = fn is JsonObject fo ? fo["ok"] : null;
+                bool okSet = okv is JsonValue ov && !(ov.TryGetValue(out bool ob) && !ob) && !(ov.TryGetValue(out string? os) && string.IsNullOrEmpty(os));
+                t.Inlines.Add(Colored(name + ": " + (fe != "" ? "failed (" + fe + ")" : okSet ? "OK " + DayTime(okv, false) : "not yet"), fe != "" ? "Critical" : "Ink3"));
+            }
+        }
+    }
+
+    async void IntelUpdate()
+    {
+        _intelBusy = true;
+        RenderIntel();
+        var r = await S.Call("intel_update");
+        _intelBusy = false;
+        if (S.State != null && r is JsonObject ro && ro.ContainsKey("hashes"))
+        {
+            var it = new JsonObject
+            {
+                ["hashes"] = ro["hashes"]?.DeepClone(), ["urls"] = ro["urls"]?.DeepClone(), ["updated"] = ro["updated"]?.DeepClone(),
+                ["checked"] = ro["checked"]?.DeepClone(), ["error"] = J.Str(ro, "error"),
+            };
+            foreach (var k in new[] { "domains", "c2", "feeds" }) if (ro[k] != null) it[k] = ro[k]!.DeepClone();
+            S.State["intel"] = it;
+        }
+        RenderIntel();
+        if (J.IsErr(r)) S.Notice("medium", "Could not update the threat lists: " + J.ErrText(r));
+        else S.Notice("low", "Threat lists updated: " + Fmt.Num(J.Long(r, "hashes")) + " malware fingerprints and " + Fmt.Num(J.Long(r, "urls")) + " malware links on file.");
+    }
+
+    /// <summary>An API key row (renderKeyRow): the key never comes back from Ellis. Typing stages a new key, Show
+    /// reveals what was typed, Remove stages '' (forget the saved key).</summary>
+    sealed class KeyRow
+    {
+        readonly string _k;
+        readonly PasswordBox _pw = new() { FontFamily = Ui.Mono, FontSize = 12 };
+        readonly TextBox _tb = new() { FontFamily = Ui.Mono, FontSize = 12, Visibility = Visibility.Collapsed };
+        readonly TextBlock _ph = new() { Margin = new Thickness(9, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 12 };
+        readonly Button _show, _remove;
+        bool _guard, _revealed;
+        public readonly FrameworkElement Root;
+
+        public KeyRow(string k, string label)
+        {
+            _k = k;
+            AutomationProperties.SetName(_pw, label);
+            AutomationProperties.SetName(_tb, label);
+            _ph.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
+            _pw.PasswordChanged += (_, _) =>
+            {
+                if (_guard) return;
+                _guard = true; _tb.Text = _pw.Password; _guard = false;
+                Pending.Stage(_k, _pw.Password.Trim());
+                Placeholder();
+            };
+            _tb.TextChanged += (_, _) =>
+            {
+                if (_guard) return;
+                _guard = true; _pw.Password = _tb.Text; _guard = false;
+                Pending.Stage(_k, _tb.Text.Trim());
+                Placeholder();
+            };
+            _show = Ui.Btn("Show", () => Reveal(!_revealed, true), "BtnSmall");
+            _remove = Ui.Btn("Remove", () => { Pending.Items[_k] = JsonValue.Create(""); NudgePending(); }, "BtnSmall");
+            _remove.Visibility = Visibility.Collapsed;
+            var g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 120 });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.Children.Add(_pw);
+            g.Children.Add(_tb);
+            g.Children.Add(_ph);
+            _show.Margin = new Thickness(6, 0, 0, 0);
+            _remove.Margin = new Thickness(6, 0, 0, 0);
+            Grid.SetColumn(_show, 1);
+            Grid.SetColumn(_remove, 2);
+            g.Children.Add(_show);
+            g.Children.Add(_remove);
+            Root = g;
+        }
+
+        void Reveal(bool show, bool focus)
+        {
+            _revealed = show;
+            _pw.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+            _tb.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            _show.Content = show ? "Hide" : "Show";
+            AutomationProperties.SetItemStatus(_show, show ? "pressed" : "");
+            if (focus) { if (show) { _tb.Focus(); _tb.CaretIndex = _tb.Text.Length; } else _pw.Focus(); }
+        }
+
+        void Placeholder() => _ph.Visibility = _pw.Password.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        public void Render()
+        {
+            bool pending = Pending.Items.TryGetValue(_k, out var v);
+            var sv = v is JsonValue jv && jv.TryGetValue(out string? s) ? s ?? "" : "";
+            bool removing = pending && sv == "";
+            var staged = pending ? sv : "";
+            bool focused = _pw.IsKeyboardFocusWithin || _tb.IsKeyboardFocusWithin;
+            if ((!focused || staged == "") && _pw.Password != staged)       // once applied, the key leaves the box even if it has focus
+            {
+                _guard = true; _pw.Password = staged; _tb.Text = staged; _guard = false;
+            }
+            if (staged == "" && _revealed) Reveal(false, false);
+            bool has = Pending.HasKey(_k);
+            _ph.Text = removing ? "Will be removed when you apply" : has ? "Saved and hidden. Type a new key to replace it." : "";
+            Placeholder();
+            _remove.Visibility = has && !removing ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    // ================================================================= Allowed files and folders
+
+    StackPanel _allowList = null!;
+
+    void BuildAllowed()
+    {
+        var f = Section("Allowed files and folders");
+        _allowList = new StackPanel();
+        var ctl = new StackPanel();
+        ctl.Children.Add(new ScrollViewer { Content = _allowList, MaxHeight = 220, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Margin = new Thickness(0, 0, 0, 8) });
+        ctl.Children.Add(Ui.Row(Small("Allow a folder…", AllowFolder)));
+        Row(f, "Trusted by you", new[]
+        {
+            "Scans and real-time protection treat these as clean. A file is trusted by its fingerprint, so if it changes it is checked again. To allow a file, select it in scan results and press Allow.",
+        }, ctl);
+
+        _launchers = new TextBox { Tag = "Example, Inc.", MaxLength = 512 };
+        AutomationProperties.SetName(_launchers, "Trusted command launchers");
+        Pending.Names["trusted_launchers"] = "Trusted command launchers";
+        _launchers.TextChanged += (_, _) => { if (!_sync) Pending.Stage("trusted_launchers", _launchers.Text.Trim()); };
+        Row(f, "Trusted command launchers", new[]
+        {
+            "Optional. Signer names of programs you trust to run commands, such as a coding assistant you use, exactly as Windows shows them, separated by \";\". A Medium \"suspicious command\" alert from them shows as Info instead. Commands that tamper with antivirus, delete backups, read saved logins, add a user or clear logs are always shown at their real level. Empty by default.",
+        }, _launchers);
+    }
+
+    void RenderAllowed()
+    {
+        _allowList.Children.Clear();
+        var list = J.Arr(S.State, "allowed").OfType<JsonObject>().ToList();
+        if (list.Count == 0) { _allowList.Children.Add(Ui.T("Nothing allowed yet.", null, 12, "Ink3")); return; }
+        foreach (var x in list)
+        {
+            var g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var kind = new TextBlock { Text = J.Str(x, "kind") == "folder" ? "FOLDER" : "FILE", FontFamily = Ui.Mono, FontSize = 10.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), MinWidth = 48 };
+            kind.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
+            g.Children.Add(kind);
+            var path = J.Str(x, "path");
+            var p = Ui.Mid(path, true);
+            p.ToolTip = path + (J.Str(x, "sha256") is { Length: > 0 } sha ? "\nSHA-256 " + sha : "");
+            p.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(p, 1);
+            g.Children.Add(p);
+            var rm = Ui.Link("Remove", () => AllowRemove(x));
+            rm.Margin = new Thickness(8, 0, 0, 0);
+            Grid.SetColumn(rm, 2);
+            g.Children.Add(rm);
+            var b = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 4, 0, 4), Child = g };
+            b.SetResourceReference(Border.BorderBrushProperty, "Line2");
+            _allowList.Children.Add(b);
+        }
+    }
+
+    async void AllowRemove(JsonObject x)
+    {
+        var r = await S.Call("allow_remove", x["id"]?.DeepClone());
+        if (J.IsErr(r)) { S.Notice("medium", "Could not remove it: " + J.ErrText(r)); return; }
+        if (S.State != null) S.State["allowed"] = r["allowed"]?.DeepClone();
+        RenderAllowed();
+        S.Notice("info", Fmt.BaseOf(J.Str(x, "path")) + " is no longer allowed. It is checked again from the next scan.");
+    }
+
+    async void AllowFolder()
+    {
+        var r = await S.Call("allow_folder");
+        if (J.IsErr(r)) { if (J.Str(r, "error") != "cancelled") S.Notice("medium", "Could not allow the folder: " + J.ErrText(r)); return; }
+        if (S.State != null) S.State["allowed"] = r["allowed"]?.DeepClone();
+        RenderAllowed();
+        S.Notice("low", "Allowed the folder " + J.Str(J.Obj(r, "entry"), "path") + ".");
+    }
+
+    // ================================================================= Appearance
+
+    RadioButton _themeModern = null!, _themeLegacy = null!;
+
+    void BuildAppearance()
+    {
+        var f = Section("Appearance");
+        _themeModern = ThemeRadio("modern", "Modern");
+        _themeLegacy = ThemeRadio("legacy", "Legacy");
+        var pick = new StackPanel { Orientation = Orientation.Horizontal };
+        _themeModern.Margin = new Thickness(0, 0, 16, 0);
+        pick.Children.Add(_themeModern);
+        pick.Children.Add(_themeLegacy);
+        AutomationProperties.SetName(pick, "Look");
+        Row(f, "Look", new[]
+        {
+            "Modern is dark and compact. Legacy is the original paper look, which follows Windows light or dark mode. This one changes straight away.",
+        }, pick);
+    }
+
+    RadioButton ThemeRadio(string value, string name)
+    {
+        var sp = new StackPanel();
+        sp.Children.Add(ThemePreview(value == "modern"));
+        var t = Ui.T(name, null, 13, "Ink2");
+        t.Margin = new Thickness(1, 6, 0, 0);
+        sp.Children.Add(t);
+        var rb = new RadioButton { Content = sp, GroupName = "settings-ui-theme", Tag = value };
+        AutomationProperties.SetName(rb, name);
+        rb.Checked += (_, _) =>
+        {
+            t.SetResourceReference(TextBlock.ForegroundProperty, "Ink"); t.FontWeight = FontWeights.SemiBold;
+            if (!_sync) Pending.Stage("ui_theme", value);       // like every other setting, the new look waits for Apply changes
+        };
+        rb.Unchecked += (_, _) => { t.SetResourceReference(TextBlock.ForegroundProperty, "Ink2"); t.FontWeight = FontWeights.Normal; };
+        return rb;
+    }
+
+    /// <summary>The little drawings of each look (.tp-modern / .tp-legacy). Fixed colours: they show the other look too.</summary>
+    static FrameworkElement ThemePreview(bool modern)
+    {
+        static SolidColorBrush B(string hex) => (SolidColorBrush)new BrushConverter().ConvertFromString(hex)!;
+        var c = new Canvas { Width = 126, Height = 70, ClipToBounds = true };
+        void R(double l, double t, double w, double h, string fill)
+        {
+            var r = new System.Windows.Shapes.Rectangle { Width = w, Height = h, Fill = B(fill) };
+            Canvas.SetLeft(r, l); Canvas.SetTop(r, t); c.Children.Add(r);
+        }
+        if (modern)
+        {
+            c.Background = B("#0e1012");
+            R(0, 0, 26, 70, "#15181b"); R(26, 0, 1, 70, "#2a3036"); R(0, 14, 2, 6, "#ff7a2f");
+            R(27, 0, 99, 9, "#15181b"); R(27, 9, 99, 1, "#2a3036");
+            var dot = new System.Windows.Shapes.Ellipse { Width = 3, Height = 3, Fill = B("#3fd68a") };
+            Canvas.SetLeft(dot, 32); Canvas.SetTop(dot, 3); c.Children.Add(dot);
+            R(33, 17, 40, 6, "#e4e8eb");
+            R(33, 29, 86, 6, "#2a3036"); R(33, 29, 52, 6, "#ff7a2f");
+            R(33, 46, 80, 2, "#2a3036"); R(33, 54, 56, 2, "#2a3036");
+        }
+        else
+        {
+            c.Background = B("#f6f4ef");
+            R(26, 0, 1, 70, "#dcd8cf"); R(0, 14, 2, 6, "#b4471f");
+            var big = new TextBlock { Text = "74", FontSize = 20, FontWeight = FontWeights.SemiBold, Foreground = B("#1d1d1b"), FontFamily = (FontFamily)Application.Current.Resources["FDisplay"] };
+            Canvas.SetLeft(big, 34); Canvas.SetTop(big, 5); c.Children.Add(big);
+            R(64, 22, 52, 1, "#8a877f"); R(100, 17, 2, 6, "#b4471f");
+            R(34, 40, 82, 1, "#dcd8cf"); R(34, 48, 82, 1, "#dcd8cf");
+            R(34, 58, 50, 2, "#b4471f");
+        }
+        return new Border { BorderThickness = new Thickness(1), BorderBrush = B(modern ? "#2a3036" : "#dcd8cf"), CornerRadius = new CornerRadius(2), Child = c, ClipToBounds = true };
+    }
+
+    void RenderThemePick()
+    {
+        var shown = Pending.Items.ContainsKey("ui_theme") ? Pending.CurStr("ui_theme") : (Theme.IsModern ? "modern" : "legacy");
+        bool was = _sync;
+        _sync = true;
+        _themeModern.IsChecked = shown != "legacy";
+        _themeLegacy.IsChecked = shown == "legacy";
+        _sync = was;
+    }
+
+    // ================================================================= Data
+
+    TextBox _appDir = null!, _log = null!;
+    Button _showLog = null!;
+
+    void BuildData()
+    {
+        var f = Section("Data");
+        _appDir = new TextBox { IsReadOnly = true, Height = double.NaN, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0), FontFamily = Ui.Mono, FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetName(_appDir, "Data folder");
+        _showLog = Small("Show recent log", ToggleLog);
+        var ctl = new StackPanel();
+        _appDir.Margin = new Thickness(0, 0, 0, 8);
+        ctl.Children.Add(_appDir);
+        ctl.Children.Add(Ui.Row(Small("Open folder", () => OpenFolder("data")), Small("Open log file", () => OpenFolder("log")), _showLog));
+        Row(f, "Data folder", new[] { "Settings, the event log, quarantine, the allow list, threat lists and hardening scripts." }, ctl);
+        _log = new TextBox
+        {
+            IsReadOnly = true, Height = double.NaN, MaxHeight = 280, FontFamily = Ui.Mono, FontSize = 12, Padding = new Thickness(8),
+            TextWrapping = TextWrapping.NoWrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalContentAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 12, 0, 0), Visibility = Visibility.Collapsed,
+        };
+        AutomationProperties.SetName(_log, "Recent log");
+        f.Children.Add(_log);
+        Row(f, "Settings file", new[]
+        {
+            "Save these settings to a file, or load them from one, for example to set up another PC the same way. API keys and the allow list are never included.",
+        }, Ui.Row(Small("Export settings…", ExportSettings), Small("Import settings…", ImportSettings)));
+    }
+
+    async void OpenFolder(string which)
+    {
+        var r = await S.Call("open_folder", which);
+        if (J.IsErr(r)) S.Notice("medium", "Could not open the folder: " + J.ErrText(r));
+    }
+
+    async void ToggleLog()
+    {
+        if (_log.Visibility == Visibility.Visible)
+        {
+            _log.Visibility = Visibility.Collapsed;
+            _showLog.Content = "Show recent log";
+            AutomationProperties.SetItemStatus(_showLog, "collapsed");
+            return;
+        }
+        var r = await S.Call("read_log", 200);
+        _log.Text = r is JsonArray a ? (a.Count > 0 ? string.Join("\n", a.Select(x => x?.ToString() ?? "")) : "The log is empty.") : "Could not read the log: " + J.ErrText(r);
+        _log.Visibility = Visibility.Visible;
+        _showLog.Content = "Hide log";
+        AutomationProperties.SetItemStatus(_showLog, "expanded");
+        _log.UpdateLayout();
+        _log.ScrollToEnd();
+    }
+
+    async void ExportSettings()
+    {
+        var r = await S.Call("settings_export");
+        if (J.IsOk(r)) S.Notice("info", "Settings saved to " + J.Str(r, "path") + ". API keys and the allow list are not in the file.");
+        else if (J.Str(r, "error") != "cancelled") S.Notice("medium", J.ErrText(r));
+    }
+
+    static string SettingWord(JsonNode? v)
+    {
+        if (v is JsonValue jv)
+        {
+            if (jv.TryGetValue(out bool b)) return b ? "on" : "off";
+            if (jv.TryGetValue(out string? s)) return s == "" ? "(empty)" : s ?? "";
+        }
+        return v?.ToJsonString() ?? "null";
+    }
+
+    static readonly Regex Weaker = new("^(realtime|rt_|defender|auto_quarantine|tripwire|notify|auto_intel)");
+
+    async void ImportSettings()
+    {
+        var r = await S.Call("settings_import_pick");
+        if (J.IsErr(r)) { if (J.Str(r, "error") != "cancelled") S.Notice("medium", J.ErrText(r)); return; }
+        var changes = J.Arr(r, "changes").OfType<JsonArray>().ToList();
+        var skipped = J.Arr(r, "skipped");
+        if (changes.Count == 0) { S.Notice("info", "That file has the same settings you already use, so nothing was changed."); return; }
+        var weaker = changes.Where(c => c.Count > 2 && c[2] is JsonValue nv && nv.TryGetValue(out bool b) && !b && Weaker.IsMatch(c[0]?.ToString() ?? "")).ToList();
+        var list = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
+        foreach (var c in changes.Take(40))
+        {
+            var t = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13, Margin = new Thickness(0, 1, 0, 1) };
+            t.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+            t.Inlines.Add(new Run(c.Count > 0 ? c[0]?.ToString() ?? "" : "") { FontFamily = Ui.Mono, FontSize = 12 });
+            t.Inlines.Add(new Run(" " + SettingWord(c.Count > 1 ? c[1] : null) + " → " + SettingWord(c.Count > 2 ? c[2] : null)));
+            list.Children.Add(t);
+        }
+        var ok = await Ui.Confirm("Change " + Fmt.Plural(changes.Count, "setting") + " from this file?", new object?[]
+        {
+            weaker.Count > 0 ? Ui.P("This file switches " + Fmt.Plural(weaker.Count, "protection") + " off. Only go on if that is what you want.", "Critical") : null,
+            list,
+            skipped.Count > 0 ? Ui.P(Fmt.Plural(skipped.Count, "entry", "entries") + " in the file will be ignored (not a setting this version knows, or not a valid value).", "Ink3") : null,
+        }, "Change settings", danger: weaker.Count > 0, focusCancel: true);
+        if (!ok) return;
+        var a = await S.Call("settings_import_apply");
+        if (J.IsErr(a)) { S.Notice("medium", J.ErrText(a)); return; }
+        await S.RefreshState();
+        S.Mark("settings", "realtime", "side", "overview");
+        var failed = J.Arr(a, "failed").Select(x => x?.ToString() ?? "").ToList();
+        S.Notice(failed.Count > 0 ? "medium" : "info", Fmt.Plural(J.Arr(a, "applied").Count, "setting") + " changed." + (failed.Count > 0 ? " Not changed: " + string.Join(", ", failed) + "." : ""));
+    }
+
+    // ================================================================= About
+
+    StackPanel _aboutFacts = null!;
+    TextBox _licences = null!;
+    bool _aboutLoaded;
+
+    void BuildAbout()
+    {
+        _page.Children.Add(Ui.HSec("About", new Thickness(0, 32, 0, 10)));
+        _aboutFacts = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
+        _page.Children.Add(_aboutFacts);
+        TextBlock Indep(string text)
+        {
+            var t = Ui.T(text, null, 12, "Ink2");
+            t.MaxWidth = 520;
+            t.HorizontalAlignment = HorizontalAlignment.Left;
+            t.Margin = new Thickness(0, 0, 0, 14);
+            return t;
+        }
+        _page.Children.Add(Indep("Ellis is free software under the GNU General Public License v3.0 or later, and comes with no warranty. It is a second opinion, not a replacement for your antivirus: keep Microsoft Defender switched on. You use it at your own risk, under the terms of use in TERMS.txt in the install folder. Microsoft, Microsoft Defender and Windows are trademarks of the Microsoft group of companies; Ellis is not affiliated with or endorsed by Microsoft."));
+        var docs = Ui.Row(Small("Terms of use", () => OpenDoc("terms")), Small("Privacy", () => OpenDoc("privacy")), Small("How ratings work", () => OpenDoc("detections")));
+        docs.Margin = new Thickness(0, 0, 0, 14);
+        _page.Children.Add(docs);
+        _page.Children.Add(Indep("The buddy in the sidebar, on the scan screen and in the opening animation is Akari, a character made for Ellis by its author with ChatGPT image generation. The tick logo is original too."));
+        _page.Children.Add(Indep("Ellis is named after James Ellis, the British engineer who worked out public-key encryption in secret in 1970, years before it was reinvented in public. The app has no connection to him or his family."));
+        _licences = new TextBox
+        {
+            IsReadOnly = true, Height = double.NaN, MaxHeight = 320, FontFamily = Ui.Mono, FontSize = 12, Padding = new Thickness(8), Text = "",
+            TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalContentAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 10, 0, 0),
+        };
+        AutomationProperties.SetName(_licences, "Licences");
+        var lic = new Expander { Header = Ui.T("Licences", null, 13, "Rust"), Content = _licences, HorizontalAlignment = HorizontalAlignment.Stretch };
+        _page.Children.Add(lic);
+    }
+
+    async void OpenDoc(string which)
+    {
+        var r = await S.Call("open_doc", which);
+        if (J.IsErr(r) && J.Str(r, "error") != "cancelled") S.Notice("medium", J.ErrText(r));
+    }
+
+    /// <summary>loadAbout(): once, when the page is first opened.</summary>
+    async Task LoadAbout()
+    {
+        if (_aboutLoaded) return;
+        var a = await S.Call("about");
+        if (a is not JsonObject ao || J.IsErr(ao)) return;
+        _aboutLoaded = true;
+        var rows = new List<(string, object)>();
+        void Add(string k, string? v) { if (!string.IsNullOrEmpty(v)) rows.Add((k, v)); }
+        static string? NumOr(JsonNode? n, string suffix = "") =>
+            n is JsonValue v && v.TryGetValue(out double d) ? Fmt.Num(d) + suffix : n is JsonValue sv && sv.TryGetValue(out string? s) ? s : n?.ToJsonString();
+        Add("Version", J.Str(ao, "version"));
+        Add("Detection rules", NumOr(ao["engine_rules"]));
+        Add("Known-bad list", NumOr(ao["known_bad_entries"], " entries"));
+        Add("Python", J.Str(ao, "python"));
+        Add("Publisher", "Ellis");
+        _aboutFacts.Children.Clear();
+        _aboutFacts.Children.Add(Ui.Facts(rows, 150));
+        _licences.Text = J.Str(ao, "licenses_text") is { Length: > 0 } lt ? lt : "No licence text available.";
+    }
+}

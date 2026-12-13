@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- SPDX-License-Identifier: GPL-3.0-or-later. Copyright (C) 2026 Riza Karlsen -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>Ellis</AssemblyName>
+    <RootNamespace>Ellis</RootNamespace>
+    <ApplicationIcon>Resources\ellis.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Product>Ellis</Product>
+    <AssemblyTitle>Ellis</AssemblyTitle>
+    <Description>Ellis</Description>
+    <Company>Riza Karlsen</Company>
+    <Authors>Riza Karlsen</Authors>
+    <Copyright>Copyright (C) 2026 Riza Karlsen. GPL-3.0-or-later.</Copyright>
+    <Version>1.7.0</Version>
+    <AssemblyVersion>1.7.0.0</AssemblyVersion>
+    <FileVersion>1.7.0.0</FileVersion>
+    <InformationalVersion>1.7.0</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <TieredPGO>true</TieredPGO>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\engine.zip" LogicalName="engine.zip" />
+    <EmbeddedResource Include="Resources\setup-rules.json" LogicalName="setup-rules.json" />
+    <Resource Include="Resources\akari\**\*.png" />
+    <Resource Include="Resources\ellis.ico" />
+    <Resource Include="Resources\ellis-256.png" />
+  </ItemGroup>
+</Project>

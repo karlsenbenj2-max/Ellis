@@ -1,4 +1,4 @@
-Ellis 1.6.0 - licences and notices
+Ellis 1.7.0 - licences and notices
 =======================================
 
 ELLIS
@@ -286,6 +286,20 @@ and a link to the full text is given.
    follows pefile (MIT, Copyright (c) 2004-2024 Ero Carrera); the model file
    includes pefile's short table of import names for three Windows
    libraries (oleaut32, ws2_32, wsock32).
+
+
+11. .NET 8 runtime and WPF (the native Ellis, since 1.7.0)
+   Ellis.exe is a .NET 8 program with a WPF window. It carries the .NET
+   runtime inside the one file, so nothing has to be installed first.
+   Licence: MIT License. https://github.com/dotnet/runtime/blob/main/LICENSE.TXT
+   and https://github.com/dotnet/wpf/blob/main/LICENSE.TXT
+   Copyright (c) .NET Foundation and Contributors
+   The MIT licence text is under "5. MIT-licensed components" above.
+   The .NET runtime contains components under their own permissive
+   licences, listed in its THIRD-PARTY-NOTICES.TXT:
+   https://github.com/dotnet/runtime/blob/main/THIRD-PARTY-NOTICES.TXT
+   The native Ellis does not use pywebview, pystray, PyInstaller or WebView2
+   (sections 2, 3, 7 and 8); they apply to the pywebview version.
 
 
 ONLINE SERVICES (all optional, and OFF until you turn them on)
