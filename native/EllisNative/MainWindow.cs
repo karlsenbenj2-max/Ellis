@@ -60,6 +60,7 @@ public sealed class MainWindow : Window
         SetResourceReference(BackgroundProperty, "Paper");
         SetResourceReference(ForegroundProperty, "Ink");
         UseLayoutRounding = true;
+        SmoothScroll.Attach(this);
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
         AllowDrop = false;              // nothing in Ellis takes drops (the page blocked them too)
         Content = Build();
@@ -312,6 +313,7 @@ public sealed class MainWindow : Window
         RealtimeView.WantLog = true; Go("realtime"); await Task.Delay(2000); Save(System.IO.Path.Combine(dir, "small-realtime-log.png"));
         Go("settings"); await Task.Delay(2000); Save(System.IO.Path.Combine(dir, "small-settings.png"));
         Go("scan"); await Task.Delay(1500); Save(System.IO.Path.Combine(dir, "small-scan.png"));
+        await WheelCheck(System.IO.Path.Combine(dir, "wheel.txt"));
         if (Environment.GetCommandLineArgs().Contains("--snap-scan"))
         {
             Width = 1240; Height = 780;
@@ -323,6 +325,35 @@ public sealed class MainWindow : Window
             Go("scan"); await Task.Delay(2500); Save(System.IO.Path.Combine(dir, "scan-done.png"));
         }
         QuitAll();
+    }
+
+    /// <summary>Test aid: turns the wheel on the Settings page (two notches down, later five up) and writes where the
+    /// page was every 30 ms, so a test run shows it glides to the right place and stops at the top.</summary>
+    async Task WheelCheck(string file)
+    {
+        Go("settings");
+        await Task.Delay(2000);
+        var page = (DependencyObject)_host.Content;
+        ScrollViewer? sv = null;
+        void Walk(DependencyObject d)
+        {
+            for (int i = 0, n = VisualTreeHelper.GetChildrenCount(d); i < n && sv == null; i++)
+            {
+                var c = VisualTreeHelper.GetChild(d, i);
+                if (c is ScrollViewer s && s.ScrollableHeight > 300) { sv = s; return; }
+                Walk(c);
+            }
+        }
+        Walk(page);
+        if (sv == null) { File.WriteAllText(file, "no scroll area found"); return; }
+        var inner = (UIElement)sv.Content;
+        void Turn(int delta) => inner.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta) { RoutedEvent = PreviewMouseWheelEvent });
+        var down = new List<string>(); var up = new List<string>();
+        Turn(-120); Turn(-120);
+        for (int i = 0; i < 20; i++) { await Task.Delay(30); down.Add(sv.VerticalOffset.ToString("0")); }
+        for (int i = 0; i < 5; i++) Turn(120);
+        for (int i = 0; i < 20; i++) { await Task.Delay(30); up.Add(sv.VerticalOffset.ToString("0")); }
+        File.WriteAllLines(file, new[] { "height " + sv.ScrollableHeight.ToString("0"), "down: " + string.Join(" ", down), "up: " + string.Join(" ", up) });
     }
 
     void Save(string path)

@@ -2,6 +2,10 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **Smoother scrolling.** Turning the mouse wheel made a page jump in large steps, which looked like stutter on long pages such as Settings. Pages now glide to where the wheel sends them. The wheel also no longer changes a drop-down list that happens to be under the pointer while a page scrolls. Lists that scroll by row (scan results, the event log) are unchanged.
+
 ## 1.7.3
 
 - **Gatekeeper now pauses and asks by default.** Until now it was in Watch only unless you turned it on. Now a program that starts from your own folders and is rated High or Critical is paused and Ellis asks you: Allow or Block. Signed programs are let go at once, and Ellis still never blocks by itself. If you already use Ellis, your saved setting is kept: choose "Pause and ask" in Settings to turn it on, or "Watch only" or "Off" to have it quieter.
