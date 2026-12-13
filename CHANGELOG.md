@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.7.7
 
 - **Fixed: Ellis's own program showed "Aegis: 70.9% similar to malware".** Aegis has always skipped the running copy of Ellis, but since 1.7.0 the rule missed the window program, `Ellis.exe`. It added no points, only an alarming line in the details. Rules version 2026-12-14.3.
 
