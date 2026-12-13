@@ -11,11 +11,14 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **"Update now" keeps your shortcuts.** An update installed from inside Ellis now keeps the desktop shortcut and start-up entry you chose.
 - **Fixed: the Explorer "Scan with Ellis" menu could show the wrong icon** and, when turned off, could stay in the menu until Ellis was restarted.
 
-- **Aegis, the learned check, was retrained with eight newer weeks of data added.** On four later weeks that neither model trained on, it catches 91.6% of malware at its mild setting against 89.3% for the 1.6.0 model, and flags fewer safe files (0.10% against 0.13%).
 - **Meet Akari, the new buddy.** She replaces Pixel in the sidebar, on the scan screen and in the opening animation, and what she does follows what Ellis is doing: she types calmly while Ellis rests, her laptop lights up while a scan or system check runs, her shield flares when something risky turns up, and she has a think when a finished job leaves something for you to look at. Click her and she has a think too. With reduced motion turned on in Windows she stays still.
 - **A new scan screen animation.** Akari sits at her laptop in front of falling green 0s and 1s while a scan runs. The digits turn amber once something is found, and a bright sweep runs down the screen when a scan finishes clean.
 
 - **Fixed: parts of Ellis were cut off in a small window.** Real-time protection could not scroll, so in a small window (or with display scaling on) its event log and the lower options could not be reached. Pages now scroll when the window is too short, and the lists on Scan, System check, Real-time protection and Quarantine keep a usable height. Headers and toolbars wrap instead of pushing buttons off the edge. In a narrow window, Home puts "This PC" under the main panel and the details pane moves under the list.
+
+## 1.6.1
+
+- **Aegis, the learned check, was retrained with eight newer weeks of data added.** On four later weeks that neither model trained on, it catches 91.6% of malware at its mild setting against 89.3% for the 1.6.0 model, and flags fewer safe files (0.10% against 0.13%).
 
 ## 1.6.0
 
