@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.7.3
 
 - **Gatekeeper now pauses and asks by default.** Until now it was in Watch only unless you turned it on. Now a program that starts from your own folders and is rated High or Critical is paused and Ellis asks you: Allow or Block. Signed programs are let go at once, and Ellis still never blocks by itself. If you already use Ellis, your saved setting is kept: choose "Pause and ask" in Settings to turn it on, or "Watch only" or "Off" to have it quieter.
 - **Fixed: Ellis could report itself for going online.** When a second process of the installed Ellis (a right-click scan, for example) looked a file up while the tray copy was watching, the log said "unsigned program from a user folder went online: Ellis.exe". A second process of the same installed program now counts as Ellis itself. A copy of Ellis anywhere else is reported as before.

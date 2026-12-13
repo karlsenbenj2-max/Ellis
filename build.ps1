@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
 <#
-  Ellis build: app (onedir) -> uninstall.exe -> payload.zip -> Ellis-Setup-1.7.2.exe -> SHA-256.
+  Ellis build: app (onedir) -> uninstall.exe -> payload.zip -> Ellis-Setup-1.7.3.exe -> SHA-256.
 
   Since 1.7.0 the release is the native (WPF) Ellis, built by native\release.ps1. This script still builds the
   pywebview version, the same engine with the HTML interface, for testing and for anyone who prefers it.
@@ -15,7 +15,7 @@
 
   Everything runs at below-normal priority. Outputs:
       dist\Ellis\                  the app folder (Ellis.exe, _internal\, uninstall.exe)
-      dist\Ellis-Setup-1.7.2.exe   the installer to hand out
+      dist\Ellis-Setup-1.7.3.exe   the installer to hand out
       dist\SHA256.txt                   its SHA-256
   Intermediate files live in build\ (work, spec, payload.zip).
 #>
@@ -27,7 +27,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 
-$Version = '1.7.2'
+$Version = '1.7.3'
 $Root    = $PSScriptRoot
 # Python 3.13: ELLIS_PYTHON if set, otherwise the one the Python launcher (py -3.13) finds.
 $Py      = $env:ELLIS_PYTHON
