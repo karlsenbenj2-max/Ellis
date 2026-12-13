@@ -262,17 +262,31 @@ class RealPause(unittest.TestCase):
 
 class FileLock(Base):
     def aces(self, path):
-        out = subprocess.run(['icacls', path], capture_output=True, text=True, creationflags=0x08000000).stdout
-        return sorted(line.replace(path, '').strip() for line in out.splitlines() if ':' in line and '(' in line)
+        """The file's whole permission list as Windows writes it (SDDL): every entry with its marks, in order, and
+        whether the list inherits. Two lists are the same only if this text is."""
+        import ctypes
+        import gatelock
+        adv, k32 = gatelock._api()
+        dacl, sd = gatelock._dacl(adv, path)
+        text = ctypes.c_wchar_p()
+        adv.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.POINTER(ctypes.c_wchar_p), ctypes.c_void_p]
+        self.assertTrue(adv.ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, 1, 4, ctypes.byref(text), None))
+        out = text.value
+        self.assertTrue(out.startswith('D:'), out)
+        return out
+
+    def count(self, path):
+        return self.aces(path).count('(')
 
     def test_lock_adds_one_entry_and_unlock_takes_exactly_it_off(self):
         before = self.aces(self.prog)
         self.assertFalse(GK.is_locked(self.prog))
         self.assertEqual(GK.lock_file(self.prog, {'name': 'tool.exe', 'level': 'high'}), (True, ''))
         self.assertTrue(GK.is_locked(self.prog))
-        self.assertEqual(len(self.aces(self.prog)), len(before) + 1)
+        self.assertEqual(self.count(self.prog), before.count('(') + 1)
         self.assertEqual(GK.lock_file(self.prog), (True, ''))           # twice is still one entry
-        self.assertEqual(len(self.aces(self.prog)), len(before) + 1)
+        self.assertEqual(self.count(self.prog), before.count('(') + 1)
         with open(self.prog, 'rb') as f:                                # still readable: it can be scanned and moved
             self.assertEqual(f.read(2), b'MZ')
         self.assertEqual([v['path'] for v in GK.locked_files()], [self.prog])
@@ -280,6 +294,40 @@ class FileLock(Base):
         self.assertFalse(GK.is_locked(self.prog))
         self.assertEqual(self.aces(self.prog), before)
         self.assertEqual(GK.locked_files(), [])
+
+    def test_a_file_that_does_not_inherit_permissions_is_restored_exactly(self):
+        # Seen on GitHub's build machine: the file's entries were its own, and after lock + unlock they had turned
+        # into inherited ones. A file that has inheritance switched off must keep it off.
+        subprocess.run(['icacls', self.prog, '/inheritance:d'], capture_output=True, creationflags=0x08000000)
+        before = self.aces(self.prog)
+        self.assertNotIn(';ID;', before)
+        self.assertIn('D:P', before)
+        self.assertEqual(GK.lock_file(self.prog), (True, ''))
+        self.assertEqual(self.count(self.prog), before.count('(') + 1)
+        self.assertEqual(GK.unlock_file(self.prog), (True, ''))
+        self.assertEqual(self.aces(self.prog), before)
+
+    def test_own_entries_that_look_inherited_stay_the_files_own(self):
+        # GitHub's build machine: entries equal to what the folder would hand down, but not marked as inherited.
+        import gatelock
+        adv, k32 = gatelock._api()
+        dacl, sd = gatelock._dacl(adv, self.prog)
+        count = gatelock.ctypes.cast(dacl.value + 4, gatelock.ctypes.POINTER(gatelock.ctypes.c_ushort))[0]
+        for i in range(count):                      # take the "inherited" mark off every entry, and off the list
+            ace = gatelock.ctypes.c_void_p()
+            adv.GetAce(dacl, i, gatelock.ctypes.byref(ace))
+            flags = gatelock.ctypes.cast(ace.value + 1, gatelock.ctypes.POINTER(gatelock.ctypes.c_ubyte))
+            flags[0] = flags[0] & 0xEF
+        plain = gatelock.ctypes.create_string_buffer(64)
+        adv.InitializeSecurityDescriptor(plain, 1)
+        self.assertEqual(gatelock._write(adv, self.prog, dacl, plain), 0)
+        before = self.aces(self.prog)
+        self.assertNotIn(';ID;', before)
+        self.assertNotIn('AI', before.split('(')[0])
+        self.assertEqual(GK.lock_file(self.prog), (True, ''))
+        self.assertEqual(self.count(self.prog), before.count('(') + 1)
+        self.assertEqual(GK.unlock_file(self.prog), (True, ''))
+        self.assertEqual(self.aces(self.prog), before)
 
     def test_unlock_leaves_other_entries_alone(self):
         subprocess.run(['icacls', self.prog, '/deny', '*S-1-1-0:(WD)'], capture_output=True, creationflags=0x08000000)

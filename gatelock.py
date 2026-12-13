@@ -30,6 +30,20 @@ def _api():
     adv.AddAce.restype = W.BOOL
     adv.GetLengthSid.argtypes = [ctypes.c_void_p]
     adv.GetLengthSid.restype = W.DWORD
+    adv.GetSecurityDescriptorControl.argtypes = [ctypes.c_void_p, P(W.WORD), P(W.DWORD)]
+    adv.GetSecurityDescriptorControl.restype = W.BOOL
+    adv.InitializeSecurityDescriptor.argtypes = [ctypes.c_void_p, W.DWORD]
+    adv.InitializeSecurityDescriptor.restype = W.BOOL
+    adv.SetSecurityDescriptorDacl.argtypes = [ctypes.c_void_p, W.BOOL, ctypes.c_void_p, W.BOOL]
+    adv.SetSecurityDescriptorDacl.restype = W.BOOL
+    adv.SetSecurityDescriptorControl.argtypes = [ctypes.c_void_p, W.WORD, W.WORD]
+    adv.SetSecurityDescriptorControl.restype = W.BOOL
+    adv.GetFileSecurityW.argtypes = [W.LPCWSTR, W.DWORD, ctypes.c_void_p, W.DWORD, P(W.DWORD)]
+    adv.GetFileSecurityW.restype = W.BOOL
+    adv.GetSecurityDescriptorDacl.argtypes = [ctypes.c_void_p, P(W.BOOL), P(ctypes.c_void_p), P(W.BOOL)]
+    adv.GetSecurityDescriptorDacl.restype = W.BOOL
+    adv.SetFileSecurityW.argtypes = [W.LPCWSTR, W.DWORD, ctypes.c_void_p]
+    adv.SetFileSecurityW.restype = W.BOOL
     adv.ConvertStringSidToSidW.argtypes = [W.LPCWSTR, P(ctypes.c_void_p)]
     adv.ConvertStringSidToSidW.restype = W.BOOL
     adv.GetAce.argtypes = [ctypes.c_void_p, W.DWORD, P(ctypes.c_void_p)]
@@ -44,12 +58,35 @@ def _api():
 
 
 def _dacl(adv, path):
-    """(dacl pointer or None, security descriptor to LocalFree)."""
-    dacl, sd = ctypes.c_void_p(), ctypes.c_void_p()
-    err = adv.GetNamedSecurityInfoW(path, 1, 4, None, None, ctypes.byref(dacl), None, ctypes.byref(sd))   # file, DACL
-    if err:
-        raise OSError(err, ctypes.FormatError(err).strip())
-    return dacl, sd
+    """(pointer to the file's permission list or a null pointer, the buffer that holds it). Read with the low call
+    (GetFileSecurity): the usual one marks entries as inherited when they merely look like the folder's, and
+    writing that back would change the file."""
+    need = W.DWORD()
+    adv.GetFileSecurityW(path, 4, None, 0, ctypes.byref(need))
+    if not need.value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    sd = ctypes.create_string_buffer(need.value)
+    present, dacl, defaulted = W.BOOL(), ctypes.c_void_p(), W.BOOL()
+    if not adv.GetFileSecurityW(path, 4, sd, need, ctypes.byref(need)) or not adv.GetSecurityDescriptorDacl(
+            sd, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return (dacl if present.value else ctypes.c_void_p()), sd
+
+
+def _write(adv, path, acl, old_sd):
+    """Stores the permission list exactly as given. Windows' usual call (SetNamedSecurityInfo) works inheritance out
+    again while it stores, which can turn a file's own entries into inherited ones: the access is the same, but the
+    file is then not as it was. This lower call stores what it is handed, and the two marks of the old list
+    ("inherits from its folder", "inheritance switched off") are carried over. Returns 0 or a Windows error code."""
+    control, rev = W.WORD(), W.DWORD()
+    if not adv.GetSecurityDescriptorControl(old_sd, ctypes.byref(control), ctypes.byref(rev)):
+        return ctypes.get_last_error() or 1
+    sd = ctypes.create_string_buffer(64)
+    bits = (0x0500 if control.value & 0x0400 else 0) | (control.value & 0x1000)    # auto-inherited (+ request), protected
+    if not (adv.InitializeSecurityDescriptor(sd, 1) and adv.SetSecurityDescriptorDacl(sd, True, acl, False)
+            and adv.SetSecurityDescriptorControl(sd, 0x1500, bits) and adv.SetFileSecurityW(path, 4, sd)):
+        return ctypes.get_last_error() or 1
+    return 0
 
 
 def _our_aces(adv, dacl, sid):
@@ -102,7 +139,7 @@ def has(path):
     except OSError:
         return False
     finally:
-        for p in (sid, sd):
+        for p in (sid,):
             if p.value:
                 k32.LocalFree(p)
 
@@ -121,13 +158,13 @@ def add(path):
             new = _with_our_ace(adv, dacl, sid)
             if new is None:
                 return False, 'Windows would not build the new permission list'
-            err = adv.SetNamedSecurityInfoW(path, 1, 4, None, None, new, None)
+            err = _write(adv, path, new, sd)
             if err:
                 return False, ctypes.FormatError(err).strip()
     except OSError as e:
         return False, e.strerror or str(e)
     finally:
-        for p in (sid, sd):
+        for p in (sid,):
             if p.value:
                 k32.LocalFree(p)
     return True, ''
@@ -146,13 +183,13 @@ def remove(path):
             for i in reversed(mine):
                 adv.DeleteAce(dacl, i)
             if mine:
-                err = adv.SetNamedSecurityInfoW(path, 1, 4, None, None, dacl, None)
+                err = _write(adv, path, dacl, sd)
                 if err:
                     return False, ctypes.FormatError(err).strip()
     except OSError as e:
         return False, e.strerror or str(e)
     finally:
-        for p in (sid, sd):
+        for p in (sid,):
             if p.value:
                 k32.LocalFree(p)
     return True, ''
