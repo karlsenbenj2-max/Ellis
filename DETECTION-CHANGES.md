@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-14.2
+
+**Files built into a .NET program are no longer measured as its code.** A .NET program keeps its built-in files (pictures, a zip of its own parts) in the same section as its code. Ellis measured that whole section, so any .NET program with compressed files built in was told "its code is compressed or encrypted" (12 points, and more for the program that contains it). Ellis said this about its own `Ellis.dll`, which carries its engine as a zip, and rated its own program Medium (33).
+
+Now the code is measured without the built-in files. Code that really is packed is reported as before. Large built-in files that are compressed or encrypted get their own line, "has compressed or encrypted files built into it (.NET resources)", for 3 points: it is common in ordinary apps, and also one way malware carries a second program. With this change Ellis rates its own program Low (15: not signed, plus the .NET runtime's ordinary abilities).
+
 ## 2026-12-14.1
 
 **A failed Microsoft Defender scan is no longer read as a detection.** Ellis asks Defender for a second opinion on risky programs. Defender's scan tool ends with the same code (2) when it finds a threat and when the scan itself fails, for example because the file was deleted or locked while it was being scanned. Ellis counted every such answer as a detection, so the file was rated "Listed as known malware" (Critical) with the reason "Microsoft Defender identifies it as (unnamed threat)", and real-time protection tried to quarantine it. Seen on 2026-12-14 on a harmless program that was deleted seconds after it started; Defender itself found nothing in that same file when asked again.

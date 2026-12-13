@@ -1209,7 +1209,7 @@ def cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-14.1'          # bump whenever detection rules change
+RULES_REV = '2026-12-14.2'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -1686,16 +1686,30 @@ def analyze_pe(r, m, size, truncated=False):
     if driver and user_writable(r['path']):
         add(r, 25, 'kernel driver stored in a user folder (real drivers live in Windows\\System32\\drivers)')
     # sections
-    packed, wx, hi = set(), [], []
+    packed, wx, hi, hi_res = set(), [], [], []
     end_img = 0
+    res_at = dotnet_resources(m, dirs, secs) if dotnet else None
     for nm, vs, va, rs, rp, ch in secs:
         if nm in PACKERS:
             packed.add(PACKERS[nm])
         if rs and rp < len(m):
             end_img = max(end_img, rp + rs)
-            ent = entropy(sample(m, rp, min(rs, len(m) - rp)))
+            n = min(rs, len(m) - rp)
+            name = nm.decode('latin1', 'replace') or '?'
+            if res_at and rp <= res_at[0] and res_at[0] + res_at[1] <= rp + n:
+                # A .NET program keeps the files built into it (pictures, a zip of its own parts) in the same section
+                # as its code. Those are data: measured together with the code they made every such program look
+                # packed. So the code is measured without them, and compressed built-in files are reported as what
+                # they are, for far fewer points.
+                a, b = res_at[0] - rp, rp + n - res_at[0] - res_at[1]
+                code = (sample(m, rp, a, MB // 2) if a > 0 else b'') + (sample(m, res_at[0] + res_at[1], b, MB // 2) if b > 0 else b'')
+                ent = entropy(code)
+                if res_at[1] >= 64 * 1024 and entropy(sample(m, res_at[0], res_at[1])) > 7.2:
+                    hi_res.append(name)
+            else:
+                ent = entropy(sample(m, rp, n))
             if ch & 0x20000000 and ent > 7.2:
-                hi.append(nm.decode('latin1', 'replace') or '?')
+                hi.append(name)
         if ch & 0x80000000 and ch & 0x20000000:
             wx.append(nm.decode('latin1', 'replace') or '?')
     if packed:
@@ -1704,6 +1718,9 @@ def analyze_pe(r, m, size, truncated=False):
         add(r, 12, f'has code sections that can rewrite themselves ({", ".join(wx[:3])})')
     if hi:
         add(r, 12, f'its code is compressed or encrypted (high entropy in {", ".join(hi[:3])})')
+    elif hi_res:
+        add(r, 3, 'has compressed or encrypted files built into it (.NET resources) - common in ordinary apps, '
+                  'and one way to carry a hidden second program')
     # overlay (data glued after the program)
     str_end = len(m)
     bundle = dotnet_bundle(m, end_img) if end_img and not truncated else None
@@ -3092,6 +3109,27 @@ class _Capped(io.RawIOBase):
 
 # ----------------------------------------------------------------------------- inside installers
 SFX_SIGS = ((b"7z\xbc\xaf'\x1c", '7z'), (b'Rar!\x1a\x07', 'rar'), (b'MSCF\x00\x00\x00\x00', 'cab'))
+
+
+def dotnet_resources(m, dirs, secs):
+    """(file offset, size) of a .NET program's built-in files (its managed resources), or None. They are named by the
+    CLR header, which data directory 14 points to: cb, versions, MetaData, Flags, EntryPoint, then Resources."""
+    def off(rva):
+        for nm, vs, va, rs, rp, ch in secs:
+            if va <= rva < va + max(vs, rs):
+                return rp + rva - va
+        return None
+    try:
+        cor = off(dirs[14][0])
+        if cor is None or cor + 32 > len(m):
+            return None
+        rva, size = struct.unpack_from('<II', m, cor + 24)
+        at = off(rva) if rva and size else None
+        if at is None or at + size > len(m):
+            return None
+        return at, size
+    except (struct.error, IndexError):
+        return None
 
 
 def pe_image_end(m):

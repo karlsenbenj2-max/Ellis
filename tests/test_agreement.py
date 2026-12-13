@@ -129,6 +129,16 @@ class Scan(unittest.TestCase):
         self.assertIn('--accept-terms', e)
         self.assertFalse(agreement.accepted(E.APP_DIR))
 
+    def test_a_file_the_user_allowed_does_not_stop_the_check(self):
+        # an allowed file comes back with the level 'clean', which is not one of LEVELS: the check stopped with
+        # "ValueError: 'clean' is not in list"
+        p = self.clean_file()
+        allowed = {'path': p, 'level': 'clean', 'score': 0, 'verdict': 'Allowed by you', 'reasons': [], 'allowed': True}
+        with mock.patch.object(E, 'scan_files', return_value=iter([allowed])):
+            code, o, e = self.run_cli('--accept-terms', p)
+        self.assertEqual(code, 0, e)
+        self.assertIn('Checked 1 file(s): 0 rated Medium or above.', o)
+
     def test_clean_file_exits_0(self):
         code, o, _ = self.run_cli('--accept-terms', self.clean_file())
         self.assertEqual(code, 0)

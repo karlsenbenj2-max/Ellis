@@ -133,7 +133,7 @@ def _main(argv=None):
         for r in E.scan_files(files, settings):
             count += 1
             lvl = r.get('level') or 'low'
-            risky = E.LEVELS.index(lvl) >= 1
+            risky = lvl in E.LEVELS and E.LEVELS.index(lvl) >= 1      # 'clean' (a file you allowed) is not a level
             flagged += risky
             if r.get('error'):
                 errors += 1
