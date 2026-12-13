@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.7.1
 
 - **The title bar matches the app.** The bar at the top of the window is now drawn in the app's own colours instead of Windows' white or grey, in both themes. It is still the Windows title bar, so dragging, snapping and the three buttons work as before. The colours need Windows 11.
 - **Fixed: "No events yet" could sit on top of the first event** in the real-time event log.
