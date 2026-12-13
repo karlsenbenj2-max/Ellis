@@ -434,6 +434,20 @@ internal sealed class RowA
     public string K { get; }
 }
 
+/// <summary>The grid's rows; many can be swapped in with one Reset.</summary>
+internal sealed class RowListA : ObservableCollection<RowA>
+{
+    public void ResetTo(IEnumerable<RowA> rows)
+    {
+        var next = rows.ToList();
+        Items.Clear();
+        foreach (var r in next) Items.Add(r);
+        OnPropertyChanged(new PropertyChangedEventArgs("Count"));
+        OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
+        OnCollectionChanged(new System.Collections.Specialized.NotifyCollectionChangedEventArgs(System.Collections.Specialized.NotifyCollectionChangedAction.Reset));
+    }
+}
+
 /// <summary>A column whose cells are built in code from the row's JsonObject.</summary>
 internal sealed class FnColumnA : DataGridColumn
 {
@@ -467,7 +481,7 @@ internal sealed class ListGridA : Grid
     public sealed record Col(string Label, double? Width, int Dir, Func<JsonObject, IComparable> Sort, Func<JsonObject, FrameworkElement> Render, double Star = 1);
 
     readonly DataGrid _dg;
-    readonly ObservableCollection<RowA> _rows = new();
+    readonly RowListA _rows = new();
     readonly ListCollectionView _view;
     readonly Dictionary<string, RowA> _byKey = new();
     readonly Func<JsonObject, string> _key;
@@ -629,15 +643,22 @@ internal sealed class ListGridA : Grid
         _quiet = true;
         try
         {
-            bool big = remove.Count + add.Count > 60;
-            IDisposable? defer = big ? _view.DeferRefresh() : null;
-            try
+            // Many rows at once (the saved history at start-up, a cleared list) go in as one change. Until 1.7.5 this
+            // was done inside the view's DeferRefresh, but a list view refuses any change to its rows while a
+            // refresh is deferred: every such update threw, so the log kept its first few rows and showed nothing new.
+            if (remove.Count + add.Count > 60)
             {
-                if (big && remove.Count == _rows.Count) { _rows.Clear(); _byKey.Clear(); }
-                else foreach (var r in remove) { _rows.Remove(r); _byKey.Remove(r.K); }
+                var gone = remove.ToHashSet();
+                var next = _rows.Where(r => !gone.Contains(r)).ToList();
+                foreach (var r in remove) _byKey.Remove(r.K);
+                foreach (var (k, o) in add) { var r = new RowA(o, k); _byKey[k] = r; next.Add(r); }
+                _rows.ResetTo(next);
+            }
+            else
+            {
+                foreach (var r in remove) { _rows.Remove(r); _byKey.Remove(r.K); }
                 foreach (var (k, o) in add) { var r = new RowA(o, k); _byKey[k] = r; _rows.Add(r); }
             }
-            finally { defer?.Dispose(); }
             Reselect(keep);
         }
         finally { _quiet = false; }

@@ -2,8 +2,10 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.7.5
 
+- **Fixed: the event log stopped showing events.** Once more than 60 saved events had to be loaded, the list failed on every update: it kept its first few rows, showed nothing new, and the failures made the whole app slow. The saved history itself was complete. The list now takes any number of events.
+- **Fixed: saved events were listed in a jumbled order.** They are newest first again.
 - **Fixed: a failed Microsoft Defender scan was reported as known malware.** When Ellis asks Defender about a risky program and Defender's scan fails (the file was deleted or locked meanwhile), Ellis read the answer as a detection: "Listed as known malware", Critical, with the reason "(unnamed threat)", and real-time protection tried to quarantine the file. Now only an answer in which Defender names or counts a threat is a detection. Rules version 2026-12-14.1.
 
 ## 1.7.4

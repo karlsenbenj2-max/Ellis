@@ -40,6 +40,7 @@ public static class J
         {
             if (v.TryGetValue(out double d)) return d;
             if (v.TryGetValue(out long l)) return l;
+            if (v.TryGetValue(out int i)) return i;        // a value made in code keeps its own type: an int is not a long
         }
         return null;
     }

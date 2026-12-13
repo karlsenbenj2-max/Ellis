@@ -311,6 +311,26 @@ public sealed class MainWindow : Window
         HideOverlay();
         Width = 980; Height = 620; Go("realtime"); await Task.Delay(2000); Save(System.IO.Path.Combine(dir, "small-realtime.png"));
         RealtimeView.WantLog = true; Go("realtime"); await Task.Delay(2000); Save(System.IO.Path.Combine(dir, "small-realtime-log.png"));
+        // live events arriving while the log tab is open, and after leaving and coming back
+        for (int k = 0; k < 3; k++)
+            S.HandleEvent(new JsonObject { ["type"] = "rt_event", ["item"] = new JsonObject { ["time"] = DateTime.Now.ToString("HH:mm:ss"), ["level"] = k == 0 ? "critical" : "medium", ["title"] = "Test event " + k, ["detail"] = "", ["path"] = "" } });
+        await Task.Delay(1500); Save(System.IO.Path.Combine(dir, "small-realtime-log-live.png"));
+        Go("overview"); await Task.Delay(800);
+        S.HandleEvent(new JsonObject { ["type"] = "rt_event", ["item"] = new JsonObject { ["time"] = DateTime.Now.ToString("HH:mm:ss"), ["level"] = "medium", ["title"] = "Test event while away", ["detail"] = "", ["path"] = "" } });
+        await Task.Delay(800); RealtimeView.WantLog = true; Go("realtime"); await Task.Delay(1500); Save(System.IO.Path.Combine(dir, "small-realtime-log-back.png"));
+        // how many events the app holds and how many the list shows: they must be the same, however many there are
+        DataGrid? log = null;
+        void FindGrid(DependencyObject d)
+        {
+            for (int i = 0, n = VisualTreeHelper.GetChildrenCount(d); i < n && log == null; i++)
+            {
+                var c = VisualTreeHelper.GetChild(d, i);
+                if (c is DataGrid g && g.IsVisible) { log = g; return; }
+                FindGrid(c);
+            }
+        }
+        FindGrid((DependencyObject)_host.Content);
+        File.WriteAllText(System.IO.Path.Combine(dir, "eventlog.txt"), $"events {S.Events.Count}, shown {log?.Items.Count ?? -1}");
         Go("settings"); await Task.Delay(2000); Save(System.IO.Path.Combine(dir, "small-settings.png"));
         Go("scan"); await Task.Delay(1500); Save(System.IO.Path.Combine(dir, "small-scan.png"));
         await WheelCheck(System.IO.Path.Combine(dir, "wheel.txt"));
