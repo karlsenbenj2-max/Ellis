@@ -75,7 +75,8 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='ellis-gk-')
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        for target, name, value in ((GK, 'STATE_FILE', os.path.join(self.tmp, 'data', 'gatekeeper.json')),
+        for target, name, value in ((GK, 'signed_valid', lambda path: False),        # the test files are not signed
+                                    (GK, 'STATE_FILE', os.path.join(self.tmp, 'data', 'gatekeeper.json')),
                                     (GK.E, 'APP_DIR', os.path.join(self.tmp, 'data'))):
             p = mock.patch.object(target, name, value)
             p.start()
@@ -479,6 +480,79 @@ class AskTheUser(Base):
         g.look()
         self.assertTrue(wait_for(lambda: any('you would have been asked' in t for t in self.logged)))
         self.assertEqual((self.win.suspended, asked, GK.is_locked(self.prog)), ([], [], False))
+
+
+class SignedAndSlow(Base):
+    """On the owner's PC the 3-second limit was missed again and again for large signed programs, and a program whose
+    scan came late was never asked about."""
+
+    def gate(self, scan, signed=lambda path: False, answer=None):
+        self.win, self.logged, self.asked = FakeWin(), [], []
+        g = GK.Gate(lambda: 'block', scan, lambda *a: None, lambda lvl, text: self.logged.append(text), win=self.win,
+                    own_pid=999, ask=lambda info: (self.asked.append(info), answer)[1], signed=signed)
+        g.look()
+        return g
+
+    def test_a_signed_program_does_not_wait_for_its_scan(self):
+        done = threading.Event()
+        scanned = []
+
+        def slow(path, why):
+            done.wait(5)
+            scanned.append(path)
+            return {'level': 'low', 'signed_valid': True}
+
+        g = self.gate(slow, signed=lambda path: True)
+        self.win.start(80, self.prog)
+        t0 = time.time()
+        g.look()
+        self.assertTrue(wait_for(lambda: self.win.resumed == [80]))
+        self.assertLess(time.time() - t0, 1.0)              # released long before the scan is done
+        self.assertEqual(scanned, [])
+        done.set()
+        self.assertTrue(wait_for(lambda: scanned == [self.prog]))      # and it is still scanned
+        self.assertFalse(any('not finished' in t for t in self.logged))
+        self.win.start(81, self.prog)
+        g.look()
+        time.sleep(0.1)
+        self.assertEqual(self.win.suspended, [80])          # not paused a second time
+
+    def test_a_late_high_result_pauses_it_again_and_asks(self):
+        go = threading.Event()
+        with mock.patch.object(GK, 'HOLD_DEADLINE', 0.2):
+            g = self.gate(lambda path, why: (go.wait(5), dict(HIGH))[1])
+            self.win.start(82, self.prog)
+            g.look()
+            self.assertTrue(wait_for(lambda: self.win.resumed == [82]))        # the limit passed: let go
+            self.assertEqual(self.asked, [])
+            go.set()                                                             # now the scan says High
+            self.assertTrue(wait_for(lambda: len(self.asked) == 1))
+        self.assertEqual((self.win.suspended, self.win.ended), ([82, 82], []))
+        self.assertEqual(g.status()[0]['pid'], 82)
+        self.assertFalse(GK.is_locked(self.prog))
+
+    def test_a_late_low_result_changes_nothing(self):
+        go = threading.Event()
+        with mock.patch.object(GK, 'HOLD_DEADLINE', 0.2):
+            g = self.gate(lambda path, why: (go.wait(5), {'level': 'low'})[1])
+            self.win.start(83, self.prog)
+            g.look()
+            self.assertTrue(wait_for(lambda: self.win.resumed == [83]))
+            go.set()
+            time.sleep(0.3)
+        self.assertEqual((self.win.suspended, self.asked, g.status()), ([83], [], []))
+
+    def test_a_late_high_result_for_a_program_that_has_ended_pauses_nothing(self):
+        go = threading.Event()
+        with mock.patch.object(GK, 'HOLD_DEADLINE', 0.2):
+            g = self.gate(lambda path, why: (go.wait(5), dict(HIGH))[1])
+            self.win.start(84, self.prog)
+            g.look()
+            self.assertTrue(wait_for(lambda: self.win.resumed == [84]))
+            del self.win.paths[84]                           # it has ended; the PID may belong to something else now
+            go.set()
+            time.sleep(0.3)
+        self.assertEqual((self.win.suspended, self.asked, g.status()), ([84], [], []))
 
 
 class TheQuestion(unittest.TestCase):

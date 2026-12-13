@@ -74,6 +74,31 @@ public static class Theme
     }
     static string _appliedKey = "";
 
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+    /// <summary>Makes the window's title bar part of the app: Windows still draws it (so dragging, snapping and the
+    /// three buttons work as everywhere else), but in the app's own background, text and border colours instead of
+    /// the system's. The colours need Windows 11; Windows 10 gets its dark title bar for a dark theme and is
+    /// otherwise left as it is. Call again when the theme changes.</summary>
+    public static void TitleBar(Window w)
+    {
+        try
+        {
+            var h = new System.Windows.Interop.WindowInteropHelper(w).Handle;
+            if (h == IntPtr.Zero) return;
+            var res = Application.Current.Resources;
+            if (res["PaperColor"] is not Color paper || res["InkColor"] is not Color ink || res["Line2Color"] is not Color line) return;
+            int Ref(Color c) => c.R | (c.G << 8) | (c.B << 16);                    // COLORREF is 0x00BBGGRR
+            int dark = (paper.R + paper.G + paper.B) / 3 < 128 ? 1 : 0;
+            DwmSetWindowAttribute(h, 20, ref dark, sizeof(int));                   // DWMWA_USE_IMMERSIVE_DARK_MODE
+            int c = Ref(paper); DwmSetWindowAttribute(h, 35, ref c, sizeof(int));  // DWMWA_CAPTION_COLOR
+            int t = Ref(ink); DwmSetWindowAttribute(h, 36, ref t, sizeof(int));    // DWMWA_TEXT_COLOR
+            int b = Ref(line); DwmSetWindowAttribute(h, 34, ref b, sizeof(int));   // DWMWA_BORDER_COLOR
+        }
+        catch { }                                                                  // purely cosmetic: never stop the app for it
+    }
+
     static void Tint(ResourceDictionary res, string key, string hex, byte a)
     {
         var c = (Color)ColorConverter.ConvertFromString(hex);

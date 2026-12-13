@@ -2,6 +2,14 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **The title bar matches the app.** The bar at the top of the window is now drawn in the app's own colours instead of Windows' white or grey, in both themes. It is still the Windows title bar, so dragging, snapping and the three buttons work as before. The colours need Windows 11.
+- **Fixed: "No events yet" could sit on top of the first event** in the real-time event log.
+- **Akari is a little bigger** in the sidebar.
+- **Gatekeeper no longer makes signed programs wait.** A program with a valid signature is let go as soon as its signature is checked (a few milliseconds) instead of staying paused for its whole scan; it is still scanned. Large programs such as music players and chat apps often ran into the 3-second limit before.
+- **Gatekeeper asks even when the scan was late.** If a scan is not finished in 3 seconds the program is let continue, as before. New: if that scan then rates it High or Critical and the program is still running, it is paused again and you are asked.
+
 ## 1.7.0
 
 - **Gatekeeper asks you instead of deciding (trial).** It no longer stops a file from running by itself. A program that starts from your own folders is paused while it is scanned; one rated High risk stays paused and a Windows box shows what it is, the rating, the reasons, and a plain warning that Ellis could be completely wrong. **Allow** asks "are you sure" once more, then the program carries on and is not paused again. **Block** closes it and stops the file from being started. **Decide later** leaves it paused. The setting's on choice is now called "Pause and ask".

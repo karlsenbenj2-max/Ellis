@@ -30,7 +30,7 @@ public sealed class MainWindow : Window
     readonly ContentControl _host = new() { Focusable = false };
     readonly StackPanel _notices = new() { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 8, 16, 0), MaxWidth = 520 };
     readonly Grid _overlay = new() { Visibility = Visibility.Collapsed };
-    readonly Akari _buddy = new() { Width = 88, Height = 88, Cursor = Cursors.Hand, HorizontalAlignment = HorizontalAlignment.Left };
+    readonly Akari _buddy = new() { Width = 112, Height = 112, Cursor = Cursors.Hand, HorizontalAlignment = HorizontalAlignment.Left };
     readonly TranslateTransform _hop = new();
     readonly TextBlock _say = new() { FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 10), MinHeight = 18 };
     readonly Rectangle _watchSq = new() { Width = 7, Height = 7, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -66,7 +66,8 @@ public sealed class MainWindow : Window
         Closing += OnClosing;
         IsVisibleChanged += (_, _) => _ = S.Call("host_visible", IsVisible && WindowState != WindowState.Minimized);
         StateChanged += (_, _) => _ = S.Call("host_visible", IsVisible && WindowState != WindowState.Minimized);
-        Theme.Changed += () => { RenderStatusbar(); RenderSide(); };
+        Theme.Changed += () => { RenderStatusbar(); RenderSide(); Theme.TitleBar(this); };
+        SourceInitialized += (_, _) => Theme.TitleBar(this);
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, e) =>
         {
             if (e.Category == Microsoft.Win32.UserPreferenceCategory.General) Dispatcher.BeginInvoke(() => { Theme.Reapply(); Buddy.Tick(); });

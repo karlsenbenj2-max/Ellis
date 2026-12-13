@@ -37,6 +37,7 @@ STATE_FILE = os.path.join(E.APP_DIR, 'gatekeeper.json')
 LOCK_LEVELS = ('high', 'critical')
 HOLD_DEADLINE = 3.0             # seconds a starting program may be paused while it is scanned
 POLL = 0.15                     # seconds between looks at the process list
+LATE_DEADLINE = 120.0        # how long a scan that missed the deadline is waited for before it is given up on
 MAX_HELD = 8                    # programs paused at once; past this, new ones are not paused
 LOCKS_MAX = 500
 
@@ -69,6 +70,15 @@ def _save(d):
 
 def _key(path):
     return os.path.normcase(os.path.normpath(path))
+
+
+def signed_valid(path):
+    """True if Windows says the file carries a valid signature (its own or a catalog's). Never raises."""
+    try:
+        import wintrust
+        return wintrust.verify(path)[0] == 'Valid'
+    except Exception:
+        return False
 
 
 def reasons_of(r, limit=6):
@@ -284,9 +294,10 @@ class Gate(threading.Thread):
                          like. info: {pid, name, path, verdict, level, score, reasons, sha256}
     """
 
-    def __init__(self, mode, scan, say, log, claim=lambda path: True, win=None, own_pid=None, ask=None):
+    def __init__(self, mode, scan, say, log, claim=lambda path: True, win=None, own_pid=None, ask=None, signed=None):
         super().__init__(daemon=True, name='gatekeeper')
         self.mode, self.scan, self.say, self.log, self.claim, self.ask = mode, scan, say, log, claim, ask
+        self.signed = signed or signed_valid
         self.cleared = set()             # programs (by _pkey) scanned Low or Medium, or allowed: not paused again
         self.win = win or Win()
         self.own_pid = os.getpid() if own_pid is None else own_pid
@@ -362,24 +373,62 @@ class Gate(threading.Thread):
 
     def judge(self, it):
         box = []
-        t = threading.Thread(target=lambda: box.append(self.scan(it['path'], f'Program started (PID {it["pid"]})')),
-                             name='gatekeeper-scan-file', daemon=True)
+
+        def scan():
+            try:
+                box.append(self.scan(it['path'], f'Program started (PID {it["pid"]})'))
+            except Exception as e:
+                self.log('error', f'gatekeeper scan: {e.__class__.__name__}: {e}')
+
+        t = threading.Thread(target=scan, name='gatekeeper-scan-file', daemon=True)
         t.start()
+        # A program with a valid signature is never kept paused, so it is not made to wait for the full scan: the
+        # signature check takes a few milliseconds, the scan of a large program can take seconds. The scan goes on
+        # and reports as usual.
+        if self.signed(it['path']):
+            self.cleared.add(it['key'])
+            if it['h'] is not None:
+                self.release(it['pid'], quiet=True)
+            return
+        late_scan = False
         t.join(HOLD_DEADLINE)
         took = time.time() - it['at']
         paused = it['h'] is not None
-        r = box[0] if box else None
         if t.is_alive():
+            # Not finished in time: it may not be held any longer. Let it go, wait for the scan, and if the scan
+            # then says High or Critical and the program is still running, pause it again and ask.
             if paused:
                 self.release(it['pid'], quiet=True)
             self.log('info', f'Gatekeeper: the scan of {it["name"]} was not finished in {HOLD_DEADLINE:.0f} s, so '
                              + ('it was let continue' if paused else 'it would have been let continue')
-                             + '. The scan carries on and reports as usual.')
-            return
+                             + ' until the scan is done.')
+            t.join(LATE_DEADLINE)
+            late_scan = True
+            it['h'] = None
+            paused = False
+            r = box[0] if box else None
+            late = (bool(r) and r.get('level') in LOCK_LEVELS and not r.get('allowed') and not r.get('signed_valid')
+                    and not allow_has(r.get('sha256')))
+            if late and it['mode'] == 'block' and not self.stop_ev.is_set():
+                with self.lock:
+                    room = len(self.held) < MAX_HELD and it['pid'] not in self.held
+                h = self.win.open(it['pid'], it['path']) if room else None
+                if h and self.win.suspend(h):
+                    it['h'] = h
+                    with self.lock:
+                        self.held[it['pid']] = it
+                    self._remember()
+                    paused = True
+                elif h:
+                    self.win.close(h)
+        r = box[0] if box else None
         risky = bool(r) and r.get('level') in LOCK_LEVELS and not r.get('allowed') and not r.get('signed_valid')
         okayed = risky and allow_has(r.get('sha256'))
         if not risky or okayed:
-            self.cleared.add(it['key'])
+            if r:
+                self.cleared.add(it['key'])
+            if late_scan:
+                return
             if paused:
                 self.release(it['pid'], quiet=True)
             self.log('info', f'Gatekeeper{"" if it["mode"] == "block" else " (watch only)"}: {it["name"]} '

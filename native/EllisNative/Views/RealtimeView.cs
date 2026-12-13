@@ -451,6 +451,10 @@ internal sealed class ListGridA : Grid
         _empty.TextAlignment = TextAlignment.Center;
         _empty.IsHitTestVisible = false;
         Children.Add(_empty);
+        // The "nothing here" line follows the rows themselves, whatever added or removed them. Before, it was only
+        // updated at the end of SetRows, and stayed on top of the first row when that was not reached.
+        _rows.CollectionChanged += (_, _) => _empty.Visibility = _rows.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+        _dg.LoadingRow += (_, _) => _empty.Visibility = Visibility.Collapsed;
 
         var foot = new DockPanel { Margin = new Thickness(0) };
         var fb = new Border { Child = foot, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(12, 5, 12, 5) };
@@ -597,7 +601,7 @@ internal sealed class ListGridA : Grid
 
     void UpdateFoot()
     {
-        int n = _rows.Count;
+        int n = Math.Max(_rows.Count, _dg.Items.Count);
         _empty.Visibility = n > 0 ? Visibility.Collapsed : Visibility.Visible;
         _footN.Text = Fmt.Plural(n, _noun);
         int s = _dg.SelectedItems.Count;
