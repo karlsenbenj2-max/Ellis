@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.7.6
 
 - **Fixed: Ellis rated its own program as Suspicious.** A .NET program keeps its built-in files in the same section as its code, and Ellis measured them as code: any .NET app with a zip or pictures built in was told "its code is compressed or encrypted". Ellis carries its engine that way, so it said so about itself (Medium, 33). The code is now measured on its own; Ellis rates itself Low. Rules version 2026-12-14.2. See DETECTION-CHANGES.md.
 - **Fixed: `ellis-scan` stopped with an error on a file you had allowed.**
