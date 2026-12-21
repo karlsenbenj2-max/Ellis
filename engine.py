@@ -7,7 +7,7 @@ Every analyser adds (points, reason) pairs; finalize() turns them into a 0-100 s
 Low / Medium / High / Critical level.
 """
 import os, re, io, sys, math, mmap, json, time, zlib, struct, bisect, shutil, hashlib, zipfile, gzip, bz2, lzma, tarfile
-import collections, subprocess, datetime, tempfile, threading, urllib.request, urllib.parse
+import collections, itertools, subprocess, datetime, tempfile, threading, urllib.request, urllib.parse
 import elevate as V
 import diskimage
 import seal
@@ -205,7 +205,7 @@ def allow_add(kind, path, sha256='', note=''):
     """Returns the new entry, or the existing one if it is already allowed."""
     if kind not in ('file', 'folder') or not isinstance(path, str) or not path.strip():
         raise ValueError('kind must be file or folder, with a path')
-    path = os.path.normpath(path.strip())
+    path = os.path.normpath(plain(path.strip()))
     sha256 = (sha256 or '').lower() if re.fullmatch(r'[0-9a-fA-F]{64}', sha256 or '') else ''
     items = allow_items()
     for x in items:
@@ -226,8 +226,14 @@ def allow_remove(item_id):
     return next(x for x in items if x.get('id') == item_id)
 
 
+def plain(path):
+    """The path without the \\\\?\\ that iter_files puts in front of names ending in a dot or a space. Windows needs it
+    to open such a file; for comparing, showing in Explorer and the like it is the same place."""
+    return path[4:] if path.startswith('\\\\?\\') and path[5:7] == ':\\' else path
+
+
 def allowed_entry(path, sha256=''):
-    pl = os.path.normpath(path).lower()
+    pl = os.path.normpath(plain(path)).lower()
     s = (sha256 or '').lower()
     for x in allow_items():
         xp = x['path'].lower()
@@ -858,9 +864,11 @@ def add(r, pts, text, hard=False):
 
 def incomplete(r, text):
     """A limit stopped Ellis before it had checked everything inside. The result then never reads 'No threats found'
-    and is never remembered as clean, so a file cannot hide behind the limits."""
+    and is never remembered as clean, so a file cannot hide behind the limits. Every gap is listed, but together they
+    add 8 points once: a large harmless archive easily has two or three, and that alone must not make it Medium."""
     r['incomplete'] = True
-    add(r, 8, text)
+    add(r, 0 if r.get('gap_scored') else 8, text)
+    r['gap_scored'] = True
 
 
 def bomb(r, text):
@@ -1276,7 +1284,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-22.1'          # bump whenever detection rules change
+RULES_REV = '2026-12-22.2'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -1379,6 +1387,8 @@ def name_checks(r, name, prefix=''):
 
 
 def location_checks(r, path):
+    path = plain(path)
+    name = r['name'].lower().rstrip(' .')
     pl = path.lower()
     kind = r['kind']
     prog = kind in ('pe', 'script', 'lnk', 'urlfile') or ext_of(path) in DANGEROUS
@@ -1396,11 +1406,11 @@ def location_checks(r, path):
             add(r, 6, 'program in a Temp folder')
         if re.match(r'^c:\\programdata\\[^\\]+$', pl) or re.match(r'^c:\\users\\[^\\]+\\appdata\\(roaming|local)\\[^\\]+$', pl):
             add(r, 12, 'program placed loose in the top of ProgramData/AppData (unusual for real apps)')
-        if r['name'].lower() in BROWSER_SIGNERS:
+        if name in BROWSER_SIGNERS:
             add(r, 45, BROWSER_IMPOSTER + f' ({r["name"]}) but is not signed by its maker', True)
-        elif r['name'].lower() in SYSTEM_PROC_NAMES:
+        elif name in SYSTEM_PROC_NAMES:
             add(r, 45, SYSTEM_IMPOSTER + f' ({r["name"]}) but lives outside Windows', True)
-        base = os.path.splitext(r['name'].lower())[0]
+        base = os.path.splitext(name)[0]
         if ext_of(path) == 'dll' and base in SIDELOAD_NAMES:
             folder = os.path.dirname(path)
             try:
@@ -1503,6 +1513,9 @@ _streams_api = None
 STREAM_QUIET = {'zone.identifier', 'smartscreen'}       # written by Windows and browsers on a downloaded file
 
 
+STREAMS_MAX = 5000              # more than NTFS can keep in one file's list
+
+
 def alt_streams(path):
     """The file's alternate data streams as [(name, size)], without its main content. NTFS can keep any number of
     extra streams under one file name. Explorer and `dir` do not show them, the file's size does not count them, and
@@ -1529,7 +1542,7 @@ def alt_streams(path):
         if h is None or h == wintypes.HANDLE(-1).value:
             return out
         try:
-            while len(out) < 64:
+            while len(out) < STREAMS_MAX:
                 if d.name != '::$DATA' and d.name.startswith(':'):
                     out.append((d.name[1:].rsplit(':', 1)[0], d.size))
                 if not k32.FindNextStreamW(h, ctypes.byref(d)):
@@ -1555,6 +1568,7 @@ def stream_checks(r, path, ctx):
     members = []
     todo = [(n, s) for n, s in alt_streams(path) if n.lower() not in STREAM_QUIET and s >= 16]
     if len(todo) > 64:
+        todo.sort(key=lambda t: not starts_like_program(f'{path}:{t[0]}'))      # any number of notes hides no program
         incomplete(r, f'{len(todo) - 64:,} alternate data streams of this file were not checked (limit of 64)')
     for k, (name, size) in enumerate(todo[:64]):
         if ctx_expired(ctx):
@@ -2448,8 +2462,8 @@ def analyze_pdf(r, data):
         incomplete(r, 'password-protected PDF whose objects are stored encrypted, so what it does when opened could '
                       'not be checked')
     elif unread:
-        incomplete(r, f'{unread:,} packed part{"s" if unread != 1 else ""} of this PDF could not be unpacked, so '
-                      f'{"they were" if unread != 1 else "it was"} not checked')
+        incomplete(r, f'{unread:,} packed part{"s" if unread != 1 else ""} of this PDF {"were" if unread != 1 else "was"} '
+                      'not wholly read (damaged, or more than Ellis reads in one PDF)')
     b += more
     if b'#' in b:               # a name may spell any of its letters as #xx: /J#61vaScript is /JavaScript
         b = re.sub(rb'#([0-9a-fA-F]{2})', lambda m: bytes([int(m.group(1), 16)]), b)
@@ -2564,7 +2578,7 @@ _OBJSTM = re.compile(rb'/' + b''.join(b'(?:%c|#%02x)' % (c, c) for c in b'ObjStm
 
 def pdf_object_streams(b, limit=8 * MB, report=False):
     """The unpacked text of a PDF's compressed object streams (/ObjStm), where newer PDFs keep most of their objects -
-    including the ones that say "run this script when opened". At most 3,000 streams, 1 MB each and `limit` in all.
+    including the ones that say "run this script when opened". At most 3,000 streams and `limit` in all.
     Flate, ASCII hex, ASCII 85, LZW and run-length packing are undone, also one after another.
     report=True: returns (text, how many object streams were not, or not wholly, unpacked)."""
     out, total, unread, done, stop = [], 0, 0, set(), time.time() + 30
@@ -2589,7 +2603,7 @@ def pdf_object_streams(b, limit=8 * MB, report=False):
         s += 2 if b[s:s + 2] == b'\r\n' else 1 if b[s:s + 1] in (b'\n', b'\r') else 0
         e = b.find(b'endstream', s, s + 4 * MB)
         try:
-            cap = min(1 * MB, limit - total)
+            cap = limit - total
             d = _pdf_unpack(b[s:e if e > 0 else s + 4 * MB], head, cap)
         except Exception:
             unread += 1
@@ -2700,6 +2714,39 @@ def ps_hidden_encoded(t):
     return rule_hit(_PS_HIDDEN_ENC, t.replace('\r', '\n').replace('\x00', '\n'))
 
 
+def _parts_starting(b, mark):
+    """Places in a compound file where a part of it can start (big parts on 512 bytes, small ones on 64) and does so
+    with these bytes. Only those places are looked at, so a file full of the mark costs no extra time."""
+    firsts = b[::64]
+    i = firsts.find(mark[:1])
+    while i >= 0:
+        if b.startswith(mark, i * 64):
+            yield i * 64
+        i = firsts.find(mark[:1], i + 1)
+
+
+def old_office_password(b):
+    """Word, Excel or PowerPoint 97-2003 file that is encrypted with a password, or ''. Those keep their own mark: a bit
+    in the first block of the Word text, a FILEPASS record right after the start of an Excel workbook, and another
+    start value in PowerPoint's "Current User" part."""
+    for p in _parts_starting(b, b'\xec\xa5'):
+        if p + 12 <= len(b) and struct.unpack_from('<H', b, p + 2)[0] in (0xC0, 0xC1, 0xC2, 0xD9, 0x101, 0x10C, 0x112) \
+                and b[p + 11] & 1:
+            return 'Word'
+    for p in itertools.islice(_parts_starting(b, b'\x09\x08\x10\x00\x00\x06\x05\x00'), 1000):
+        for _ in range(8):                      # it comes before anything that is encrypted
+            if p + 4 > len(b):
+                break
+            typ, ln = struct.unpack_from('<HH', b, p)
+            if typ == 0x2F:
+                return 'Excel'
+            p += 4 + ln
+    for p in _parts_starting(b, b'\x00\x00\xf6\x0f'):
+        if b[p + 8:p + 16] == b'\x14\x00\x00\x00\xdf\xc4\xd1\xf3':
+            return 'PowerPoint'
+    return ''
+
+
 def analyze_ole(r, data, name):
     b = bytes(data[:32 * MB])
     ext = ext_of(name)
@@ -2719,6 +2766,10 @@ def analyze_ole(r, data, name):
         incomplete(r, 'password-protected Office document: everything in it is encrypted, so it could not be checked '
                       '(a password sent along with a document is a common way to get past scanners)')
         # no return: these two words can also just be written into a document that is not encrypted at all
+    elif old := old_office_password(b):
+        r['details']['type'] = f'password-protected {old} document (97-2003 format)'
+        incomplete(r, 'password-protected Office document: its text is encrypted, so not all of it could be checked '
+                      '(a password sent along with a document is a common way to get past scanners)')
     vba = u16_variant(b'_VBA_PROJECT') in b or b'_VBA_PROJECT' in b or u16_variant(b'VBA') in b
     if vba:
         add(r, 18, 'Office document with macros')
@@ -3504,6 +3555,9 @@ def installer_payloads(r, data, kind, ctx, depth, truncated):
         merge_members(r, subs)
 
 
+UNPACK_SECONDS = 60.0
+
+
 def analyze_libarchive(r, path, kind, ctx, depth):
     """7z, RAR and CAB: Windows' tar.exe re-packs the entries as a tar stream on its stdout, which is read here.
     Nothing is extracted to disk and nothing inside is run."""
@@ -3522,10 +3576,17 @@ def analyze_libarchive(r, path, kind, ctx, depth):
         r['details']['note'] = f'{kind.upper()} contents could not be opened ({e.__class__.__name__})'
         _incomplete(r, f'{kind.upper()} contents were not checked')
         return
-    left = max(1.0, min(60.0, ctx['deadline'] - time.time()))
-    timer = threading.Timer(left, p.kill)
+    left = max(1.0, min(UNPACK_SECONDS, ctx['deadline'] - time.time()))
+    timed_out = threading.Event()
+
+    def stop():
+        if p.poll() is None:            # not when it has already written everything
+            timed_out.set()
+            p.kill()
+    timer = threading.Timer(left, stop)
     timer.daemon = True
     timer.start()
+    enough = time.time() + left * 0.6   # from then on files are only listed: the names, and whether it needs a password, still count
     members, dangerous_names, declared, n, analysed, stopped, err, skipped = [], [], 0, 0, 0, '', '', 0
     src = _Capped(p.stdout, cap)
     try:
@@ -3565,7 +3626,7 @@ def analyze_libarchive(r, path, kind, ctx, depth):
                         skipped += ti.size <= 2 * MB and ti.size > 0        # small files are read whole, up to the limit
                         continue
                     limit = 800
-                if analysed >= limit:
+                if analysed >= limit or time.time() > enough:
                     skipped += 1
                     continue
                 if ti.size > src.left:
@@ -3601,9 +3662,9 @@ def analyze_libarchive(r, path, kind, ctx, depth):
         p.stdout.close()
         p.stderr.close()
     if skipped:
-        incomplete(r, f'{skipped:,} more files inside were not opened (limit)')
-    if src.hit and not stopped and not r['bomb']:
-        stopped = 'it is larger than Ellis reads in one scan'
+        incomplete(r, f'{skipped:,} more files inside were not opened (too many, or no time left)')
+    if not stopped and not r['bomb']:
+        stopped = 'the scan ran out of time' if timed_out.is_set() else 'it is larger than Ellis reads in one scan' if src.hit else ''
     r['details']['entries'] = f'{n:,}' + ('' if not (stopped or err or msg) else '+')
     if r['bomb']:
         pass
@@ -3613,14 +3674,13 @@ def analyze_libarchive(r, path, kind, ctx, depth):
         else:
             add(r, 20, 'password-protected archive (Ellis cannot look inside)')
         _incomplete(r, 'password-protected: contents not checked')
-    elif n == 0 and (err or msg or p.returncode):
+    elif n == 0 and (err or msg or p.returncode) and not timed_out.is_set():
         add(r, 20, f'Ellis could not open this {kind.upper()} archive (damaged, password-protected or an unusual '
                    f'variant) - check the files after extracting')
         _incomplete(r, f'{kind.upper()} contents were not checked')
     elif err or (msg and 'error' in msg) or stopped:
-        add(r, 8, f'only part of this {kind.upper()} archive could be checked'
-                  + (f' ({stopped})' if stopped else ' (damaged or unusual entries)'))
-        _incomplete(r, 'only part of the archive was checked')
+        incomplete(r, f'only part of this {kind.upper()} archive could be checked'
+                      + (f' ({stopped})' if stopped else ' (damaged or unusual entries)'))
     if dangerous_names:
         add(r, 5, f'contains {len(dangerous_names)} program/script file(s), e.g. {dangerous_names[0][:60]}')
     merge_members(r, members)
@@ -3685,7 +3745,7 @@ def analyze_iso(r, data, ctx, depth, truncated=False):
                 off += rl
                 if len(out) > 5000:
                     raise OverflowError
-        trees = []
+        trees, lists_cut = [], udf                  # with a UDF list Windows shows that one, not these two
         try:
             for root, enc in roots:
                 lba, ln = struct.unpack_from('<I', data, root + 2)[0], struct.unpack_from('<I', data, root + 10)[0]
@@ -3693,6 +3753,7 @@ def analyze_iso(r, data, ctx, depth, truncated=False):
                 trees.append((enc, out))
                 walk_dir(lba, ln, '', 0, enc, set(), out)
         except OverflowError:
+            lists_cut = True
             incomplete(r, f'stopped reading the disk image\'s folders after {sum(len(t[1]) for t in trees):,} files (limit)')
         if cut['deep']:
             incomplete(r, 'folders nested more than 16 deep in the disk image were not opened')
@@ -3717,7 +3778,9 @@ def analyze_iso(r, data, ctx, depth, truncated=False):
                        + ' past its end, so not everything was checked')
         if len(trees) > 1:
             sets = [{(e[1], e[2]) for e in out if e[2]} for _, out in trees]
-            if sets[0] != sets[1] and not r.get('incomplete'):
+            # Only lists that were read whole can be compared. A file that lies past the end changes nothing here:
+            # one bad entry must not switch this off.
+            if sets[0] != sets[1] and not (lists_cut or cut['deep'] or cut['short']):
                 add(r, 25, 'disk image lists different files to Windows than to other tools - a way to hide what is inside')
     except (struct.error, IndexError):
         add(r, 6, 'disk image is damaged')
@@ -4532,16 +4595,23 @@ def _not_here(attrs):
     return bool(attrs & _NOT_ON_DISK or attrs & 0x1000 and attrs & 0x400)
 
 
+def _app_alias(entry):
+    """An app alias (AppData\\Local\\Microsoft\\WindowsApps\\python.exe and the like): an empty file that only names the
+    Store app Windows starts instead. It cannot be opened, and the app itself is checked where it is installed."""
+    st = entry.stat(follow_symlinks=False)
+    return getattr(st, 'st_reparse_tag', 0) == 0x8000001B and st.st_size == 0
+
+
 def windows_owns(path):
     """Is this one of the folders a Full scan may pass over: not just by its name, but in the place Windows keeps it?"""
-    p = os.path.normcase(path)
-    if p[:4] == '\\\\?\\':
-        p = p[4:]
+    p = os.path.normcase(plain(path))
     parent = os.path.dirname(p)
     if parent == os.path.dirname(parent):               # the top of a drive
         return os.path.basename(p) in ('$recycle.bin', 'system volume information', '$windows.~bt', '$windows.~ws')
-    roots = [os.environ.get('SystemRoot'), os.environ.get('ProgramFiles')]
-    return any(r and p.startswith(os.path.normcase(r).rstrip('\\') + '\\') for r in roots)
+    # the exact places: any program may write to Windows\\Temp, so not just any folder below Windows
+    places = [(os.environ.get('SystemRoot'), ('winsxs', 'servicing', 'assembly', 'softwaredistribution', r'microsoft.net\assembly')),
+              (os.environ.get('ProgramFiles'), ('windowsapps',))]
+    return any(root and p == os.path.join(os.path.normcase(root), sub) for root, subs in places for sub in subs)
 
 
 def starts_like_program(path):
@@ -4598,6 +4668,8 @@ def iter_files(root, max_depth=99, only_interesting=False, skip_dirs=None, unrea
                             stack.append((e.path, depth + 1))
                     elif not e.is_file(follow_symlinks=False):
                         continue            # pipes, sockets and devices: opening a pipe would wait forever
+                    elif _app_alias(e):
+                        continue
                     elif not only_interesting or ext_of(e.name.rstrip(' .')) in INTERESTING_EXT:
                         yield whole(e.path)
                     elif by_content:

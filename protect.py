@@ -474,6 +474,7 @@ def windows_dir():
 def quarantine_refused(path):
     """Why Ellis must not move this file, or ''. Windows' own files (System32, drivers, userinit.exe...) are never
     moved: Windows may not start without them. Junctions and short names are resolved first."""
+    path = E.plain(path)
     win = os.path.normcase(os.path.normpath(windows_dir()))
     for p in {os.path.normcase(os.path.normpath(path)), os.path.normcase(os.path.realpath(path))}:
         if p.startswith(win + os.sep):
@@ -704,8 +705,8 @@ def _restore_target(meta):
     """Where a restored file may go: the full path it came from, with the same file name. Never into Windows's own
     folders; the ones ordinary programs write to (Windows\\Temp and the like) are allowed, as quarantine takes files from there."""
     dest = meta.get('original_path')
-    if not isinstance(dest, str) or not re.match(r'^[A-Za-z]:\\', dest) or ':' in dest[2:] \
-            or '..' in dest.replace('/', '\\').split('\\'):
+    bare = E.plain(dest) if isinstance(dest, str) else ''        # a name ending in a dot or space is kept with \\\\?\\ in front
+    if not re.match(r'^[A-Za-z]:\\', bare) or ':' in bare[2:] or '..' in bare.replace('/', '\\').split('\\'):
         raise ValueError('the saved original location is not a normal file path')
     if not meta.get('name') or dest.endswith(('\\', '/')) or os.path.basename(dest) != meta.get('name'):
         raise ValueError('the saved original location does not match the file name')
@@ -2010,14 +2011,14 @@ def explorer_menu_command():
 # ============================================================================= stop a running program (for quarantine)
 def pids_running(path):
     """[(pid, name)] of processes whose program file is exactly `path`."""
-    want = os.path.normcase(os.path.normpath(path))
+    want = os.path.normcase(os.path.normpath(E.plain(path)))
     return [(pid, p['name']) for pid, p in S.list_processes(want_cmd=False).items()
-            if p.get('path') and os.path.normcase(os.path.normpath(p['path'])) == want and pid != os.getpid()]
+            if p.get('path') and os.path.normcase(os.path.normpath(E.plain(p['path']))) == want and pid != os.getpid()]
 
 
 def stop_refused(path):
     """Why a program must not be stopped by Ellis, or ''."""
-    pl = os.path.normcase(os.path.normpath(path))
+    pl = os.path.normcase(os.path.normpath(E.plain(path)))
     win = os.path.normcase(os.environ.get('SystemRoot', r'C:\Windows'))
     if pl.startswith(win + os.sep):
         return 'it is part of Windows'
@@ -2040,7 +2041,7 @@ def stop_pids(pids, path=None):
     k32.TerminateProcess.argtypes = [W.HANDLE, ctypes.c_uint]
     k32.WaitForSingleObject.argtypes = [W.HANDLE, W.DWORD]
     k32.CloseHandle.argtypes = [W.HANDLE]
-    want = os.path.normcase(os.path.normpath(path)) if path else None
+    want = os.path.normcase(os.path.normpath(E.plain(path))) if path else None
     for pid in pids:
         # PROCESS_TERMINATE | SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
         h = k32.OpenProcess(0x0001 | 0x100000 | 0x1000, False, int(pid))
@@ -2049,7 +2050,7 @@ def stop_pids(pids, path=None):
                 if want is not None:
                     buf, n = ctypes.create_unicode_buffer(32768), W.DWORD(32768)
                     if not k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)) \
-                            or os.path.normcase(os.path.normpath(buf.value)) != want:
+                            or os.path.normcase(os.path.normpath(E.plain(buf.value))) != want:
                         continue
                 k32.TerminateProcess(h, 1)
                 k32.WaitForSingleObject(h, 3000)

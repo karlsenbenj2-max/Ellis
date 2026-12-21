@@ -109,7 +109,7 @@ class PdfPacking(unittest.TestCase):
                                   zlib.compress(HIDDEN))):
             r = self.go(name, pdf(d, payload))
             self.assertTrue(r.get('incomplete'), (name, why(r)))
-            self.assertIn('could not be unpacked', why(r), name)
+            self.assertIn('not wholly read', why(r), name)
 
     def test_an_encrypted_pdf_with_packed_objects_is_said(self):
         r = self.go('locked.pdf', pdf(b'/Filter /FlateDecode', os.urandom(60),

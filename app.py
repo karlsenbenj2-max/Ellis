@@ -2493,10 +2493,10 @@ ConvertTo-Json -Compress -InputObject $o
     def show_in_folder(path):
         # Only a path on a local drive letter: a network (\\server\share) or device path would make Windows connect to
         # that server just to see whether the file exists.
-        if not isinstance(path, str) or len(path) > 32767 or not re.match(r'^[A-Za-z]:[\\/][^:]*$', path) \
+        if not isinstance(path, str) or len(path) > 32767 or not re.match(r'^[A-Za-z]:[\\/][^:]*$', E.plain(path)) \
                 or not os.path.exists(path):
             return {'ok': False, 'error': 'That file is no longer there.'}
-        subprocess.Popen([V.sys_exe('explorer.exe'), '/select,', os.path.normpath(path)])
+        subprocess.Popen([V.sys_exe('explorer.exe'), '/select,', os.path.normpath(E.plain(path))])
         return {'ok': True}
 
     @staticmethod

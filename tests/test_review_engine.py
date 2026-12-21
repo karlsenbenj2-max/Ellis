@@ -27,6 +27,7 @@ import aegis
 import chains
 import ellis_scan
 import engine as E
+import protect
 import singularity
 import streak
 import yararules
@@ -79,6 +80,30 @@ class SevenZip(Folder):
     def test_a_large_program_with_a_harmless_name_is_opened(self):
         r = scan(self.pack('b.7z', [('photo.dat', MZ.ljust(3 * MB, b'\0')), ('other.dat', b'\1' * 3 * MB)]))
         self.assertEqual(names(r), ['photo.dat'])
+
+    def test_slow_contents_are_still_all_listed(self):
+        p = self.pack('slow.7z', [(f'n{i:02}.bat', b'rem %d' % i) for i in range(60)])
+
+        def slow(*a, **k):
+            time.sleep(0.1)
+        with mock.patch.object(E, 'UNPACK_SECONDS', 3.0), mock.patch.object(E, 'analyze_blob', slow):
+            r = E.new_result(p)
+            E.analyze_libarchive(r, p, '7z', E.new_ctx(), 0)
+        self.assertEqual(r['details']['entries'], '60')
+        self.assertIn('no time left', why(r))
+        self.assertNotIn('damaged', why(r))
+        self.assertTrue(r['incomplete'])
+
+    def test_running_out_of_time_is_not_called_damage(self):
+        p = self.pack('big.7z', [(f'n{i:02}.bat', os.urandom(MB)) for i in range(12)])
+
+        def slow(*a, **k):
+            time.sleep(1.5)
+        with mock.patch.object(E, 'UNPACK_SECONDS', 1.0), mock.patch.object(E, 'analyze_blob', slow):
+            r = E.new_result(p)
+            E.analyze_libarchive(r, p, '7z', E.new_ctx(), 0)
+        self.assertIn('ran out of time', why(r))
+        self.assertNotIn('damaged', why(r))
 
     def test_a_name_in_another_alphabet(self):
         r = scan(self.pack('архив 日本語.7z', [('run.bat', BAD.encode())]))
@@ -140,6 +165,15 @@ class DiskImages(Folder):
         big = iso({'A.TXT': b'hello', 'BIG.EXE': MZ.ljust(400_000, b'\0')})
         self.assertTrue(scan(self.file('cut.iso', big[:-200_000])).get('incomplete'))
 
+    def test_one_bad_entry_does_not_hide_that_the_lists_differ(self):
+        same = {'A.TXT': b'hello', 'PAD.TXT': b'p' * 4321}
+        img = iso(dict(same, **{'B.TXT': b'for other tools'}), dict(same, **{'C.TXT': b'for Windows only'}))
+        self.assertIn('lists different files', why(scan(self.file('two-lists.iso', img))))
+        bad = img.replace(struct.pack('<I', 4321), struct.pack('<I', 50_000_000))       # lies past the end now
+        r = scan(self.file('bad-entry.iso', bad))
+        self.assertTrue(r.get('incomplete'))
+        self.assertIn('lists different files', why(r))
+
     def test_image_inside_an_archive_that_was_only_partly_read(self):
         r = E.new_result('a.iso')
         E.analyze_blob(r, 'a.iso', iso({'A.TXT': b'hello'}), E.new_ctx(), 1, size=100 * MB)
@@ -175,7 +209,10 @@ class Documents(Folder):
         self.assertIn('runs JavaScript automatically', why(self.pdf(self.stream(self.JS, b'/Obj#53tm'))))
 
     def test_pdf_object_stream_that_was_cut_is_reported(self):
-        self.assertTrue(self.pdf(self.stream(b' ' * (2 * MB) + self.JS)).get('incomplete'))
+        r = self.pdf(self.stream(b' ' * (17 * MB) + self.JS))
+        self.assertTrue(r.get('incomplete'))
+        self.assertIn('not wholly read', why(r))
+        self.assertFalse(self.pdf(self.stream(b'<</Type/StructElem/S/P/K 12/Pg 34 0 R>> ' * 50_000)).get('incomplete'))    # 2 MB, healthy
         self.assertFalse(self.pdf(self.stream(b'<< /A 1 >>')).get('incomplete'))
 
     def test_macros_next_to_the_words_of_an_encrypted_document(self):
@@ -185,6 +222,42 @@ class Documents(Folder):
         E.analyze_ole(r, doc, 'a.doc')
         self.assertIn('macros', why(r))
         self.assertTrue(r.get('incomplete'))
+
+
+class OldOffice(Folder):
+    def rate(self, stream):
+        r = E.new_result('a.doc')
+        E.analyze_ole(r, ole_file([stream.ljust(5000, b'\0'), b'\1' * 5000]), 'a.doc')
+        return r
+
+    def word(self, flags):
+        return b'\xec\xa5' + struct.pack('<HHHHH', 0xC1, 0, 0, 0, flags)
+
+    def excel(self, *records):
+        return b''.join(struct.pack('<HH', t, len(d)) + d for t, d in ((0x809, b'\x00\x06\x05\x00' + bytes(12)), *records))
+
+    def test_word_and_excel_files_with_a_password(self):
+        for what, data in (('Word', self.word(0x0100 | 0x0200)), ('Excel', self.excel((0x2F, bytes(54)))),
+                           ('Excel', self.excel((0x86, b''), (0x2F, bytes(54)))),
+                           ('PowerPoint', b'\0\0\xf6\x0f\x2a\0\0\0\x14\0\0\0\xdf\xc4\xd1\xf3')):
+            r = self.rate(data)
+            self.assertTrue(r.get('incomplete'), what)
+            self.assertIn(what, r['details'].get('type', ''))
+
+    def test_a_decoy_part_or_a_small_part_does_not_hide_it(self):
+        self.assertEqual(E.old_office_password(self.word(0x0200).ljust(512, b'\0') + self.word(0x0100)), 'Word')
+        self.assertEqual(E.old_office_password(bytes(64) + self.excel((0x2F, bytes(54)))), 'Excel')    # among the small parts
+
+    def test_a_file_full_of_the_marks_takes_no_time(self):
+        for mark in (b'\xec\xa5', b'\x09\x08\x10\x00\x00\x06\x05\x00', b'\x00\x00\xf6\x0f'):
+            data = mark * (32 * 2 ** 20 // len(mark))
+            t = time.process_time()
+            self.assertEqual(E.old_office_password(data), '')
+            self.assertLess(time.process_time() - t, 3)
+
+    def test_files_without_a_password(self):
+        for data in (self.word(0x0200), self.excel((0x42, b'\xb0\x04')), b'\0\0\xf6\x0f\x2a\0\0\0\x14\0\0\0\x5f\xc0\x91\xe3', b'text'):
+            self.assertFalse(self.rate(data).get('incomplete'))
 
 
 class Installers(Folder):
@@ -313,6 +386,51 @@ class Walk(Folder):
         self.assertFalse(E.windows_owns(r'C:\Users\x\WinSxS'))
         self.assertFalse(E.windows_owns(root + r'x\WinSxS'))
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows folders')
+    def test_only_the_exact_windows_folders_are_passed_over(self):
+        root = os.environ['SystemRoot']
+        for sub in (r'Temp\winsxs', r'System32\spool\drivers\color\assembly', r'WinSxS\x\winsxs'):
+            self.assertFalse(E.windows_owns(os.path.join(root, sub)), sub)
+        for sub in ('assembly', 'servicing', 'SoftwareDistribution', r'Microsoft.NET\assembly'):
+            self.assertTrue(E.windows_owns(os.path.join(root, sub)), sub)
+        self.assertTrue(E.windows_owns(os.path.join(os.environ['ProgramFiles'], 'WindowsApps')))
+
+    def test_app_aliases_are_not_files_to_scan(self):
+        def entry(tag, size):
+            return mock.Mock(stat=lambda follow_symlinks: mock.Mock(st_reparse_tag=tag, st_size=size))
+        self.assertTrue(E._app_alias(entry(0x8000001B, 0)))
+        self.assertFalse(E._app_alias(entry(0x8000001B, 5)))        # holds something of its own: reported, not passed over
+        self.assertFalse(E._app_alias(entry(0, 0)))
+        real = os.path.join(os.environ.get('USERPROFILE', ''), r'AppData\Local\Microsoft\WindowsApps')
+        for p in E.iter_files(real, 1, E.BY_CONTENT):
+            self.assertNotEqual(os.lstat(p).st_reparse_tag, 0x8000001B)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows names')
+    def test_a_file_whose_name_ends_in_a_dot_can_be_quarantined_and_put_back(self):
+        p = '\\\\?\\' + os.path.join(self.d, 'tool.exe.')
+        write(p, MZ)
+        E.allow_add('folder', self.d)
+        self.addCleanup(lambda: [E.allow_remove(x['id']) for x in E.allow_items()])
+        self.assertTrue(E.allowed_entry(p))
+        ok, qid = protect.quarantine(p, scan(p))
+        self.assertTrue(ok, qid)
+        self.assertFalse(os.path.exists(p))
+        self.assertEqual(protect.quarantine_restore(qid), p)
+        with open(p, 'rb') as f:
+            self.assertEqual(f.read(), MZ)
+        os.remove(p)
+        self.assertTrue(protect.quarantine_refused('\\\\?\\' + os.path.join(os.environ['SystemRoot'], 'System32', 'kernel32.dll')))
+        for bad in ('\\\\?\\UNC\\server\\x\\a.exe', '\\\\?\\C:\\a\\..\\b.exe', '\\\\.\\C:\\a.exe', '\\\\?\\C:\\a.txt:b.exe', None):
+            with self.assertRaises(ValueError):
+                protect._restore_target({'original_path': bad, 'name': os.path.basename(bad or 'x')})
+
+    def test_a_windows_name_with_a_dot_behind_it(self):
+        r = E.new_result('\\\\?\\C:\\Users\\x\\AppData\\Local\\svchost.exe.')
+        r['name'], r['kind'] = 'svchost.exe.', 'pe'
+        E.location_checks(r, r['path'])
+        self.assertIn('lives outside Windows', why(r))
+        self.assertIn('placed loose', why(r))
+
     def test_folder_whose_name_starts_like_the_quarantine(self):
         q = os.path.join(self.d, 'quarantine')
         self.file('quarantine/in.txt')
@@ -364,6 +482,41 @@ class Streams(Folder):
             write(f'{p}:s{i:02}', b'just some words, nothing else')
         write(f'{p}:zz.exe', MZ)
         self.assertIn('hidden in an alternate data stream', why(scan(p)))
+
+
+    @unittest.skipUnless(os.name == 'nt', 'NTFS streams')
+    def test_program_behind_more_streams_than_are_opened(self):
+        p = self.file('notes.txt', b'shopping list')
+        for i in range(70):
+            write(f'{p}:s{i:02}', b'just some words, nothing else')
+        write(f'{p}:zz.exe', MZ)
+        r = scan(p)
+        self.assertIn('hidden in an alternate data stream', why(r))
+        self.assertIn('were not checked (limit of 64)', why(r))
+        self.assertTrue(E.stream_hides_program(p))
+
+
+class Gaps(Folder):
+    """Several things that could not be checked are all listed, but count once."""
+
+    def test_eight_points_in_all(self):
+        r = E.new_result('a')
+        for t in ('one', 'two', 'three', 'four'):
+            E.incomplete(r, t)
+        self.assertEqual((E.finalize(r)['score'], r['level'], r['verdict']), (8, 'low', 'Could not fully scan'))
+        self.assertEqual(why(r), 'one | two | three | four')
+
+    def test_an_ordinary_portable_app_stays_low(self):
+        big = pe([], dll=False) + os.urandom(MB) * 66
+        p = os.path.join(self.d, 'app.zip')
+        with zipfile.ZipFile(p, 'w') as z:
+            z.writestr('App/App.exe', big)
+            for i in range(500):
+                z.writestr(f'App/res/f{i}.json', '{"a":%d}' % i)
+        r = scan(p)
+        self.assertTrue(r['incomplete'])
+        self.assertGreater(sum(t.startswith(('could not check', '1')) or 'not opened' in t for _, t, _ in r['reasons']), 1)
+        self.assertEqual(r['level'], 'low', r['reasons'])
 
 
 class Results(Folder):

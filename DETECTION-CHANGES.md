@@ -4,20 +4,20 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
-## 2026-12-22.1
+## 2026-12-22.2
 
 **Files can no longer hide behind a limit or a false mark.** A review of the scan engine found ways to put something in a file so that Ellis did not look at it, and in some of them the result still read "No threats found". Now:
 
 - **Archives.** In a 7z, RAR or CAB file, programs and scripts are opened however many harmless files come before them, and whatever letters the archive's own name is written in. In ZIP, TAR and 7z files, a program with a harmless name (`photo.jpg`, `data.dat`) is recognised by how it starts. A ZIP entry named like a folder but holding data is checked as a file.
 - **Java archives.** Classes with a wrong checksum, or stored under a folder's name, are read: Java loads them too. A class that cannot be read is reported.
-- **Disk images.** An image that is cut short is reported. Two files that share the same data are both rated, each by its own name.
-- **Documents.** A batch file that starts with a UTF-16 mark is also read the way Windows runs it. All packed parts of a PDF are read (up to 3,000; it was 300), also when their name is spelled in hex codes. A document that contains the words of an encrypted one is still checked for macros.
+- **Disk images.** An image that is cut short is reported, and one bad entry no longer keeps Ellis from noticing that it lists different files to Windows than to other tools. Two files that share the same data are both rated, each by its own name.
+- **Documents.** A batch file that starts with a UTF-16 mark is also read the way Windows runs it. All packed parts of a PDF are read (up to 3,000; it was 300), also when their name is spelled in hex codes. A document that contains the words of an encrypted one is still checked for macros. Word, Excel and PowerPoint files in the 97-2003 format that ask for a password are now recognised and reported as not fully checked.
 - **Installers.** Up to 64 cabinets in an installer are opened (it was four), wherever in it they are; more than that are reported.
-- **Folders.** A Full scan passes over folders such as `WinSxS` only where Windows keeps them, not any folder with that name. Programs that only carry the "offline" mark, and names that end in a dot or a space, are checked. Up to 64 alternate data streams of a file are checked (it was 16).
+- **Folders.** A Full scan passes over folders such as `WinSxS` only where Windows keeps them, not any folder with that name. Programs that only carry the "offline" mark, and names that end in a dot or a space, are checked. Up to 64 alternate data streams of a file are checked (it was 16), those that hold a program first, and more than that is reported. App aliases (the empty `python.exe` and the like that the Store puts in `WindowsApps`) are passed over: they cannot be opened, and the apps themselves are checked.
 
-What could not be checked is now said more often, so some large or damaged files that read "No threats found" before now read "Could not fully scan". As before, each kind of gap adds 8 points; one alone stays Low. A file that is only online (OneDrive) reads "Not checked: only online".
+What could not be checked is now said more often, so some large or damaged files that read "No threats found" before now read "Could not fully scan". Every gap is listed, but together they add 8 points once. Before, each kind of gap added 8, so a large harmless archive with two or three of them became Medium. A file that is only online (OneDrive) reads "Not checked: only online".
 
-The reasons and their points did not change, and neither did the YARA rules or Aegis. Files made to keep the scan busy for minutes (looping installers, PDF compression, shared import tables, repeating text) now end quickly.
+The other reasons and their points did not change, and neither did the YARA rules or Aegis. Files made to keep the scan busy for minutes (looping installers, PDF compression, shared import tables, repeating text) now end quickly.
 
 ## 2026-12-14.3
 
