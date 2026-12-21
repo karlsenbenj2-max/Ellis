@@ -5,6 +5,7 @@ ordinary file that tripped it. Fixtures are harmless bytes and text built here; 
 import os
 import struct
 import unittest
+from unittest import mock
 
 from tests import _env
 import engine as E
@@ -68,6 +69,71 @@ def scan(name, data):
 
 def points(r, start):
     return [x[0] for x in r['reasons'] if x[1].startswith(start)]
+
+
+ENGINE_CALLS = ['VirtualAllocEx', 'WriteProcessMemory', 'CreateRemoteThread', 'CryptUnprotectData', 'IsDebuggerPresent',
+                'OutputDebugStringW', 'CheckRemoteDebuggerPresent']
+ELECTRON = [f'?F{i}@v8@@QEAAXXZ' for i in range(1200)] + [f'napi_f{i}' for i in range(250)]
+CHROMIUM = ['GetHandleVerifier', 'IsSandboxedProcess']
+
+
+def engine_program(names, section=b'CPADinfo', extra=b'', count=None):
+    """pe() with its last section renamed and holding a real table of exported names."""
+    img = bytearray(pe(ENGINE_CALLS, dll=False, exports=1)[:-0x200])
+    table = 40
+    text = table + 4 * len(names)
+    ed, blob = bytearray(text), bytearray()
+    for i, n in enumerate(names):
+        struct.pack_into('<I', ed, table + 4 * i, 0x4000 + text + len(blob))
+        blob += n.encode() + b'\0'
+    struct.pack_into('<I', ed, 24, len(names) if count is None else count)
+    struct.pack_into('<I', ed, 32, 0x4000 + table)
+    ed += blob + extra
+    ed += b'\0' * (-len(ed) % 0x200)
+    struct.pack_into('<8sIIII', img, 0x80 + 24 + 224 + 80, section, len(ed), 0x4000, len(ed), 0x2600)
+    return bytes(img + ed)
+
+
+class BrowserEngine(unittest.TestCase):
+    """Gatekeeper would have stopped three unsigned Electron apps (51 points) and Playwright's headless
+    browser (55) for what the browser engine built into them does (2026-12-22)."""
+
+    def rate(self, data, name='App.exe', small=True):
+        if not small:
+            return scan(name, data)
+        with mock.patch.multiple(E, ELECTRON_MIN=0, CHROMIUM_MIN=0):
+            return scan(name, data)
+
+    def test_what_the_engine_does_counts_half(self):
+        for names, kind in ((ELECTRON, 'Electron'), (CHROMIUM, 'Chromium')):
+            r = self.rate(engine_program(names))
+            self.assertEqual(r['details'].get('built on'), kind)
+            self.assertEqual([points(r, s) for s in ('can write code into other', 'can decrypt passwords', 'checks whether it is being')],
+                             [[10], [6], [3]], r['reasons'])          # 38 before: with "not signed" and one more, High
+
+    def test_a_program_that_only_looks_a_little_like_one_gets_all_points(self):
+        for what, data, small in (('no such section', engine_program(ELECTRON, b'.edata'), True),
+                                  ('too few functions', engine_program(ELECTRON[:900]), True),
+                                  ('no Node', engine_program(ELECTRON[:1200]), True),
+                                  ('one of the two names', engine_program(CHROMIUM[:1]), True),
+                                  ('far too small for a browser engine', engine_program(ELECTRON), False),
+                                  ('the two names in a small program', engine_program(CHROMIUM), False)):
+            r = self.rate(data, small=small)
+            self.assertNotIn('built on', r['details'], what)
+            self.assertEqual(points(r, 'can write code into other'), [20], what)
+            self.assertEqual(points(r, 'can decrypt passwords'), [12], what)
+
+    def test_everything_else_still_counts(self):
+        r = self.rate(engine_program(ELECTRON, extra=b' https://discord.com/api/webhooks/1 vssadmin delete shadows '))
+        self.assertEqual(points(r, 'contains a Telegram bot or Discord webhook'), [18])
+        self.assertEqual(points(r, 'contains commands that delete backups'), [30])
+        self.assertIn(r['level'], ('high', 'critical'))
+        self.assertEqual(self.rate(engine_program(CHROMIUM), 'chrome.exe')['level'], 'critical')     # an unsigned "Chrome"
+
+    def test_a_damaged_list_of_functions(self):
+        r = self.rate(engine_program(ELECTRON[:3], count=0xFFFFFFFF))
+        self.assertEqual(points(r, 'can write code into other'), [20])
+        self.assertFalse(r['error'])
 
 
 class WindowToolkit(unittest.TestCase):

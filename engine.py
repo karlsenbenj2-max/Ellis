@@ -1284,7 +1284,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-22.2'          # bump whenever detection rules change
+RULES_REV = '2026-12-22.3'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -1817,6 +1817,7 @@ def analyze_pe(r, m, size, truncated=False):
     # overlay (data glued after the program)
     str_end = len(m)
     bundle = dotnet_bundle(m, end_img) if end_img and not truncated else None
+    host = not bundle and not truncated and dotnet_empty_host(m, end_img, size)
     if bundle:
         d['type'] = '.NET single-file app'
         d['bundled files'] = f'{len(bundle):,}'
@@ -1907,6 +1908,10 @@ def analyze_pe(r, m, size, truncated=False):
     # A debugging tool starts another program, steps through it and changes its memory. It works through Windows's
     # debugging calls and has none of the calls that start code inside a program that is already running.
     debugger = {'waitfordebugevent', 'continuedebugevent'} <= anyform and not INJECT_START & anyform
+    engine = not is_dll and any(nm == b'CPADinfo' for nm, *_ in secs) and \
+        chromium_engine(export_names(m, dirs[0][0], rva2off, cstr), size)
+    if engine:
+        d['built on'] = engine
     for pts, text, names, need in API_RULES:
         if len(anyform & names) >= need:
             if toolkit and text in TOOLKIT_NORMAL:
@@ -1915,8 +1920,10 @@ def analyze_pe(r, m, size, truncated=False):
                 pts, text = pts // 2, text + ' (normal for a program with a text window of its own, so it counts less)'
             elif debugger and text.startswith('can write code into other running programs'):
                 pts, text = pts // 2, text + ' (normal for a debugging tool, so it counts less)'
-            elif bundle and text in RUNTIME_NORMAL:
+            elif (bundle or host) and text in RUNTIME_NORMAL:
                 pts, text = pts // 2, text + ' (normal for the .NET runtime built into single-file apps, so it counts less)'
+            elif engine and text in ENGINE_NORMAL:
+                pts, text = pts // 2, text + ' (normal for the browser engine built into this program, so it counts less)'
             add(r, pts, text)
     # strings
     blob = bytes(m[:min(str_end, STR_NEAR)]).lower()
@@ -1930,7 +1937,7 @@ def analyze_pe(r, m, size, truncated=False):
     for pts, text, needles, need in STR_RULES:
         hits = contains_any(blob, needles)
         hits += [n.decode('latin1') for n in needles if n in far and n.decode('latin1') not in hits]
-        if bundle and hits == ['amsiscanbuffer']:
+        if (bundle or host) and hits == ['amsiscanbuffer']:
             continue                                # the .NET runtime asks antivirus (AMSI) to check what it loads
         if len(hits) >= need:
             add(r, pts, f'{text} ({", ".join(hits[:3])})')
@@ -1949,7 +1956,7 @@ def analyze_pe(r, m, size, truncated=False):
         orig = ver_string(m, 'OriginalFilename', rs_lo, rs_hi)
         r['original_name'] = (orig or '')[:80]
         desc = ver_string(m, 'FileDescription', rs_lo, rs_hi)
-        if bundle and (orig or '').lower() in RUNTIME_HOST_NAMES:
+        if (bundle or host) and (orig or '').lower() in RUNTIME_HOST_NAMES:
             # the version text belongs to Microsoft's runtime host, not to the app; not a claim to be Microsoft
             d['runtime'] = f'{prod or ".NET"} ({orig})'[:80]
             comp = prod = orig = desc = None
@@ -1968,7 +1975,7 @@ def analyze_pe(r, m, size, truncated=False):
                 add(r, 5, f'was renamed (built as "{orig}")')
                 if on in SYSTEM_PROC_NAMES or on in ('psexec.exe', 'procdump.exe', 'nc.exe', 'rclone.exe', 'anydesk.exe'):
                     add(r, 25, f'is a renamed copy of "{orig}" - attackers rename tools to avoid detection')
-        if not (comp or prod or desc) and not is_dll and not bundle:
+        if not (comp or prod or desc) and not is_dll and not bundle and not host:
             add(r, 4, 'has no product or company information')
 
 
@@ -3351,6 +3358,59 @@ RUNTIME_HOST_NAMES = ('mscordaccore.dll', 'singlefilehost.exe', 'apphost.exe', '
 # what the .NET runtime built into a single-file app always carries: not evidence about the app
 RUNTIME_NORMAL = {'can write code into other running programs (process injection)', 'can record keystrokes',
                   'can take screenshots and read the clipboard'}
+
+
+# what the browser engine in every Chromium and Electron program needs for its own work: its sandbox starts the
+# program's other processes and writes into them, it keeps the cookies' key with Windows (DPAPI), and it notices
+# debuggers for its crash reports. The same in every such program, so it says little about the app.
+ENGINE_NORMAL = {'can write code into other running programs (process injection)',
+                 'can decrypt passwords Windows has saved (DPAPI)',
+                 'checks whether it is being watched by analysis tools'}
+
+
+def dotnet_empty_host(m, end_img, size):
+    """True for Microsoft's .NET single-file host before an app is put into it (singlefilehost.exe in the .NET SDK,
+    which Microsoft does not sign): the marker is there, the place for the app's position is still zero, and nothing
+    follows the program."""
+    if not end_img or size != end_img:
+        return False
+    i = m.find(DOTNET_BUNDLE_SIG, 0, end_img)
+    return i >= 8 and bytes(m[i - 8:i]) == bytes(8)
+
+
+def export_names(m, rva, rva2off, cstr, limit=8000):
+    """The names of the functions a program offers to others, at most `limit`."""
+    out = []
+    try:
+        at = rva2off(rva) if rva else None
+        if at is None:
+            return out
+        n, table = struct.unpack_from('<I', m, at + 24)[0], rva2off(struct.unpack_from('<I', m, at + 32)[0])
+        if table is None:
+            return out
+        for i in range(min(n, limit)):
+            o = rva2off(struct.unpack_from('<I', m, table + 4 * i)[0])
+            if o is not None:
+                out.append(cstr(o, 400))
+    except struct.error:
+        pass
+    return out
+
+
+ELECTRON_MIN, CHROMIUM_MIN = 60 * MB, 150 * MB
+
+
+def chromium_engine(names, size):
+    """'Electron' or 'Chromium' when a program has that browser engine built in, else ''. Judged by what the engine
+    itself looks like, never by a file, folder or company name. An Electron program offers its whole JavaScript engine
+    and Node to add-ons: thousands of functions. A Chromium program offers the two its sandbox needs; anyone could
+    add two names, so there the size has to fit as well (the engine alone is over 200 MB)."""
+    if size >= ELECTRON_MIN and sum(b'@v8@@' in n for n in names) >= 1000 and \
+            sum(n.startswith((b'napi_', b'node_', b'uv_')) for n in names) >= 200:
+        return 'Electron'
+    if size >= CHROMIUM_MIN and {b'GetHandleVerifier', b'IsSandboxedProcess'} <= set(names):
+        return 'Chromium'
+    return ''
 
 
 def dotnet_bundle(m, end_img):

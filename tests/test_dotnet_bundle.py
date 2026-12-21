@@ -99,6 +99,23 @@ class Bundle(unittest.TestCase):
         r = scan('fake.exe', bytes(data))
         self.assertTrue(any('claims to be made by' in t for t in why(r)), why(r))   # still judged as before
 
+    def test_the_empty_host_from_the_sdk(self):
+        """singlefilehost.exe in the .NET SDK was rated Critical 75 (2026-12-22), so Gatekeeper would have stopped it."""
+        img, mark = host(), 0x600 + 0x1000
+        img[mark + 8:mark + 8 + len(SIG)] = SIG                             # the place before it stays zero: no app yet
+        r = scan('singlefilehost.exe', bytes(img))
+        self.assertFalse([t for t in why(r) if 'claims to be made by' in t or 'was renamed' in t or 'antivirus' in t], why(r))
+        self.assertTrue(any('injection' in t and 'counts less' in t for t in why(r)), why(r))
+        self.assertNotIn(r['level'], ('high', 'critical'), why(r))          # the real one, outside a Temp folder, is Low
+        moved = bytearray(img)
+        moved[mark:mark + 8] = struct.pack('<q', 0x700)
+        for what, data in (('no marker', bytes(host())), ('something follows it', bytes(img) + b'x' * 5000),
+                           ('points to an app that is not there', bytes(moved))):
+            r = scan('singlefilehost.exe', data)
+            self.assertTrue(any('claims to be made by' in t for t in why(r)), what)
+            self.assertFalse(any('counts less' in t for t in why(r)), what)
+            self.assertIn(r['level'], ('high', 'critical'), what)
+
     def test_entry_outside_the_file_is_refused(self):
         data = bytearray(bundle([('Tool.dll', APP, 1)]))
         hdr = struct.unpack_from('<q', data, 0x600 + 0x1000)[0]

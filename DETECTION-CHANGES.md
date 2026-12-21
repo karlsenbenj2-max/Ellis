@@ -4,6 +4,15 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-22.3
+
+**What a built-in browser engine or .NET runtime does counts less.** Of 1,048 different programs in the user folders of one PC, 13 were rated High or Critical, so Gatekeeper would have stopped them. Eight of those were rated for parts that every program of their kind has:
+
+- **Electron apps and Chromium's headless browser** (51 and 55 points). The engine writes into its own helper processes, keeps the key to its cookies with Windows, and notices debuggers. Those three reasons now count half, and the details say "built on Electron" or "built on Chromium". Ellis goes by the engine itself: the thousands of functions an Electron program offers, or the sandbox's functions in a program of at least 150 MB. A file, folder or company name plays no part. These programs now rate Medium when they are not signed.
+- **Microsoft's .NET single-file host** (`singlefilehost.exe` in the .NET SDK, 75 points), which Microsoft does not sign. Ellis already knew it with an app inside; now it also knows it while it is still empty. It rates Low.
+
+Every other reason counts as before, also in these programs. An unsigned `chrome.exe` that says it is made by Google is still rated Critical, even though Google's own test browser for developers looks like that too: without a signature Ellis cannot tell it from an impostor. The YARA rules and Aegis did not change.
+
 ## 2026-12-22.2
 
 **Files can no longer hide behind a limit or a false mark.** A review of the scan engine found ways to put something in a file so that Ellis did not look at it, and in some of them the result still read "No threats found". Now:
