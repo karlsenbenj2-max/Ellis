@@ -112,8 +112,10 @@ def load_settings():
     state = seal.check(SETTINGS_FILE)
     try:
         with open(SETTINGS_FILE, encoding='utf-8') as f:
-            s.update(json.load(f))
-    except (OSError, ValueError):
+            d = json.load(f)
+        if isinstance(d, dict):
+            s.update(d)
+    except (OSError, ValueError, RecursionError):
         pass
     if state == seal.CHANGED:                   # still used (it holds the keys and every choice), but the user is told
         seal.note(SETTINGS_FILE, 'settings')
@@ -257,9 +259,10 @@ def log_event(level, text):
     except OSError:
         pass
     try:
-        with open(LOG_FILE, 'a', encoding='utf-8') as f:
+        # backslashreplace: NTFS allows a file name with half of a surrogate pair, which UTF-8 cannot hold
+        with open(LOG_FILE, 'a', encoding='utf-8', errors='backslashreplace') as f:
             f.write(line + '\n')
-    except OSError:
+    except (OSError, ValueError):
         pass
     if level == 'action':
         history_add('info', text[:1].upper() + text[1:], source='action')
@@ -277,9 +280,9 @@ def history_add(level, title, detail='', path='', source=''):
          'detail': str(detail or '')[:3000], 'path': path or '', 'source': source}
     with _hist_lock:
         try:
-            with open(HISTORY_FILE, 'a', encoding='utf-8') as f:
+            with open(HISTORY_FILE, 'a', encoding='utf-8', errors='backslashreplace') as f:
                 f.write(json.dumps(e, ensure_ascii=False) + '\n')
-        except OSError:
+        except (OSError, ValueError):
             pass
 
 
@@ -288,7 +291,7 @@ def history_read(days=HISTORY_DAYS, before=None):
     cutoff = (datetime.datetime.now() - datetime.timedelta(days=days)).isoformat(timespec='seconds')
     with _hist_lock:
         try:
-            with open(HISTORY_FILE, encoding='utf-8') as f:
+            with open(HISTORY_FILE, encoding='utf-8', errors='replace') as f:
                 lines = f.read().splitlines()
         except OSError:
             return []
@@ -308,7 +311,7 @@ def history_prune():
     with _hist_lock:
         tmp = HISTORY_FILE + '.tmp'
         try:
-            with open(tmp, 'w', encoding='utf-8') as f:
+            with open(tmp, 'w', encoding='utf-8', errors='backslashreplace') as f:
                 f.writelines(json.dumps(e, ensure_ascii=False) + '\n' for e in keep)
             os.replace(tmp, HISTORY_FILE)
         except OSError:
@@ -799,14 +802,14 @@ REWIND_DIR = os.path.join(E.APP_DIR, 'Rewind')
 REWIND_EVERY = 30 * 60              # seconds between snapshots while real-time protection is on
 REWIND_QUIET = 120                  # a file the folder watch saw change is saved once it has been left alone this long
 REWIND_WINDOWS = (10, 60, 24 * 60, 7 * 24 * 60)     # minutes before the alarm that "put back" may reach
-_rewind = {'vault': None, 'cap': None, 'thread': None, 'last': 0.0, 'stored': 0, 'error': ''}
+_rewind = {'vault': None, 'cap': None, 'thread': None, 'last': 0.0, 'stored': 0, 'error': '', 'fails': 0}
 _rewind_lock = threading.Lock()
 
 
 def rewind_folders():
     """Documents, Desktop and Pictures, also inside OneDrive. Music and videos are left out: they are large, rarely
     edited, and would fill the store."""
-    dirs = [os.path.join(E.HOME, x) for x in ('Documents', 'Desktop', 'Pictures')]
+    dirs = E.personal_dirs('Documents', 'Desktop', 'Pictures')
     od = os.environ.get('OneDrive')
     if od:
         dirs += [os.path.join(od, x) for x in ('Documents', 'Desktop', 'Pictures')]
@@ -856,7 +859,7 @@ def rewind_snapshot(settings, stop=lambda: False):
     """One snapshot run, on the calling thread. Returns how many versions were stored."""
     v = rewind_vault(settings)
     n = v.snapshot(rewind_folders(), stop=stop)
-    _rewind.update(last=time.time(), stored=n, error='')
+    _rewind.update(last=time.time(), stored=n, error='', fails=0)
     if n:
         log_event('info', f'Rewind saved {n:,} changed file{"s" if n != 1 else ""}')
     if v.full:
@@ -873,16 +876,16 @@ def rewind_status(settings):
     if out['exists']:
         v = rewind_vault(settings)
         inc = _rewind_incident()
-        out.update(files=len(v.index), versions=sum(len(e['versions']) for e in v.index.values()), used=v.used(),
+        files, versions = v.counts()
+        out.update(files=files, versions=versions, used=v.used(),
                    frozen=v.frozen(), full=v.full, incident=inc)
     return out
 
 
 def _rewind_span(minutes):
     inc = _rewind_incident()
-    end = time.time()
-    at = inc['at'] if inc else end
-    return at - max(1, int(minutes)) * 60, end
+    at = inc['at'] if inc else time.time()          # after the alarm: only what still looks encrypted (rewind.plan)
+    return at - max(1, int(minutes)) * 60, at
 
 
 def rewind_plan(settings, minutes):
@@ -962,8 +965,7 @@ OLD_TRIP_NAMES = ('!AAA Port' + 'cullis tripwire - do not edit.docx', '!AAA Guar
 
 
 def tripwire_dirs():
-    home = E.HOME
-    dirs = [os.path.join(home, x) for x in ('Documents', 'Desktop', 'Pictures', 'Music', 'Videos')]
+    dirs = E.personal_dirs('Documents', 'Desktop', 'Pictures', 'Music', 'Videos')
     od = os.environ.get('OneDrive')
     if od:
         dirs += [os.path.join(od, 'Documents'), os.path.join(od, 'Desktop'), os.path.join(od, 'Pictures')]
@@ -1021,18 +1023,17 @@ def file_sig(p):
 def watch_folders(chosen=None):
     """(folder, depth) pairs to watch. chosen: the 'watch_folders' setting. Start-up folders are always watched.
     Documents and OneDrive are watched at their top level only (depth 1), which keeps the 2-second poll cheap."""
-    h = E.HOME
     sel = set((DEFAULTS['watch_folders'] if chosen is None else str(chosen)).split(','))
     od = os.environ.get('OneDrive')
     f = [(d, 1) for d in S.STARTUP_DIRS]
     if 'downloads' in sel:
-        f.append((os.path.join(h, 'Downloads'), 2))
+        f += [(d, 2) for d in E.personal_dirs('Downloads')]
     if 'desktop' in sel:
-        f.append((os.path.join(h, 'Desktop'), 1))
+        f += [(d, 1) for d in E.personal_dirs('Desktop')]
         if od:
             f.append((os.path.join(od, 'Desktop'), 1))
     if 'documents' in sel:
-        f.append((os.path.join(h, 'Documents'), 1))
+        f += [(d, 1) for d in E.personal_dirs('Documents')]
         if od:
             f.append((os.path.join(od, 'Documents'), 1))
     if 'onedrive' in sel and od:
@@ -1067,6 +1068,7 @@ class RansomWatch:
         self.queue = alarm_queue
         self.det = ransom.Detector(lambda title, reasons, files: alarm_queue.append((title, reasons, files)))
         self.watchers = {}
+        self.bad = set()
         self.dirty = threading.Event()
         self.changed = {}                   # path -> when it last changed, for Rewind (bounded; the walk is the net)
 
@@ -1102,8 +1104,16 @@ class RansomWatch:
                 old = None
 
     def sync(self, roots):
+        """self.bad holds the folders that could not be watched the last time that was known. A new watcher replaces a
+        failed one at every look; only one that is still running at the next look clears the mark."""
+        self.bad &= set(roots)
         for r in list(self.watchers):
-            if r not in roots or self.watchers[r].failed:
+            w = self.watchers[r]
+            if r in roots and w.failed:
+                self.bad.add(r)
+            elif w.ready.is_set():
+                self.bad.discard(r)
+            if r not in roots or w.failed:
                 self.watchers.pop(r).stop()
         for r in roots:
             if r not in self.watchers:
@@ -1169,6 +1179,23 @@ class DirWatcher(threading.Thread):
 CHAIN_EXTS = {'exe', 'scr', 'com', 'msi', 'dll', 'ps1', 'bat', 'cmd', 'vbs', 'js', 'jse', 'hta', 'lnk', 'jar'}
 
 
+DEFENDER_WATCH_PS = (
+    '$s = Get-MpComputerStatus; '
+    '$o = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue '
+    '| Where-Object { $_.displayName -notmatch "Defender" -and (($_.productState -shr 12) -band 15) -in 1,3 }).Count; '
+    '"$($s.RealTimeProtectionEnabled)|$($s.AntivirusEnabled)|$($s.IsTamperProtected)|$($s.AMRunningMode)|$o"')
+
+
+def defender_off(answer):
+    """Is Defender off with nothing in its place? None when Windows gave no usable answer. With another antivirus active
+    Windows switches Defender off itself ("Not running") or to passive mode, and that is as it should be."""
+    parts = answer.strip().split('|')
+    if len(parts) != 5 or parts[0] not in ('True', 'False'):
+        return None
+    others = parts[4].strip()
+    return parts[0] == 'False' and 'passive' not in parts[3].lower() and (not others.isdigit() or int(others) == 0)
+
+
 class Monitor(threading.Thread):
     """Cheap checks in one loop: watched folders when Windows reports a change (and every 30 s anyway), new processes
     every 2 s, network every 10 s, start-up entries every minute, Defender status every 5 min. Calls emit(event_dict)
@@ -1211,12 +1238,33 @@ class Monitor(threading.Thread):
         self.gate = None
         self.gate_ask = None                # set by the app: asks the user Allow / Block about a paused program
         self.drives_seen = None
+        self.defender_was_off = False
         self.watchers, self.dirty, self.last_listing = {}, threading.Event(), 0.0
 
     def stop(self):
         self.stop_ev.set()
         with self.scan_cv:
             self.scan_cv.notify_all()
+
+    def close(self):
+        """For when Ellis is about to exit: stops, and returns once every program Gatekeeper paused was let go. stop()
+        alone leaves that to the loop, which can be busy with a slow check for longer than Ellis has left."""
+        self.stop()
+        if self.gate:
+            try:
+                self.gate.close()
+            except Exception as e:
+                log_event('error', f'gatekeeper: {e.__class__.__name__}: {e}')
+
+    def keep_scanning(self):
+        """Starts the scan thread, and starts it again if it ever ended by itself."""
+        t = self.scan_thread
+        if t is not None and (t.is_alive() or self.stop_ev.is_set()):
+            return
+        if t is not None:
+            log_event('error', 'the file-scan thread had stopped and was started again')
+        self.scan_thread = threading.Thread(target=self._scan_loop, name='monitor-scan', daemon=True)
+        self.scan_thread.start()
 
     def status(self):
         """What is working right now: {'alive', 'beat_age' (seconds since the loop last went round), 'start_error',
@@ -1231,6 +1279,9 @@ class Monitor(threading.Thread):
                             'ok': h.get('fails', 0) < self.FAILS_TO_REPORT and name not in paused,
                             'error': h.get('error', '') + (' (paused for a while after failing repeatedly)'
                                                            if name in paused else '')}
+        if self.scan_thread is not None and not self.scan_thread.is_alive() and not self.stop_ev.is_set():
+            for name in ('files', 'processes'):         # both hand their files to that thread
+                checks[name].update(ok=False, error='the scan thread stopped')
         return {'alive': self.is_alive() and not self.stop_ev.is_set(), 'beat_age': now - self.beat,
                 'start_error': self.start_error, 'queued': len(self.scan_q), 'checks': checks, 'paused': paused}
 
@@ -1265,8 +1316,11 @@ class Monitor(threading.Thread):
             try:
                 self.scan_one(path, why)
             except Exception as e:
-                log_event('error', f'file scan: {e.__class__.__name__}: {e} [{path}]')
-                self._unreadable(path, why, f'scanner error: {e.__class__.__name__}')
+                try:                                    # whatever is wrong with this file, the next one is scanned
+                    log_event('error', f'file scan: {e.__class__.__name__}: {e} [{path}]')
+                    self._unreadable(path, why, f'scanner error: {e.__class__.__name__}')
+                except Exception:
+                    pass
 
     def _unreadable(self, path, why, error):
         """A new file could not be read (usually still locked by the program writing it). It is tried again a few
@@ -1382,8 +1436,7 @@ class Monitor(threading.Thread):
         except Exception as e:
             self.start_error = f'{e.__class__.__name__}: {e}'
             self.say('info', f'monitor start-up problem: {e}')
-        self.scan_thread = threading.Thread(target=self._scan_loop, name='monitor-scan', daemon=True)
-        self.scan_thread.start()
+        self.keep_scanning()
         self.gate = GK.Gate(self.gate_mode, self.scan_one, self.say, log_event, self.gate_claim,
                             ask=lambda info: self.gate_ask(info) if self.gate_ask else None)
         self.gate.start()
@@ -1403,6 +1456,7 @@ class Monitor(threading.Thread):
                     while self.chain_alarms:
                         title, detail, path = self.chain_alarms.pop(0)
                         self.say('high', 'Behaviour chain: ' + title, detail, path)
+                    self.keep_scanning()
                     self.poll_retries()
                     if tick % 5 == 0 and TOAST['held']:
                         flush_held_toasts()
@@ -1514,9 +1568,9 @@ class Monitor(threading.Thread):
         import ransom
         if self.ransom is None:
             self.ransom = RansomWatch(self.ransom_alarms)
-        self.ransom.sync(ransom.personal_folders(E.HOME, os.environ.get('OneDrive')))
-        if any(w.failed for w in self.ransom.watchers.values()):
-            raise OSError('could not watch one of your personal folders')
+        roots = ransom.personal_folders(E.HOME, os.environ.get('OneDrive'),
+                                        E.personal_dirs('Documents', 'Desktop', 'Pictures', 'Music', 'Videos'))
+        self.ransom.sync(roots)
         while self.ransom_alarms:
             title, reasons, files = self.ransom_alarms.pop(0)
             procs = S.list_processes(want_cmd=False)
@@ -1533,6 +1587,11 @@ class Monitor(threading.Thread):
                      + (f'\n\nRewind has stopped saving and holds earlier versions of {kept:,} of your files. Once the '
                         'PC is safe, open Settings and use Rewind to put them back.' if kept else '') +
                      '\n\nPrograms running from user folders:\n' + '\n'.join(sus[:40]), files[0] if files else '')
+        # after the alarms: a folder that cannot be watched must not hold back what the others saw
+        if not roots:
+            raise OSError('none of your personal folders (Documents, Desktop, Pictures...) was found')
+        if self.ransom.bad:
+            raise OSError('could not watch ' + ', '.join(sorted(self.ransom.bad))[:150])
 
     def poll_rewind(self):
         """Starts a snapshot run on its own low-priority thread when the last one is REWIND_EVERY old. The run stops
@@ -1540,11 +1599,13 @@ class Monitor(threading.Thread):
         t = _rewind['thread']
         if self.settings.get('rewind') is not True:         # only ever by the user's choice, never by a missing value
             return
-        if t and t.is_alive():
-            return
-        if _rewind['error']:
-            err, _rewind['error'] = _rewind['error'], ''
-            raise OSError(err)
+        if not (t and t.is_alive()):
+            self._start_rewind()
+        # A run is only every 30 minutes, so its failure is counted by run and reported until one succeeds.
+        if _rewind['fails'] >= 2 and _rewind['error']:
+            raise OSError(_rewind['error'])
+
+    def _start_rewind(self):
         stop = lambda: self.stop_ev.is_set() or not self.settings.get('rewind') or time.sleep(0.002)
         walk = time.time() - _rewind['last'] >= REWIND_EVERY
         # between walks: the files the ransomware watch's folder watch saw change, once each has been left alone
@@ -1559,10 +1620,11 @@ class Monitor(threading.Thread):
                     rewind_snapshot(self.settings, stop=stop)
                 else:
                     n = rewind_vault(self.settings).save_paths(soon, stop=stop)
+                    _rewind.update(error='', fails=0)
                     if n:
                         log_event('info', f'Rewind saved {n:,} changed file{"s" if n != 1 else ""}')
             except Exception as e:
-                _rewind.update(last=time.time(), error=f'{e.__class__.__name__}: {e}'[:200])
+                _rewind.update(last=time.time(), error=f'{e.__class__.__name__}: {e}'[:200], fails=_rewind['fails'] + 1)
         _rewind['thread'] = threading.Thread(target=work, name='rewind', daemon=True)
         _rewind['thread'].start()
 
@@ -1640,6 +1702,8 @@ class Monitor(threading.Thread):
     # --- new start-up entries, services, tasks, forced extensions
     def poll_persistence(self):
         now = S.autostart_entries()
+        if not getattr(now, 'tasks_known', True):       # Windows did not say: keep what was known, or every task looks new next time
+            now.update((k, v) for k, v in self.auto.items() if k.startswith('Task\\'))
         for eid, (where, name, cmd) in now.items():
             if eid in self.auto and self.auto[eid][2] == cmd:
                 continue
@@ -1676,9 +1740,12 @@ class Monitor(threading.Thread):
         self.mru = now
 
     def poll_defender(self):
-        txt = E.run_ps_file('$s = Get-MpComputerStatus; "$($s.RealTimeProtectionEnabled)|$($s.AntivirusEnabled)|$($s.IsTamperProtected)|$($s.AMRunningMode)"', timeout=60)
-        parts = txt.strip().split('|')
-        if len(parts) == 4 and parts[0] == 'False' and 'passive' not in parts[3].lower():
+        txt = E.run_ps_file(DEFENDER_WATCH_PS, timeout=60)
+        off = defender_off(txt)
+        if off is None:
+            return
+        was, self.defender_was_off = self.defender_was_off, off
+        if off and not was:                             # said once when it happens, not again every 5 minutes
             self.say('critical', 'Microsoft Defender real-time protection has been switched OFF',
                      'If you did not turn it off, malware may have done it. Turn it back on in Windows Security.')
 
@@ -1687,6 +1754,7 @@ class Monitor(threading.Thread):
 BEAT_LIMIT = 180                 # seconds without the monitor loop going round before it counts as stuck
 CHECK_WORDS = {'files': 'the check of new files', 'processes': 'the check of programs as they start',
                'tripwire': 'the ransomware tripwire', 'ransom': 'the ransomware watch on your personal folders',
+               'rewind': 'Rewind (saving earlier versions of your files)',
                'clickfix': 'the Run-box (ClickFix) check',
                'network': 'the network check', 'persistence': 'the start-up entry check',
                'defender': 'the watch on Microsoft Defender', 'drives': 'the USB drive check'}

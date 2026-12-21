@@ -104,7 +104,7 @@ class SetupMatchesThePythonSetup(unittest.TestCase):
     def test_update_command_line_is_the_one_app_py_starts(self):
         main = read('native', 'EllisNative', 'Setup', 'SetupMain.cs')
         app = read('app.py')
-        self.assertIn("[path, '--update', '--launch']", app)
+        self.assertIn("U.launch(path, info['sha256'], ['--update', '--launch'] if silent else [])", app)
         for flag in ('--update', '--launch', '--silent', '--accept-terms', '--dir', '--no-register'):
             self.assertIn(f'"{flag}"', main, flag)
         # the updater only accepts this name, and the native exe becomes Setup under it

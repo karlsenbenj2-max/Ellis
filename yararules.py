@@ -77,30 +77,43 @@ def _load():
     with _lock:
         if _loaded:
             return _rules
-        _loaded = True
-        if not _AVAILABLE:
-            _rules = None
-            return None
-        srcs = {}
-        bundled = _bundled_rules()
-        if os.path.isfile(bundled):
-            srcs['ellis'] = bundled
-        d = _user_rules_dir()
-        if d and os.path.isdir(d):
-            for fn in sorted(os.listdir(d)):
-                if fn.lower().endswith(('.yar', '.yara')):
-                    srcs['user_' + fn] = os.path.join(d, fn)
-        if not srcs:
-            _rules = None
-            return None
         try:
-            _rules = yara.compile(filepaths=srcs, includes=False)
-        except Exception:               # a broken user rule must not break scanning
-            try:
-                _rules = yara.compile(filepaths={'ellis': bundled}, includes=False) if os.path.isfile(bundled) else None
-            except Exception:
-                _rules = None
+            _rules = _compile()
+        finally:
+            _loaded = True          # last: until then other threads wait at the lock instead of finding no rules
         return _rules
+
+
+def user_rules_stamp():
+    """Changes whenever the user's own rule files do."""
+    d = _user_rules_dir()
+    try:
+        return sorted((e.name, e.stat().st_size, e.stat().st_mtime_ns) for e in os.scandir(d)) if d else []
+    except OSError:
+        return []
+
+
+def _compile():
+    if not _AVAILABLE:
+        return None
+    srcs = {}
+    bundled = _bundled_rules()
+    if os.path.isfile(bundled):
+        srcs['ellis'] = bundled
+    d = _user_rules_dir()
+    if d and os.path.isdir(d):
+        for fn in sorted(os.listdir(d)):
+            if fn.lower().endswith(('.yar', '.yara')):
+                srcs['user_' + fn] = os.path.join(d, fn)
+    if not srcs:
+        return None
+    try:
+        return yara.compile(filepaths=srcs, includes=False)
+    except Exception:                   # a broken user rule must not break scanning
+        try:
+            return yara.compile(filepaths={'ellis': bundled}, includes=False) if os.path.isfile(bundled) else None
+        except Exception:
+            return None
 
 
 def scan(data, name='', status=None):
@@ -110,10 +123,10 @@ def scan(data, name='', status=None):
         rules = _load()
         if rules is None or data is None or not len(data):
             return []
-        buf = data if isinstance(data, (bytes, bytearray)) else bytes(data)
-        if len(buf) > _MAX_SCAN:
-            buf = buf[:_MAX_SCAN]
+        buf = bytes(data[:_MAX_SCAN])       # cut first: the file may be a map of many gigabytes
     except Exception:
+        if status is not None:
+            status['error'] = True
         return []
     try:
         matches = rules.match(data=buf, timeout=_MATCH_TIMEOUT)

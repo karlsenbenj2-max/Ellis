@@ -52,7 +52,7 @@ class Tracker:
             self._prune(now)
             if not prog:
                 return
-            self.steps.setdefault(prog, {}).setdefault(step, (now, detail))
+            self.steps.setdefault(prog, {})[step] = (now, detail)       # the latest time: it may happen again much later
             s = self.steps[prog]
             if len(s) >= NEED and prog not in self.reported:
                 self.reported.add(prog)

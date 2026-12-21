@@ -18,7 +18,7 @@ default) is ever removed, oldest first, and a file's newest version never is. So
 cannot push the good versions out: when nothing may be removed the store is full and new versions are not kept
 (`full` counts them). Snapshots also stop while the store is frozen (freeze(), for the ransomware watch to call when
 it raises an alarm), files that are not on this PC (cloud-only, offline) are never opened, and links are not followed.
-Built and tested in throwaway folders; not yet switched on in the app."""
+Off unless the user turns it on in Settings."""
 import hashlib
 import json
 import os
@@ -32,7 +32,7 @@ MAX_FILE = 256 * 2 ** 20         # files larger than this are not versioned
 KEEP_VERSIONS = 5                # versions kept per file
 HOLD = 7 * 86400                 # a replaced version is kept at least this long, whatever the cap
 SKIP_DIRS = {'node_modules', '.git', '$recycle.bin', 'appdata'}
-NOT_ON_DISK = 0x400 | 0x1000 | 0x40000 | 0x400000    # a link, offline, or fetched from the cloud when opened
+NOT_ON_DISK = 0x400 | ransom.OFFLINE                 # a link, offline, or fetched from the cloud when opened
 
 
 def sha256(b):
@@ -45,25 +45,75 @@ class Vault:
         self.full = 0                      # versions not kept in the last snapshot because the store was full
         self.objects = os.path.join(root, 'objects')
         self.index_path = os.path.join(root, 'index.json')
-        self.lock = threading.Lock()
+        self.lock = threading.Lock()       # held for a whole snapshot or restore: one of them at a time
+        self.ilock = threading.Lock()      # held only while the index is changed or copied, so it can be read meanwhile
+        self.restoring = threading.Event()  # a restore is waiting: a snapshot run under way ends early
         os.makedirs(self.objects, exist_ok=True)
         self.index = self._load()          # norm path -> {'path', 'versions': [{sha, size, mtime_ns, taken, until}]}
         self._used = sum(os.path.getsize(os.path.join(d, f)) for d, ds, fs in os.walk(self.objects) for f in fs)
 
     # ------------------------------------------------------------------ storage
     def _load(self):
+        """The index, or the copy of the one before it. When neither can be read the saved files themselves are still
+        there, so they are kept for a while (_orphans_kept) instead of being cleared away as unknown."""
+        for p in (self.index_path, self.index_path + '.bak'):
+            try:
+                with open(p, encoding='utf-8') as f:
+                    d = json.load(f)
+                if isinstance(d, dict) and all(isinstance(e, dict) and isinstance(e.get('versions'), list)
+                                               and isinstance(e.get('path'), str) for e in d.values()):
+                    return d
+            except (OSError, ValueError):
+                pass
+            if os.path.exists(p):
+                self._index_lost()
+        if any(fs for d, ds, fs in os.walk(self.objects)):
+            self._index_lost()
+        return {}
+
+    def _index_lost(self):
         try:
-            with open(self.index_path, encoding='utf-8') as f:
-                d = json.load(f)
-            return d if isinstance(d, dict) else {}
+            with open(os.path.join(self.root, 'index-lost'), 'w', encoding='utf-8') as f:
+                f.write(str(self.clock()))
+        except OSError:
+            pass
+
+    def _orphans_kept(self):
+        """True for as long as a replaced version is held, counted from when the index was found damaged."""
+        p = os.path.join(self.root, 'index-lost')
+        try:
+            with open(p, encoding='utf-8') as f:
+                at = float(f.read())
+        except FileNotFoundError:
+            return False
         except (OSError, ValueError):
-            return {}
+            return True
+        if self.clock() - at < self.hold:
+            return True
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+        return False
 
     def _save(self):
         tmp = self.index_path + '.tmp'
         with open(tmp, 'w', encoding='utf-8') as f:
             json.dump(self.index, f, separators=(',', ':'))
+            f.flush()
+            os.fsync(f.fileno())                   # a power cut must not leave an empty index behind
+        if os.path.exists(self.index_path):
+            os.replace(self.index_path, self.index_path + '.bak')
         os.replace(tmp, self.index_path)
+
+    def _view(self):
+        """The index as it is this moment, as separate lists, for reading while a snapshot runs."""
+        with self.ilock:
+            return [(k, e['path'], [dict(v) for v in e['versions']], e.get('gone')) for k, e in self.index.items()]
+
+    def counts(self):
+        with self.ilock:
+            return len(self.index), sum(len(e['versions']) for e in self.index.values())
 
     def _obj(self, sha):
         return os.path.join(self.objects, sha[:2], sha + '.z')
@@ -77,6 +127,8 @@ class Vault:
             packed = zlib.compress(data, 6)
             with open(tmp, 'wb') as f:
                 f.write(packed)
+                f.flush()
+                os.fsync(f.fileno())
             os.replace(tmp, p)
             self._used += len(packed)
         return sha
@@ -128,14 +180,19 @@ class Vault:
             if self.frozen():
                 return 0
             self.full = 0
+            seen = set()
             try:
                 for top in folders:
                     for d, ds, fs in os.walk(top):
                         ds[:] = [x for x in ds if x.lower() not in SKIP_DIRS and not x.startswith('.')]
                         for f in fs:
-                            if stop():
+                            # frozen(): the alarm can come in the middle of a run
+                            if stop() or self.frozen() or self.restoring.is_set():
                                 return stored
-                            stored += self._version(os.path.join(d, f))
+                            p = os.path.join(d, f)
+                            seen.add(os.path.normcase(p))
+                            stored += self._version(p)
+                self._mark_gone(folders, seen)
             finally:
                 self._prune()
                 self._save()
@@ -150,7 +207,7 @@ class Vault:
                 return 0
             try:
                 for p in paths:
-                    if stop():
+                    if stop() or self.frozen() or self.restoring.is_set():
                         break
                     stored += self._version(p)
             finally:
@@ -158,13 +215,24 @@ class Vault:
                 self._save()
         return stored
 
+    def _mark_gone(self, folders, seen):
+        """After a whole walk: files with saved versions that are no longer there get the time that was first noticed,
+        so that a later incident does not bring back everything the user ever deleted or moved."""
+        tops = [os.path.normcase(os.path.abspath(t)).rstrip('\\/') + os.sep for t in folders if os.path.isdir(t)]
+        now = self.clock()
+        with self.ilock:
+            for k, e in self.index.items():
+                if k in seen:
+                    e.pop('gone', None)
+                elif 'gone' not in e and k.startswith(tuple(tops)) and not os.path.exists(e['path']):
+                    e['gone'] = now
+
     def listing(self, query='', limit=200):
         """Files that have saved versions, newest change first: [{'path', 'versions': [{'taken', 'size'}, newest
         first]}]. query: text that must be in the path. Reads the index only."""
         q = (query or '').lower()
-        with self.lock:
-            rows = [{'path': e['path'], 'versions': [{'taken': v['taken'], 'size': v['size']} for v in reversed(e['versions'])]}
-                    for e in self.index.values() if e['versions'] and q in e['path'].lower()]
+        rows = [{'path': path, 'versions': [{'taken': v['taken'], 'size': v['size']} for v in reversed(vs)]}
+                for k, path, vs, gone in self._view() if vs and q in path.lower()]
         rows.sort(key=lambda r: -r['versions'][0]['taken'])
         return rows[:limit], len(rows)
 
@@ -186,7 +254,7 @@ class Vault:
         if getattr(st, 'st_file_attributes', 0) & NOT_ON_DISK or os.path.islink(path):
             return 0                               # opening a cloud-only file would download it
         k = os.path.normcase(path)
-        e = self.index.setdefault(k, {'path': path, 'versions': []})
+        e = self.index.get(k) or {'path': path, 'versions': []}      # put in the index once there is a version to keep
         vs = e['versions']
         if vs and vs[-1]['size'] == st.st_size and vs[-1]['mtime_ns'] == st.st_mtime_ns:
             return 0
@@ -194,22 +262,21 @@ class Vault:
             self._prune()
             if self._used >= self.cap:
                 self.full += 1                     # nothing may be removed yet: the versions already kept stay
-                if not vs:
-                    del self.index[k]
                 return 0
         data = ransom.read_head(path, st.st_size + 1)
         if data is None or len(data) != st.st_size:
-            if not vs:
-                del self.index[k]
             return 0                               # changed or unreadable while reading: next time
         sha = self._put(data)
         if vs and vs[-1]['sha'] == sha:
             vs[-1].update(size=st.st_size, mtime_ns=st.st_mtime_ns)
             return 0
         now = self.clock()
-        if vs:
-            vs[-1]['until'] = now                  # when it stopped being the newest: the hold counts from here
-        vs.append({'sha': sha, 'size': st.st_size, 'mtime_ns': st.st_mtime_ns, 'taken': now})
+        with self.ilock:
+            if vs:
+                vs[-1]['until'] = now              # when it stopped being the newest: the hold counts from here
+            vs.append({'sha': sha, 'size': st.st_size, 'mtime_ns': st.st_mtime_ns, 'taken': now})
+            e.pop('gone', None)
+            self.index[k] = e
         return 1
 
     def _live(self):
@@ -218,35 +285,41 @@ class Vault:
     def _prune(self):
         """Removes saved copies nothing refers to, then, while the store is over its cap, the oldest versions that may
         go: replaced at least `hold` seconds ago, or beyond KEEP_VERSIONS and past the hold. Never a newest version."""
-        live = self._live()
-        for d, ds, fs in os.walk(self.objects):
-            for f in fs:
-                if f.endswith('.z') and f[:-2] not in live:
-                    self._drop(f[:-2])
+        if not self._orphans_kept():
+            live = self._live()
+            for d, ds, fs in os.walk(self.objects):
+                for f in fs:
+                    if f.endswith('.z') and f[:-2] not in live:
+                        self._drop(f[:-2])
         now = self.clock()
-        may_go = sorted((v.get('until', v['taken']), k, v['sha']) for k, e in self.index.items()
-                        for v in e['versions'][:-1] if now - v.get('until', v['taken']) >= self.hold)
-        for until, k, sha in may_go:
+        may_go = sorted(((v.get('until', v['taken']), k, v) for k, e in self.index.items()
+                         for v in e['versions'][:-1] if now - v.get('until', v['taken']) >= self.hold),
+                        key=lambda x: x[:2])
+        for until, k, old in may_go:
             vs = self.index[k]['versions']
             extra = len(vs) > KEEP_VERSIONS
             if self._used <= self.cap and not extra:
                 continue
-            vs[:] = [v for v in vs[:-1] if v['sha'] != sha] + vs[-1:]
-            if sha not in self._live():
-                self._drop(sha)
+            with self.ilock:                       # this one entry: another with the same contents has its own hold
+                vs[:] = [v for v in vs if v is not old]
+            if old['sha'] not in self._live():
+                self._drop(old['sha'])
 
     # ------------------------------------------------------------------ recovery
     def plan(self, start, end):
-        """What can be put back for an incident between start and end (times as from the clock / file times)."""
+        """What can be put back for an incident between start and end (times as from the clock / file times). A file
+        changed after end is left alone, unless what it holds now looks encrypted: an attack does not stop at the
+        alarm."""
         out = {'restore': [], 'no_version': [], 'changed_since': [], 'unchanged': []}
-        for k, e in self.index.items():
-            path, vs = e['path'], e['versions']
+        for k, path, vs, gone in self._view():
             before = [v for v in vs if v['taken'] <= start]
             try:
                 st = os.stat(path)
                 mtime = st.st_mtime_ns / 1e9
             except OSError:
                 st, mtime = None, None
+                if gone is not None and gone < start:
+                    continue                               # already gone before the incident: deleted or moved by the user
             if st is not None and before and before[-1]['size'] == st.st_size and \
                     before[-1]['mtime_ns'] == st.st_mtime_ns:
                 # Same size and same time is not proof when that time is inside the incident: encrypting in place
@@ -255,17 +328,15 @@ class Vault:
                 # are not read, so a plan over a large folder stays quick.
                 same = True
                 if mtime >= start - 2:
-                    try:
-                        same = sha256(ransom.read_head(path, MAX_FILE + 1)) == before[-1]['sha']
-                    except OSError:
-                        same = False
+                    data = ransom.read_head(path, MAX_FILE + 1)       # None or b'' when it cannot be read
+                    same = data is not None and sha256(data) == before[-1]['sha']
                 if same:
                     out['unchanged'].append(path)
                     continue
                 out['restore'].append({'path': path, 'sha': before[-1]['sha'], 'size': before[-1]['size'],
                                        'missing': False})
                 continue
-            if st is not None and mtime > end:
+            if st is not None and mtime > end and not ransom.looks_encrypted(path, ransom.read_head(path) or b''):
                 out['changed_since'].append(path)          # edited after the incident: yours, left alone
                 continue
             if st is not None and mtime < start:
@@ -282,19 +353,29 @@ class Vault:
         """Puts back each planned file and checks it. The current (damaged) contents are stored first, so this
         can be undone. Returns {'ok': [paths], 'failed': [(path, why)]}."""
         ok, failed = [], []
+        self.restoring.set()
         with self.lock:
+            self.restoring.clear()
             for it in items:
                 path = it['path']
                 try:
                     data = self._get(it['sha'])
-                    if os.path.exists(path):
-                        cur = ransom.read_head(path, MAX_FILE + 1)
-                        if cur:
-                            self._put(cur)
-                            e = self.index[os.path.normcase(path)]
-                            st = os.stat(path)
+                    st = os.stat(path) if os.path.exists(path) else None
+                    if st is not None and st.st_size:
+                        # never replaced without a whole copy of what is there now
+                        if st.st_size > MAX_FILE:
+                            raise ValueError('it is now too large for Rewind to keep a copy of, so it was left as it is')
+                        cur = ransom.read_head(path, st.st_size + 1)
+                        if cur is None or len(cur) != st.st_size:
+                            raise ValueError('what it holds now could not be read, so it was left as it is')
+                        self._put(cur)
+                        now = self.clock()
+                        with self.ilock:
+                            e = self.index.setdefault(os.path.normcase(path), {'path': path, 'versions': []})
+                            if e['versions']:
+                                e['versions'][-1]['until'] = now
                             e['versions'].append({'sha': sha256(cur), 'size': len(cur), 'mtime_ns': st.st_mtime_ns,
-                                                  'taken': self.clock(), 'replaced_by_restore': True})
+                                                  'taken': now, 'replaced_by_restore': True})
                     os.makedirs(os.path.dirname(path), exist_ok=True)
                     tmp = path + '.ellis-restore'
                     with open(tmp, 'wb') as f:

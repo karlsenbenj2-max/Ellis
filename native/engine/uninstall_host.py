@@ -26,19 +26,11 @@ def hardening_info(dd):
 def release_gatekeeper(dd):
     try:
         with open(os.path.join(dd, 'gatekeeper.json'), encoding='utf-8') as f:
-            locks = json.load(f).get('locks') or {}
-        paths = [v.get('path') for v in locks.values() if isinstance(v, dict) and isinstance(v.get('path'), str)]
-    except (OSError, ValueError, AttributeError):
+            state = json.load(f)
+    except (OSError, ValueError):
         return {'freed': 0, 'stuck': []}
     import gatelock
-    done, left = 0, []
-    for p in paths:
-        if not os.path.isfile(p) or not gatelock.has(p):
-            continue
-        if gatelock.remove(p)[0]:
-            done += 1
-        else:
-            left.append(p)
+    done, left, _ = gatelock.release(state)         # also lets go any program that was still paused
     return {'freed': done, 'stuck': left}
 
 

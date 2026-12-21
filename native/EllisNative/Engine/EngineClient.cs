@@ -71,23 +71,67 @@ public sealed class EngineClient : IDisposable
         using var s = asm.GetManifestResourceStream("engine.zip") ?? throw new InvalidOperationException("engine.zip is missing from Ellis.exe");
         string hash;
         using (var sha = SHA256.Create()) hash = Convert.ToHexString(sha.ComputeHash(s))[..12].ToLowerInvariant();
-        var root = System.IO.Path.Combine(DataDir.Path, "native");
+        return UnpackTo(s, hash, System.IO.Path.Combine(DataDir.Path, "native"));
+    }
+
+    /// <summary>One process at a time: two Ellis starts right after an install each deleted the other's half-made folder.
+    /// An engine folder that is there but no longer whole (a file removed by a cleaner or an antivirus, or lost in a
+    /// power cut) is made again; before, every later start failed and reinstalling did not help.</summary>
+    public static string UnpackTo(Stream s, string hash, string root)
+    {
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(System.IO.Path.GetFullPath(root).ToLowerInvariant())))[..16];
+        using var gate = new Mutex(false, @"Local\Ellis.Unpack." + key);
+        bool mine = false;
+        try
+        {
+            try { mine = gate.WaitOne(TimeSpan.FromMinutes(2)); }
+            catch (AbandonedMutexException) { mine = true; }            // the other start was ended half-way: carry on
+            if (!mine) throw new TimeoutException("Another start of Ellis is still preparing its files. Try again in a minute.");
+            return UnpackLocked(s, hash, root);
+        }
+        finally { if (mine) gate.ReleaseMutex(); }
+    }
+
+    static string UnpackLocked(Stream s, string hash, string root)
+    {
         var dir = System.IO.Path.Combine(root, "engine-" + hash);
-        var done = System.IO.Path.Combine(dir, ".complete");
-        if (File.Exists(done)) return dir;
+        s.Position = 0;
+        using var zip = new ZipArchive(s, ZipArchiveMode.Read);
+        if (File.Exists(System.IO.Path.Combine(dir, ".complete")) && Whole(zip, dir)) return dir;
         Directory.CreateDirectory(root);
         var tmp = dir + ".part-" + Environment.ProcessId;
         if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
-        s.Position = 0;
-        using (var zip = new ZipArchive(s, ZipArchiveMode.Read)) zip.ExtractToDirectory(tmp);
+        zip.ExtractToDirectory(tmp);
         File.WriteAllText(System.IO.Path.Combine(tmp, ".complete"), hash);
-        if (Directory.Exists(dir)) Directory.Delete(dir, true);
-        Directory.Move(tmp, dir);
+        Again(() => { if (Directory.Exists(dir)) Directory.Delete(dir, true); });
+        Again(() => Directory.Move(tmp, dir));
         // Older unpacked engines (from earlier builds) are removed: they are only ever this program's own copies.
         foreach (var old in Directory.GetDirectories(root, "engine-*"))
             if (!string.Equals(old, dir, StringComparison.OrdinalIgnoreCase))
                 try { Directory.Delete(old, true); } catch { /* in use by another copy: left for next time */ }
         return dir;
+    }
+
+    /// <summary>Every file of the zip is in the folder with its full size.</summary>
+    static bool Whole(ZipArchive zip, string dir)
+    {
+        foreach (var e in zip.Entries)
+        {
+            if (e.FullName.EndsWith('/') || e.FullName.EndsWith('\\')) continue;
+            var f = new FileInfo(System.IO.Path.Combine(dir, e.FullName));
+            if (!f.Exists || f.Length != e.Length) return false;
+        }
+        return true;
+    }
+
+    /// <summary>Tries again for a few seconds: an antivirus often holds files that were only just written.</summary>
+    static void Again(Action a)
+    {
+        for (int i = 0; ; i++)
+        {
+            try { a(); return; }
+            catch (Exception e) when ((e is IOException || e is UnauthorizedAccessException) && i < 20) { Thread.Sleep(250); }
+        }
     }
 
     void ReadLoop(Process p)
@@ -112,10 +156,15 @@ public sealed class EngineClient : IDisposable
                     long n = ask.GetValue<long>();
                     var dlg = msg["dialog"] as JsonObject ?? new JsonObject();
                     var app = System.Windows.Application.Current;
-                    string[]? res = null;
-                    try { res = app?.Dispatcher.Invoke(() => DialogHandler?.Invoke(dlg)); } catch { res = null; }
-                    var arr = res == null ? null : new JsonArray(res.Select(x => (JsonNode?)JsonValue.Create(x)).ToArray());
-                    Send(new JsonObject { ["answer"] = n, ["r"] = arr });
+                    // Not on this thread: while a file dialog is open the engine's other answers (live alerts) must
+                    // still be read.
+                    _ = Task.Run(() =>
+                    {
+                        string[]? res = null;
+                        try { res = app?.Dispatcher.Invoke(() => DialogHandler?.Invoke(dlg)); } catch { res = null; }
+                        var arr = res == null ? null : new JsonArray(res.Select(x => (JsonNode?)JsonValue.Create(x)).ToArray());
+                        Send(new JsonObject { ["answer"] = n, ["r"] = arr });
+                    });
                 }
                 else if (msg.ContainsKey("ui"))
                 {

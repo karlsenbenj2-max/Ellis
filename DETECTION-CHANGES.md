@@ -4,6 +4,21 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-22.1
+
+**Files can no longer hide behind a limit or a false mark.** A review of the scan engine found ways to put something in a file so that Ellis did not look at it, and in some of them the result still read "No threats found". Now:
+
+- **Archives.** In a 7z, RAR or CAB file, programs and scripts are opened however many harmless files come before them, and whatever letters the archive's own name is written in. In ZIP, TAR and 7z files, a program with a harmless name (`photo.jpg`, `data.dat`) is recognised by how it starts. A ZIP entry named like a folder but holding data is checked as a file.
+- **Java archives.** Classes with a wrong checksum, or stored under a folder's name, are read: Java loads them too. A class that cannot be read is reported.
+- **Disk images.** An image that is cut short is reported. Two files that share the same data are both rated, each by its own name.
+- **Documents.** A batch file that starts with a UTF-16 mark is also read the way Windows runs it. All packed parts of a PDF are read (up to 3,000; it was 300), also when their name is spelled in hex codes. A document that contains the words of an encrypted one is still checked for macros.
+- **Installers.** Up to 64 cabinets in an installer are opened (it was four), wherever in it they are; more than that are reported.
+- **Folders.** A Full scan passes over folders such as `WinSxS` only where Windows keeps them, not any folder with that name. Programs that only carry the "offline" mark, and names that end in a dot or a space, are checked. Up to 64 alternate data streams of a file are checked (it was 16).
+
+What could not be checked is now said more often, so some large or damaged files that read "No threats found" before now read "Could not fully scan". As before, each kind of gap adds 8 points; one alone stays Low. A file that is only online (OneDrive) reads "Not checked: only online".
+
+The reasons and their points did not change, and neither did the YARA rules or Aegis. Files made to keep the scan busy for minutes (looping installers, PDF compression, shared import tables, repeating text) now end quickly.
+
 ## 2026-12-14.3
 
 **Aegis no longer judges Ellis's own window program.** Aegis has always skipped the running copy of Ellis: an unsigned program that carries its own runtime looks much like the packed malware the model learned from. Since 1.7.0 Ellis is two programs in two folders, and the rule only covered the engine's folder, so `Ellis.exe` got "Aegis: 70.9% similar to malware" in its details (below the level that adds points). The rule now also covers the exact `Ellis.exe` that started the engine, and nothing else in its folder. Every other check still applies to it.

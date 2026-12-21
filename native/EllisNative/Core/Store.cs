@@ -21,14 +21,16 @@ public sealed class Store
     public JsonObject? State;                       // get_state()
     public string View = "overview";
     // scan
-    public readonly Dictionary<long, JsonObject> Results = new();     // id -> scan_result item
+    // The engine's ids are text ("r12", "f3", "e5"), never numbers: read as numbers they all became 0, and every
+    // result replaced the one before it.
+    public readonly Dictionary<string, JsonObject> Results = new();   // id -> scan_result item
     public bool Scanning;
     public string ScanLabel = "";
     public JsonObject? ScanProg;                    // {done,total,path}
     public JsonObject? ScanDone;                    // the scan_done event
     public bool ShowClean;
     // check
-    public readonly Dictionary<long, JsonObject> Findings = new();
+    public readonly Dictionary<string, JsonObject> Findings = new();
     public bool Checking;
     public JsonObject? CheckProg;                   // {step,steps,name}
     public string CheckWhich = "all";
@@ -48,10 +50,12 @@ public sealed class Store
     public int UpdatesPending;
     public bool UpdInstalling;
     // misc
-    public readonly Dictionary<long, JsonNode> ReportCache = new();
+    public readonly Dictionary<string, JsonNode> ReportCache = new();
     public DateTime LastStateAt = DateTime.MinValue;
     public DateTime LastOkAt = DateTime.MinValue;
     public bool Lost;
+    /// <summary>The engine process has ended: nothing is being watched, whatever the last state said.</summary>
+    public bool EngineGone;
     public const int LostAfterMs = 45000;
 
     /// <summary>Parts that need drawing again: side, navn, overview, scan, scanprog, check, checkprog, realtime,
@@ -118,6 +122,23 @@ public sealed class Store
         return st;
     }
 
+    /// <summary>The engine stopped by itself. From here on every place that shows protection says it is off, and
+    /// closing the window closes Ellis (it only stays in the tray while it is protecting).</summary>
+    public void EngineStopped()
+    {
+        EngineGone = true;
+        Scanning = false;
+        if (State != null)
+        {
+            State["realtime_on"] = false;
+            State["protection"] = new JsonObject { ["state"] = "off", ["problems"] = new JsonArray(GoneText) };
+        }
+        if (Checking) EndCheck();
+        Buddy.ResetSay();
+        Mark("side", "navn", "overview", "realtime", "scan", "scanprog", "check", "checkprog", "blocked", "settings");
+    }
+    public const string GoneText = "The Ellis engine has stopped, so nothing is being watched. Close Ellis and open it again.";
+
     static JsonObject Merge(JsonObject fresh, JsonObject old, params string[] keep)
     {
         var o = (JsonObject)fresh.DeepClone();
@@ -159,6 +180,7 @@ public sealed class Store
     {
         var st = State;
         if (st == null) return ("checking", new());
+        if (EngineGone) return ("off", new() { GoneText });
         if (Lost) return ("partial", new() { "This window has stopped getting answers from Ellis, so the status may be out of date. Close Ellis from the tray icon and open it again." });
         bool rt = J.Bool(st, "realtime_on");
         if (st["protection"] is JsonObject p && p["state"] is JsonValue && p["problems"] is JsonArray pa && (J.Str(p, "state") == "off") == !rt)
@@ -265,7 +287,7 @@ public sealed class Store
                 if (ev["item"] is JsonObject r && r["id"] != null)
                 {
                     r = (JsonObject)r.DeepClone();
-                    long id = J.Long(r, "id");
+                    var id = J.Str(r, "id");
                     if (string.IsNullOrEmpty(J.Str(r, "name"))) r["name"] = Fmt.BaseOf(J.Str(r, "path"));
                     if (r["folder"] == null) r["folder"] = Fmt.ParentOf(J.Str(r, "path"));
                     r["level"] = J.Str(r, "level", "low").ToLowerInvariant();
@@ -319,7 +341,7 @@ public sealed class Store
                     f["_seq"] = ++Seq;
                     if (string.IsNullOrEmpty(J.Str(f, "area"))) f["area"] = J.Str(ev, "label");
                     f["name"] = !string.IsNullOrEmpty(J.Str(f, "path")) ? Fmt.BaseOf(J.Str(f, "path")) : J.Str(f, "title");
-                    Findings[J.Long(f, "id")] = f;
+                    Findings[J.Str(f, "id")] = f;
                 }
                 EndCheck();
                 int serious = Findings.Values.Count(x => Fmt.Rank(J.Str(x, "level")) >= 3);

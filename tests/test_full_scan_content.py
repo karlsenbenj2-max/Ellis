@@ -6,6 +6,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 from tests import _env
 import engine as E
@@ -46,7 +47,8 @@ class FullScanByContent(unittest.TestCase):
 
     def test_windows_own_folders_are_still_skipped(self):
         self.put('WinSxS/x.exe', b'MZ' + b'\0' * 200)
-        self.assertEqual(self.names(E.BY_CONTENT), [])
+        with mock.patch.dict(os.environ, {'SystemRoot': self.d}):       # only where Windows keeps it (test_review_engine)
+            self.assertEqual(self.names(E.BY_CONTENT), [])
 
     def test_a_disguised_program_is_rated_as_a_program(self):
         p = self.put('photo.jpg', b'MZ' + b'\0' * 400)

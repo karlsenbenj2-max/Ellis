@@ -151,9 +151,10 @@ class Bridge(unittest.TestCase):
         c = object.__new__(A.Core)
         c.lock = threading.RLock()
         c.items = {'e1': {'kind': 'event', 'data': {'path': p}}}
-        with mock.patch.object(P, 'log_event'):
+        with mock.patch.object(P, 'log_event'), mock.patch.object(A.Core, 'confirm', return_value=True) as asked:
             out = c.allow_item('e1')
         self.assertTrue(out['ok'])
+        asked.assert_called_once()                              # nothing is known about the file, so Windows asks first
         import hashlib
         self.assertEqual(out['entry'].get('sha256'), hashlib.sha256(b'harmless fixture').hexdigest())
 

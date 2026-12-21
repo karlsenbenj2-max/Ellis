@@ -155,7 +155,7 @@ class ThroughTheApp(Base):
         self.write('a.txt', b'x' * 100)
         P.rewind_snapshot(self.s)
         m = object.__new__(P.Monitor)
-        m.settings, m.ransom, said = self.s, mock.Mock(watchers={}), []
+        m.settings, m.ransom, said = self.s, mock.Mock(watchers={}, bad=set()), []
         m.ransom_alarms = [('files rewritten', ['why'], ['C:\\x\\a.txt'])]
         m.say = lambda *a: said.append(a)
         with mock.patch.object(P.S, 'list_processes', lambda **k: {}):

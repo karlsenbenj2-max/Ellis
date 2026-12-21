@@ -99,7 +99,8 @@ jobs:
           $env:ELLIS_DATA_DIR = Join-Path $env:RUNNER_TEMP 'ellis-selftest'
           New-Item -ItemType Directory -Force $env:ELLIS_DATA_DIR | Out-Null
           $engine = 'native\build\engine\ellis-engine'
-          $p = Start-Process -FilePath "$engine\ellis-engine.exe" -ArgumentList "`"$PWD\$engine\app\app.py`"", '--selftest' -Wait -PassThru -NoNewWindow
+          if (Test-Path "$engine\app\selftest.py") { throw 'selftest.py must not be part of the app' }
+          $p = Start-Process -FilePath "$engine\ellis-engine.exe" -ArgumentList "`"$PWD\native\engine\selftest_packed.py`"", "`"$PWD\$engine\app`"" -Wait -PassThru -NoNewWindow
           $report = Join-Path $env:ELLIS_DATA_DIR 'selftest.txt'
           if (Test-Path $report) { Get-Content $report }
           if ($p.ExitCode -ne 0) { throw "The self-test failed (exit code $($p.ExitCode))" }

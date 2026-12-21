@@ -29,6 +29,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 from ctypes import wintypes
 
 import tzday as T
@@ -177,7 +178,11 @@ class Ledger:
             return self.key
         try:
             with open(self.key_path, 'rb') as f:
-                self.key = _dpapi(f.read(), False)
+                blob = f.read()
+        except FileNotFoundError:
+            return None
+        try:
+            self.key = _dpapi(blob, False)
         except (OSError, ValueError):
             self.key = None
         return self.key
@@ -204,13 +209,20 @@ class Ledger:
     def load(self):
         with self.lock:
             raw = None
-            try:
-                with open(self.path, encoding='utf-8') as f:
-                    raw = json.load(f)
-            except FileNotFoundError:
-                raw = None
-            except (OSError, ValueError):
-                raw = {}
+            for attempt in range(5):
+                try:
+                    with open(self.path, encoding='utf-8') as f:
+                        raw = json.load(f)
+                    break
+                except FileNotFoundError:
+                    break
+                except OSError:                 # open in another program for a moment (a backup, an antivirus)
+                    if attempt == 4:
+                        raise                   # not proof of a change: the record is left alone and not counted for now
+                    time.sleep(0.2)
+                except (ValueError, RecursionError):
+                    raw = {}
+                    break
             if raw is None:
                 if not self._key():
                     self._new_key()

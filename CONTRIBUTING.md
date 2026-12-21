@@ -34,7 +34,7 @@ You may use AI tools. The sign-off still means you have reviewed the change, you
 ## Making a change
 
 1. Keep changes small and focused, one topic per pull request.
-2. Run the self-test: `python -c "import selftest; selftest.run()"`, and for the built app, `Ellis.exe --selftest`.
+2. Run the self-test: `python -c "import selftest; selftest.run()"`. It writes harmless files that look like malware, so your antivirus may react to them. It is not part of the installed app.
 3. Describe what changed and why, and how you tested it.
 4. User-visible changes go in [CHANGELOG.md](CHANGELOG.md).
 

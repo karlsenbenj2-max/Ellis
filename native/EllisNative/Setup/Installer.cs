@@ -166,6 +166,7 @@ public sealed class Installer
                 dst.Write(buf, 0, n);
                 lock (_lock) _p.Done += n;
             }
+            dst.Flush(true);          // really on the disk before the version it replaces is deleted
         }
         if (new FileInfo(outPath).Length != Total) throw new SetupError("The program file was not copied completely. Check the disk and try again.");
         lock (_lock) _p.Files = 1;

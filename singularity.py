@@ -103,10 +103,12 @@ class Dedup:
         now = self.clock()
         with self.lock:
             t = self.last.get(key)
+            if t is not None and now - t <= DEDUP_WINDOW:
+                return True                     # the time stays that of the report, or steady repeats would silence it for good
             self.last[key] = now
             if len(self.last) > self.limit:
                 self.last = {k: v for k, v in self.last.items() if now - v <= DEDUP_WINDOW}
-            return t is not None and now - t <= DEDUP_WINDOW
+            return False
 
 
 def event_key(level, title, path=''):

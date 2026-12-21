@@ -125,7 +125,8 @@ public sealed class BlockedView : ViewBase
         p.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         sp.Children.Add(p);
         var verdict = J.Str(m, "verdict");
-        var line = Ui.T((verdict != "" ? "Rated " + verdict + " · " : "") + when, null, 12.5, "Ink2");
+        var line = Ui.T((verdict != "" ? "Rated " + verdict + " · " : "") + when
+            + (J.Bool(m, "missing") ? " · not found there now: it was moved, or is on a drive that is not connected" : ""), null, 12.5, "Ink2");
         line.Margin = new Thickness(0, 2, 0, 0);
         sp.Children.Add(line);
 

@@ -38,8 +38,10 @@ ASR_RECOMMENDED = [  # (id, action, label). Action 1 = block, 6 = warn (you can 
 HARDEN_ITEMS = [  # key, label, default, PowerShell
     ('defender', 'Defender: block unwanted apps, network protection, strong cloud blocking, sample submission', True,
      "Set-MpPreference -PUAProtection Enabled -EnableNetworkProtection Enabled -MAPSReporting Advanced "
-     "-SubmitSamplesConsent SendSafeSamples -CloudBlockLevel High -CloudExtendedTimeout 50 -DisableBlockAtFirstSeen $false "
-     "-DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -ScanAvgCPULoadFactor 30 -ErrorAction Stop"),
+     "-SubmitSamplesConsent SendSafeSamples -CloudExtendedTimeout 50 -DisableBlockAtFirstSeen $false "
+     "-DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -ScanAvgCPULoadFactor 30 -ErrorAction Stop; "
+     "if ($mp -and @(4,6) -contains [int]$mp.CloudBlockLevel) { Write-Host '   CloudBlockLevel is already stricter: left as it is' } "
+     "else { Set-MpPreference -CloudBlockLevel High -ErrorAction Stop }"),
     ('asr', 'Attack-surface-reduction rules (18 rules; the "rare program" rule only warns)', True, None),
     ('driverblock', 'Microsoft vulnerable-driver blocklist', True,
      "Set-GReg 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\CI\\Config' VulnerableDriverBlocklistEnable 1 DWord"),
@@ -123,6 +125,20 @@ HARDEN_OFF_LABELS = {'mp.DisableBlockAtFirstSeen': 'Defender block at first sigh
                      'fw.Domain': 'firewall (domain networks)', 'fw.Private': 'firewall (private networks)',
                      'fw.Public': 'firewall (public networks)'}
 ASR_ACTION_WORD = {1: 'Enabled', 6: 'Warn', 2: 'AuditMode'}
+
+# Values that are stricter than what Ellis sets, so Apply leaves them alone. Without this a click on "Harden" loosened
+# a PC that its owner had already locked down further.
+STRICTER = {'mp.CloudBlockLevel': (4, 6), 'reg.smartscreen': ('RequireAdmin',), 'reg.uac.consent': (1,), 'reg.lsa': (1,)}
+ASR_RANK = {0: 0, 5: 0, 2: 1, 6: 2, 1: 3}           # off / not set, audit, warn, block
+
+
+def _unless(hid, cmd):
+    """cmd, but skipped (and said) when the setting already has one of its STRICTER values."""
+    where, name = next((w, n) for h, i, k, w, n, c, o in HARDEN_BACKUP if h == hid)
+    vals = ','.join(V.ps_quote(str(v)) for v in STRICTER[hid])
+    return (f'if (@({vals}) -contains "$(Get-GRegVal {V.ps_quote(where)} {V.ps_quote(name)})") '
+            f'{{ Write-Host {V.ps_quote("   " + name + " is already stricter: left as it is")} }} else {{ {cmd} }}')
+
 
 HARDEN_COMMON = r"""
 $ErrorActionPreference = 'Continue'
@@ -289,7 +305,18 @@ def build_harden_script(choices, folder):
         if key == 'asr':
             ids = ','.join(V.ps_quote(i) for i, a, l in ASR_RECOMMENDED)
             acts = ','.join(V.ps_quote(ASR_ACTION_WORD[a]) for i, a, l in ASR_RECOMMENDED)
-            cmd = f'Add-MpPreference -AttackSurfaceReductionRules_Ids {ids} -AttackSurfaceReductionRules_Actions {acts} -ErrorAction Stop'
+            rank = '; '.join(f'{k} = {v}' for k, v in ASR_RANK.items())
+            nums = ','.join(str(a) for i, a, l in ASR_RECOMMENDED)
+            cmd = (f'$rank = @{{ {rank} }}; $ids = @({ids}); $acts = @({acts}); $nums = @({nums}); $si = @(); $sa = @(); '
+                   'for ($i = 0; $i -lt $ids.Count; $i++) { $now = 0; if ($cur.ContainsKey($ids[$i])) { $now = [int]$rank[[int]$cur[$ids[$i]]] }; '
+                   'if ($now -lt $rank[$nums[$i]]) { $si += $ids[$i]; $sa += $acts[$i] } }; '
+                   'if ($si.Count) { Add-MpPreference -AttackSurfaceReductionRules_Ids $si -AttackSurfaceReductionRules_Actions $sa -ErrorAction Stop } '
+                   "else { Write-Host '   every rule is already on, or stricter' }")
+        elif key in ('smartscreen', 'lsa'):
+            cmd = _unless('reg.' + key, cmd)
+        elif key == 'uac':
+            parts = cmd.split('; ')
+            cmd = '; '.join(_unless('reg.uac.consent', p) if 'ConsentPromptBehaviorAdmin' in p else p for p in parts)
         L.append(f'try {{ {cmd} }} catch {{ $failed++; Write-Host "   could not apply: $_" }}')
     L.append("Write-Host ''; if ($failed) { Write-Host \"Done, but $failed of the steps above could not be applied. Their lines "
              "say why; the rest are in place.\" } else { Write-Host 'Done.' }")

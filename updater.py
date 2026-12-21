@@ -156,6 +156,7 @@ def download(info, dest_root, progress=None, cancel=None):
         with open(path, 'rb') as f:
             if f.read(2) != b'MZ':
                 raise UpdateError('The download is not a Windows program, so it was deleted.')
+        info['sha256'] = want                    # for launch(), which checks the file again right before it starts
         ok = True
         return path
     except (OSError, ValueError) as e:            # UpdateError is neither, so it passes straight through
@@ -163,6 +164,27 @@ def download(info, dest_root, progress=None, cancel=None):
     finally:
         if not ok:
             shutil.rmtree(folder, ignore_errors=True)
+
+
+def launch(path, sha256, args=()):
+    """Starts the downloaded installer, after checking its SHA-256 once more. The file is held open so that nothing
+    can write to it, replace it or delete it between that check and the moment Windows has loaded it: its folder can be
+    written to by any program of this user."""
+    import ctypes
+    import msvcrt
+    import subprocess
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                wintypes.DWORD, wintypes.HANDLE]
+    k32.CreateFileW.restype = wintypes.HANDLE
+    h = k32.CreateFileW(path, 0x80000000, 0x1, None, 3, 0, None)          # read; others may only read
+    if not h or h == wintypes.HANDLE(-1).value:
+        raise UpdateError('The downloaded installer could not be opened. Try again.')
+    with os.fdopen(msvcrt.open_osfhandle(h, os.O_RDONLY | os.O_BINARY), 'rb') as f:
+        if hashlib.file_digest(f, 'sha256').hexdigest() != sha256:
+            raise UpdateError('The downloaded installer was changed after it was checked, so it was not started.')
+        return subprocess.Popen([path, *args], cwd=os.path.dirname(path), close_fds=True)
 
 
 def clean(dest_root):

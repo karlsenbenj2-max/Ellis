@@ -55,7 +55,8 @@ foreach ($d in Get-ChildItem -LiteralPath $site -Directory | Where-Object { $_.N
 # 4. Ellis itself: the engine sources, data files and documents
 $App = Join-Path $Out 'app'
 New-Item -ItemType Directory -Force $App | Out-Null
-Get-ChildItem -LiteralPath $Guardian -Filter '*.py' -File | Copy-Item -Destination $App
+# selftest.py stays out: it writes harmless files that look like malware, which other antivirus programs react to
+Get-ChildItem -LiteralPath $Guardian -Filter '*.py' -File | Where-Object { $_.Name -ne 'selftest.py' } | Copy-Item -Destination $App
 Copy-Item -LiteralPath (Join-Path $Here 'engine\engine_host.py') -Destination $App
 Copy-Item -LiteralPath (Join-Path $Here 'engine\uninstall_host.py') -Destination $App
 Copy-Item -LiteralPath (Join-Path $Guardian 'aegis_model.json') -Destination $App

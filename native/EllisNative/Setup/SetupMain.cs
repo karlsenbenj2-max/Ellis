@@ -109,10 +109,15 @@ public static class SetupMain
             auto |= Inst.RunIsOurs(folder);
         }
         bool ok = inst.Run(folder, startMenu, desktop, auto, register: !f.Contains("--no-register"));
-        if (ok && f.Contains("--launch")) SetupWindow.LaunchInstalled(System.IO.Path.GetFullPath(folder));
+        // Setup closed Ellis before it copied anything. If the install then failed, the version that was there is still
+        // there (or was put back), and it is started again: a failed update must not leave the PC without protection.
+        if (f.Contains("--launch") && ShouldLaunch(ok, folder)) SetupWindow.LaunchInstalled(System.IO.Path.GetFullPath(folder));
         if (!ok) Inst.Log("error:", inst.Snapshot().Error);
         return ok ? 0 : 1;
     }
+
+    public static bool ShouldLaunch(bool ok, string folder) =>
+        ok || (File.Exists(System.IO.Path.Combine(folder, Inst.ExeName)) && Inst.FindRunning(folder).Count == 0);
 
     public static int RunUninstall(Application app, string[] args)
     {

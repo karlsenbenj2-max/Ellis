@@ -236,7 +236,10 @@ public sealed class MainWindow : Window
         api.Exited += code => Dispatcher.BeginInvoke(() =>
         {
             if (_quitting) return;
-            S.Notice("critical", "The Ellis engine stopped (exit code " + code + "). Close Ellis and open it again.", true);
+            S.EngineStopped();
+            S.Notice("critical", "The Ellis engine stopped (exit code " + code + "), so real-time protection is off. Close Ellis and open it again.", true);
+            // the notice is inside the window, and most of the time Ellis is only an icon in the tray
+            _ni?.ShowBalloonTip(15000, "Ellis is not protecting this PC", "The Ellis engine stopped. Quit Ellis from its tray icon and open it again.", WF.ToolTipIcon.Warning);
         });
         S.Flushed += OnFlush;
         S.NoticeRaised += (l, t, s) => Notice(l, t, s);
@@ -283,7 +286,7 @@ public sealed class MainWindow : Window
             var gap = DateTime.UtcNow - lostTick;
             lostTick = DateTime.UtcNow;
             if (gap.TotalMilliseconds > 15000) S.LastOkAt = DateTime.UtcNow;
-            if (S.LastOkAt == DateTime.MinValue || S.Lost) return;
+            if (S.LastOkAt == DateTime.MinValue || S.Lost || S.EngineGone) return;
             if ((DateTime.UtcNow - S.LastOkAt).TotalMilliseconds > Store.LostAfterMs) { S.Lost = true; S.Mark("side", "overview"); }
         };
         lt.Start();

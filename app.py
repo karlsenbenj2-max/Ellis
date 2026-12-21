@@ -8,7 +8,7 @@ and protect.py. The JS bridge is the `Api` class below; see SPEC.md for the cont
   Ellis.exe | pythonw app.py        open the window
   ... --tray                             start hidden in the tray with real-time watch on
   ... --smoketest                        open the window, print SMOKE OK (and write APP_DIR\\smoke.txt), quit after 5 s
-  ... --selftest                         build harmless samples, check they are caught, write APP_DIR\\selftest.txt
+  ... --selftest                         (from the source code) build harmless samples, check they are caught, write APP_DIR\\selftest.txt
 """
 import os, sys, io, re, json, time, ctypes, platform, threading, traceback, subprocess, datetime, itertools, collections
 from ctypes import wintypes
@@ -241,7 +241,10 @@ PROTECTIVE_SETTINGS = {'defender': 'the Microsoft Defender double-check', 'auto_
                        'rt_clickfix': 'the watch for pasted commands', 'rt_defender': 'the watch on Microsoft Defender',
                        'rt_ransom': 'the ransomware watch', 'rt_usb': 'the watch on USB drives',
                        'realtime': 'real-time protection',
-                       'rewind': 'Rewind (saving earlier versions of your files)'}
+                       'rewind': 'Rewind (saving earlier versions of your files)',
+                       'aegis': 'the Aegis learned check', 'tripwire': 'the ransomware tripwire files',
+                       'prevalence': 'the check for programs that are new on this PC'}
+NO_QUESTION_LEVELS = ('clean', 'low', 'medium')      # any other rating, also a missing one, is asked about in a Windows box
 
 
 GATE_CAUTION = ('Ellis could be completely wrong about this program. It judges by patterns that malware often has; '
@@ -609,6 +612,7 @@ class Core:
         self.pause_total = 0.0                  # seconds spent paused in the current scan
         self.checking = False
         self.last_check_counts = {}             # {level: n} of the last system check, for the daily summary
+        self.last_check_failed = []             # names of its parts that could not run
         self.daily_running = False
         self.weekly_running = False
         self.ledger = None
@@ -646,15 +650,14 @@ class Core:
             with open(STATE_FILE, encoding='utf-8') as f:
                 d = json.load(f)
                 return d if isinstance(d, dict) else {}
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return {}
 
     def _save_state(self):
         with self.lock:
             try:
-                with open(STATE_FILE, 'w', encoding='utf-8') as f:
-                    json.dump(self.state, f, indent=1)
-            except OSError:
+                P._write_synced(STATE_FILE, json.dumps(self.state, indent=1))
+            except (OSError, ValueError):
                 pass
 
     def _save_settings(self):
@@ -933,6 +936,11 @@ ConvertTo-Json -Compress -InputObject $o
         if key in PROTECTIVE_SETTINGS and value is False and was is not False and not self.confirm(
                 'Ellis: turn this protection off?', f'Turn off {PROTECTIVE_SETTINGS[key]}?\n\nChoose Yes only if you asked for this yourself.'):
             return {'ok': False, 'error': 'cancelled'}
+        if key == 'watch_folders' and set(str(was or '').split(',')) - {''} - set(value.split(',')) and not self.confirm(
+                'Ellis: watch fewer folders?', 'New files in these folders will no longer be checked as they arrive: '
+                + ', '.join(sorted(set(str(was).split(',')) - {''} - set(value.split(','))))
+                + '.\n\nChoose Yes only if you asked for this yourself.'):
+            return {'ok': False, 'error': 'cancelled'}
         if key == 'gatekeeper' and was == 'block' and value != 'block' and not self.confirm(
                 'Ellis: stop Gatekeeper acting?', 'Gatekeeper will no longer pause risky programs or stop risky files from '
                 'running. Programs it has paused will continue.\n\nChoose Yes only if you asked for this yourself.'):
@@ -988,6 +996,8 @@ ConvertTo-Json -Compress -InputObject $o
     def finish_onboarding(self, choices):
         if not isinstance(choices, dict):
             return {'ok': False, 'error': 'choices must be an object'}
+        if not self.settings.get('first_run', True):
+            return {'ok': False, 'error': 'Ellis is already set up. Change this in Settings.'}
         rt, sw, tw = bool(choices.get('realtime')), bool(choices.get('start_with_windows')), bool(choices.get('tripwire'))
         err = None
         try:
@@ -1538,11 +1548,16 @@ ConvertTo-Json -Compress -InputObject $o
                             continue
                         ran.append(key)
                         self._daily_wait_until(lambda: not self.checking)
+                        if self.checking:                           # the counts would be those of an earlier check
+                            lines.append(f'{label}: did not finish')
+                            complete = False
+                            continue
                         c = self.last_check_counts
                         n = c.get('critical', 0) + c.get('high', 0)
                         problems += n
                         lines.append(f'{label}: ' + (f'{n} serious finding{"s" if n != 1 else ""}' if n else 'no serious findings')
-                                     + (f', {c["medium"]} to review' if c.get('medium') else ''))
+                                     + (f', {c["medium"]} to review' if c.get('medium') else '')
+                                     + (f' (could not check: {", ".join(self.last_check_failed)})' if self.last_check_failed else ''))
                     elif key == 'intel':
                         if not self.settings.get('mb_key'):
                             lines.append(f'{label}: skipped (add your free abuse.ch key in Settings)')
@@ -1560,6 +1575,10 @@ ConvertTo-Json -Compress -InputObject $o
                             complete = False
                             continue
                         self._daily_wait_until(lambda: not self.tools.updates_busy, 600)
+                        why = 'it did not finish' if self.tools.updates_busy else getattr(self.tools, 'last_updates_error', '')
+                        if why:                                     # not "up to date": Ellis does not know
+                            lines.append(f'{label}: could not be checked ({why})')
+                            continue
                         updates = len(getattr(self.tools, 'last_updates', {}) or {})
                         lines.append(f'{label}: ' + (f'{updates} update{"s" if updates != 1 else ""} available' if updates else 'everything is up to date'))
                     elif key == 'restore':
@@ -1568,6 +1587,9 @@ ConvertTo-Json -Compress -InputObject $o
                             lines.append(f'{label}: not made ({r.get("error")})')
                             continue
                         self._daily_wait_until(lambda: not self.tools.restore_busy, 16 * 60)
+                        if self.tools.restore_busy:
+                            lines.append(f'{label}: not made (Windows did not finish in time)')
+                            continue
                         ev = getattr(self.tools, 'last_restore', None) or {}
                         st = ev.get('state')
                         lines.append(f'{label}: ' + ('made' if ev.get('ok') and st != 'limited'
@@ -1649,7 +1671,8 @@ ConvertTo-Json -Compress -InputObject $o
         except ValueError:
             pass
         today = now.date().isoformat()
-        sent = self.state.get('reminded') if isinstance(self.state.get('reminded'), dict) else {}
+        # a copy: changing the dict inside self.state itself made "sent != state" below always False, so it was never saved
+        sent = dict(self.state['reminded']) if isinstance(self.state.get('reminded'), dict) else {}
         d = self.daily_status()
         if not d.get('locked') and not d.get('running') and sent.get('daily') != today:
             last = d.get('last')
@@ -1683,7 +1706,7 @@ ConvertTo-Json -Compress -InputObject $o
         label = 'System check' if which == 'all' else CHECKS[which][0]
 
         def work():
-            fs = []
+            fs, failed = [], []
             try:
                 for i, key in enumerate(steps):
                     name, fn = CHECKS[key]
@@ -1699,6 +1722,7 @@ ConvertTo-Json -Compress -InputObject $o
                         fs += res
                     except Exception as e:
                         log_crash(f'check {key}')
+                        failed.append(name)
                         fs.append(S.finding(name, 'info', f'{name}: check failed', f'{e.__class__.__name__}: {e}'))
             finally:
                 items = []
@@ -1709,6 +1733,7 @@ ConvertTo-Json -Compress -InputObject $o
                     items.append(it)
                 with self.lock:
                     self.last_check_counts = dict(collections.Counter(it['level'] for it in items))
+                    self.last_check_failed = failed
                     self.checking = False
                 self.emit('findings', label=label, items=items)
                 if 'posture' in steps:
@@ -1811,7 +1836,7 @@ ConvertTo-Json -Compress -InputObject $o
         if not it:
             return {'ok': False, 'error': 'unknown item'}
         path, r = self._path_and_result(it)
-        path = (path or '').split('!', 1)[0]
+        path = E.disk_path(path or '')
         if not path or not os.path.isfile(path):
             return {'ok': False, 'error': 'Only a file that still exists can be allowed.'}
         sha = (r or {}).get('sha256') or ''
@@ -1827,9 +1852,10 @@ ConvertTo-Json -Compress -InputObject $o
                 sha = h.hexdigest()
             except OSError as e:
                 return {'ok': False, 'error': f'Could not read the file to allow it: {e.strerror or e}'}
-        if r and (r.get('known_malware') or r.get('level') in ('High', 'Critical')) and not self.confirm(
-                'Ellis: allow this file?', f'{path}\n\nEllis rated this file {r.get("level") or "risky"}'
-                + (' and it matches known malware' if r.get('known_malware') else '') + '. Once allowed, Ellis stops '
+        level = str((r or it['data']).get('level') or '').lower()
+        if ((r or {}).get('known_malware') or level not in NO_QUESTION_LEVELS + (() if r else ('info',))) and not self.confirm(
+                'Ellis: allow this file?', f'{path}\n\nEllis rated this file {level.title() or "risky"}'
+                + (' and it matches known malware' if (r or {}).get('known_malware') else '') + '. Once allowed, Ellis stops '
                 'warning about it.\n\nChoose Yes only if you asked for this yourself and are sure the file is safe.'):
             return {'ok': False, 'error': 'cancelled'}
         x = E.allow_add('file', path, sha, (r or {}).get('verdict', ''))
@@ -1993,8 +2019,10 @@ ConvertTo-Json -Compress -InputObject $o
             self._update_busy = False
             self.emit('update_state', update=self.update_status())
         try:
-            subprocess.Popen([path, '--update', '--launch'] if silent else [path], cwd=os.path.dirname(path),
-                             close_fds=True)
+            U.launch(path, info['sha256'], ['--update', '--launch'] if silent else [])
+        except U.UpdateError as e:
+            P.log_event('error', f'update: {e}')
+            return {'ok': False, 'error': str(e)}
         except OSError as e:
             return {'ok': False, 'error': f'Could not start Setup: {e.strerror or e}'}
         P.log_event('info', f'update: started Setup for Ellis {info["latest"]} '
@@ -2352,6 +2380,9 @@ ConvertTo-Json -Compress -InputObject $o
         return r
 
     def take_requests(self, delay=0.4):
+        if not self.rules_agreed():                         # nothing is scanned before that; the request waits for it
+            self.show_window()
+            return
         time.sleep(delay)                                   # Explorer starts one process per selected item: gather them
         paths = take_scan_requests()
         if not paths:
@@ -2381,8 +2412,10 @@ ConvertTo-Json -Compress -InputObject $o
         if not self._qid_ok(qid):
             return {'ok': False, 'error': 'not found in quarantine'}
         m = next((x for x in P.quarantine_list() if x.get('id') == qid), None) or {}
-        if m.get('level') in ('High', 'Critical', None, '') and not self.confirm(
-                'Ellis: restore this file?', f'{m.get("name") or qid}\n\nEllis rated this file {m.get("level") or "risky"}. '
+        level = str(m.get('level') or '').lower()
+        if level not in NO_QUESTION_LEVELS and not self.confirm(
+                'Ellis: restore this file?', f'{m.get("name") or qid}\n\nEllis rated this file '
+                f'{"risky" if level in ("", "?", "unknown") else level.title()}. '
                 f'It goes back to {os.path.dirname(m.get("original_path") or "") or "its original folder"}.\n\n'
                 'Choose Yes only if you asked for this yourself and are sure the file is safe.'):
             return {'ok': False, 'error': 'cancelled'}
@@ -2504,6 +2537,19 @@ ConvertTo-Json -Compress -InputObject $o
         return {'ok': False, 'error': f'{names[which]}.txt was not found in the install folder.'}
 
     @staticmethod
+    def _reason_without_names(text):
+        """A reason as it may leave this PC. Reasons quote what they found: file and folder names, names inside
+        archives, addresses. In the engine's texts these stand in quotes, in brackets or after "e.g.", so all of that
+        goes, and so does anything that looks like a path. What is left still says which check it was."""
+        m = re.match(r'(?s)contains ".*" \((\w+)\): (.*)$', text)
+        if m:                                       # what was found in a file inside this one
+            return f'contains a file rated {m.group(1)}: ' + Core._reason_without_names(m.group(2))
+        text = re.sub(r'(?s)"(?:.*"|.*$)', '"..."', text)
+        text = re.sub(r'(?s)\((?:.*\)|.*$)', '(...)', text)
+        text = re.sub(r'(?s)e\.g\. .*$', 'e.g. ...', text)
+        return re.sub(r'(?s)(?:\b[A-Za-z]:[\\/]|\\\\|://).*$', '...', text)[:200]
+
+    @staticmethod
     def report_wrong_url(sha256, level, reasons):
         """The GitHub "Wrong detection" form, filled in with the fingerprint, rating and reasons only. Never the file,
         its name or its folder (they can hold personal details): the user adds what they choose to share."""
@@ -2514,7 +2560,7 @@ ConvertTo-Json -Compress -InputObject $o
         lines = [f'Rated {str(level or "")[:10].title()}.']
         for x in (reasons if isinstance(reasons, list) else [])[:30]:
             if isinstance(x, (list, tuple)) and len(x) >= 2:
-                lines.append(f'- {int(x[0]) if isinstance(x[0], (int, float)) else 0:+d} {str(x[1])[:200]}')
+                lines.append(f'- {int(x[0]) if isinstance(x[0], (int, float)) else 0:+d} {Core._reason_without_names(str(x[1]))}')
         q = {'template': 'wrong-detection.yml', 'title': 'Wrong detection: ', 'sha256': sha256.strip().lower(),
              'reasons': '\n'.join(lines)[:3000], 'version': VERSION}
         return f'https://github.com/{U.REPO}/issues/new?' + urllib.parse.urlencode(q)
@@ -3040,7 +3086,11 @@ def out(text):
 
 
 def run_selftest_mode():
-    import selftest
+    try:
+        import selftest
+    except ImportError:                     # its samples look like malware to other antivirus programs, so it is not installed
+        write_text(SELFTEST_FILE, f'Ellis {VERSION}: the self-test is part of the source code, not of the installed app.\n')
+        return 2
 
     class Tee(io.StringIO):
         def write(self, s):
@@ -3178,6 +3228,7 @@ def run_app(tray_mode=False, smoke=False):
                             'The old folder was left untouched.')
     E.allow_items()                             # read now, so a list changed outside Ellis is reported at start
     P.was_restored('0' * 64)
+    P.GK.allowed_list()
     for path, what in seal.take_events():
         name = os.path.basename(path)
         if what == 'settings':
@@ -3186,6 +3237,10 @@ def run_app(tray_mode=False, smoke=False):
                                    'it. Check that Real-time protection and the switches in Settings are the way you left them.')
         elif what == 'cache':
             P.log_event('warning', f'{name} was changed by something other than Ellis; it was not used')
+        elif what == 'gatekeeper':
+            P.log_event('warning', f'{name} was changed by something other than Ellis; its list of allowed programs was not used')
+            core.notice('warning', 'Gatekeeper\'s list was changed by something other than Ellis, so Ellis is not using '
+                                   'its "Allowed by you" programs. It asks again when one of them starts.')
         else:
             which = 'allow list' if path == E.ALLOW_FILE else 'list of files you restored from quarantine'
             P.log_event('warning', f'{name} was changed by something other than Ellis; it was not used'
@@ -3281,7 +3336,7 @@ def run_app(tray_mode=False, smoke=False):
         core.quitting = True
         core.stop_tray()
         if core.monitor:
-            core.monitor.stop()
+            core.monitor.close()                # waits until every paused program has been let go
         if core.scan_cancel:
             core.scan_cancel.set()
     return result['code']

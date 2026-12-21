@@ -2,6 +2,25 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+A review of the whole app. Everything here has a test in `tests/`.
+
+- **Scans: files can no longer hide behind a limit or a false mark.** Programs and scripts behind many harmless files in a 7z, RAR or CAB file, programs with a harmless name in an archive, batch files with a UTF-16 mark, Java classes with a wrong checksum, cut-short disk images, and folders merely named like a Windows folder are now checked or reported. When part of a file could not be checked, the result says so. Files made to keep a scan busy for minutes now end quickly. Rules version 2026-12-22.1. See DETECTION-CHANGES.md.
+- **Gatekeeper.** A blocked file stays on the list when it is moved, and it can still be unblocked. Uninstalling Ellis frees every blocked file and lets paused programs go on. If the list of allowed programs is changed by something other than Ellis, it is not believed.
+- **Rewind.** A power cut can no longer lose the list of kept copies, and a file is only replaced once its kept copy has been read in full.
+- **Ransomware protection** also covers Documents, Pictures and Desktop when they were moved to another place, and recognises more kinds of files.
+- **Ellis tells you when a protection stops.** If real-time scanning, Rewind or the ransomware check fails, or the daily or weekly check could not finish, Ellis says so. Scanning is started again by itself.
+- **More questions before protection is lowered.** Restoring or allowing a file rated High or Critical, and switching off more kinds of protection, now ask in a Windows dialog.
+- **Hardening leaves stricter settings alone** instead of replacing them with its own.
+- **Updates.** Setup is checked again at the moment it starts, so it cannot be swapped after the download.
+- **Privacy.** File, folder and user names are left out of the text for a GitHub report.
+- **Fixed: the scan page showed only one result.** Every risky file a scan found replaced the one before it in the list. All of them are shown now. The files were always checked, and the event log had them.
+- **Fixed: when Ellis's engine stopped, the window still said the PC was protected.** It now says protection is off, also from the tray icon.
+- **Fixed: Ellis could fail to start for good** after one of its engine's files was removed by a cleaner or lost in a power cut. The engine is now unpacked again when it is not whole. After a failed update, the version that was there is started again.
+- **The self-test is no longer installed.** It writes harmless files that look like malware, which other antivirus programs react to.
+- **ellis-scan:** new exit code 4, "nothing Medium or above, but something could not be fully checked" (it was 0). `--json` also gives `verdict` and `incomplete`. `--all` lists allowed files, and names in any alphabet no longer stop it.
+
 ## 1.7.7
 
 - **Fixed: Ellis's own program showed "Aegis: 70.9% similar to malware".** Aegis has always skipped the running copy of Ellis, but since 1.7.0 the rule missed the window program, `Ellis.exe`. It added no points, only an alarming line in the details. Rules version 2026-12-14.3.

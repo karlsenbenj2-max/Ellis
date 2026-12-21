@@ -29,9 +29,15 @@
     <InvariantGlobalization>false</InvariantGlobalization>
     <TieredPGO>true</TieredPGO>
   </PropertyGroup>
-  <ItemGroup>
+  <!-- made by build-engine.ps1; only native\tests\unit builds without them -->
+  <ItemGroup Condition="'$(Configuration)' != 'UnitTest'">
     <EmbeddedResource Include="Resources\engine.zip" LogicalName="engine.zip" />
     <EmbeddedResource Include="Resources\setup-rules.json" LogicalName="setup-rules.json" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'UnitTest'">
+    <UseAppHost>false</UseAppHost>
+  </PropertyGroup>
+  <ItemGroup>
     <Resource Include="Resources\akari\**\*.png" />
     <Resource Include="Resources\ellis.ico" />
     <Resource Include="Resources\ellis-256.png" />

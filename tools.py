@@ -351,7 +351,7 @@ def device_items(d, secure_boot, reboot, firewall):
 
     # TPM
     t = d.get('tpm') if isinstance(d.get('tpm'), dict) else None
-    hint = 'Open Windows Security > Device security to see it, or run Ellis as administrator.'
+    hint = 'Open Windows Security > Device security to see it.'
     if not t:
         add('tpm', 'TPM security chip', 'unknown', 'Could not read the TPM state without admin rights. ' + hint, 'tpm')
     elif t.get('src') == 'get-tpm':
@@ -521,8 +521,11 @@ def parse_netsh_interfaces(text):
         if k == 'name':
             cur = {}
             blocks.append(cur)
-        if cur is not None and k not in cur:
-            cur[k] = v
+        if cur is not None:
+            if k not in cur:
+                cur[k] = v
+            elif cur[k] != v:
+                cur.setdefault('repeated', set()).add(k)
     return blocks
 
 
@@ -531,13 +534,13 @@ def wifi_verdict(text):
     low = text.lower()
     res = {'ok': True, 'connected': False, 'ssid': '', 'auth': '', 'cipher': '', 'state': '', 'detail': '', 'level': 'unknown',
            'adapter': ''}
-    if 'there is no wireless interface' in low or 'no wireless interface' in low:
+    blocks = parse_netsh_interfaces(text)
+    if not blocks and 'no wireless interface' in low:
         res.update(state='no_adapter', detail='This PC has no Wi-Fi adapter (or it is switched off in Device Manager).')
         return res
-    if 'wlansvc' in low and 'not running' in low:
+    if not blocks and 'wlansvc' in low and 'not running' in low:
         res.update(state='service_off', detail='The WLAN AutoConfig service is not running, so Wi-Fi is off.')
         return res
-    blocks = parse_netsh_interfaces(text)
     if not blocks:
         if 'location' in low and 'permission' in low:
             res.update(state='needs_location', detail='Windows only shows Wi-Fi details to apps when Location services are on '
@@ -559,7 +562,12 @@ def wifi_verdict(text):
     a, c = auth.lower(), cipher.lower()
     if not ssid and 'location' in low:
         res['detail'] = 'Connected, but Windows hides the network name until Location services are on. '
-    if a in ('open', 'none', '') and c in ('none', ''):
+    if b.get('repeated', set()) & {'authentication', 'cipher', 'state'}:
+        # Windows gives each of these once per adapter. A second, different one can only come from a network name with
+        # line breaks in it, written to look like Windows' own answer: whoever set it up is hiding something.
+        res.update(level='bad', detail='The name of this network is made to imitate Windows\' own answer about its security, so '
+                   'Ellis cannot tell how it is protected. Disconnect from it unless you know who runs it.')
+    elif a in ('open', 'none', '') and c in ('none', ''):
         res.update(level='bad', detail=res['detail'] + 'This network is open (no password): anyone nearby can see unencrypted '
                    'traffic. Avoid signing in to anything important, or use a trusted VPN.')
     elif a.startswith('open') or 'wep' in a or 'wep' in c:
@@ -1052,12 +1060,14 @@ class Tools:
                 elif rc != 0:
                     ev['error'] = info['message'] or winget_error_text(rc)
             with self.lock:
-                self.last_updates = {it['id'].lower(): it for it in items}
+                if items or not ev['error']:
+                    self.last_updates = {it['id'].lower(): it for it in items}
         except Exception as e:
             ev['error'] = f'{e.__class__.__name__}: {e}'
         finally:
             with self.lock:
                 self.updates_busy = False
+                self.last_updates_error = ev['error']
             self.emit('updates', **ev)
 
     def updates_install(self, ids):

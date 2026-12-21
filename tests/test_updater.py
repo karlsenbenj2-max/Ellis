@@ -221,9 +221,10 @@ class AppUpdate(unittest.TestCase):
                 mock.patch('updater.check', return_value=info), mock.patch('updater.download', return_value='C:/x/Setup.exe'), \
                 mock.patch.object(app.P, 'quiet_now', return_value=False), mock.patch.object(app.P, 'battery_saver_on', return_value=False), \
                 mock.patch.object(app.P, 'connection_state', return_value='ok'), mock.patch.object(app.P, 'log_event'), \
-                mock.patch.object(app.Core, '_save_state'), mock.patch.object(app.subprocess, 'Popen') as popen:
+                mock.patch.object(app.Core, '_save_state'), mock.patch('updater.launch') as launch:
+            info['sha256'] = 'ab' * 32                          # download() writes it there; it is replaced here
             c._auto_update()
-        self.assertEqual(popen.call_args[0][0], ['C:/x/Setup.exe', '--update', '--launch'])
+        launch.assert_called_once_with('C:/x/Setup.exe', 'ab' * 32, ['--update', '--launch'])
 
     def test_metered_connection_waits(self):
         app, c = self.core()

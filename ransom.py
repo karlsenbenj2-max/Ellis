@@ -33,14 +33,20 @@ MAGIC = {
     ('png',): (b'\x89PNG\r\n\x1a\n',),
     ('gif',): (b'GIF87a', b'GIF89a'),
     ('bmp',): (b'BM',),
-    ('mp3',): (b'ID3', b'\xff\xfb', b'\xff\xf3', b'\xff\xf2', b'\xff\xe3'),
-    ('mp4', 'mov', 'm4a', 'heic'): (None,),                    # 'ftyp' at offset 4: checked below
+    ('mp3',): (b'ID3',),                                       # or an MPEG audio frame: checked below
+    ('mp4', 'mov', 'm4a', 'heic'): (None,),                    # a box name at offset 4: checked below
     ('7z',): (b"7z\xbc\xaf'\x1c",),
     ('rar',): (b'Rar!\x1a\x07',),
     ('psd',): (b'8BPS',),
     ('rtf',): (b'{\\rtf',),
 }
 MAGIC_OF = {e: m for exts, m in MAGIC.items() for e in exts}
+BOXES = (b'ftyp', b'moov', b'mdat', b'wide', b'free', b'skip', b'pnot')       # what an MP4 or QuickTime file may start with
+# A file under another format's ending (a WebP picture saved as .jpg, a JPEG named .png) is wrongly named, not
+# encrypted. Only starts of three bytes or more: shorter ones turn up in random data.
+KNOWN_STARTS = tuple(m for ms in MAGIC.values() for m in ms if m and len(m) >= 3) + (
+    b'II*\x00', b'MM\x00*', b'OggS', b'fLaC', b'\x1a\x45\xdf\xa3', b'wOF2', b'wOFF')
+OFFLINE = 0x1000 | 0x40000 | 0x400000      # not on this PC: reading it would download it from the cloud
 TEXT_EXTS = {'txt', 'csv', 'md', 'json', 'xml', 'html', 'htm', 'py', 'js', 'ini', 'log', 'tex', 'srt'}
 PERSONAL_EXTS = set(MAGIC_OF) | TEXT_EXTS
 NOTE_RX = re.compile(r'(readme|read_me|read-me|decrypt|restore|recover|how[_ -]?to|help|instructions?|ransom|'
@@ -64,15 +70,26 @@ def ext_of(p):
     return b[i + 1:].lower() if i > 0 else ''
 
 
+def known_start(head):
+    """Does this start like any ordinary document, picture, sound or film?"""
+    if head.startswith(KNOWN_STARTS) or head[4:8] in BOXES:
+        return True
+    return head[:4] == b'RIFF' and head[8:12] in (b'WEBP', b'WAVE', b'AVI ')
+
+
+def mpeg_frame(head):
+    """The four bytes an MP3 without tags starts with, checked field by field."""
+    if len(head) < 4 or head[0] != 0xFF or head[1] & 0xE0 != 0xE0:
+        return False
+    return head[1] & 0x18 != 0x08 and head[1] & 0x06 != 0 and head[2] >> 4 not in (0, 15) and head[2] & 0x0C != 0x0C
+
+
 def looks_encrypted(path, head):
     """Why a personal file that was just written looks encrypted, or '' if it doesn't."""
     e = ext_of(path)
     if e in MAGIC_OF and len(head) >= 16:
         want = MAGIC_OF[e]
-        if want == (None,):
-            ok = head[4:8] == b'ftyp'
-        else:
-            ok = any(head.startswith(m) for m in want)
+        ok = known_start(head) or any(m and head.startswith(m) for m in want) or (e == 'mp3' and mpeg_frame(head))
         if not ok and entropy(head) > 7.2:
             return f'a .{e} file no longer looks like one and its contents look encrypted'
     elif e in TEXT_EXTS and len(head) >= 256:
@@ -146,6 +163,11 @@ class Detector:
 
     @staticmethod
     def _read(path):
+        try:
+            if getattr(os.stat(path), 'st_file_attributes', 0) & OFFLINE:
+                return b''
+        except OSError:
+            return b''
         return read_head(path)
 
     def _prune(self, now):
@@ -195,8 +217,9 @@ class Detector:
             self.notes = {}
 
 
-def personal_folders(home, onedrive=None):
-    dirs = [os.path.join(home, x) for x in ('Documents', 'Desktop', 'Pictures', 'Music', 'Videos')]
+def personal_folders(home, onedrive=None, moved=()):
+    """moved: where Windows says these folders are now (engine.personal_dirs)."""
+    dirs = [os.path.join(home, x) for x in ('Documents', 'Desktop', 'Pictures', 'Music', 'Videos')] + list(moved)
     if onedrive:
         dirs += [os.path.join(onedrive, x) for x in ('Documents', 'Desktop', 'Pictures')]
     out, seen = [], set()

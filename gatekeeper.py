@@ -31,6 +31,7 @@ from ctypes import wintypes as W
 import engine as E
 import syscheck as S
 import gatelock as GL
+import seal
 
 MODES = ('off', 'watch', 'block')
 STATE_FILE = os.path.join(E.APP_DIR, 'gatekeeper.json')
@@ -45,6 +46,15 @@ _state_lock = threading.Lock()
 
 
 # ----------------------------------------------------------------------------- the list Ellis keeps
+_told = set()
+
+
+def _changed_outside():
+    """Was the list changed by something other than Ellis since Ellis last wrote it (seal.py)? A list from before it
+    was sealed has no seal yet and is taken as it is."""
+    return os.path.exists(STATE_FILE + '.seal') and seal.check(STATE_FILE) == seal.CHANGED
+
+
 def _load():
     try:
         with open(STATE_FILE, encoding='utf-8') as f:
@@ -54,6 +64,13 @@ def _load():
             d.setdefault('held', [])
             d.setdefault('allowed', {})
             if isinstance(d['locks'], dict) and isinstance(d['held'], list) and isinstance(d['allowed'], dict):
+                if d['allowed'] and _changed_outside():
+                    # An entry here lets a risky program start without a question, so a list something else wrote is
+                    # not believed. The blocked files stay listed: they still have to be unblockable.
+                    d['allowed'] = {}
+                    if STATE_FILE not in _told:
+                        _told.add(STATE_FILE)
+                        seal.note(STATE_FILE, 'gatekeeper')
                 return d
     except (OSError, ValueError):
         pass
@@ -63,8 +80,12 @@ def _load():
 def _save(d):
     os.makedirs(E.APP_DIR, exist_ok=True)
     tmp = STATE_FILE + '.tmp'
-    with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(d, f, indent=1)
+    text = json.dumps(d, indent=1)
+    with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    seal.about_to_write(STATE_FILE, text)
     os.replace(tmp, STATE_FILE)
 
 
@@ -91,10 +112,10 @@ def reasons_of(r, limit=6):
 
 
 def _pkey(path):
-    """One program file as it is now: path, size and modified time. A different file at the same path is new."""
+    """One program file as it is now (engine._cache_key: size, times, file number and change number). A different file
+    at the same path is new, also when its size and time were made the same."""
     try:
-        st = os.stat(path)
-        return f'{_key(path)}|{st.st_size}|{st.st_mtime_ns}'
+        return f'{_key(path)}|{E._cache_key(os.stat(path), path)}'
     except OSError:
         return _key(path)
 
@@ -134,40 +155,75 @@ is_locked = GL.has
 
 def lock_file(path, info=None):
     """Stops the file from being started and writes it on Gatekeeper's list. (True, '') or (False, why)."""
+    before = is_locked(path)
     ok, why = GL.add(path)
     if not ok:
         return ok, why
-    with _state_lock:
-        d = _load()
-        d['locks'][_key(path)] = dict(info or {}, path=path, at=time.time())
-        while len(d['locks']) > LOCKS_MAX:
-            d['locks'].pop(min(d['locks'], key=lambda k: d['locks'][k].get('at', 0)))
-        _save(d)
+    try:
+        with _state_lock:
+            d = _load()
+            d['locks'][_key(path)] = dict(info or {}, path=path, at=time.time(), file_id=GL.file_id(path))
+            while len(d['locks']) > LOCKS_MAX:
+                old = d['locks'].pop(min(d['locks'], key=lambda k: d['locks'][k].get('at', 0)))
+                where = GL.locate(old)
+                if where:
+                    GL.remove(where)                # off the list means startable: nothing else could free it
+            _save(d)
+    except OSError as e:
+        if not before:
+            GL.remove(path)                         # never blocked without being on the list
+        return False, f'the list of blocked programs could not be saved ({e.strerror or e})'
     return True, ''
 
 
 def unlock_file(path):
     """Takes Gatekeeper's entry off the file again, and only that entry. (True, '') or (False, why)."""
-    ok, why = GL.remove(path)
+    with _state_lock:
+        entry = _load()['locks'].get(_key(path))
+    where = GL.locate(entry) if entry else path
+    if entry and where is None and entry.get('file_id'):
+        return False, 'its drive is not connected. Plug it in and try again'
+    ok, why = GL.remove(where or path)
     if not ok:
         return ok, why
-    with _state_lock:
-        d = _load()
-        if d['locks'].pop(_key(path), None) is not None:
-            _save(d)
+    try:
+        with _state_lock:
+            d = _load()
+            if d['locks'].pop(_key(path), None) is not None:
+                _save(d)
+    except OSError:
+        pass                                        # it can start again; the entry goes when the list is next shown
     return True, ''
 
 
 def locked_files():
-    """What Gatekeeper has stopped from running, newest first. Entries whose file is gone or no longer carries the
-    entry (replaced, or unlocked by hand) are dropped."""
+    """What Gatekeeper has stopped from running, newest first. A file that was moved or renamed is followed. Entries
+    whose file is deleted or no longer carries the entry (replaced, or unlocked by hand) are dropped; one that cannot be
+    looked at now (its drive is not connected) stays, with 'missing' set."""
     with _state_lock:
         d = _load()
-        keep = {k: v for k, v in d['locks'].items() if os.path.isfile(v.get('path', '')) and is_locked(v['path'])}
-        if len(keep) != len(d['locks']):
+        keep, out = {}, []
+        for k, v in d['locks'].items():
+            if not isinstance(v, dict):
+                continue
+            where = GL.locate(v)
+            if where == '':
+                continue
+            v = dict(v)
+            if where:
+                if not v.get('file_id'):
+                    v['file_id'] = GL.file_id(where)
+                if _key(where) != _key(v['path']):
+                    v['path'], k = where, _key(where)
+            keep[k] = v
+            out.append(v if where else dict(v, missing=True))
+        if keep != d['locks']:
             d['locks'] = keep
-            _save(d)
-    return sorted(keep.values(), key=lambda v: -v.get('at', 0))
+            try:
+                _save(d)
+            except OSError:
+                pass
+    return sorted(out, key=lambda v: -v.get('at', 0))
 
 
 def is_program(path):
@@ -328,12 +384,19 @@ class Gate(threading.Thread):
     def stop(self):
         self.stop_ev.set()
 
+    def close(self, wait=2.0):
+        """Stops and lets every paused program go before it returns: for when Ellis is about to exit."""
+        self.stop_ev.set()
+        if self.is_alive() and threading.current_thread() is not self:
+            self.join(wait)
+        self.release_all('Ellis is closing')
+
     def look(self):
         mode = self.mode()
+        if mode != 'block' and self.held:
+            self.release_all('Gatekeeper was turned off' if mode == 'off' else 'Gatekeeper was set to watch only')
         if mode == 'off':
             self.known = None
-            if self.held:
-                self.release_all('Gatekeeper was turned off')
             return
         pids = self.win.pids()
         if self.known is None:
@@ -359,39 +422,56 @@ class Gate(threading.Thread):
         it = {'h': None, 'pid': pid, 'path': path, 'name': name, 'at': time.time(), 'state': 'checking', 'mode': mode,
               'key': _pkey(path)}
         if mode == 'block':
-            with self.lock:
-                room = len(self.held) < MAX_HELD
-            h = self.win.open(pid, path) if room else None
-            if h and self.win.suspend(h):
-                it['h'] = h
-                with self.lock:
-                    self.held[pid] = it
-                self._remember()
-            elif h:
-                self.win.close(h)
+            self.pause(it)
         threading.Thread(target=self.judge, args=(it,), name='gatekeeper-scan', daemon=True).start()
 
+    def pause(self, it):
+        """Pauses the program and puts it among the held ones, as one step: once stop() was called nothing more is
+        paused, so release_all() leaves nothing behind."""
+        with self.lock:
+            if self.stop_ev.is_set() or len(self.held) >= MAX_HELD or it['pid'] in self.held:
+                return False
+            h = self.win.open(it['pid'], it['path'])
+            if not h:
+                return False
+            if not self.win.suspend(h):
+                self.win.close(h)
+                return False
+            it['h'] = h
+            self.held[it['pid']] = it
+        self._remember()
+        return True
+
     def judge(self, it):
-        box = []
+        box, sig = [], []
 
         def scan():
             try:
                 box.append(self.scan(it['path'], f'Program started (PID {it["pid"]})'))
             except Exception as e:
                 self.log('error', f'gatekeeper scan: {e.__class__.__name__}: {e}')
+                # not checked is not the same as clean: the user decides
+                box.append({'level': 'high', 'verdict': 'Could not be checked', 'score': 0, 'sha256': '',
+                            'reasons': [(1, f'Ellis could not finish checking this program ({e.__class__.__name__}).')]})
 
         t = threading.Thread(target=scan, name='gatekeeper-scan-file', daemon=True)
         t.start()
         # A program with a valid signature is never kept paused, so it is not made to wait for the full scan: the
         # signature check takes a few milliseconds, the scan of a large program can take seconds. The scan goes on
         # and reports as usual.
-        if self.signed(it['path']):
+        # It reads the whole file though, so for a very large program it takes seconds too: it counts against the same
+        # deadline, and it must still be the same file afterwards.
+        ts = threading.Thread(target=lambda: sig.append(self.signed(it['path'])), name='gatekeeper-sign', daemon=True)
+        ts.start()
+        left = lambda: max(0.0, HOLD_DEADLINE - (time.time() - it['at']))
+        ts.join(left())
+        if sig and sig[0] and _pkey(it['path']) == it['key']:
             self.cleared.add(it['key'])
             if it['h'] is not None:
                 self.release(it['pid'], quiet=True)
             return
         late_scan = False
-        t.join(HOLD_DEADLINE)
+        t.join(left())
         took = time.time() - it['at']
         paused = it['h'] is not None
         if t.is_alive():
@@ -409,18 +489,8 @@ class Gate(threading.Thread):
             r = box[0] if box else None
             late = (bool(r) and r.get('level') in LOCK_LEVELS and not r.get('allowed') and not r.get('signed_valid')
                     and not allow_has(r.get('sha256')))
-            if late and it['mode'] == 'block' and not self.stop_ev.is_set():
-                with self.lock:
-                    room = len(self.held) < MAX_HELD and it['pid'] not in self.held
-                h = self.win.open(it['pid'], it['path']) if room else None
-                if h and self.win.suspend(h):
-                    it['h'] = h
-                    with self.lock:
-                        self.held[it['pid']] = it
-                    self._remember()
-                    paused = True
-                elif h:
-                    self.win.close(h)
+            if late and it['mode'] == 'block' and self.mode() == 'block':
+                paused = self.pause(it)
         r = box[0] if box else None
         risky = bool(r) and r.get('level') in LOCK_LEVELS and not r.get('allowed') and not r.get('signed_valid')
         okayed = risky and allow_has(r.get('sha256'))
@@ -513,10 +583,15 @@ class Gate(threading.Thread):
             it = self.held.get(pid)
         if not it or it['state'] != 'held':
             return False
-        allow_add(it.get('sha256'), {'name': it['name'], 'path': it['path'], 'verdict': it.get('verdict', ''),
-                                     'level': it.get('level', ''), 'reasons': it.get('reasons', [])})
         self.cleared.add(it['key'])
-        return self.release(pid)
+        ok = self.release(pid)                       # first: it must continue even if the list cannot be saved
+        try:
+            allow_add(it.get('sha256'), {'name': it['name'], 'path': it['path'], 'verdict': it.get('verdict', ''),
+                                         'level': it.get('level', ''), 'reasons': it.get('reasons', [])})
+        except OSError as e:
+            self.log('error', f'Gatekeeper: could not save that {it["name"]} is allowed ({e.strerror or e}), so Ellis '
+                              'will ask again after a restart')
+        return ok
 
     def block(self, pid):
         """The user's Block: the program is closed and its file goes on the blocked list. (ok, why)"""

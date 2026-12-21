@@ -15,7 +15,9 @@ public static class J
         if (n == null) return dflt;
         if (n is JsonValue v)
         {
-            if (v.TryGetValue(out string? s)) return s ?? dflt;
+            // A file name can hold half of a surrogate pair (NTFS allows it); reading such a string throws.
+            try { if (v.TryGetValue(out string? s)) return s ?? dflt; }
+            catch (InvalidOperationException) { return "(unreadable text)"; }
             return v.ToJsonString().Trim('"');
         }
         return n.ToJsonString();
@@ -28,7 +30,7 @@ public static class J
         {
             if (v.TryGetValue(out long l)) return l;
             if (v.TryGetValue(out double d)) return (long)d;
-            if (v.TryGetValue(out string? s) && long.TryParse(s, out var p)) return p;
+            try { if (v.TryGetValue(out string? s) && long.TryParse(s, out var p)) return p; } catch (InvalidOperationException) { }
         }
         return dflt;
     }
@@ -52,7 +54,7 @@ public static class J
         {
             if (v.TryGetValue(out bool b)) return b;
             if (v.TryGetValue(out long l)) return l != 0;
-            if (v.TryGetValue(out string? s)) return !string.IsNullOrEmpty(s);
+            try { if (v.TryGetValue(out string? s)) return !string.IsNullOrEmpty(s); } catch (InvalidOperationException) { return true; }
         }
         return n != null && n is not JsonValue ? true : dflt;
     }

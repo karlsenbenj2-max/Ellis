@@ -60,7 +60,7 @@ As with any internet connection, the services see your IP address, and your netw
 ### Microsoft Defender
 
 - **Defender double-check (on by default).** Ellis asks the Microsoft Defender already on your PC to scan a file Ellis finds suspicious. Ellis sends nothing itself. Defender then works under your own Windows settings, which may include Microsoft's cloud protection and sample submission.
-- **Harden Windows (only when you click Apply).** One of its items switches on Defender's cloud-delivered protection and automatic submission of safe samples to Microsoft, under [Microsoft's privacy statement](https://privacy.microsoft.com/privacystatement). Untick that item if you don't want this. Undo never switches a Defender protection off; you can change both in Windows Security, under Virus & threat protection settings.
+- **Harden Windows (only when you click Apply).** One of its items switches on Defender's cloud-delivered protection and automatic submission of safe samples to Microsoft, under [Microsoft's privacy statement](https://privacy.microsoft.com/privacystatement). Untick that item if you don't want this. Undo puts both back to what they were before you clicked Apply; you can also change them in Windows Security, under Virus & threat protection settings.
 
 ### Other connections, only when you ask
 

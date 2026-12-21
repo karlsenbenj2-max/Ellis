@@ -128,6 +128,127 @@ def _with_our_ace(adv, dacl, sid):
     return buf
 
 
+def file_id(path):
+    """[volume number, file number]: which file this is, whatever it is called. None if Windows will not say."""
+    try:
+        st = os.stat(path)
+        return [st.st_dev, st.st_ino] if st.st_ino else None
+    except (OSError, ValueError):
+        return None
+
+
+def path_of_id(fid, near):
+    """Where the file with this number is now. near: any path on its drive. '' if the drive is there and the file is
+    not (deleted); None if it cannot be told (the drive is not plugged in, or has no file numbers)."""
+    try:
+        vol, num = int(fid[0]), int(fid[1])
+        root = os.path.splitdrive(os.path.abspath(near))[0] + '\\'
+        if os.stat(root).st_dev != vol:
+            return None                             # another drive has that letter now
+    except (OSError, ValueError, TypeError, IndexError):
+        return None
+
+    class Descriptor(ctypes.Structure):
+        _fields_ = [('size', W.DWORD), ('kind', ctypes.c_int), ('id', ctypes.c_ubyte * 16)]
+
+    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    k32.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, ctypes.c_void_p, W.DWORD, W.DWORD, W.HANDLE]
+    k32.CreateFileW.restype = W.HANDLE
+    k32.OpenFileById.argtypes = [W.HANDLE, ctypes.c_void_p, W.DWORD, W.DWORD, ctypes.c_void_p, W.DWORD]
+    k32.OpenFileById.restype = W.HANDLE
+    k32.GetFinalPathNameByHandleW.argtypes = [W.HANDLE, W.LPWSTR, W.DWORD, W.DWORD]
+    k32.GetFinalPathNameByHandleW.restype = W.DWORD
+    k32.CloseHandle.argtypes = [W.HANDLE]
+    bad = W.HANDLE(-1).value
+    hint = k32.CreateFileW(root, 0x80, 0x7, None, 3, 0x02000000, None)
+    if not hint or hint == bad:
+        return None
+    try:
+        d = Descriptor(ctypes.sizeof(Descriptor), 0 if num < 1 << 64 else 2)      # NTFS file number, or ReFS's long one
+        d.id[:] = num.to_bytes(16, 'little')
+        h = k32.OpenFileById(hint, ctypes.byref(d), 0x80, 0x7, None, 0x02000000)
+        if not h or h == bad:
+            return '' if ctypes.get_last_error() in (2, 3, 87) else None          # no such file number
+        try:
+            buf = ctypes.create_unicode_buffer(32768)
+            n = k32.GetFinalPathNameByHandleW(h, buf, 32768, 0)
+            p = buf.value if 0 < n < 32768 else ''
+            return (p[4:] if p.startswith('\\\\?\\') and p[5:6] == ':' else p) or None
+        finally:
+            k32.CloseHandle(h)
+    finally:
+        k32.CloseHandle(hint)
+
+
+def locate(entry):
+    """Where the file of one blocked-list entry is now: its path, '' if it is gone, None if that cannot be told (its
+    drive is not plugged in). The "deny execute" entry travels with a file that is moved or renamed on its drive, so
+    the list has to follow it, or nothing could take the entry off again."""
+    path = entry.get('path')
+    if not isinstance(path, str) or not path:
+        return ''
+    if os.path.isfile(path) and has(path):
+        return path
+    fid = entry.get('file_id')
+    if fid:
+        now = path_of_id(fid, path)
+        if now is None or (now and has(now)):
+            return now
+        return ''
+    if os.path.isfile(path):
+        return ''                                   # replaced, or unlocked by hand
+    return None                                     # an entry from before file numbers were kept
+
+
+def let_go(held):
+    """Resumes programs that Gatekeeper left paused. held: [{'pid', 'path'}]. Only a process that still runs that very
+    program is touched. Returns how many were resumed."""
+    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    nt = ctypes.WinDLL('ntdll')
+    k32.OpenProcess.restype = W.HANDLE
+    k32.OpenProcess.argtypes = [W.DWORD, W.BOOL, W.DWORD]
+    k32.QueryFullProcessImageNameW.argtypes = [W.HANDLE, W.DWORD, W.LPWSTR, ctypes.POINTER(W.DWORD)]
+    k32.CloseHandle.argtypes = [W.HANDLE]
+    nt.NtResumeProcess.argtypes = [W.HANDLE]
+    n = 0
+    for it in held if isinstance(held, list) else []:
+        try:
+            pid, path = int(it['pid']), it['path']
+            h = k32.OpenProcess(0x0800 | 0x1000, False, pid)
+        except (TypeError, ValueError, KeyError, ctypes.ArgumentError):
+            continue
+        if not h:
+            continue
+        try:
+            buf, size = ctypes.create_unicode_buffer(32768), W.DWORD(32768)
+            if isinstance(path, str) and k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) \
+                    and os.path.normcase(buf.value) == os.path.normcase(path):
+                n += nt.NtResumeProcess(h) == 0
+        finally:
+            k32.CloseHandle(h)
+    return n
+
+
+def release(state):
+    """For the uninstallers: undoes everything the saved Gatekeeper state (gatekeeper.json) says is still in force.
+    Returns (files freed, [paths that could not be], programs resumed)."""
+    locks = state.get('locks') if isinstance(state, dict) else None
+    done, left = 0, []
+    for v in (locks if isinstance(locks, dict) else {}).values():
+        if not isinstance(v, dict) or not isinstance(v.get('path'), str):
+            continue
+        p = locate(v)
+        if p is None and v.get('file_id'):
+            left.append(v['path'])                  # on a drive that is not plugged in
+        if not p:
+            continue
+        if remove(p)[0]:
+            done += 1
+        else:
+            left.append(p)
+    return done, left, let_go((state if isinstance(state, dict) else {}).get('held'))
+
+
 def has(path):
     adv, k32 = _api()
     sid, sd = ctypes.c_void_p(), ctypes.c_void_p()

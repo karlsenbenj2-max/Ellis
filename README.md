@@ -59,10 +59,10 @@ This repository contains no live malware or working exploits. Detection rules an
 - **Ransomware watch**: warns when many of your documents or photos are suddenly encrypted, renamed with a new ending, or joined by ransom notes. It warns only; keep backups or OneDrive version history to get files back.
 - **Gatekeeper (on by default; Settings can set it to Watch only or Off)**: pauses a program that starts from your own folders while it is scanned. One rated High risk stays paused and Ellis asks you, showing its reasons and saying plainly that it could be completely wrong: **Allow** (asked twice) lets it carry on, **Block** closes it and stops the file from being started. Blocked programs are listed on their own page, next to Quarantine, with the reasons and an Unblock button. It needs no administrator rights and never touches Windows, installed programs or signed programs. It notices a program a moment after it starts, so it is a pause shortly after launch, not a block before it.
 - **Rewind (trial, off until you turn it on)**: keeps earlier versions of the files in Documents, Desktop and Pictures in Ellis's own folder on your PC, stops saving when the ransomware watch raises an alarm, and puts the earlier versions back when you ask. It is new and is not a backup: the copies are on the same disk as the files.
-- **Harden Windows (optional)**: applies recommended Windows security settings only when you click Apply. It asks for administrator permission and saves your previous settings first, so Undo puts them back. Two things Undo leaves as they are: SMBv1 and PowerShell 2.0 stay removed, and a Windows protection that Apply switched on is never switched off again (you can do that yourself in Windows Security).
+- **Harden Windows (optional)**: applies recommended Windows security settings only when you click Apply. It asks for administrator permission and saves your previous settings first, so Undo puts them back. A setting that is already stricter than what Ellis would set is left alone. Two things Undo leaves as they are: SMBv1 and PowerShell 2.0 stay removed, and the firewall, User Account Control and Defender's block at first sight, behaviour monitoring, download scanning and script scanning are never switched off, even if they were off before (you can do that yourself in Windows).
 - **Tools**: check a link without opening it, start a Microsoft Defender Offline scan, and see recommended add-ons from their official stores.
 - **Updates**: Settings > Updates checks the official GitHub releases, and **Update now** installs a newer version after checking its SHA-256 against the release's `SHA256.txt`. That shows the download is the file in the official release; Ellis is not code-signed, so it cannot show who published the release. Automatic daily checks are off until you turn them on.
-- **Guards its own choices**: before Ellis restores or allows a file rated High or Critical, or switches a protection off, Windows asks once more in a box outside the app. Ellis also notices when its allow list, settings or list of clean files were changed by something other than Ellis, and stops trusting the changed list. This catches hand edits and simple scripts; a program built to attack Ellis under your account can still get past it.
+- **Guards its own choices**: before Ellis restores or allows a file rated High or Critical (or one whose rating is not known), or switches a protection off, Windows asks once more in a box outside the app. Ellis also notices when its allow list, settings or list of clean files were changed by something other than Ellis, and stops trusting the changed list. This catches hand edits and simple scripts; a program built to attack Ellis under your account can still get past it.
 - **Light on your PC**: scans run at low priority, pause while you type, and skip files that haven't changed since they were found clean.
 
 ## Screenshots
@@ -103,7 +103,7 @@ The full app is for Windows. On Linux and macOS there is **ellis-scan**, a comma
 
 **Linux:** to look inside 7z, RAR and CAB archives, ellis-scan needs `bsdtar` (on Debian and Ubuntu: `sudo apt install libarchive-tools`). Without it those archives are still flagged, but their contents aren't checked. macOS includes it.
 
-`--check-update` tells you if a newer version is out (it changes nothing). `--json` prints one line per file, and `--all` lists Low files too. Exit codes: 0 means nothing was rated Medium or above, 1 means something was, 2 means an error, and 3 means the rules weren't agreed. From source, with Python 3.13 or later: `python3 ellis_scan.py <files or folders>`. The source version works without YARA; install `yara-python` to add the YARA rules.
+`--check-update` tells you if a newer version is out (it changes nothing). `--json` prints one line per file, and `--all` lists Low files too. Exit codes: 0 means nothing was rated Medium or above, 1 means something was, 2 means an error, 3 means the rules weren't agreed, and 4 means nothing was rated Medium or above but some files or folders could not be fully checked (they are listed). From source, with Python 3.13 or later: `python3 ellis_scan.py <files or folders>`. The source version works without YARA; install `yara-python` to add the YARA rules.
 
 ## Privacy
 
@@ -141,7 +141,7 @@ The installer appears in `native\dist`. `requirements-build.txt` pins every Pyth
 The build uses `py -3.13`. To use a different Python, set `ELLIS_PYTHON` to its full path. The installer, the app folder and the SHA-256 end up in `dist\`.
 
 - To run Ellis without building it: `python app.py`.
-- The built app can test itself with `Ellis.exe --selftest` and `Ellis.exe --smoketest`.
+- To check that the scanner still catches its harmless samples: `python app.py --selftest`. Your antivirus may react to those samples. The self-test is not part of the installed app.
 - To build ellis-scan on Linux or macOS, use Python 3.13: `python3 -m pip install --require-hashes -r requirements-scan.txt`, then `./build-scan.sh`. The download ends up in `dist/`.
 
 ## Reporting a security problem

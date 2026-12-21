@@ -41,6 +41,12 @@ sys.stdout = sys.stderr
 
 def send(obj):
     line = json.dumps(obj, ensure_ascii=True, separators=(',', ':'), default=str)
+    if '\\ud' in line:
+        # NTFS allows a file name with half of a surrogate pair. .NET cannot read such text, so the window would lose
+        # the whole message (a detection, say): the odd half is shown as a replacement mark instead.
+        text = json.dumps(obj, ensure_ascii=False, separators=(',', ':'), default=str)
+        text = text.encode('utf-16-le', 'surrogatepass').decode('utf-16-le', 'replace')
+        line = json.dumps(json.loads(text), ensure_ascii=True, separators=(',', ':'))
     with _out_lock:
         _stdout.write(line + '\n')
         _stdout.flush()
@@ -215,10 +221,10 @@ def main():
         if m == 'host_quit':
             core.quitting = True
             core.auto_stop.set()
-            if core.monitor:
-                core.monitor.stop()
             if core.scan_cancel:
                 core.scan_cancel.set()
+            if core.monitor:
+                core.monitor.close()            # waits until every paused program has been let go
             send({'id': -1, 'r': {'ok': True}})
             time.sleep(0.2)
             os._exit(0)

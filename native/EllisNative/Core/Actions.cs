@@ -146,6 +146,14 @@ public static class Actions
     public static event Action? ItemsChanged;
     public static void RaiseItemsChanged() => ItemsChanged?.Invoke();
 
+    /// <summary>Marks the one scan result or event with this id as quarantined, and nothing else.</summary>
+    public static void MarkQuarantined(string id)
+    {
+        if (id.Length == 0) return;
+        if (S.Results.TryGetValue(id, out var r)) r["quarantined"] = true;
+        foreach (var e in S.Events) if (J.Str(e, "id") == id) e["quarantined"] = true;
+    }
+
     static async Task<List<JsonObject>> ApplyQuarantineResults(JsonNode res, bool offerStop)
     {
         var running = new List<JsonObject>();
@@ -157,9 +165,7 @@ public static class Actions
             if (J.Bool(x, "ok"))
             {
                 good++;
-                var id = J.Long(x, "id", long.MinValue);
-                if (S.Results.TryGetValue(id, out var r)) r["quarantined"] = true;
-                foreach (var e in S.Events) if (J.Long(e, "id", long.MinValue) == id) e["quarantined"] = true;
+                MarkQuarantined(J.Str(x, "id"));
             }
             else if (offerStop && J.Arr(x, "running").Count > 0 && string.IsNullOrEmpty(J.Str(x, "stop_refused"))) running.Add(x);
             else
@@ -290,8 +296,8 @@ public static class Actions
         {
             if (loaded) return;
             loaded = true;
-            long key = id is JsonValue v && v.TryGetValue(out long l) ? l : long.MinValue;
             if (id == null) { tb.Text = "No report."; return; }
+            var key = id.ToString();
             if (!S.ReportCache.TryGetValue(key, out var text))
             {
                 var r = await S.Call("report", id.DeepClone());

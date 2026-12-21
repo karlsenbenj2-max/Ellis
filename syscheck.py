@@ -114,9 +114,12 @@ def proc_path_cmd(pid, want_cmd=True):
     if not h:
         return '', ''
     try:
-        buf = ctypes.create_unicode_buffer(1024)
-        n = wintypes.DWORD(1024)
-        path = buf.value if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)) else ''
+        path = ''
+        for size in (1024, 32768):                    # the long one only for a path that needs it
+            buf, n = ctypes.create_unicode_buffer(size), wintypes.DWORD(size)
+            if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
+                path = buf.value
+                break
         cmd = ''
         if want_cmd:
             need = ctypes.c_ulong(0)
@@ -489,8 +492,15 @@ STARTUP_DIRS = [os.path.join(APPDATA, r'Microsoft\Windows\Start Menu\Programs\St
                 os.path.join(os.environ.get('ProgramData', r'C:\ProgramData'), r'Microsoft\Windows\Start Menu\Programs\StartUp')]
 
 
+class Entries(dict):
+    """autostart_entries(). tasks_known is False when Windows did not answer about scheduled tasks: then their absence
+    here says nothing."""
+    tasks_known = True
+
+
 def scheduled_tasks():
-    """name -> (command line, author, hidden) for every task, from one schtasks call."""
+    """name -> (command line, author, hidden) for every task, from one schtasks call. Empty when Windows did not
+    answer: every Windows has scheduled tasks."""
     tasks = {}
     try:
         p = subprocess.run([E.V.sys_exe('schtasks.exe'), '/query', '/xml', 'ONE'], capture_output=True, timeout=120, creationflags=E.NOWIN)
@@ -516,7 +526,7 @@ def unescape(s):
 
 def autostart_entries(include_tasks=True):
     """All places that start a program automatically -> {id: (where, name, command)}."""
-    ent = {}
+    ent = Entries()
     for hive, sub, flag, label in RUN_KEYS:
         for n, v in reg_values(hive, sub, flag).items():
             ent[f'{label}\\{n}'] = (label, n, str(v))
@@ -559,7 +569,9 @@ def autostart_entries(include_tasks=True):
         if ip and v.get('Start', 4) in (0, 1, 2, 3):
             ent[f'Service\\{sk}'] = ('Service' if v.get('Type', 0) >= 16 else 'Driver', sk, ip)
     if include_tasks:
-        for name, (cmd, author, hidden, enabled) in scheduled_tasks().items():
+        tasks = scheduled_tasks()
+        ent.tasks_known = bool(tasks)
+        for name, (cmd, author, hidden, enabled) in tasks.items():
             ent[f'Task\\{name}'] = ('Scheduled task' + (' (hidden)' if hidden else ''), name, cmd)
     for flag_hive, label in ((HKCU, 'HKCU'), (HKLM, 'HKLM')):
         for br, key in (('Chrome', r'Software\Policies\Google\Chrome\ExtensionInstallForcelist'),
@@ -1084,7 +1096,7 @@ def posture():
                            'Malware adds exclusions for itself. Remove any you did not add: Windows Security > Manage settings > Exclusions.'))
     elif any(str(x).startswith('N/A') for x in (g('ExclusionPath') or [])):
         out.append(finding('Security settings', 'info', 'Defender exclusions can only be read as administrator', '', '',
-                           'Run Ellis as administrator to check them.'))
+                           'To see them: Windows Security > Virus & threat protection > Manage settings > Exclusions.'))
     fw = g('Firewall') or []
     item(None if not fw else all(x.endswith('True') for x in fw), 8, 'Firewall is on for all networks',
          'Firewall is OFF for: ' + ', '.join(x.split('=')[0] for x in fw if x.endswith('False')),

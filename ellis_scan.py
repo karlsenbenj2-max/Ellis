@@ -17,7 +17,7 @@ import agreement
 
 VERSION = '1.7.7'
 PRODUCT = 'ellis-scan'
-LEVEL_NAMES = {'low': 'Low', 'medium': 'Medium', 'high': 'High', 'critical': 'Critical'}
+LEVEL_NAMES = {'clean': 'Allowed', 'low': 'Low', 'medium': 'Medium', 'high': 'High', 'critical': 'Critical'}
 
 
 def out(s=''):
@@ -64,6 +64,11 @@ def ask_agreement(data_dir, assume_yes, interactive):
 
 
 def main(argv=None):
+    for s in (sys.stdout, sys.stderr):              # into a pipe or file, a name outside the PC's code page must not end the scan
+        try:
+            s.reconfigure(errors='backslashreplace')
+        except (AttributeError, ValueError):
+            pass
     try:
         return _main(argv)
     except KeyboardInterrupt:
@@ -80,7 +85,8 @@ def _main(argv=None):
         prog=PRODUCT,
         description='Check files for Windows threats. Offline; never changes, moves or deletes a file. '
                     'Not affiliated with or endorsed by Microsoft.',
-        epilog='Exit codes: 0 nothing Medium or above, 1 something was, 2 error, 3 rules not agreed.')
+        epilog='Exit codes: 0 nothing Medium or above, 1 something was, 2 error, 3 rules not agreed, '
+               '4 nothing Medium or above, but something could not be fully checked.')
     p.add_argument('paths', nargs='*', help='files or folders to check')
     p.add_argument('--json', action='store_true', help='one JSON object per file, on standard output')
     p.add_argument('--all', action='store_true', help='list Low files too')
@@ -125,9 +131,10 @@ def _main(argv=None):
     if not roots:
         return 2
 
-    files = (f for r in roots for f in E.iter_files(r))
+    unread = []
+    files = (f for r in roots for f in E.iter_files(r, unread=unread))
     settings = {'defender': False, 'online': False}
-    flagged = errors = count = 0
+    flagged = errors = count = partly = 0
     show_progress = sys.stderr.isatty() and not a.json
     try:
         for r in E.scan_files(files, settings):
@@ -137,15 +144,18 @@ def _main(argv=None):
             flagged += risky
             if r.get('error'):
                 errors += 1
+            gap = not r.get('error') and not r.get('allowed') and bool(r.get('incomplete') or r.get('kind') == 'cloud')
+            partly += gap
             if a.json:
                 out(json.dumps({'path': r.get('path'), 'level': lvl, 'score': r.get('score'),
                                 'reasons': [t for pts, t, h in r.get('reasons') or [] if pts > 0],
-                                'sha256': r.get('sha256') or '', 'error': r.get('error') or ''}))
+                                'sha256': r.get('sha256') or '', 'error': r.get('error') or '',
+                                'verdict': r.get('verdict') or '', 'incomplete': gap or bool(r.get('error'))}))
                 continue
             if show_progress:
                 sys.stderr.write(f'\r  checked {count} file(s)...')
                 sys.stderr.flush()
-            if risky or a.all or r.get('error'):
+            if risky or a.all or gap or r.get('error'):
                 if show_progress:
                     sys.stderr.write('\r\x1b[K')
                 out(f'{LEVEL_NAMES[lvl]:<8} {r.get("score", 0):>3}  {r.get("path")}')
@@ -154,16 +164,21 @@ def _main(argv=None):
                         out(f'               - {t}')
                 if r.get('error'):
                     out(f'               ! {r["error"]}')
+                elif gap:
+                    out('               ! not everything in this file could be checked')
     except KeyboardInterrupt:
         err('\nStopped.')
         return 2
+    for d in unread:
+        err(f'{PRODUCT}: could not open this folder: {d}')
     if not a.json:
         if show_progress:
             sys.stderr.write('\r\x1b[K')
         out()
-        out(f'Checked {count} file(s): {flagged} rated Medium or above.' + (f' {errors} could not be read fully.' if errors else ''))
+        out(f'Checked {count} file(s): {flagged} rated Medium or above.' + (f' {errors} could not be read.' if errors else '')
+            + (f' {partly} could not be fully checked.' if partly else ''))
         out('Ratings are automated opinions and can be wrong. Keep your antivirus switched on.')
-    return 1 if flagged else (2 if missing or errors else 0)
+    return 1 if flagged else 2 if missing or errors else 4 if partly or unread else 0
 
 
 if __name__ == '__main__':

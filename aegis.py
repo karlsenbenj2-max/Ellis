@@ -363,8 +363,11 @@ def _sname(b):
     return b.strip(b'\x00').decode('utf-8', 'ignore').lower()
 
 
+IMPORTS_MAX = 65536     # in all; real programs have a few thousand. Entries that point at each other could mean millions
+
+
 def _imports(m, dirs, off_of, pe64, ordinals):
-    imports = {}
+    imports, left = {}, IMPORTS_MAX
     if len(dirs) < 2 or not dirs[1][0]:
         return imports
     off = off_of(dirs[1][0])
@@ -390,8 +393,9 @@ def _imports(m, dirs, off_of, pe64, ordinals):
             if t is None or t >= len(m):
                 t = off_of(ft) if ft else None
             for j in range(8192):
-                if t is None or t + step * j + step > len(m):
+                if t is None or t + step * j + step > len(m) or left <= 0:
                     break
+                left -= 1
                 val = struct.unpack_from(fmt, m, t + step * j)[0]
                 if not val:
                     break

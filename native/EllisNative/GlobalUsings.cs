@@ -12,3 +12,7 @@ global using Ellis.Core;
 global using Ellis.Engine;
 global using System.Globalization;
 global using System.Text.RegularExpressions;
+
+// Windows' own DLLs are only ever loaded from System32. Setup runs from Downloads, where a DLL of the same name put
+// next to it would otherwise be found first.
+[assembly: System.Runtime.InteropServices.DefaultDllImportSearchPaths(System.Runtime.InteropServices.DllImportSearchPath.System32)]

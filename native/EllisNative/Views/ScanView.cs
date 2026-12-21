@@ -690,8 +690,8 @@ internal sealed class ScCol
 /// <summary>One row: the engine's item and a version number that cells watch to redraw themselves.</summary>
 internal sealed class ScRow : INotifyPropertyChanged
 {
-    public ScRow(long id, JsonObject o, long ord) { Id = id; O = o; Ord = ord; }
-    public long Id;
+    public ScRow(string id, JsonObject o, long ord) { Id = id; O = o; Ord = ord; }
+    public string Id;
     public JsonObject O;
     public long Ord;
     public int Ver { get; private set; }
@@ -828,7 +828,7 @@ internal sealed class ScGrid : DockPanel
     public readonly DataGrid G;
     readonly ScList _items = new();
     readonly ListCollectionView _view;
-    readonly Dictionary<long, ScRow> _byId = new();
+    readonly Dictionary<string, ScRow> _byId = new();
     readonly ScColumn[] _cols;
     readonly TextBlock _footN = Foot(), _footSel = Foot(), _footNote = Foot();
     readonly TextBlock _empty;
@@ -913,7 +913,7 @@ internal sealed class ScGrid : DockPanel
     // ------------------------------------------------------------------ rows
 
     /// <summary>setRows(): brings the rows in line with the store's items (adds, replaces and drops by id).</summary>
-    public void Sync(IReadOnlyDictionary<long, JsonObject> src)
+    public void Sync(IReadOnlyDictionary<string, JsonObject> src)
     {
         bool removed = false, changed = false;
         if (_byId.Count > 0)

@@ -41,9 +41,8 @@ public partial class App : Application
 
         // The engine owns the real mutex; this only looks whether another Ellis already holds it.
         var suffix = DataDir.InstanceSuffix;
-        if (Mutex.TryOpenExisting(MutexName + suffix, out var existing))
+        if (AlreadyRunning(MutexName + suffix))
         {
-            existing.Dispose();
             if (!tray) SignalFirstInstance(ShowEventName + suffix);
             Shutdown(0);
             return;
@@ -62,6 +61,19 @@ public partial class App : Application
             return;
         }
         win.Boot();
+    }
+
+    /// <summary>True when another Ellis holds the mutex. One that runs as administrator holds a mutex this process may
+    /// not open: that is still another Ellis, and the exception would leave this one running with no window.</summary>
+    public static bool AlreadyRunning(string name)
+    {
+        try
+        {
+            if (!Mutex.TryOpenExisting(name, out var m)) return false;
+            m.Dispose();
+            return true;
+        }
+        catch (UnauthorizedAccessException) { return true; }
     }
 
     /// <summary>Same format as app.py's queue_scan_request: a JSON list of absolute paths, written then renamed.</summary>
