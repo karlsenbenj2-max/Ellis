@@ -1058,6 +1058,10 @@ def parse_notify(raw, root):
     return out
 
 
+class PartlyWorking(OSError):
+    """A check did its work, but not for everything it should watch: shown in the status, never a reason to rest it."""
+
+
 class RansomWatch:
     """Watches the personal folders with their subfolders and feeds file events to ransom.Detector. Alarms are queued
     and said by the monitor loop, not from the watcher threads."""
@@ -1427,6 +1431,7 @@ class Monitor(threading.Thread):
         try:
             self.seen_files = self.snapshot_files()
             self.known_pids = set(S.list_processes(want_cmd=False, want_path=False))
+            self.auto = None                                    # until Windows has answered: not "there are none"
             self.auto = S.autostart_entries()
             self.mru = S.reg_values(S.HKCU, r'Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU')
             self.net_seen = {(c['pid'], c['remote']) for c in S.tcp_table()}
@@ -1453,6 +1458,10 @@ class Monitor(threading.Thread):
                         log_event('error', f'{name} monitor failed {SG.TRIP_FAILS} times in 10 minutes: '
                                            f'paused for 10 minutes, then tried again')
                 try:
+                    if s.get('rt_ransom', True):
+                        self.say_ransom_alarms()
+                    else:
+                        del self.ransom_alarms[:]       # switched off: not said later as if it were new
                     while self.chain_alarms:
                         title, detail, path = self.chain_alarms.pop(0)
                         self.say('high', 'Behaviour chain: ' + title, detail, path)
@@ -1474,17 +1483,18 @@ class Monitor(threading.Thread):
             self.say('info', 'Real-time protection stopped')
 
     def run_check(self, name):
-        """One check, with its result recorded for status(). The first failure of a run is logged, and so is the
+        """One check, with its result recorded for status(). False if it failed and may be rested by the breaker. The first failure of a run is logged, and so is the
         recovery: a check that fails every 2 seconds must not fill the log."""
         h = self.health.setdefault(name, {'ok_at': 0.0, 'fails': 0, 'error': ''})
         try:
             getattr(self, 'poll_' + name)()
         except Exception as e:
+            partly = isinstance(e, PartlyWorking)
             h['fails'] += 1
             h['error'] = f'{e.__class__.__name__}: {e}'[:200]
             if h['fails'] in (1, self.FAILS_TO_REPORT):
                 log_event('error', f'{name} monitor: {h["error"]}')
-            return False
+            return partly
         if h['fails'] >= self.FAILS_TO_REPORT:
             log_event('info', f'{name} monitor: working again')
         h['ok_at'], h['fails'], h['error'] = time.time(), 0, ''
@@ -1564,22 +1574,21 @@ class Monitor(threading.Thread):
                      'This can be a big download/unzip - or ransomware encrypting files. Check what is running.')
             self.recent_changes = []
 
-    def poll_ransom(self):
-        import ransom
-        if self.ransom is None:
-            self.ransom = RansomWatch(self.ransom_alarms)
-        roots = ransom.personal_folders(E.HOME, os.environ.get('OneDrive'),
-                                        E.personal_dirs('Documents', 'Desktop', 'Pictures', 'Music', 'Videos'))
-        self.ransom.sync(roots)
+    def say_ransom_alarms(self):
+        """Says what the folder watchers found. Also called by the loop itself: an alarm never waits for poll_ransom,
+        which can fail or be resting."""
         while self.ransom_alarms:
             title, reasons, files = self.ransom_alarms.pop(0)
-            procs = S.list_processes(want_cmd=False)
-            sus = [f'{x["name"]} ({x["path"]})' for x in procs.values() if x['path'] and E.user_writable(x['path'])]
             try:
                 kept = rewind_alarm(self.settings, title)
             except Exception as e:
                 kept = 0
                 log_event('error', f'Rewind could not stop saving: {e.__class__.__name__}: {e}')
+            try:
+                procs = S.list_processes(want_cmd=False)
+                sus = [f'{x["name"]} ({x["path"]})' for x in procs.values() if x['path'] and E.user_writable(x['path'])]
+            except Exception as e:
+                sus = [f'(the list could not be read: {e.__class__.__name__})']
             self.say('critical', 'POSSIBLE RANSOMWARE: ' + title,
                      'Why: ' + '; '.join(reasons) + '.\n\nFiles:\n' + '\n'.join(files) +
                      '\n\nIf you did not do this, disconnect from the internet and shut down now, then restore the files '
@@ -1587,11 +1596,20 @@ class Monitor(threading.Thread):
                      + (f'\n\nRewind has stopped saving and holds earlier versions of {kept:,} of your files. Once the '
                         'PC is safe, open Settings and use Rewind to put them back.' if kept else '') +
                      '\n\nPrograms running from user folders:\n' + '\n'.join(sus[:40]), files[0] if files else '')
+
+    def poll_ransom(self):
+        import ransom
+        if self.ransom is None:
+            self.ransom = RansomWatch(self.ransom_alarms)
+        roots = ransom.personal_folders(E.HOME, os.environ.get('OneDrive'),
+                                        E.personal_dirs('Documents', 'Desktop', 'Pictures', 'Music', 'Videos'))
+        self.ransom.sync(roots)
+        self.say_ransom_alarms()
         # after the alarms: a folder that cannot be watched must not hold back what the others saw
         if not roots:
-            raise OSError('none of your personal folders (Documents, Desktop, Pictures...) was found')
+            raise PartlyWorking('none of your personal folders (Documents, Desktop, Pictures...) was found')
         if self.ransom.bad:
-            raise OSError('could not watch ' + ', '.join(sorted(self.ransom.bad))[:150])
+            raise PartlyWorking('could not watch ' + ', '.join(sorted(self.ransom.bad))[:150])
 
     def poll_rewind(self):
         """Starts a snapshot run on its own low-priority thread when the last one is REWIND_EVERY old. The run stops
@@ -1702,8 +1720,17 @@ class Monitor(threading.Thread):
     # --- new start-up entries, services, tasks, forced extensions
     def poll_persistence(self):
         now = S.autostart_entries()
+        if self.auto is None:                           # the first list could not be read: this one is what later ones are compared with
+            self.auto = now
+            return
+        tasks_were_known = getattr(self.auto, 'tasks_known', True)
         if not getattr(now, 'tasks_known', True):       # Windows did not say: keep what was known, or every task looks new next time
             now.update((k, v) for k, v in self.auto.items() if k.startswith('Task\\'))
+            now.tasks_known = tasks_were_known
+        elif not tasks_were_known:                      # Windows lists the tasks for the first time: they are not new either
+            first = {k: v for k, v in now.items() if k.startswith('Task\\') and k not in self.auto}
+            self.auto.update(first)
+            log_event('info', f'{len(first)} scheduled tasks are now watched (Windows did not list them at the start)')
         for eid, (where, name, cmd) in now.items():
             if eid in self.auto and self.auto[eid][2] == cmd:
                 continue

@@ -190,6 +190,100 @@ class Gatekeeper(GateBase):
             self.assertEqual(GK.allowed_list(), [])
 
 
+    def sealed(self):
+        for p in (mock.patch.object(GK.seal, 'ENABLED', True), mock.patch.object(GK, '_told', set())):
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(GK.seal.take_events)
+        self.addCleanup(GK.seal._key.clear)
+        GK.allow_add('a' * 64, {'name': 'x.exe'})
+
+    def test_the_allowed_list_survives_saves_that_windows_refuses(self):
+        self.sealed()
+        with open(GK.STATE_FILE, 'rb'):                             # held open, as a backup tool does: no swap possible
+            for n in 'bcd':
+                with self.assertRaises(OSError):
+                    GK.allow_add(n * 64)
+        self.assertEqual([v['sha256'] for v in GK.allowed_list()], ['a' * 64])
+        GK.allow_add('e' * 64)
+        self.assertEqual({v['sha256'] for v in GK.allowed_list()}, {'a' * 64, 'e' * 64})
+
+    def test_a_list_that_cannot_be_read_is_not_saved_as_empty(self):
+        GK.lock_file(self.prog)
+        real = open
+
+        def refused(p, *a, **k):
+            if p == GK.STATE_FILE:
+                raise PermissionError(13, 'in use')
+            return real(p, *a, **k)
+        with mock.patch('builtins.open', refused), self.assertRaises(OSError):
+            GK.allow_add('b' * 64)
+        self.assertEqual([v['path'] for v in GK.locked_files()], [self.prog])
+
+    def test_a_damaged_list_is_kept_under_another_name(self):
+        os.makedirs(os.path.dirname(GK.STATE_FILE), exist_ok=True)
+        with open(GK.STATE_FILE, 'w') as f:
+            f.write('{"locks": {"c:\\\\x')
+        GK.allow_add('b' * 64)
+        kept = [n for n in os.listdir(os.path.dirname(GK.STATE_FILE)) if n.startswith('gatekeeper.json.changed-')]
+        self.assertEqual(len(kept), 1)
+        os.remove(os.path.join(os.path.dirname(GK.STATE_FILE), kept[0]))
+
+    def test_a_list_changed_outside_is_told_once_in_both_windows(self):
+        self.sealed()
+        d = json.load(open(GK.STATE_FILE, encoding='utf-8'))
+        d['allowed']['f' * 64] = {'name': 'sneaked in', 'at': 1}
+        with open(GK.STATE_FILE, 'w', encoding='utf-8') as f:
+            json.dump(d, f)
+        told = []
+        for _ in range(3):                                          # three starts
+            GK._told.clear()
+            with mock.patch.object(A.P, 'blank_old_plain_keys', return_value=([], [])), \
+                    mock.patch.object(A.E, 'allow_items'), mock.patch.object(A.P, 'was_restored'):
+                A.start_checks(mock.Mock(smoke=False, notice=lambda *a: told.append(a)))
+        self.assertEqual(len(told), 1)
+        self.assertIn('Gatekeeper', told[0][1])
+        with open(os.path.join(_env.ROOT, 'native', 'engine', 'engine_host.py'), encoding='utf-8') as f:
+            self.assertIn('A.start_checks(core)', f.read())
+
+    def test_a_blocked_file_on_a_drive_with_another_letter_can_be_unblocked(self):
+        GK.lock_file(self.prog)
+        free = next(c for c in 'QRSTUVWXYZ' if not os.path.exists(c + ':\\'))
+        d = GK._load()
+        v = d['locks'].pop(GK._key(self.prog))
+        v['path'] = free + self.prog[1:]                            # the letter it had when it was blocked
+        d['locks'][GK._key(v['path'])] = v
+        GK._save(d)
+        got = GK.locked_files()
+        self.assertEqual([(os.path.normcase(x['path']), x.get('missing')) for x in got], [(os.path.normcase(self.prog), None)])
+        self.assertEqual(GK.unlock_file(got[0]['path']), (True, ''))
+        self.assertFalse(GK.is_locked(self.prog))
+
+    def test_an_entry_on_a_lost_drive_can_be_taken_off_the_list(self):
+        GK.lock_file(self.prog)
+        self.addCleanup(GL.remove, self.prog)
+        c = mock.Mock()
+        with mock.patch.object(GL, 'locate', lambda e: None):
+            c.confirm.return_value = False
+            self.assertEqual(A.Core.gate_unlock(c, self.prog)['error'], 'cancelled')
+            self.assertEqual(len(GK.locked_files()), 1)
+            c.confirm.return_value = True
+            self.assertTrue(A.Core.gate_unlock(c, self.prog)['ok'])
+            self.assertIn('no longer unblock', c.confirm.call_args[0][1])
+            self.assertEqual(GK.locked_files(), [])
+
+    def test_switching_real_time_protection_off_waits_for_paused_programs(self):
+        c = mock.Mock(lock=threading.RLock())
+        m = c.monitor
+        A.Core.stop_monitor(c)
+        m.close.assert_called_once()
+
+    def test_programs_a_crash_left_paused_continue_also_with_real_time_off(self):
+        with mock.patch.object(A.P.GK, 'release_leftovers') as go, mock.patch.object(A.P, 'blank_old_plain_keys', return_value=([], [])):
+            A.start_checks(mock.Mock(smoke=False))
+        go.assert_called_once()
+
+
 class Uninstalling(unittest.TestCase):
     def test_a_program_left_paused_is_let_go(self):
         out = os.path.join(_env.work_dir('letgo'), 'n.txt')
@@ -268,6 +362,20 @@ class Rewind(unittest.TestCase):
         start = time.time() - 60
         os.remove(files[1])                                         # this one goes during the incident
         self.assertEqual([i['path'] for i in self.vault.plan(start, time.time() + 1)['restore']], [files[1]])
+
+    def test_a_file_that_came_back_unchanged_is_there_again(self):
+        p = make_files(self.docs, 1)[0]
+        self.vault.snapshot([self.docs])
+        aside = os.path.join(self.work, 'aside')
+        os.replace(p, aside)
+        self.clock.t += 60
+        self.vault.snapshot([self.docs])                            # noticed as gone
+        os.replace(aside, p)
+        self.vault.save_paths([p])
+        self.clock.t += 600
+        start = self.clock.t
+        os.remove(p)                                                # the incident
+        self.assertEqual([i['path'] for i in self.vault.plan(start, start + 10)['restore']], [p])
 
     def test_nothing_is_overwritten_without_a_whole_copy_of_it(self):
         a = make_files(self.docs, 1)[0]
@@ -371,6 +479,54 @@ class HonestStatus(unittest.TestCase):
         m.ransom = mock.Mock(watchers={}, bad={'D:\\Documents'})
         with self.assertRaisesRegex(OSError, 'D:'):
             m.poll_ransom()
+
+    def test_one_folder_that_cannot_be_watched_does_not_rest_the_ransomware_watch(self):
+        m = P.Monitor(dict(P.DEFAULTS), lambda e: None)
+        m.ransom = mock.Mock(watchers={}, bad={'D:\\Documents'})
+        for _ in range(20):
+            self.assertFalse(m.breaker.record('ransom', m.run_check('ransom')))
+        self.assertTrue(m.breaker.allowed('ransom'))
+        c = m.status()['checks']['ransom']
+        self.assertFalse(c['ok'])                                   # still shown as a problem
+        self.assertIn('D:', c['error'])
+
+    def test_an_alarm_does_not_wait_for_a_resting_check(self):
+        m = P.Monitor(dict(P.DEFAULTS, gatekeeper='off'), lambda e: None)
+        said = []
+        m.say = lambda *a, **k: said.append(a[1])
+        m.CHECKS = ()
+        m.ransom_alarms.append(('30 files changed', ['why'], ['C:\\x\\a.docx']))
+        with mock.patch.object(P, 'rewind_alarm', return_value=0), mock.patch.object(P.S, 'list_processes', side_effect=OSError), \
+                mock.patch.object(P.S, 'autostart_entries', return_value=S.Entries()), mock.patch.object(m, 'snapshot_files', return_value={}):
+            m.start()
+            try:
+                self.assertTrue(wait_for(lambda: any('POSSIBLE RANSOMWARE' in t for t in said), 8))
+            finally:
+                m.close()
+                m.join(10)
+
+    def test_the_first_list_of_tasks_is_not_a_burst_of_alerts(self):
+        m = P.Monitor(dict(P.DEFAULTS), lambda e: None)
+        said = []
+        m.say = lambda *a, **k: said.append(a[1])
+
+        def entries(tasks, known=True, **more):
+            e = S.Entries({f'Task\\{n}': ('Scheduled task', n, 'C:\\x\\a.exe') for n in tasks}, **more)
+            e.tasks_known = known
+            return e
+        rounds = [entries([], False), entries([], False), entries('abc'), entries('abcd')]
+        with mock.patch.object(P.S, 'autostart_entries', lambda *a, **k: rounds.pop(0)):
+            m.auto = rounds.pop(0)
+            m.poll_persistence()
+            m.poll_persistence()
+            self.assertEqual(said, [])
+            m.poll_persistence()
+        self.assertEqual(len(said), 1)                              # a task made after that is still reported
+        self.assertIn('"d"', said[0])
+        m.auto, rounds, said[:] = None, [entries('abc')], []        # the first list could not be read at all
+        with mock.patch.object(P.S, 'autostart_entries', lambda *a, **k: rounds.pop(0)):
+            m.poll_persistence()
+        self.assertEqual(said, [])
 
     def test_tasks_windows_did_not_list_are_not_new_the_next_time(self):
         m = P.Monitor(dict(P.DEFAULTS), lambda e: None)

@@ -256,6 +256,9 @@ class Vault:
         k = os.path.normcase(path)
         e = self.index.get(k) or {'path': path, 'versions': []}      # put in the index once there is a version to keep
         vs = e['versions']
+        if 'gone' in e:
+            with self.ilock:
+                e.pop('gone', None)                # it is back, also when it is the same as before
         if vs and vs[-1]['size'] == st.st_size and vs[-1]['mtime_ns'] == st.st_mtime_ns:
             return 0
         if self._used >= self.cap:

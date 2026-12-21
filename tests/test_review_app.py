@@ -59,11 +59,16 @@ class ConfirmedInWindows(unittest.TestCase):
     def test_more_protections_ask_before_they_go_off(self):
         for key in ('aegis', 'tripwire', 'prevalence'):
             self.assertIn(key, A.PROTECTIVE_SETTINGS)
-        c = core(False, watch_folders='downloads,desktop')
+        c = core(False, watch_folders='downloads,desktop', first_run=False)
         self.assertEqual(A.Core.set_setting(c, 'watch_folders', 'desktop')['error'], 'cancelled')
         self.assertEqual(c.settings['watch_folders'], 'downloads,desktop')
-        c = core(False, watch_folders='downloads')
+        c = core(False, watch_folders='downloads', first_run=False)
         A.Core.set_setting(c, 'watch_folders', 'downloads,desktop')
+        c.confirm.assert_not_called()
+
+    def test_choosing_folders_in_the_welcome_pages_asks_nothing(self):
+        c = core(False, watch_folders='downloads,desktop', first_run=True)
+        self.assertTrue(A.Core.set_setting(c, 'watch_folders', 'downloads')['ok'])
         c.confirm.assert_not_called()
 
     def test_first_set_up_works_once(self):

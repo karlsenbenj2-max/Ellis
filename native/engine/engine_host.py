@@ -136,32 +136,7 @@ def build_core(tray_mode):
     if A.E.MIGRATED:
         core.notice('info', f'Settings, quarantine and hardening backup from {os.path.basename(A.E.OLD_APP_DIR)} '
                             f'were copied to {A.E.APP_DIR}. The old folder was left untouched.')
-    A.E.allow_items()
-    A.P.was_restored('0' * 64)
-    for path, what in A.seal.take_events():
-        name = os.path.basename(path)
-        if what == 'settings':
-            A.P.log_event('warning', f'{name} was changed by something other than Ellis')
-            core.notice('warning', 'The settings file was changed by something other than Ellis. Ellis is still using '
-                                   'it. Check that Real-time protection and the switches in Settings are the way you left them.')
-        elif what == 'cache':
-            A.P.log_event('warning', f'{name} was changed by something other than Ellis; it was not used')
-        else:
-            which = 'allow list' if path == A.E.ALLOW_FILE else 'list of files you restored from quarantine'
-            A.P.log_event('warning', f'{name} was changed by something other than Ellis; it was not used'
-                                     + (f' and was moved to {what}' if what else ''))
-            core.notice('warning', f'The {which} was changed by something other than Ellis, so Ellis is not using it. '
-                                   + (f'The changed file was kept as {what}. ' if what else '')
-                                   + ('Allow again, in Ellis, anything that should stay allowed.' if path == A.E.ALLOW_FILE
-                                      else 'Files you restored earlier may be quarantined again if they match known malware.'))
-    cleaned, stuck = A.P.blank_old_plain_keys()
-    for old in cleaned:
-        A.P.log_event('action', f'removed a plain-text API key from the settings file in {old}')
-        core.notice('info', f'An earlier version left an API key in plain text in {old}. Ellis removed it from that '
-                            'file. Its own encrypted copy is unchanged, and nothing else in that folder was touched.')
-    for old in stuck:
-        core.notice('warning', f'An earlier version left an API key in plain text in {old}, and Ellis could not '
-                               'change that file. Delete the folder if you no longer use the earlier version.')
+    A.start_checks(core)
     A.listen_for_second_instance(core)
 
     def start_background():

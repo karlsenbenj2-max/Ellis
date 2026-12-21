@@ -14,7 +14,7 @@ user without a password, and it can delete the key and every seal, which looks t
 raises the bar; it is not a lock.
 
 Off unless a program switches it on (ENABLED): the app and ellis-scan do, on Windows only. The seal file keeps the
-fingerprints of the last two versions, and is written before the file is swapped in, so another Ellis process reading
+fingerprints of the new version and of the one still on disk, and is written before the file is swapped in, so another Ellis process reading
 at that moment, or a crash between the two writes, does not look like a change."""
 import base64
 import hashlib
@@ -26,6 +26,7 @@ ENABLED = False
 KEY_NAME = '.seal-key'
 PREFIX = 'dpapi:'
 FILES = ('settings.json', 'allowed.json', 'restored.json', 'scan-cache.json')     # every file Ellis seals
+SEAL_LINES = 8                                  # fingerprints kept at most; more than two only after failed swaps
 OK, CHANGED, UNSEALED = 'ok', 'changed', 'unsealed'
 EVENTS = []                                     # (path, what was done about it), for the app to tell the user once
 _key = {}
@@ -115,7 +116,7 @@ def _take_over(folder, key):
 def _read_seal(path):
     try:
         with open(path + '.seal', encoding='ascii') as f:
-            return [x for x in f.read().split() if len(x) == 64][:2]
+            return [x for x in f.read().split() if len(x) == 64][:SEAL_LINES]
     except (OSError, ValueError):
         return None
 
@@ -130,11 +131,22 @@ def about_to_write(path, data):
     if isinstance(data, str):
         data = data.encode('utf-8')
     new = _mac(key, data)
-    old = (_read_seal(path) or [''])[0]
+    # The second line must fit the file that is there now. That is not always the seal's first line: when the last swap
+    # failed (another program had the file open), the file is still the version before it.
+    old = _read_seal(path) or []
+    try:
+        with open(path, 'rb') as f:
+            there = _mac(key, f.read())
+        old = [there] if there in old else old[:1]
+    except FileNotFoundError:
+        old = old[:1]
+    except OSError:
+        pass                                    # it cannot be read now, so any of them may be the one that fits
+    lines = [new] + [x for x in old if x != new]
     try:
         tmp = path + '.seal.tmp'
         with open(tmp, 'w', encoding='ascii') as f:
-            f.write(new + ('\n' + old if old and old != new else '') + '\n')
+            f.write('\n'.join(lines[:SEAL_LINES]) + '\n')
         os.replace(tmp, path + '.seal')
     except OSError:
         pass

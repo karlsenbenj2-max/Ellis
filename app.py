@@ -868,6 +868,7 @@ ConvertTo-Json -Compress -InputObject $o
         while not self.auto_stop.wait(self.WATCH_EVERY):
             try:
                 self.watch_once()
+                tell_outside_changes(self)
                 if time.time() - last_av >= self.AV_REFRESH_EVERY:
                     last_av = time.time()
                     self.refresh_defender()
@@ -936,7 +937,8 @@ ConvertTo-Json -Compress -InputObject $o
         if key in PROTECTIVE_SETTINGS and value is False and was is not False and not self.confirm(
                 'Ellis: turn this protection off?', f'Turn off {PROTECTIVE_SETTINGS[key]}?\n\nChoose Yes only if you asked for this yourself.'):
             return {'ok': False, 'error': 'cancelled'}
-        if key == 'watch_folders' and set(str(was or '').split(',')) - {''} - set(value.split(',')) and not self.confirm(
+        # the first set-up (welcome pages) is the user choosing these folders, not something lowering a protection
+        if key == 'watch_folders' and not self.settings.get('first_run', True) and set(str(was or '').split(',')) - {''} - set(value.split(',')) and not self.confirm(
                 'Ellis: watch fewer folders?', 'New files in these folders will no longer be checked as they arrive: '
                 + ', '.join(sorted(set(str(was).split(',')) - {''} - set(value.split(','))))
                 + '.\n\nChoose Yes only if you asked for this yourself.'):
@@ -1053,7 +1055,7 @@ ConvertTo-Json -Compress -InputObject $o
         with self.lock:
             m, self.monitor = self.monitor, None
         if m:
-            m.stop()
+            m.close()                           # returns once every paused program was let go: nothing else can do it later
         self.emit('rt_state', on=False)
         self.update_tray()
         self.publish_protection(quiet=True)
@@ -2139,6 +2141,18 @@ ConvertTo-Json -Compress -InputObject $o
         it = next((v for v in GK.locked_files() if v.get('path') == path), None) if isinstance(path, str) else None
         if not it:
             return {'ok': False, 'error': 'That file is not on the blocked list.'}
+        if it.get('missing'):
+            if not self.confirm('Ellis: take this program off the list?',
+                                f'{path}\n\nThis file cannot be reached now: it is on a drive that is not connected, or it '
+                                'was moved. To unblock it, connect the drive and try again.\n\nChoose Yes only to take it '
+                                'off the list for good, for example because the drive is lost. If the file does come back, '
+                                'Windows will still refuse to start it, and Ellis can no longer unblock it.'):
+                return {'ok': False, 'error': 'cancelled'}
+            ok, why = GK.forget(path)
+            if ok:
+                P.log_event('action', f'Gatekeeper: {os.path.basename(path)} was taken off the blocked list while its '
+                                      f'drive was not connected [{path}]')
+            return {'ok': ok, 'error': why} if not ok else {'ok': True}
         if not self.confirm('Ellis: unblock this program?',
                             f'{path}\n\nEllis rated it: {it.get("verdict") or it.get("level") or "High"}.\n\nWindows will be '
                             'able to start it again. Ellis will still pause it and ask when it starts.\n\nChoose Yes only '
@@ -3219,16 +3233,8 @@ def lock_window(window, html_fallback):
     EC.js_bridge_call = guard_bridge(EC.js_bridge_call)
 
 
-def run_app(tray_mode=False, smoke=False):
-    import webview
-    core = Core(smoke=smoke, tray_mode=tray_mode)
-    api = Api(core)
-    if E.MIGRATED:
-        core.notice('info', f'Settings, quarantine and hardening backup from {os.path.basename(E.OLD_APP_DIR)} were copied to {E.APP_DIR}. '
-                            'The old folder was left untouched.')
-    E.allow_items()                             # read now, so a list changed outside Ellis is reported at start
-    P.was_restored('0' * 64)
-    P.GK.allowed_list()
+def tell_outside_changes(core):
+    """Tells the user, once, about files of Ellis's own that something else changed (seal.py)."""
     for path, what in seal.take_events():
         name = os.path.basename(path)
         if what == 'settings':
@@ -3249,6 +3255,20 @@ def run_app(tray_mode=False, smoke=False):
                                    + (f'The changed file was kept as {what}. ' if what else '')
                                    + ('Allow again, in Ellis, anything that should stay allowed.' if path == E.ALLOW_FILE
                                       else 'Files you restored earlier may be quarantined again if they match known malware.'))
+
+
+def start_checks(core):
+    """What both windows do once at the start, before real-time protection: let go of programs a crashed Ellis left
+    paused (also when real-time protection stays off now), and tell what was changed or left behind."""
+    if not core.smoke:
+        try:
+            P.GK.release_leftovers()
+        except Exception:
+            log_crash('gatekeeper leftovers')
+    E.allow_items()                             # read now, so a list changed outside Ellis is reported at start
+    P.was_restored('0' * 64)
+    P.GK.settle()
+    tell_outside_changes(core)
     cleaned, stuck = P.blank_old_plain_keys()
     for old in cleaned:
         P.log_event('action', f'removed a plain-text API key from the settings file in {old}')
@@ -3257,6 +3277,16 @@ def run_app(tray_mode=False, smoke=False):
     for old in stuck:
         core.notice('warning', f'An earlier version left an API key in plain text in {old}, and Ellis could not '
                                'change that file. Delete the folder if you no longer use the earlier version.')
+
+
+def run_app(tray_mode=False, smoke=False):
+    import webview
+    core = Core(smoke=smoke, tray_mode=tray_mode)
+    api = Api(core)
+    if E.MIGRATED:
+        core.notice('info', f'Settings, quarantine and hardening backup from {os.path.basename(E.OLD_APP_DIR)} were copied to {E.APP_DIR}. '
+                            'The old folder was left untouched.')
+    start_checks(core)
     if os.path.isfile(UI_INDEX):
         src = {'url': UI_INDEX}
     else:

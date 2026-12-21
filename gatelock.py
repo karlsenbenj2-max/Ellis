@@ -137,15 +137,31 @@ def file_id(path):
         return None
 
 
+def drive_of(vol, first):
+    """The root of the drive with this volume number: the one it had, or the letter it was given since (a USB drive gets
+    another one easily). None if it is not plugged in. Network drives are not looked at: they can take long to answer."""
+    k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    k32.GetDriveTypeW.argtypes = [W.LPCWSTR]
+    here = k32.GetLogicalDrives()
+    others = [f'{chr(65 + i)}:\\' for i in range(2, 26) if here >> i & 1]
+    for root in [first] + [r for r in others if r != first.upper() and k32.GetDriveTypeW(r) in (2, 3)]:
+        try:
+            if os.stat(root).st_dev == vol:
+                return root
+        except OSError:
+            pass
+    return None
+
+
 def path_of_id(fid, near):
-    """Where the file with this number is now. near: any path on its drive. '' if the drive is there and the file is
-    not (deleted); None if it cannot be told (the drive is not plugged in, or has no file numbers)."""
+    """Where the file with this number is now. near: any path on the drive it was on. '' if the drive is there and the
+    file is not (deleted); None if it cannot be told (the drive is not plugged in, or has no file numbers)."""
     try:
         vol, num = int(fid[0]), int(fid[1])
-        root = os.path.splitdrive(os.path.abspath(near))[0] + '\\'
-        if os.stat(root).st_dev != vol:
-            return None                             # another drive has that letter now
+        root = drive_of(vol, os.path.splitdrive(os.path.abspath(near))[0] + '\\')
     except (OSError, ValueError, TypeError, IndexError):
+        return None
+    if not root:
         return None
 
     class Descriptor(ctypes.Structure):

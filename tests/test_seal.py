@@ -57,6 +57,40 @@ class Seal(unittest.TestCase):
         seal.about_to_write(self.f, b'[1, 2]')                 # sealed, but the file has not been swapped in yet
         self.assertEqual(seal.check(self.f), seal.OK)
 
+    def test_two_writes_that_failed_do_not_make_the_file_look_changed(self):
+        self.write(b'[1]')
+        for new in (b'[2]', b'[3]', b'[4]'):                    # sealed each time, but the swap was refused
+            seal.about_to_write(self.f, new)
+        self.assertEqual(seal.check(self.f), seal.OK)
+        self.write(b'[5]')
+        with open(self.f + '.seal') as f:
+            self.assertEqual(len(f.read().split()), 2)
+        with open(self.f, 'wb') as f:
+            f.write(b'[2]')                                     # never on disk by Ellis's hand, and no longer in the seal
+        with mock.patch.object(seal.time, 'sleep'):
+            self.assertEqual(seal.check(self.f), seal.CHANGED)
+
+    def test_a_file_that_cannot_be_read_keeps_all_its_fingerprints(self):
+        self.write(b'[1]')
+        real = open
+
+        def refused(p, *a, **k):
+            if p == self.f:
+                raise PermissionError(13, 'in use')
+            return real(p, *a, **k)
+        with mock.patch('builtins.open', refused):
+            seal.about_to_write(self.f, b'[2]')
+            seal.about_to_write(self.f, b'[3]')
+        self.assertEqual(seal.check(self.f), seal.OK)
+
+    def test_writing_does_not_approve_a_change_made_outside(self):
+        self.write(b'[1]')
+        with open(self.f, 'wb') as f:
+            f.write(b'[666]')
+        seal.about_to_write(self.f, b'[2]')                     # and the swap is refused
+        with mock.patch.object(seal.time, 'sleep'):
+            self.assertEqual(seal.check(self.f), seal.CHANGED)
+
     def test_the_key_is_not_stored_readable_and_a_forged_seal_fails(self):
         self.write(b'[1]')
         with open(os.path.join(self.d, seal.KEY_NAME), encoding='ascii') as f:

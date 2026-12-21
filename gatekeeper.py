@@ -55,26 +55,50 @@ def _changed_outside():
     return os.path.exists(STATE_FILE + '.seal') and seal.check(STATE_FILE) == seal.CHANGED
 
 
-def _load():
-    try:
-        with open(STATE_FILE, encoding='utf-8') as f:
-            d = json.load(f)
-        if isinstance(d, dict):
-            d.setdefault('locks', {})
-            d.setdefault('held', [])
-            d.setdefault('allowed', {})
-            if isinstance(d['locks'], dict) and isinstance(d['held'], list) and isinstance(d['allowed'], dict):
-                if d['allowed'] and _changed_outside():
-                    # An entry here lets a risky program start without a question, so a list something else wrote is
-                    # not believed. The blocked files stay listed: they still have to be unblockable.
-                    d['allowed'] = {}
-                    if STATE_FILE not in _told:
-                        _told.add(STATE_FILE)
-                        seal.note(STATE_FILE, 'gatekeeper')
-                return d
-    except (OSError, ValueError):
-        pass
+def _load(writing=False):
+    """The list as it is on disk. writing: the caller will save it again, so a file that is there but cannot be read
+    raises instead of counting as empty (the save would wipe it), and a damaged one is kept under another name."""
+    d = None
+    for wait in (0, 0.05, 0.2):                     # another program can have it open for a moment
+        time.sleep(wait)
+        try:
+            with open(STATE_FILE, encoding='utf-8') as f:
+                d = json.load(f)
+            break
+        except FileNotFoundError:
+            return {'locks': {}, 'held': [], 'allowed': {}}
+        except ValueError:
+            break
+        except OSError:
+            if writing and wait == 0.2:
+                raise
+    if isinstance(d, dict):
+        d.setdefault('locks', {})
+        d.setdefault('held', [])
+        d.setdefault('allowed', {})
+        if isinstance(d['locks'], dict) and isinstance(d['held'], list) and isinstance(d['allowed'], dict):
+            if d['allowed'] and _changed_outside():
+                # An entry here lets a risky program start without a question, so a list something else wrote is
+                # not believed. The blocked files stay listed: they still have to be unblockable.
+                d['allowed'] = {}
+                if STATE_FILE not in _told:
+                    _told.add(STATE_FILE)
+                    seal.note(STATE_FILE, 'gatekeeper')
+            return d
+    if writing:
+        seal.set_aside(STATE_FILE)                  # damaged: whatever can still be read in it is not lost
     return {'locks': {}, 'held': [], 'allowed': {}}
+
+
+def settle():
+    """Once at the start: a list that something else changed is saved again without its allowed programs, so the user is
+    told about it once and not at every start."""
+    with _state_lock:
+        try:
+            if _changed_outside():
+                _save(_load(writing=True))
+        except OSError:
+            pass
 
 
 def _save(d):
@@ -125,7 +149,7 @@ def allow_add(sha256, info=None):
     if not sha256:
         return
     with _state_lock:
-        d = _load()
+        d = _load(writing=True)
         d['allowed'][sha256] = dict(info or {}, sha256=sha256, at=time.time())
         while len(d['allowed']) > LOCKS_MAX:
             d['allowed'].pop(min(d['allowed'], key=lambda k: d['allowed'][k].get('at', 0)))
@@ -138,7 +162,7 @@ def allow_has(sha256):
 
 def allow_remove(sha256):
     with _state_lock:
-        d = _load()
+        d = _load(writing=True)
         gone = d['allowed'].pop(sha256, None) is not None
         if gone:
             _save(d)
@@ -161,7 +185,7 @@ def lock_file(path, info=None):
         return ok, why
     try:
         with _state_lock:
-            d = _load()
+            d = _load(writing=True)
             d['locks'][_key(path)] = dict(info or {}, path=path, at=time.time(), file_id=GL.file_id(path))
             while len(d['locks']) > LOCKS_MAX:
                 old = d['locks'].pop(min(d['locks'], key=lambda k: d['locks'][k].get('at', 0)))
@@ -188,11 +212,24 @@ def unlock_file(path):
         return ok, why
     try:
         with _state_lock:
-            d = _load()
+            d = _load(writing=True)
             if d['locks'].pop(_key(path), None) is not None:
                 _save(d)
     except OSError:
         pass                                        # it can start again; the entry goes when the list is next shown
+    return True, ''
+
+
+def forget(path):
+    """Takes an entry off the list without touching the file: for one on a drive that will not come back. The file keeps
+    its "deny execute". (True, '') or (False, why)."""
+    try:
+        with _state_lock:
+            d = _load(writing=True)
+            if d['locks'].pop(_key(path), None) is not None:
+                _save(d)
+    except OSError as e:
+        return False, f'the list of blocked programs could not be saved ({e.strerror or e})'
     return True, ''
 
 
@@ -320,7 +357,7 @@ class Win:
 def release_leftovers(win=None):
     """Programs still paused from a run of Ellis that ended without tidying up (a crash) are let go."""
     with _state_lock:
-        d = _load()
+        d = _load(writing=True)
         left, d['held'] = d['held'], []
         if left:
             _save(d)
@@ -625,7 +662,7 @@ class Gate(threading.Thread):
             now = [{'pid': it['pid'], 'path': it['path']} for it in self.held.values()]
         try:
             with _state_lock:
-                d = _load()
+                d = _load(writing=True)
                 if d['held'] != now:
                     d['held'] = now
                     _save(d)
