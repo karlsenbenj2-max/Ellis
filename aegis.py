@@ -837,6 +837,8 @@ def install_model(blob, sha, models_dir):
     for name, data in ((path, blob), (path + '.sha256', sha.encode())):
         with open(name + '.tmp', 'wb') as f:
             f.write(data)
+    import seal
+    seal.about_to_write(path, blob)
     os.replace(path + '.tmp', path)
     os.replace(path + '.sha256.tmp', path + '.sha256')
     use_downloaded(models_dir)
@@ -848,13 +850,20 @@ _active = None
 
 def use_downloaded(models_dir):
     """Switches to a model saved by install_model, if it is intact and newer than the bundled one. Returns True if
-    it is now in use."""
+    it is now in use. Its own .sha256 file only shows that it is whole: any program can write both. The seal (seal.py)
+    shows that Ellis put it there. A model without one, also from before Ellis sealed it, is not used; the next check
+    for updates downloads it again."""
     global _active
     path = os.path.join(models_dir, 'aegis_model.json')
     try:
         with open(path + '.sha256', encoding='ascii') as f:
             sha = f.read().strip()
-    except OSError:
+    except (OSError, ValueError):
+        return False
+    import seal
+    if seal.active() and (not os.path.exists(path + '.seal') or seal.check(path) != seal.OK):
+        if os.path.exists(path + '.seal'):
+            seal.note(path, 'model')
         return False
     mdl = load_model(path, expect_sha256=sha) if len(sha) == 64 else None
     if mdl is None or _released(mdl) <= _released(load_model()):

@@ -52,7 +52,7 @@ def stamp(product):
 def accepted(data_dir):
     """True when the current terms version was agreed to on this computer."""
     try:
-        with open(record_path(data_dir), encoding='utf-8') as f:
+        with open(record_path(data_dir), encoding='utf-8', errors='replace') as f:     # one odd byte must not stop Ellis
             return any(f'|terms version {TERMS_VERSION}|' in line for line in f)
     except OSError:
         return False

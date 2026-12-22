@@ -264,7 +264,7 @@ class TempCleanUp(unittest.TestCase):
         sub = os.path.join(root, 'sub')
         os.makedirs(sub)
         os.makedirs(victim)
-        old = time.time() - 86400
+        old = time.time() - 40 * 86400
         for p in (write(os.path.join(sub, 'keep.txt'), b'temp copy'), write(os.path.join(victim, 'keep.txt'), b'precious'),
                   write(os.path.join(root, 'old.tmp'), b'x'), sub):
             os.utime(p, (old, old))

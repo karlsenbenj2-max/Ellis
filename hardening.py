@@ -88,7 +88,7 @@ HARDEN_BACKUP = [  # id, item, kind ('mp' Defender preference, 'reg' registry va
     ('mp.SubmitSamplesConsent', 'defender', 'mp', '', 'SubmitSamplesConsent', ('int', 0, 3), None),
     ('mp.CloudBlockLevel', 'defender', 'mp', '', 'CloudBlockLevel', ('set', 0, 1, 2, 4, 6), None),
     ('mp.CloudExtendedTimeout', 'defender', 'mp', '', 'CloudExtendedTimeout', ('int', 0, 50), None),
-    ('mp.ScanAvgCPULoadFactor', 'defender', 'mp', '', 'ScanAvgCPULoadFactor', ('int', 5, 100), None),
+    ('mp.ScanAvgCPULoadFactor', 'defender', 'mp', '', 'ScanAvgCPULoadFactor', ('int', 0, 100), None),       # 0: no limit
     ('mp.DisableBlockAtFirstSeen', 'defender', 'mp', '', 'DisableBlockAtFirstSeen', ('bool',), True),
     ('mp.DisableBehaviorMonitoring', 'defender', 'mp', '', 'DisableBehaviorMonitoring', ('bool',), True),
     ('mp.DisableIOAVProtection', 'defender', 'mp', '', 'DisableIOAVProtection', ('bool',), True),
@@ -97,7 +97,7 @@ HARDEN_BACKUP = [  # id, item, kind ('mp' Defender preference, 'reg' registry va
     ('reg.driverblock', 'driverblock', 'reg', r'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Config',
      'VulnerableDriverBlocklistEnable', ('int', 0, 1), None),
     ('reg.smartscreen', 'smartscreen', 'reg', r'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer',
-     'SmartScreenEnabled', ('str', 'Off', 'Warn', 'Prompt', 'RequireAdmin'), None),
+     'SmartScreenEnabled', ('str', 'Off', 'Warn', 'Prompt', 'RequireAdmin', 'Block'), None),
     ('reg.autorun', 'autorun', 'reg', r'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer',
      'NoDriveTypeAutoRun', ('int', 0, 255), None),
     ('reg.pslog', 'pslog', 'reg', r'HKLM:\SOFTWARE\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging',
@@ -128,7 +128,7 @@ ASR_ACTION_WORD = {1: 'Enabled', 6: 'Warn', 2: 'AuditMode'}
 
 # Values that are stricter than what Ellis sets, so Apply leaves them alone. Without this a click on "Harden" loosened
 # a PC that its owner had already locked down further.
-STRICTER = {'mp.CloudBlockLevel': (4, 6), 'reg.smartscreen': ('RequireAdmin',), 'reg.uac.consent': (1,), 'reg.lsa': (1,)}
+STRICTER = {'mp.CloudBlockLevel': (4, 6), 'reg.smartscreen': ('RequireAdmin', 'Block'), 'reg.uac.consent': (1,), 'reg.lsa': (1,)}
 ASR_RANK = {0: 0, 5: 0, 2: 1, 6: 2, 1: 3}           # off / not set, audit, warn, block
 
 
@@ -275,7 +275,7 @@ def build_harden_script(choices, folder):
          "try { Read-GBackup (Get-GRegVal $K 'Backup') } catch { Write-Host \"The saved backup could not be read, so nothing was changed: $_\"; Stop-G 3 }",
          *read_legacy,
          'function Save-G($id, $v) { if (-not $bk.s.ContainsKey($id)) { $bk.s[$id] = @{ v = $v } } }',
-         '$mp = $null; try { $mp = Get-MpPreference -ErrorAction Stop } catch { }']
+         '$mp = $null; foreach ($wait in 0,2,4) { Start-Sleep -Seconds $wait; try { $mp = Get-MpPreference -ErrorAction Stop; break } catch { } }']
     for hid, item, kind, where, name, check, off in HARDEN_BACKUP:
         if not choices.get(item):
             continue
@@ -317,6 +317,8 @@ def build_harden_script(choices, folder):
         elif key == 'uac':
             parts = cmd.split('; ')
             cmd = '; '.join(_unless('reg.uac.consent', p) if 'ConsentPromptBehaviorAdmin' in p else p for p in parts)
+        if key in ('defender', 'asr', 'cfa'):       # what Ellis cannot read it cannot save for Undo, nor see that it is stricter
+            cmd = "if (-not $mp) { throw 'Defender did not say what is set now, so nothing of it was changed' }; " + cmd
         L.append(f'try {{ {cmd} }} catch {{ $failed++; Write-Host "   could not apply: $_" }}')
     L.append("Write-Host ''; if ($failed) { Write-Host \"Done, but $failed of the steps above could not be applied. Their lines "
              "say why; the rest are in place.\" } else { Write-Host 'Done.' }")

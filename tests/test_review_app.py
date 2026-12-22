@@ -220,7 +220,7 @@ class Files(unittest.TestCase):
         p = os.path.join(_env.work_dir('state'), 'state.json')
         with open(p, 'w') as f:
             f.write('{"good": 1}')
-        c = mock.MagicMock(state={'bad': object()}, lock=threading.RLock())
+        c = mock.MagicMock(state={'bad': object()}, state_unread=False, lock=threading.RLock())
         with mock.patch.object(A, 'STATE_FILE', p):
             try:
                 A.Core._save_state(c)

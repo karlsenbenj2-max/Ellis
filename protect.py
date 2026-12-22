@@ -107,16 +107,27 @@ def own_program(path):
     return os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(sys.executable))
 
 
+_unread = {'settings': False}               # True: the file is there, but Ellis could not read it and knows only defaults
+
+
 def load_settings():
-    s = dict(DEFAULTS)
-    state = seal.check(SETTINGS_FILE)
+    s, _unread['settings'], damaged = dict(DEFAULTS), False, False
     try:
-        with open(SETTINGS_FILE, encoding='utf-8') as f:
-            d = json.load(f)
-        if isinstance(d, dict):
-            s.update(d)
-    except (OSError, ValueError, RecursionError):
-        pass
+        d = json.loads(seal.read_own(SETTINGS_FILE))
+        damaged = not isinstance(d, dict)
+    except FileNotFoundError:
+        d = {}
+    except OSError:
+        d, _unread['settings'] = {}, True
+    except (ValueError, RecursionError):
+        d, damaged = {}, True
+    if _unread['settings']:
+        seal.note(SETTINGS_FILE, 'settings unread')
+    elif damaged:                               # kept under another name: what can still be read in it is not lost
+        seal.note(SETTINGS_FILE, 'settings damaged' + '|' + (seal.set_aside(SETTINGS_FILE) or ''))
+    else:
+        s.update(d)
+    state = seal.OK if _unread['settings'] or damaged else seal.check(SETTINGS_FILE)
     if state == seal.CHANGED:                   # still used (it holds the keys and every choice), but the user is told
         seal.note(SETTINGS_FILE, 'settings')
     if state != seal.OK:
@@ -234,6 +245,12 @@ def blank_old_plain_keys():
 
 
 def save_settings(s):
+    if _unread['settings']:                     # first take in what the file holds, or it would be lost now
+        kept = load_settings()
+        if _unread['settings']:
+            raise OSError('Another program has the settings file open, so Ellis could not save this. Your earlier '
+                          'settings are still in it. Close that program, then try again')
+        s.update({k: v for k, v in kept.items() if k not in s or s[k] == DEFAULTS.get(k)})
     out = dict(s)
     for k in SECRET_SETTINGS:
         if out.get(k):
@@ -486,6 +503,7 @@ def quarantine_refused(path):
     path = E.plain(path)
     win = os.path.normcase(os.path.normpath(windows_dir()))
     for p in {os.path.normcase(os.path.normpath(path)), os.path.normcase(os.path.realpath(path))}:
+        p = re.sub(r'^\\\\[^\\]+\\([a-z])\$(?=\\)', r'\1:', p)      # \\pc\c$\... is drive C of that PC
         if p.startswith(win + os.sep):
             rest = p[len(win) + 1:]
             if any(rest.startswith(d + os.sep) for d in WINDOWS_DROP_DIRS):
@@ -513,7 +531,16 @@ def _restored_path():
     return os.path.join(E.APP_DIR, 'restored.json')
 
 
-def _restored_load():
+def _restored_load(writing=False):
+    """writing: the caller saves it again, so a list that cannot be read now raises instead of counting as empty."""
+    try:
+        text = seal.read_own(_restored_path(), 2.0 if writing else 0.3)
+    except (FileNotFoundError, ValueError):
+        text = ''
+    except OSError:
+        if writing:
+            raise
+        return {}
     state = seal.check(_restored_path())
     if state == seal.CHANGED:                   # an entry here stops automatic quarantine of that file: not believed
         seal.note(_restored_path(), seal.set_aside(_restored_path()))
@@ -521,10 +548,9 @@ def _restored_load():
     if state == seal.UNSEALED:
         seal.seal_now(_restored_path())
     try:
-        with open(_restored_path(), encoding='utf-8') as f:
-            d = json.load(f)
+        d = json.loads(text)
         return {k: v for k, v in d.items() if isinstance(k, str) and len(k) == 64} if isinstance(d, dict) else {}
-    except (OSError, ValueError):
+    except (ValueError, RecursionError):
         return {}
 
 
@@ -543,7 +569,11 @@ def was_restored(sha256):
 
 def restored_add(sha256):
     with _restored_lock:
-        d = _restored_load()
+        try:
+            d = _restored_load(writing=True)
+        except OSError as e:
+            log_event('error', f'could not note that a file was restored: {e.strerror or e}')
+            return
         d[sha256.lower()] = datetime.datetime.now().isoformat(timespec='seconds')
         _restored_save(d)
 
@@ -551,7 +581,10 @@ def restored_add(sha256):
 def restored_discard(sha256):
     """Quarantining a file again on purpose ends its exemption."""
     with _restored_lock:
-        d = _restored_load()
+        try:
+            d = _restored_load(writing=True)
+        except OSError:
+            return
         if d.pop(str(sha256).lower(), None) is not None:
             _restored_save(d)
 
@@ -715,7 +748,8 @@ def _restore_target(meta):
     folders; the ones ordinary programs write to (Windows\\Temp and the like) are allowed, as quarantine takes files from there."""
     dest = meta.get('original_path')
     bare = E.plain(dest) if isinstance(dest, str) else ''        # a name ending in a dot or space is kept with \\\\?\\ in front
-    if not re.match(r'^[A-Za-z]:\\', bare) or ':' in bare[2:] or '..' in bare.replace('/', '\\').split('\\'):
+    if not (re.match(r'^[A-Za-z]:\\', bare) or re.match(r'^\\\\(?!\.+\\)[^\\/:*?"<>|]+\\[^\\/:*?"<>|]+\\', bare)) \
+            or ':' in bare[2:] or '..' in bare.replace('/', '\\').split('\\'):
         raise ValueError('the saved original location is not a normal file path')
     if not meta.get('name') or dest.endswith(('\\', '/')) or os.path.basename(dest) != meta.get('name'):
         raise ValueError('the saved original location does not match the file name')
@@ -736,6 +770,26 @@ def _free_name(dest):
     raise ValueError('there are too many restored copies of this file in that folder already')
 
 
+def _any_length(path):
+    """The path in the form Windows takes at any length. Without it, 259 characters is the most."""
+    if path.startswith('\\\\?\\'):
+        return path
+    return '\\\\?\\UNC' + path[1:] if path.startswith('\\\\') else '\\\\?\\' + path
+
+
+def _restore_folder(dest):
+    """dest, once its folder is there. When it cannot be (a USB drive that is not connected, a network folder that is
+    gone), a place in Documents instead: a file that could never leave quarantine would be as good as deleted."""
+    try:
+        os.makedirs(_any_length(os.path.dirname(dest)), exist_ok=True)
+        return dest
+    except OSError as e:
+        other = os.path.join(E.HOME, 'Documents', RECOVERED_DIR, os.path.basename(dest))
+        os.makedirs(os.path.dirname(other), exist_ok=True)
+        log_event('info', f'{os.path.dirname(dest)} cannot be reached ({e.strerror or e}), so the file is restored to {other}')
+        return other
+
+
 def quarantine_restore(qid):
     """Puts a quarantined file back and returns where it went. Never overwrites a file: if the name is taken, the
     restored copy gets "(restored)" added. The copy is written under a temporary name, forced to disk and checked
@@ -750,9 +804,9 @@ def quarantine_restore(qid):
         dest = os.path.join(E.HOME, 'Documents', RECOVERED_DIR, f'recovered-{qid}.quarantined')
     else:
         dest = _restore_target(meta)
-    folder = os.path.dirname(dest)
-    os.makedirs(folder, exist_ok=True)
-    tmp = os.path.join(folder, f'.ellis-restore-{os.urandom(4).hex()}.tmp')
+    dest = _restore_folder(dest)
+    long = _any_length(dest)
+    tmp = os.path.join(os.path.dirname(long), f'.ellis-restore-{os.urandom(4).hex()}.tmp')
     h, n = hashlib.sha256(), 0
     try:
         with open(os.path.join(d, 'payload.bin'), 'rb') as fi, open(tmp, 'xb') as fo:
@@ -772,7 +826,7 @@ def quarantine_restore(qid):
             raise ValueError('the copy in quarantine is damaged (it no longer matches the file that was quarantined), '
                              'so it was not restored. It is still in quarantine')
         for _ in range(50):
-            final = _free_name(dest)
+            final = _free_name(long)
             try:
                 os.rename(tmp, final)           # on Windows this fails if the name was taken meanwhile: never overwrites
                 break
@@ -794,6 +848,7 @@ def quarantine_restore(qid):
             pass
     shutil.rmtree(d, ignore_errors=True)
     restored_add(h.hexdigest())
+    final = os.path.join(os.path.dirname(dest), os.path.basename(final))
     log_event('action', f'restored {qid} -> {final}')
     return final
 
@@ -2029,7 +2084,7 @@ def listing_sigs(root, max_depth):
                     if e.is_dir(follow_symlinks=False):
                         if getattr(st, 'st_file_attributes', 0) & 0x400:
                             continue                            # junction: don't follow
-                        if depth < max_depth and e.name.lower() not in E.SKIP_DIRS and not e.path.lower().startswith(qdir):
+                        if depth < max_depth and not E.passed_over(e.name, e.path, True) and not e.path.lower().startswith(qdir):
                             stack.append((e.path, depth + 1))
                     else:
                         out[e.path] = (st.st_size, st.st_mtime_ns)

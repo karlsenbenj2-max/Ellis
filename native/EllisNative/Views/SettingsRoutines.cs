@@ -324,7 +324,7 @@ public sealed partial class SettingsView
             "These run one after the other:",
             Bullets(WeeklyNames),
             "Windows asks for administrator permission to make the restore point. If you say no, everything else still runs.",
-            "The clean-up only deletes temporary files that are at least 10 minutes old and not in use. Nothing in your own folders is touched.",
+            "The clean-up only deletes temporary files that are at least a day old and not in use. Documents, pictures and other personal files there stay for 30 days. Nothing in your own folders is touched.",
             Ui.P("The full scan checks every drive, so this can take an hour or more. It runs at low priority, so you can keep using the PC.", "Ink3"),
         }, "Start weekly check", focusCancel: true);
         if (!ok) return;

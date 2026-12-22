@@ -162,13 +162,26 @@ IOCS = load_iocs()
 # A file is allowed by its SHA-256 (so a changed file is checked again) or, if it has no fingerprint, by its path.
 # A folder is allowed with everything under it. Allowed results are still analysed but reported as clean.
 ALLOW_FILE = os.path.join(APP_DIR, 'allowed.json')
-_allow = {'items': None}
-_allow_lock = threading.Lock()
+_allow = {'items': None, 'again': 0.0}         # again: when to try once more to read a list that could not be read
+_allow_lock = threading.RLock()                # held from reading the list until it is saved
 
 
-def allow_items():
+def allow_items(writing=False):
+    """The list. While another program has the file open, nothing counts as allowed; with writing=True that raises
+    OSError, so that a list Ellis does not know is never saved over the one on the disk."""
     with _allow_lock:
         if _allow['items'] is None:
+            if not writing and time.monotonic() < _allow['again']:
+                return []
+            try:
+                text = seal.read_own(ALLOW_FILE, 2.0 if writing else 0.3)
+            except (FileNotFoundError, ValueError):
+                text = ''
+            except OSError:
+                _allow['again'] = time.monotonic() + 3
+                if writing:
+                    raise
+                return []
             items = []
             state = seal.check(ALLOW_FILE)
             if state == seal.CHANGED:
@@ -176,11 +189,10 @@ def allow_items():
                 # It is moved aside, not deleted, and the app tells the user where it is.
                 seal.note(ALLOW_FILE, seal.set_aside(ALLOW_FILE))
             try:
-                with open(ALLOW_FILE, encoding='utf-8') as f:
-                    d = json.load(f)
+                d = json.loads(text)
                 items = [x for x in d if isinstance(x, dict) and x.get('kind') in ('file', 'folder')
                          and isinstance(x.get('path'), str) and x['path']] if isinstance(d, list) else []
-            except (OSError, ValueError):
+            except (ValueError, RecursionError):
                 pass
             if state == seal.CHANGED:
                 items = []                      # also when it could not be moved aside
@@ -193,12 +205,12 @@ def allow_items():
 def _allow_save(items):
     tmp = ALLOW_FILE + '.tmp'
     data = json.dumps(items, indent=1).encode('utf-8')
-    with open(tmp, 'wb') as f:
-        f.write(data)
-    seal.about_to_write(ALLOW_FILE, data)
-    os.replace(tmp, ALLOW_FILE)
     with _allow_lock:
-        _allow['items'] = [dict(x) for x in items]
+        with open(tmp, 'wb') as f:
+            f.write(data)
+        seal.about_to_write(ALLOW_FILE, data)
+        os.replace(tmp, ALLOW_FILE)
+        _allow.update(items=[dict(x) for x in items], again=0.0)
 
 
 def allow_add(kind, path, sha256='', note=''):
@@ -207,23 +219,25 @@ def allow_add(kind, path, sha256='', note=''):
         raise ValueError('kind must be file or folder, with a path')
     path = os.path.normpath(plain(path.strip()))
     sha256 = (sha256 or '').lower() if re.fullmatch(r'[0-9a-fA-F]{64}', sha256 or '') else ''
-    items = allow_items()
-    for x in items:
-        if x['kind'] == kind and x['path'].lower() == path.lower() and (kind == 'folder' or x.get('sha256', '') == sha256):
-            return x
-    x = {'id': os.urandom(4).hex(), 'kind': kind, 'path': path, 'sha256': sha256,
-         'added': datetime.datetime.now().isoformat(timespec='seconds'), 'note': str(note or '')[:200]}
-    _allow_save(items + [x])
-    return x
+    with _allow_lock:
+        items = allow_items(writing=True)
+        for x in items:
+            if x['kind'] == kind and x['path'].lower() == path.lower() and (kind == 'folder' or x.get('sha256', '') == sha256):
+                return x
+        x = {'id': os.urandom(4).hex(), 'kind': kind, 'path': path, 'sha256': sha256,
+             'added': datetime.datetime.now().isoformat(timespec='seconds'), 'note': str(note or '')[:200]}
+        _allow_save(items + [x])
+        return x
 
 
 def allow_remove(item_id):
-    items = allow_items()
-    keep = [x for x in items if x.get('id') != item_id]
-    if len(keep) == len(items):
-        return None
-    _allow_save(keep)
-    return next(x for x in items if x.get('id') == item_id)
+    with _allow_lock:
+        items = allow_items(writing=True)
+        keep = [x for x in items if x.get('id') != item_id]
+        if len(keep) == len(items):
+            return None
+        _allow_save(keep)
+        return next(x for x in items if x.get('id') == item_id)
 
 
 def plain(path):
@@ -298,15 +312,23 @@ BIG_PLATFORMS = ('github.com', 'githubusercontent.com', 'google.com', 'googleuse
 
 
 def _intel_read():
+    """The downloaded lists. OSError: the file is there but cannot be read now, so it must not count as empty. Changed
+    by something other than Ellis: not used, kept under another name (an entry added there makes Ellis quarantine that
+    file, and an entry taken out hides one)."""
     try:
-        with open(INTEL_FILE, encoding='utf-8') as f:
-            d = json.load(f)
+        text = seal.read_own(INTEL_FILE, 1.0)
+        if not os.path.exists(INTEL_FILE + '.seal'):
+            seal.seal_now(INTEL_FILE)               # from a version that did not seal it: taken as it is, once
+        elif seal.check(INTEL_FILE) == seal.CHANGED:
+            seal.note(INTEL_FILE, 'lists|' + (seal.set_aside(INTEL_FILE) or ''))
+            text = ''
+        d = json.loads(text)
         if isinstance(d, dict):
             out = {'meta': d.get('meta') if isinstance(d.get('meta'), dict) else {}}
             for k in INTEL_KINDS:
                 out[k] = d.get(k) if isinstance(d.get(k), dict) else {}
             return out
-    except (OSError, ValueError):
+    except (FileNotFoundError, ValueError, RecursionError):
         pass
     return dict({'meta': {}}, **{k: {} for k in INTEL_KINDS})
 
@@ -338,7 +360,10 @@ def _intel_apply(d):
 
 def intel_reload():
     with _intel_lock:
-        _intel_apply(_intel_read())
+        try:
+            _intel_apply(_intel_read())
+        except OSError:
+            pass                                    # open in another program: the lists already loaded stay in use
     return len(INTEL_HASHES) + len(INTEL_URLS)
 
 
@@ -589,8 +614,11 @@ def intel_update(key, force=False):
     if not _intel_lock.acquire(blocking=False):
         return dict(intel_status(), ok=False, error='An update is already running.')
     try:
-        d = _intel_read()
-        if not force and time.time() - float(d['meta'].get('fetched_ts') or 0) < INTEL_MIN_GAP:
+        try:
+            d = _intel_read()
+        except OSError:
+            return dict(intel_status(), ok=False, error='Another program has the threat list open. Try again in a minute.')
+        if not force and 0 <= time.time() - float(d['meta'].get('fetched_ts') or 0) < INTEL_MIN_GAP:
             _intel_apply(d)
             return dict(intel_status(), ok=True, skipped=True, added={})
         today = datetime.date.today().isoformat()
@@ -628,7 +656,7 @@ def intel_update(key, force=False):
             added[name] = len(d[kind]) - before
         last = float(d['meta'].get('threatfox_ts') or 0)
         try:
-            th, tu, td, tc = _threatfox(key, (time.time() - last) / 86400 + 1 if last else 7)
+            th, tu, td, tc = _threatfox(key, (time.time() - last) / 86400 + 1 if 0 < last <= time.time() else 7)
         except urllib.error.HTTPError as ex:
             errs.append('ThreatFox: ' + ('the key was not accepted' if ex.code in (401, 403) else f'server said {ex.code}'))
             feed('ThreatFox', errs[-1][11:])
@@ -657,8 +685,10 @@ def intel_update(key, force=False):
         if added:
             d['meta'].update(updated=now, fetched_ts=time.time())
         tmp = INTEL_FILE + '.tmp'
-        with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump(d, f, separators=(',', ':'))
+        data = json.dumps(d, separators=(',', ':')).encode('utf-8')
+        with open(tmp, 'wb') as f:
+            f.write(data)
+        seal.about_to_write(INTEL_FILE, data)
         os.replace(tmp, INTEL_FILE)
         _intel_apply(d)
         if not added:
@@ -1345,7 +1375,7 @@ def clean_result_cached(path, gen):
 
 
 def remember_clean(r, st, gen, key=None):
-    if st is None or r.get('allowed') or r['error'] or r.get('incomplete') or r['level'] != 'low' or r['score'] >= 20 or r['known_malware'] \
+    if st is None or r.get('allowed') or r['error'] or r.get('incomplete') or r.get('not_asked') or r['level'] != 'low' or r['score'] >= 20 or r['known_malware'] \
             or r['bomb'] or r['kind'] in ('cloud', '?') or r.get('app_keys', 0) is None:
         return
     v = {k: r[k] for k in ('kind', 'score', 'level', 'verdict', 'sha256', 'sha1', 'md5', 'signed_valid', 'signer',
@@ -5084,6 +5114,14 @@ def http_json(url, headers=None, data=None, timeout=8):
         return 0, None
 
 
+def _no_answer(r, who, status):
+    """A lookup the user set up gave no answer. The file is not remembered as clean, so the next scan asks again."""
+    r['not_asked'] = True
+    r.setdefault('details', {})[who] = ('not asked: its limit of requests is reached' if status == 429 else
+                         'not asked: it does not accept the key in Settings' if status in (401, 403) else
+                         f'no answer (error {status})' if status else 'could not be reached')
+
+
 def online_checks(r, settings):
     """Sends only the file's hashes, never the file."""
     if not r['sha256']:
@@ -5125,6 +5163,8 @@ def online_checks(r, settings):
                 add(r, 25, f'VirusTotal: {mal} of {tot} engines flag it')
             elif mal == 0 and tot > 40 and a.get('times_submitted', 0) > 3:
                 add(r, -5, 'VirusTotal: no engine flags it')
+        elif st != 404:                         # 404: it does not know the file
+            _no_answer(r, 'VirusTotal', st)
     mb = (settings.get('mb_key') or '').strip()
     if mb:
         st, j = http_json('https://mb-api.abuse.ch/api/v1/', {'Auth-Key': mb},
@@ -5133,6 +5173,8 @@ def online_checks(r, settings):
             sig = (j.get('data') or [{}])[0].get('signature') or 'malware'
             r['known_malware'] = True
             add(r, 90, f'listed in MalwareBazaar as {sig}', True)
+        elif st != 200 or not j or j.get('query_status') not in ('hash_not_found', 'no_results'):
+            _no_answer(r, 'MalwareBazaar', 403 if 'key' in str((j or {}).get('query_status')) else 0 if st == 200 else st)
 
 
 # ----------------------------------------------------------------------------- batch scanning
@@ -5170,6 +5212,19 @@ def windows_owns(path):
     return any(root and p == os.path.join(os.path.normcase(root), sub) for root, subs in places for sub in subs)
 
 
+PROJECT_DIRS = SKIP_DIRS - FULL_SKIP_DIRS        # thousands of small files each: only passed over where a scan has to be quick
+
+
+def passed_over(name, path, quick):
+    """Does a scan leave this folder out? The ones Windows owns, judged by the place as well as the name: any program can
+    make a folder with such a name. quick: a Quick scan and the folder watch also leave out PROJECT_DIRS; a Full scan
+    and a scan of a folder the user picked do not."""
+    name = name.lower()
+    if name in PROJECT_DIRS:
+        return quick
+    return name in FULL_SKIP_DIRS and (not IS_WINDOWS or windows_owns(path))
+
+
 def starts_like_program(path):
     """True when the file starts the way a Windows program or a shortcut does, whatever its name says. Reads 20 bytes."""
     try:
@@ -5183,15 +5238,13 @@ def starts_like_program(path):
 LNK_MAGIC = b'L\x00\x00\x00\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00F'
 
 
-def iter_files(root, max_depth=99, only_interesting=False, skip_dirs=None, unread=None):
+def iter_files(root, max_depth=99, only_interesting=False, skip_dirs=None, unread=None, picked=False):
     """The files under root. only_interesting=True keeps the file types that can carry an attack, judged by name.
     only_interesting=BY_CONTENT (a Full scan) also keeps any other file that starts like a program or a shortcut, so
     a program named "photo.jpg" is still checked, and it skips fewer folders. unread: a list that gets every folder
-    that could not be opened."""
+    that could not be opened. picked: the user chose this folder, so nothing in it is left out but Windows' own folders.
+    skip_dirs: names to leave out instead of the usual ones."""
     by_content = only_interesting == BY_CONTENT
-    by_place = by_content and skip_dirs is None and IS_WINDOWS
-    if skip_dirs is None:
-        skip_dirs = FULL_SKIP_DIRS if by_content else SKIP_DIRS
     if os.path.isfile(root):
         yield root
         return
@@ -5220,7 +5273,8 @@ def iter_files(root, max_depth=99, only_interesting=False, skip_dirs=None, unrea
                         if getattr(st, 'st_file_attributes', 0) & 0x400:
                             continue        # junction: don't follow
                         if depth < max_depth and not (e.path.lower() + os.sep).startswith(qdir) and not (
-                                e.name.lower() in skip_dirs and (not by_place or windows_owns(e.path))):
+                                e.name.lower() in skip_dirs if skip_dirs is not None else
+                                passed_over(e.name, e.path, not (by_content or picked))):
                             stack.append((e.path, depth + 1))
                     elif not e.is_file(follow_symlinks=False):
                         continue            # pipes, sockets and devices: opening a pipe would wait forever

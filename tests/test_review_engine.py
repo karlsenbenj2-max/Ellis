@@ -379,7 +379,8 @@ class Walk(Folder):
         self.file('winsxs/a.exe', MZ)
         self.file('assembly/b.exe', MZ)
         self.assertEqual(self.walk(E.BY_CONTENT), [r'assembly\b.exe', r'winsxs\a.exe'])
-        self.assertEqual(self.walk(True), [])                    # a quick scan still goes by name
+        self.file('node_modules/c.exe', MZ)
+        self.assertEqual(self.walk(True), [r'assembly\b.exe', r'winsxs\a.exe'])      # a quick scan leaves out project folders only
         root = os.environ['SystemRoot']
         self.assertTrue(E.windows_owns(os.path.join(root, 'WinSxS')))
         self.assertTrue(E.windows_owns('C:\\$Recycle.Bin'))

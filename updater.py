@@ -11,6 +11,7 @@ An installer is used only when:
 - its SHA-256 matches the line for it in that release's SHA256.txt (written and checked by the release build).
 Anything else is refused and the partial download is deleted."""
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -105,7 +106,7 @@ def check(current):
     except urllib.error.HTTPError as e:
         return {'ok': False, 'error': 'GitHub is limiting requests right now. Try again in an hour.' if e.code in (403, 429)
                 else f'GitHub answered with an error ({e.code}).'}
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, http.client.HTTPException) as e:       # the last: an answer that was cut short
         return {'ok': False, 'error': f'Could not reach GitHub ({e.__class__.__name__}). Check your connection.'}
 
 
@@ -124,7 +125,11 @@ def download(info, dest_root, progress=None, cancel=None):
     setup = (info or {}).get('setup')
     if not setup:
         raise UpdateError('The latest release has no Windows installer to download.')
-    want = expected_hash(_get(setup['sums'], MAX_SUMS, 'text/plain').decode('utf-8', 'replace'), setup['name'])
+    try:
+        sums = _get(setup['sums'], MAX_SUMS, 'text/plain').decode('utf-8', 'replace')
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        raise UpdateError(f'The download failed ({e.__class__.__name__}). Check your connection and try again.') from e
+    want = expected_hash(sums, setup['name'])
     if not want:
         raise UpdateError("The release's SHA256.txt does not list the installer, so it can't be checked.")
     os.makedirs(dest_root, exist_ok=True)
@@ -159,7 +164,7 @@ def download(info, dest_root, progress=None, cancel=None):
         info['sha256'] = want                    # for launch(), which checks the file again right before it starts
         ok = True
         return path
-    except (OSError, ValueError) as e:            # UpdateError is neither, so it passes straight through
+    except (OSError, ValueError, http.client.HTTPException) as e:       # UpdateError is neither, so it passes straight through
         raise UpdateError(f'The download failed ({e.__class__.__name__}). Check your connection and try again.') from e
     finally:
         if not ok:
@@ -219,5 +224,5 @@ def update_model(info, models_dir, current_sha):
         return {'ok': True, 'updated': True} if why is None else {'ok': True, 'updated': False, 'note': why}
     except UpdateError as e:
         return {'ok': False, 'error': str(e)}
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, http.client.HTTPException) as e:
         return {'ok': False, 'error': f'Could not download the model ({e.__class__.__name__}).'}

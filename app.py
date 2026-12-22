@@ -375,10 +375,21 @@ def quick_targets(settings=None):
     return [(p, d, o) for p, d, o in t if p and os.path.isdir(p)]
 
 
-def gather(targets, cancel=None):
+def seconds_since(iso):
+    """Seconds since a stored local time. A very large number when there is none, when it cannot be read, or when it is
+    in the future: the clock was wrong when it was stored, and waiting for that time could take years. (Two hours are
+    allowed for: the hour that comes twice in autumn, and small corrections of the clock.)"""
+    try:
+        age = time.time() - datetime.datetime.fromisoformat(iso).timestamp()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return 1e9
+    return max(0.0, age) if age > -7200 else 1e9
+
+
+def gather(targets, cancel=None, unread=None, picked=False):
     seen = set()
     for root, depth, only in targets:
-        for p in E.iter_files(root, depth, only):
+        for p in E.iter_files(root, depth, only, unread=unread, picked=picked):
             if cancel is not None and cancel.is_set():
                 return
             if p.lower() not in seen:
@@ -646,15 +657,26 @@ class Core:
 
     # ------------------------------------------------------------------ persistence
     def _load_state(self):
+        self.state_unread = False
         try:
-            with open(STATE_FILE, encoding='utf-8') as f:
-                d = json.load(f)
-                return d if isinstance(d, dict) else {}
-        except (OSError, ValueError, RecursionError):
+            d = json.loads(E.seal.read_own(STATE_FILE))
+            return d if isinstance(d, dict) else {}
+        except FileNotFoundError:
+            return {}
+        except OSError:                         # open in another program: it must not be saved over (see _save_state)
+            self.state_unread = True
+            return {}
+        except (ValueError, RecursionError):
+            E.seal.set_aside(STATE_FILE)        # damaged: kept under another name, not overwritten
             return {}
 
     def _save_state(self):
         with self.lock:
+            if self.state_unread:
+                kept = self._load_state()
+                if self.state_unread:
+                    return
+                self.state.update({k: v for k, v in kept.items() if k not in self.state})
             try:
                 P._write_synced(STATE_FILE, json.dumps(self.state, indent=1))
             except (OSError, ValueError):
@@ -1142,7 +1164,7 @@ ConvertTo-Json -Compress -InputObject $o
             t0 = time.time()
             counts = {'critical': 0, 'high': 0, 'medium': 0, 'low': 0}
             files = []
-            prog = {'scanned': 0, 'errors': 0, 'failed': False}
+            prog = {'scanned': 0, 'errors': 0, 'failed': False, 'unread': [], 'not_asked': 0}
 
             def detections():
                 return counts.get('medium', 0) + counts.get('high', 0) + counts.get('critical', 0)
@@ -1151,6 +1173,7 @@ ConvertTo-Json -Compress -InputObject $o
                 counts[r['level']] = counts.get(r['level'], 0) + 1
                 if r.get('error') or r.get('incomplete'):
                     prog['errors'] += 1             # opened but not (fully) read: never counted as checked and clean
+                prog['not_asked'] += bool(r.get('not_asked'))
                 if P.should_auto_quarantine(r, st):
                     ok, info = P.quarantine(r['path'], r)
                     r['verdict'] += ' - QUARANTINED' if ok else ' (quarantine failed)'
@@ -1170,7 +1193,7 @@ ConvertTo-Json -Compress -InputObject $o
                     if tg is None:
                         tg = quick_targets(self.settings) if kind == 'quick' else [(d, 99, E.BY_CONTENT) for d in drives()]
                     last = 0.0
-                    for p in gather(tg, cancel):
+                    for p in gather(tg, cancel, prog['unread'], picked=targets is not None):
                         files.append(p)
                         if time.time() - last > 0.25:
                             last = time.time()
@@ -1186,6 +1209,18 @@ ConvertTo-Json -Compress -InputObject $o
 
                     for r in E.scan_files(files, st, progress=progress, cancel=cancel, total=len(files)):
                         handle(r)
+                    for root in ([x[0] for x in tg] if targets is not None else ()):
+                        # what the user asked for was not looked at: that is not a scan that found nothing
+                        gone = not os.path.lexists(root)
+                        if gone or root in prog['unread']:
+                            prog['failed'] = True
+                            self.notice('high', f'{root} was not checked: ' + ('it is not there any more.' if gone else
+                                                'Windows did not let Ellis open it.'))
+                if prog['not_asked']:
+                    n = prog['not_asked']
+                    self.notice('info', f'{n:,} file{"s" if n != 1 else ""} could not be looked up online, most often '
+                                        'because the free daily or per-minute limit was reached. Ellis\'s own checks did '
+                                        'run on them, and the next scan asks again.')
             except Exception as e:
                 log_crash('scan worker')
                 prog['failed'] = True
@@ -1202,13 +1237,15 @@ ConvertTo-Json -Compress -InputObject $o
                     self.scan_cancel = None
                     self.state['last_scan'] = {'when': now_iso(), 'files': len(files), 'counts': counts, 'label': label,
                                                'stopped': cancel.is_set(), 'errors': prog['errors'],
+                                               'folders_unread': len(prog['unread']),
                                                'failed': prog['failed'], 'scanned': prog['scanned']}
                 self._save_state()
                 if was_paused:
                     self.emit('scan_paused', paused=False)
                 P.background_thread(False)
                 self.emit('scan_done', counts=counts, files=len(files), seconds=secs, stopped=cancel.is_set(),
-                          kind=kind, scanned=prog['scanned'], errors=prog['errors'], failed=prog['failed'])
+                          kind=kind, scanned=prog['scanned'], errors=prog['errors'], failed=prog['failed'],
+                          folders_unread=len(prog['unread']))
 
         threading.Thread(target=work, name='scan', daemon=True).start()
         return {'ok': True}
@@ -1251,7 +1288,7 @@ ConvertTo-Json -Compress -InputObject $o
                         paths = fresh(startup_target_paths())
                     else:
                         paths, last = [], 0.0
-                        for p in gather(quick_targets(self.settings), cancel):
+                        for p in gather(quick_targets(self.settings), cancel, prog['unread']):
                             k = os.path.normcase(os.path.normpath(p))
                             if k in seen:
                                 continue
@@ -1424,9 +1461,15 @@ ConvertTo-Json -Compress -InputObject $o
         h = self.state.get('weekly_history')
         return h if isinstance(h, list) else []
 
+    def _weekly_done(self):
+        """The finished weekly checks. One dated later than tomorrow was made while the clock was wrong. It does not
+        count: it would close the weekly check until that day."""
+        limit = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
+        return [r for r in self.weekly_history() if isinstance(r, dict) and r.get('complete') and str(r.get('date') or '') <= limit]
+
     def _weekly_lock(self, now=None):
         """UTC moment the next weekly check opens (Monday 12:00 am after the last finished one), or None."""
-        done = [r for r in self.weekly_history() if r.get('complete')]
+        done = self._weekly_done()
         if not done:
             return None
         r = done[-1]
@@ -1453,7 +1496,7 @@ ConvertTo-Json -Compress -InputObject $o
             age = None
         nxt = self._weekly_lock(now)
         locked = bool(nxt and now < nxt)
-        done = [r for r in hist if r.get('complete')]
+        done = self._weekly_done()
         try:
             done_age = (today - datetime.date.fromisoformat(done[-1]['date'])).days if done else None
         except (KeyError, TypeError, ValueError):
@@ -1557,7 +1600,11 @@ ConvertTo-Json -Compress -InputObject $o
                         c = self.last_check_counts
                         n = c.get('critical', 0) + c.get('high', 0)
                         problems += n
-                        lines.append(f'{label}: ' + (f'{n} serious finding{"s" if n != 1 else ""}' if n else 'no serious findings')
+                        failed = len(self.last_check_failed)
+                        if failed * 2 >= len(CHECKS):               # most of it did not run: this was no system check
+                            complete = False
+                        lines.append(f'{label}: ' + (f'{n} serious finding{"s" if n != 1 else ""}' if n else
+                                                     'did not work' if failed >= len(CHECKS) else 'no serious findings')
                                      + (f', {c["medium"]} to review' if c.get('medium') else '')
                                      + (f' (could not check: {", ".join(self.last_check_failed)})' if self.last_check_failed else ''))
                     elif key == 'intel':
@@ -1920,12 +1967,7 @@ ConvertTo-Json -Compress -InputObject $o
         key = (s.get('mb_key') or '').strip()
         if not s.get('auto_intel', True) or not key:
             return
-        last = E.intel_status().get('checked')
-        try:
-            age = time.time() - datetime.datetime.fromisoformat(last).timestamp() if last else 1e9
-        except ValueError:
-            age = 1e9
-        if age < self.AUTO_INTEL_EVERY:
+        if seconds_since(E.intel_status().get('checked')) < self.AUTO_INTEL_EVERY:
             return
         if P.quiet_now() or P.battery_saver_on() or self.scan_busy or self.daily_running or self.weekly_running:
             return                                   # try again in 2 minutes
@@ -2043,12 +2085,7 @@ ConvertTo-Json -Compress -InputObject $o
         mode = self.settings.get('update_check', 'off')
         if mode not in ('notify', 'auto'):
             return
-        last = self.state.get('update_checked')
-        try:
-            age = time.time() - datetime.datetime.fromisoformat(last).timestamp() if last else 1e9
-        except ValueError:
-            age = 1e9
-        if age < self.AUTO_UPDATE_EVERY:
+        if seconds_since(self.state.get('update_checked')) < self.AUTO_UPDATE_EVERY:
             return
         if P.quiet_now() or P.battery_saver_on() or self.scan_busy or self.daily_running or self.weekly_running:
             return                                   # try again in 2 minutes
@@ -3234,27 +3271,57 @@ def lock_window(window, html_fallback):
 
 
 def tell_outside_changes(core):
-    """Tells the user, once, about files of Ellis's own that something else changed (seal.py)."""
+    """Tells the user, once, about files of Ellis's own that something else changed (seal.py). Also as a Windows
+    notification while the window is not on the screen, and in the protection history: Ellis mostly starts hidden."""
+    said = []
+
+    def tell(text):
+        said.append(text)
+        core.notice('warning', text)
+        P.history_add('warning', 'A file of Ellis\'s own was changed or could not be used', text, path, 'ellis')
     for path, what in seal.take_events():
-        name = os.path.basename(path)
-        if what == 'settings':
+        name, what = os.path.basename(path), what or ''
+        if what == 'settings unread':
+            P.log_event('warning', f'{name} could not be read: another program has it open')
+            tell('Another program has Ellis\'s settings file open, so Ellis started with its standard settings. Nothing '
+                 'in the file is lost. Close Ellis from the tray and open it again.')
+        elif what.startswith('settings damaged'):
+            kept = what.partition('|')[2]
+            P.log_event('warning', f'{name} was damaged and could not be used' + (f'; it was moved to {kept}' if kept else ''))
+            tell('The settings file was damaged, so Ellis started with its standard settings. Check Real-time protection '
+                 'and the switches in Settings.' + (f' The file was kept as {kept}.' if kept else ''))
+        elif what.startswith('lists'):
+            kept = what.partition('|')[2]
+            P.log_event('warning', f'{name} was changed by something other than Ellis; it was not used' + (f' and was moved to {kept}' if kept else ''))
+            tell('The downloaded malware lists were changed by something other than Ellis, so Ellis is not using them. '
+                 'Its built-in lists still work. Update the threat lists in Settings to download them again.')
+        elif what == 'model':
+            P.log_event('warning', f'{name} was changed by something other than Ellis; it was not used')
+            tell('The downloaded detection model was changed by something other than Ellis, so Ellis uses the one it came '
+                 'with. The next check for updates downloads the newer one again.')
+        elif what == 'settings':
             P.log_event('warning', f'{name} was changed by something other than Ellis')
-            core.notice('warning', 'The settings file was changed by something other than Ellis. Ellis is still using '
-                                   'it. Check that Real-time protection and the switches in Settings are the way you left them.')
+            tell('The settings file was changed by something other than Ellis. Ellis is still using it. Check that '
+                 'Real-time protection and the switches in Settings are the way you left them.')
         elif what == 'cache':
             P.log_event('warning', f'{name} was changed by something other than Ellis; it was not used')
         elif what == 'gatekeeper':
             P.log_event('warning', f'{name} was changed by something other than Ellis; its list of allowed programs was not used')
-            core.notice('warning', 'Gatekeeper\'s list was changed by something other than Ellis, so Ellis is not using '
-                                   'its "Allowed by you" programs. It asks again when one of them starts.')
+            tell('Gatekeeper\'s list was changed by something other than Ellis, so Ellis is not using its "Allowed by '
+                 'you" programs. It asks again when one of them starts.')
         else:
             which = 'allow list' if path == E.ALLOW_FILE else 'list of files you restored from quarantine'
             P.log_event('warning', f'{name} was changed by something other than Ellis; it was not used'
                                    + (f' and was moved to {what}' if what else ''))
-            core.notice('warning', f'The {which} was changed by something other than Ellis, so Ellis is not using it. '
-                                   + (f'The changed file was kept as {what}. ' if what else '')
-                                   + ('Allow again, in Ellis, anything that should stay allowed.' if path == E.ALLOW_FILE
-                                      else 'Files you restored earlier may be quarantined again if they match known malware.'))
+            tell(f'The {which} was changed by something other than Ellis, so Ellis is not using it. '
+                 + (f'The changed file was kept as {what}. ' if what else '')
+                 + ('Allow again, in Ellis, anything that should stay allowed.' if path == E.ALLOW_FILE
+                    else 'Files you restored earlier may be quarantined again if they match known malware.'))
+    if said and not core.window_visible():
+        try:
+            P.toast('Ellis: a file of its own was changed', said[0] + (f' (and {len(said) - 1} more)' if len(said) > 1 else ''))
+        except Exception:
+            log_crash('notification')
 
 
 def start_checks(core):
@@ -3319,7 +3386,10 @@ def run_app(tray_mode=False, smoke=False):
             threading.Thread(target=first_requests, name='scan-request', daemon=True).start()
             if P.start_with_windows_value() and not core.settings.get('start_with_windows'):
                 core.settings['start_with_windows'] = True          # the installer set it: show it as on
-                core._save_settings()
+                try:
+                    core._save_settings()
+                except OSError:
+                    log_crash('save settings')                      # nothing below may depend on it
             if FROZEN and core.settings.get('start_with_windows') and P.start_with_windows_value() != launcher_command():
                 try:
                     P.set_start_with_windows(True, launcher_command())      # keep the Run entry pointing at this install

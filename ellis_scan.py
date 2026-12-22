@@ -132,7 +132,7 @@ def _main(argv=None):
         return 2
 
     unread = []
-    files = (f for r in roots for f in E.iter_files(r, unread=unread))
+    files = (f for r in roots for f in E.iter_files(r, unread=unread, picked=True))
     settings = {'defender': False, 'online': False}
     flagged = errors = count = partly = 0
     show_progress = sys.stderr.isatty() and not a.json

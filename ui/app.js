@@ -2157,7 +2157,7 @@ async function runWeekly() {
       h('p', null, 'These run one after the other:'),
       h('ul', { class: 'change-list' }, Object.values(WEEKLY_NAMES).map((t) => h('li', null, t))),
       h('p', null, 'Windows asks for administrator permission to make the restore point. If you say no, everything else still runs.'),
-      h('p', null, 'The clean-up only deletes temporary files that are at least 10 minutes old and not in use. Nothing in your own folders is touched.'),
+      h('p', null, 'The clean-up only deletes temporary files that are at least a day old and not in use. Documents, pictures and other personal files there stay for 30 days. Nothing in your own folders is touched.'),
       h('p', { class: 'mut' }, 'The full scan checks every drive, so this can take an hour or more. It runs at low priority, so you can keep using the PC.'),
     ],
     ok: 'Start weekly check',

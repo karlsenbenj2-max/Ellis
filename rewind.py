@@ -427,40 +427,62 @@ class Vault:
             if locked and os.path.exists(path):
                 os.chmod(path, stat.S_IREAD)
 
+    def _keep(self, path):
+        """Stores what the file holds now, for a restore that has to be undone, and returns its stat (None: there is no
+        file). The caller saves the index before it replaces the file."""
+        st = os.stat(path) if os.path.exists(path) else None
+        if st is not None and st.st_size:
+            # never replaced without a whole copy of what is there now
+            if st.st_size > MAX_FILE:
+                raise ValueError('it is now too large for Rewind to keep a copy of, so it was left as it is')
+            cur = ransom.read_head(path, st.st_size + 1)
+            if cur is None or len(cur) != st.st_size:
+                raise ValueError('what it holds now could not be read, so it was left as it is')
+            self._put(cur)
+            now = self.clock()
+            with self.ilock:
+                e = self.index.setdefault(os.path.normcase(path), {'path': path, 'versions': []})
+                if e['versions']:
+                    e['versions'][-1]['until'] = now
+                e['versions'].append({'sha': sha256(cur), 'size': len(cur), 'mtime_ns': st.st_mtime_ns,
+                                      'taken': now, 'replaced_by_restore': True})
+        return st
+
     def restore(self, items):
-        """Puts back each planned file and checks it. The current (damaged) contents are stored first, so this
-        can be undone. Returns {'ok': [paths], 'failed': [(path, why)]}."""
-        ok, failed = [], []
+        """Puts back each planned file and checks it. The current (damaged) contents are stored first, so this can be
+        undone: all of them, and the index with them on the disk, before the first file is replaced. When Ellis ends in
+        the middle, nothing that was replaced is then unknown to Rewind (it would remove such a copy as left over).
+        Returns {'ok': [paths], 'failed': [(path, why)]}."""
+        ok, failed, ready = [], [], []
         self.restoring.set()
         with self.lock:
             self.restoring.clear()
             for it in items:
+                try:
+                    if not os.path.exists(self._obj(it['sha'])):
+                        raise ValueError('the saved copy is missing')
+                    ready.append((it, self._keep(it['path'])))
+                except Exception as ex:
+                    failed.append((it['path'], str(ex)[:200]))
+            try:
+                self._save()
+            except OSError as ex:
+                why = f'the list of kept copies could not be saved ({ex.strerror or ex}), so nothing was replaced'
+                return {'ok': [], 'failed': failed + [(it['path'], why) for it, st in ready]}
+            for it, st in ready:
                 path = it['path']
                 try:
                     data = self._get(it['sha'])
-                    st = os.stat(path) if os.path.exists(path) else None
-                    if st is not None and st.st_size:
-                        # never replaced without a whole copy of what is there now
-                        if st.st_size > MAX_FILE:
-                            raise ValueError('it is now too large for Rewind to keep a copy of, so it was left as it is')
-                        cur = ransom.read_head(path, st.st_size + 1)
-                        if cur is None or len(cur) != st.st_size:
-                            raise ValueError('what it holds now could not be read, so it was left as it is')
-                        self._put(cur)
-                        now = self.clock()
-                        with self.ilock:
-                            e = self.index.setdefault(os.path.normcase(path), {'path': path, 'versions': []})
-                            if e['versions']:
-                                e['versions'][-1]['until'] = now
-                            e['versions'].append({'sha': sha256(cur), 'size': len(cur), 'mtime_ns': st.st_mtime_ns,
-                                                  'taken': now, 'replaced_by_restore': True})
+                    now = os.stat(path) if os.path.exists(path) else None
+                    if now is not None and (st is None or (now.st_size, now.st_mtime_ns) != (st.st_size, st.st_mtime_ns)):
+                        st = self._keep(path)               # written to since: keep that too
+                        self._save()
                     os.makedirs(os.path.dirname(path), exist_ok=True)
-                    self._replace(path, data, st)
+                    self._replace(path, data, st if now is not None else None)
                     with open(path, 'rb') as f:
                         if sha256(f.read()) != it['sha']:
                             raise ValueError('the restored file did not match its fingerprint')
                     ok.append(path)
                 except Exception as ex:
                     failed.append((path, str(ex)[:200]))
-            self._save()
         return {'ok': ok, 'failed': failed}

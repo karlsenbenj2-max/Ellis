@@ -9,6 +9,7 @@ a shell. Slow work runs in a thread and reports back through the `emit(type, **f
 """
 import os, re, json, stat, time, ctypes, shutil, datetime, tempfile, threading, subprocess, unicodedata
 import elevate as V
+import ransom
 
 NOWIN = 0x08000000                  # CREATE_NO_WINDOW
 BELOW_NORMAL = 0x00004000           # BELOW_NORMAL_PRIORITY_CLASS
@@ -19,7 +20,8 @@ WINGET_SCAN_TIMEOUT = 180
 WINGET_INSTALL_TIMEOUT = 900
 DEVICE_PS_TIMEOUT = 60
 DEVICE_CACHE_SECONDS = 60
-TEMP_MIN_AGE = 600                  # seconds: anything newer may belong to an installer that is running right now
+TEMP_MIN_AGE = 24 * 3600            # seconds: anything newer may belong to a program or installer that is running right now
+TEMP_KEEP_DOCUMENTS = 30 * 86400    # a document opened from a ZIP or an e-mail is edited in this folder: it may be the only copy
 RESTORE_TIMEOUT = 900
 
 RESTORE_DESCRIPTION = 'Ellis restore point'
@@ -449,7 +451,10 @@ def device_items(d, secure_boot, reboot, firewall):
         age = _age_days(up) if up else (float(mp['age']) if isinstance(mp.get('age'), (int, float)) and 0 <= mp['age'] < 100000 else None)
         mode = str(mp.get('mode') or '')
         passive = 'passive' in mode.lower() or (mode and mode.lower() != 'normal')
-        if age is None:
+        if mp.get('av') is False and not other_av:
+            add('defender', 'Defender virus definitions', 'bad', 'Microsoft Defender is switched off, and Windows names no '
+                'other antivirus that is on. Open Windows Security and switch virus protection on.', 'windowsdefender')
+        elif age is None:
             add('defender', 'Defender virus definitions', 'unknown', 'The definitions date could not be read.', 'windowsdefender')
         else:
             when = _when_text(up) if up else f'{int(age)} days ago'
@@ -734,10 +739,12 @@ def temp_measure(root):
 def temp_delete(root, min_age=TEMP_MIN_AGE, cancel=None):
     """Deletes old files under root (the resolved TEMP folder), then the folders left empty. Never follows a link,
     never enters or removes a reparse point (junction, symlink, mount point), skips anything changed or created in
-    the last min_age seconds and anything locked. Returns {'freed', 'deleted', 'skipped', 'folders'}."""
+    the last min_age seconds and anything locked. Documents, pictures and other personal files stay at least
+    TEMP_KEEP_DOCUMENTS. Returns {'freed', 'deleted', 'skipped', 'folders'}."""
     root = os.path.realpath(root)
     rootn = _norm(root).rstrip('\\') + '\\'
     cutoff = time.time() - min_age
+    keep = min(cutoff, time.time() - TEMP_KEEP_DOCUMENTS)
     res = {'freed': 0, 'deleted': 0, 'skipped': 0, 'folders': 0}
 
     def inside(p):
@@ -791,7 +798,7 @@ def temp_delete(root, min_age=TEMP_MIN_AGE, cancel=None):
                 else:
                     empty = False
                 continue
-            if _recent(st, cutoff):
+            if _recent(st, keep if ransom.ext_of(e.name) in ransom.PERSONAL_EXTS else cutoff):
                 res['skipped'] += 1
                 empty = False
                 continue

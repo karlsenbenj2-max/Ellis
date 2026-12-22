@@ -200,6 +200,24 @@ def set_aside(path):
     return dest
 
 
+def read_own(path, wait=2.0):
+    """The text of one of Ellis's own files. A backup or another antivirus may have it open for a moment, so an open
+    that fails is repeated for `wait` seconds. FileNotFoundError: there is none. Any other OSError: it is there but
+    cannot be read now, so the caller must not treat it as empty, and above all not save over it. A mark in front of
+    the text, as Notepad and PowerShell can put there, is not part of it."""
+    end = time.monotonic() + wait
+    while True:
+        try:
+            with open(path, encoding='utf-8-sig') as f:
+                return f.read()
+        except FileNotFoundError:
+            raise
+        except OSError:
+            if time.monotonic() >= end:
+                raise
+            time.sleep(0.1)
+
+
 def note(path, what):
     EVENTS.append((path, what))
 
