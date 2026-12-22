@@ -9,7 +9,7 @@ namespace Ellis.Setup;
 /// <summary>
 /// Ellis.exe is also its own Setup and uninstaller, so a release is one signed-able program:
 ///
-///   Ellis-Setup-1.7.7.exe   (this exe under that name, or Ellis.exe --setup)
+///   Ellis-Setup-1.7.8.exe   (this exe under that name, or Ellis.exe --setup)
 ///       [--silent --accept-terms] [--dir PATH] [--no-shortcuts] [--no-register] [--desktop-shortcut]
 ///       [--autostart] [--launch] [--update]
 ///   Ellis.exe --uninstall [--quiet] [--delete-data] [--delete-quarantine] [--files-only] [--install-dir PATH]
