@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Riza Karlsen
 """Faults found in the review of 1.7.7 in real-time protection, Gatekeeper, Rewind and the ransomware watch: one test
 for each. Throwaway folders and harmless files only; the one program started is Python itself."""
+import ctypes
 import importlib.util
 import json
 import os
@@ -24,6 +25,12 @@ import rewind as RW
 import syscheck as S
 
 ODD = 'odd\ud800name.exe'                       # NTFS allows this; UTF-8 does not
+
+
+def full(p):
+    """The full name of an existing file. %TEMP% can be a short 8.3 name (RUNNER~1 on GitHub's build machines), and
+    Ellis lists a blocked file by its full name."""
+    return os.path.normcase(os.path.realpath(p))
 
 
 class Clock:
@@ -140,9 +147,27 @@ class Gatekeeper(GateBase):
         new = os.path.join(self.tmp, 'other', 'renamed.exe')
         os.replace(self.prog, new)
         self.assertTrue(GK.is_locked(new))                          # Windows moves the entry along with the file
-        self.assertEqual([os.path.normcase(v['path']) for v in GK.locked_files()], [os.path.normcase(new)])
+        self.assertEqual([os.path.normcase(v['path']) for v in GK.locked_files()], [full(new)])
         self.assertEqual(GK.unlock_file(GK.locked_files()[0]['path']), (True, ''))
         self.assertFalse(GK.is_locked(new))
+        self.assertEqual(GK.locked_files(), [])
+
+    def test_a_file_blocked_by_its_short_name_can_be_unblocked_by_its_full_name(self):
+        d = os.path.join(self.tmp, 'a folder with a long name')
+        os.makedirs(d)
+        buf = ctypes.create_unicode_buffer(1024)
+        ctypes.windll.kernel32.GetShortPathNameW(d, buf, 1024)
+        if '~' not in os.path.basename(buf.value):
+            self.skipTest('this drive makes no short names')
+        long, short = os.path.join(d, 'tool.exe'), os.path.join(buf.value, 'tool.exe')
+        os.replace(self.prog, long)
+        self.assertEqual(GK.lock_file(short, {'name': 'tool.exe'}), (True, ''))
+        self.assertTrue(GK.is_locked(long))
+        moved = os.path.join(d, 'renamed.exe')
+        os.replace(long, moved)
+        self.assertEqual([os.path.normcase(v['path']) for v in GK.locked_files()], [full(moved)])
+        self.assertEqual(GK.unlock_file(GK.locked_files()[0]['path']), (True, ''))
+        self.assertFalse(GK.is_locked(moved))
         self.assertEqual(GK.locked_files(), [])
 
     def test_a_blocked_file_that_was_deleted_drops_off(self):
@@ -255,7 +280,7 @@ class Gatekeeper(GateBase):
         d['locks'][GK._key(v['path'])] = v
         GK._save(d)
         got = GK.locked_files()
-        self.assertEqual([(os.path.normcase(x['path']), x.get('missing')) for x in got], [(os.path.normcase(self.prog), None)])
+        self.assertEqual([(os.path.normcase(x['path']), x.get('missing')) for x in got], [(full(self.prog), None)])
         self.assertEqual(GK.unlock_file(got[0]['path']), (True, ''))
         self.assertFalse(GK.is_locked(self.prog))
 
