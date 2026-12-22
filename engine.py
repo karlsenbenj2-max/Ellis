@@ -1301,7 +1301,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-22.5'          # bump whenever detection rules change
+RULES_REV = '2026-12-22.6'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -1877,6 +1877,7 @@ def analyze_pe(r, m, size, truncated=False):
         end = m.find(b'\x00', off, min(len(m), off + mx)) if hasattr(m, 'find') else -1
         return bytes(m[off:end if end != -1 else off + mx])
 
+    host = host and b'DotNetRuntimeInfo' in export_names(m, dirs[0][0], rva2off, cstr)
     funcs, dlls, left = set(), [], IMPORTS_MAX
     try:
         off = rva2off(dirs[1][0]) if dirs[1][0] else None
@@ -2267,8 +2268,9 @@ CLICKFIX_RULE = SCRIPT_RULES[12][2]
 # counted once.
 _C = (40000, 'any')                             # longer than any command line Windows can start
 _CERT_DL = _DASH + r'(urlcache|verifyctl)\b'
-# an address to download from: not Windows' own list of trusted roots, and not the "delete" that empties the cache
-_CERT_URL = r'\b(?:https?|ftp)://(?!ctldl\.windowsupdate\.com/)[^\s"\']++["\']?+(?!\s+delete\b)'
+# an address to download from: not Windows' own list of trusted roots, and not the "delete" that empties the cache (as
+# the last word: a file to save to can be called delete.txt)
+_CERT_URL = r'\b(?:https?|ftp)://(?!ctldl\.windowsupdate\.com/)[^\s"\']++["\']?+(?!\s+["\']?delete["\']?\s*(?:$|[&|<>)"\']))'
 _TASK, _TASK_SET = r'\bschtasks\b', r'[-/](create|change)\b'
 COMMAND_RULES = [
     (25, 'uses certutil, a Windows tool for certificates, to download a file', (
@@ -2409,11 +2411,18 @@ def analyze_script_text(r, t, prefix=''):
 _QUOTED_EXE = re.compile(r'"(?:[^"\n]*\\)?([\w.-]+)\.exe"')
 
 
+_INNER_QUOTES = re.compile(r'(?<=[\w./:\\-])"+(?=[\w./:\\-])')
+_SLASHED_PATH = re.compile(r'(?:\b[a-z]:|%\w+%)[\\/][^\s"\'<>|]*')
+
+
 def analyze_command(r, cmd):
     """Rates the command line of a running program or a start-up entry. A tool started with its whole path in quotes
-    ("C:\\Windows\\System32\\mshta.exe" ...) is rated like its plain name, which is how the rules are written."""
+    ("C:\\Windows\\System32\\mshta.exe" ...) is rated like its plain name, which is how the rules are written. The
+    same for what Windows reads the same way: quotes in the middle of a word, and C:/folder/file."""
     t = str(cmd or '').lower()
-    for x in dict.fromkeys((t, _QUOTED_EXE.sub(r'\1.exe', t))):          # (a reason found in both counts once: add)
+    plain = _QUOTED_EXE.sub(r'\1.exe', t)
+    same = _SLASHED_PATH.sub(lambda m: m.group(0).replace('/', '\\'), _INNER_QUOTES.sub('', plain))
+    for x in dict.fromkeys((t, plain, same)):                           # (a reason found in several counts once: add)
         analyze_script_text(r, x)
         for pts, why, rx in COMMAND_RULES:
             if rule_hit(rx, x):
@@ -3429,11 +3438,14 @@ ENGINE_NORMAL = {'can write code into other running programs (process injection)
                  'checks whether it is being watched by analysis tools'}
 
 
+DOTNET_HOST_MIN = 6 * MB                        # the real ones are 8 to 10 MB: they hold the whole .NET runtime
+
+
 def dotnet_empty_host(m, end_img, size):
     """True for Microsoft's .NET single-file host before an app is put into it (singlefilehost.exe in the .NET SDK,
     which Microsoft does not sign): the marker is there, the place for the app's position is still zero, and nothing
-    follows the program."""
-    if not end_img or size != end_img:
+    follows the program. The marker is 32 bytes that anyone can copy, so the size has to fit too."""
+    if not end_img or size != end_img or size < DOTNET_HOST_MIN:
         return False
     i = m.find(DOTNET_BUNDLE_SIG, 0, end_img)
     return i >= 8 and bytes(m[i - 8:i]) == bytes(8)
@@ -4421,24 +4433,21 @@ def asar_files(data):
                 if len(out) + len(todo) > ASAR_FILES:
                     return None
         return out
-    except (struct.error, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+    except (struct.error, ValueError, OverflowError, TypeError, KeyError, AttributeError, RecursionError):
         return None
 
 
 def analyze_asar(r, data, size, ctx, depth):
     """An Electron archive on its own: the signs in its code, and the programs and archives packed in it."""
-    code, members, skipped = AppCode(), [], 0
-    if not code.feed(data, ctx):
+    code, members, skipped, files = AppCode(), [], 0, asar_files(data)
+    if not feed_archive(code, data, ctx, files):
         incomplete(r, 'the time ran out before all of this app\'s code was read')
-    files = asar_files(data)
     if len(data) < size:
         incomplete(r, f'only the first {human(len(data))} of this app\'s code was checked')
     elif files is None:
         incomplete(r, 'the list of files in this Electron archive could not be read')
     for name, off, n in files or []:
         ext = ext_of(name)
-        if ext == 'jsc' and n >= 1024:
-            code.compiled = code.compiled or name
         if n < 64 or not (is_program_start(bytes(data[off:off + 20])) or ext in INTERESTING_EXT - WEB - {'js', 'mjs'}):
             continue
         if off + n > len(data):
@@ -4463,37 +4472,51 @@ def analyze_asar(r, data, size, ctx, depth):
 
 
 def app_code_places(exe):
-    """Where an Electron program finds its code: ([archives], [folders]). That is the folder "resources" next to it,
-    or, as in VS Code, in a folder next to it that is named after the version."""
+    """The folders "resources" an Electron program can take its code from: the one next to it and, as in VS Code, those in
+    folders next to it that are named after a version. All of them: which one is used is up to the program."""
     top = os.path.dirname(exe)
-    res = os.path.join(top, 'resources')
     try:
-        if not os.path.isdir(res):
-            subs = [d for d in os.listdir(top) if _APP_VERSION_DIR.fullmatch(d) and os.path.isdir(os.path.join(top, d, 'resources'))]
-            if not subs:
-                return [], []
-            res = os.path.join(top, max(subs, key=lambda d: os.stat(os.path.join(top, d)).st_mtime_ns), 'resources')
-        names = sorted(os.listdir(res))
+        versions = sorted(d for d in os.listdir(top) if _APP_VERSION_DIR.fullmatch(d))
     except OSError:
-        return [], []
-    paths = [(n.lower(), os.path.join(res, n)) for n in names if n.lower() == 'app' or n.lower().endswith(('.asar', '.asar.unpacked'))]
-    return ([p for n, p in paths if n.endswith('.asar') and os.path.isfile(p)],
-            [p for n, p in paths if not n.endswith('.asar') and os.path.isdir(p)])
+        versions = []
+    return [p for p in (os.path.join(top, d, 'resources') for d in ['', *versions]) if os.path.isdir(p)]
 
 
-def _app_folder_files(folder):
-    for d, dirs, files in os.walk(folder):
-        dirs.sort()
-        for f in sorted(files):
-            yield os.path.join(d, f)
+def _app_files(places, limit):
+    """(files, whole): the files in these folders with their subfolders. whole is False when that is not all: more than
+    limit, a folder that cannot be listed, or a link to another folder. Links are not followed, since two of them that
+    point back never end."""
+    files, whole, folders, todo = [], True, 0, places[::-1]
+    while todo:
+        folders += 1
+        if len(files) > limit or folders > limit:
+            return files, False
+        try:
+            with os.scandir(todo.pop()) as it:
+                rows = sorted(it, key=lambda e: e.name)
+        except OSError:
+            whole = False
+            continue
+        subs = []
+        for e in rows:
+            try:
+                if e.is_symlink() or e.is_junction():
+                    whole = False
+                elif e.is_dir(follow_symlinks=False):
+                    subs.append(e.path)
+                else:
+                    files.append(e.path)
+            except OSError:
+                whole = False
+        todo += subs[::-1]
+    return files, whole
 
 
 def app_code_keys(exe):
     """One short text for all files of an Electron program's code as they are now (path and _cache_key), or None when
-    they are too many to keep track of."""
-    archives, folders = app_code_places(exe)
-    files = archives + list(itertools.islice((f for d in folders for f in _app_folder_files(d)), APP_KEYS + 1))
-    if len(files) > APP_KEYS:
+    they are too many to keep track of or not all can be seen."""
+    files, whole = _app_files(app_code_places(exe), APP_KEYS)
+    if not whole or len(files) > APP_KEYS:
         return None
     try:
         return hashlib.sha256(repr([(p, _cache_key(os.stat(p), p)) for p in files]).encode('utf-8', 'replace')).hexdigest()
@@ -4504,70 +4527,151 @@ def app_code_keys(exe):
 def app_code_stamp(exe):
     """A short text that changes with the code an Electron program starts with; '' for a program without any. Used for
     every program that starts, so of a folder only the file that starts the app and the one that names it are taken."""
-    archives, folders = app_code_places(exe)
-    for d in folders:
-        if os.path.basename(d).lower() == 'app':
-            main = 'index.js'
-            try:
-                with open(os.path.join(d, 'package.json'), encoding='utf-8') as f:
-                    main = str(json.loads(f.read(MB)).get('main') or main)
-            except (OSError, ValueError, AttributeError, RecursionError):
-                pass
-            archives += [os.path.join(d, 'package.json'), os.path.join(d, main), os.path.join(d, main + '.js')]
     out = []
-    for p in archives:
+    for res in app_code_places(exe):
         try:
-            out.append((p, _cache_key(os.stat(p), p)))
-        except (OSError, ValueError):
-            pass
+            paths = [os.path.join(res, n) for n in sorted(os.listdir(res))[:200]]
+        except OSError:
+            continue
+        for d in paths[:]:
+            if (d.lower().endswith('.asar') or os.path.basename(d).lower() == 'app') and os.path.isdir(d):
+                main = 'index.js'
+                try:
+                    with open(os.path.join(d, 'package.json'), encoding='utf-8') as f:
+                        main = str(json.loads(f.read(MB)).get('main') or main)
+                except (OSError, ValueError, AttributeError, RecursionError):
+                    pass
+                # The app wrote this name. A path on another computer must not make Ellis contact it.
+                main = os.path.normpath(os.path.join(d, main))
+                paths += [os.path.join(d, 'package.json')] + ([main, main + '.js'] if main.startswith(res + os.sep) else [])
+        for p in paths:
+            try:
+                out.append((p, _cache_key(os.stat(p), p)))
+            except (OSError, ValueError):
+                pass
     return hashlib.sha1(repr(out).encode('utf-8', 'replace')).hexdigest()[:16] if out else ''
+
+
+_UTF16_MARKS = b'\xff\xfe', b'\xfe\xff'
+
+
+def _as_utf8(data):
+    """A page may be written in UTF-16, where every other byte of a word is zero."""
+    return data.decode('utf-16', 'replace').encode('utf-8', 'replace') if data[:2] in _UTF16_MARKS else data
+
+
+def feed_archive(code, data, ctx, files):
+    """Feeds an Electron archive to AppCode: as it is, and once more what is written in UTF-16. False when the time ran
+    out."""
+    if not code.feed(data, ctx):
+        return False
+    for name, off, n in files or []:
+        ext = ext_of(name)
+        if ext == 'jsc' and n >= 1024:
+            code.compiled = code.compiled or name
+        if ext in APP_CODE_EXT and bytes(data[off:off + 2]) in _UTF16_MARKS and \
+                not code.feed(_as_utf8(bytes(data[off:off + min(n, 64 * MB)])), ctx):
+            return False
+    return True
+
+
+ADDONS, ADDON_SECONDS = 40, 15
+
+
+class AddOns:
+    """The programs an Electron app loads into itself. They are DLLs, mostly named .node; whatever its name, such a file
+    has one of these marks. Other DLLs and programs that come with an app are checked where they are used."""
+    MARKS = b'napi_register_module', b'node_register_module'
+
+    def __init__(self, ctx):
+        self.ctx, self.end = ctx, min(ctx['deadline'], time.time() + ADDON_SECONDS)
+        self.done, self.missed, self.risky = 0, 0, []
+
+    def look(self, name, body, size, path=None):
+        if ext_of(name) != 'node' and not any(x in body for x in self.MARKS):
+            return
+        if self.done >= ADDONS or time.time() > self.end:
+            self.missed += 1
+            return
+        self.done += 1
+        sub = new_result(path or name, size)
+        sub['sha256'] = hashlib.sha256(body).hexdigest()
+        analyze_blob(sub, os.path.basename(name), body, self.ctx, 1, size=size)
+        finalize(sub)
+        if sub['score'] >= 45 and path:
+            for sig in check_signatures([path]).values():
+                apply_signature(sub, *sig)
+            finalize(sub)
+        if sub['score'] >= 45:
+            self.risky.append((name, sub))
+
+    def reasons(self, r, code):
+        """An add-on that rates High by itself counts. As inside an archive (merge_members), what it "could do" adds 19
+        points at most. A signature on the program says nothing about its add-ons."""
+        soft = 19
+        for name, sub in sorted(self.risky, key=lambda x: -x[1]['score'])[:3]:
+            code.sha.update(sub['sha256'].encode())
+            pts = sub['score'] * 0.9
+            if not (sub['known_malware'] or sub['bomb'] or any(h and p > 0 for p, t, h in sub['reasons'])):
+                pts = min(pts, soft)
+                soft -= pts
+            if pts > 0:
+                why = max(sub['reasons'], key=lambda x: x[0])[1]
+                add(r, pts, f'its own code has the add-on "{name[-60:]}" ({sub["level"]}): {why}', True)
+                r['app_code'] += pts
+            r['known_malware'] = r['known_malware'] or sub['known_malware']
 
 
 def electron_checks(r, path, ctx):
     """The code next to an Electron program on the disk. Its signs are added to the program: that is what runs it."""
     r['app_keys'] = app_code_keys(path)                 # before reading: see cache_put
-    archives, folders = app_code_places(path)
-    code, unread, files = AppCode(), 0, []
-    for p in archives:
-        try:
-            with open_shared(p) as f:
-                if os.fstat(f.fileno()).st_size:
-                    with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
-                        unread += not code.feed(m, ctx)
-                        jsc = next((x for x, _, k in asar_files(m) or [] if ext_of(x) == 'jsc' and k >= 1024), '')
-                        code.compiled = code.compiled or jsc
-        except (OSError, ValueError):
-            unread += 1
-    for d in folders:
-        files += itertools.islice(_app_folder_files(d), APP_FILES + 1 - len(files))
-    if len(files) > APP_FILES:
-        unread += 1
-    files.sort(key=lambda p: ext_of(p) not in APP_CODE_EXT)
+    places = app_code_places(path)
+    files, whole = _app_files(places, APP_FILES)
+    code, addons, unread, used = AppCode(), AddOns(ctx), int(not whole), set()
+    files.sort(key=lambda p: (ext_of(p) != 'asar', ext_of(p) not in APP_CODE_EXT))
     for p in files[:APP_FILES]:
         ext = ext_of(p)
         if ctx['deadline'] < time.time() or code.size > APP_READ:
             unread += 1
             break
+        res = next(d for d in places if p.startswith(d + os.sep))
+        short = os.path.join('resources', p[len(res) + 1:])
         try:
             with open_shared(p) as f:
-                head = f.read(1024)
-                if ext == 'jsc' and len(head) == 1024:
-                    code.compiled = code.compiled or os.path.basename(p)
-                if ext not in APP_CODE_EXT and b'\0' in head:
-                    continue                            # a picture, a font, a program: Node cannot run it as code
                 n = os.fstat(f.fileno()).st_size        # (read(64 MB) would set aside 64 MB for every small file)
-                unread += not code.feed(head + f.read(max(0, min(n, 64 * MB) - len(head))), ctx)
-                unread += n > 64 * MB
+                if ext == 'asar' and n:
+                    with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+                        packed = asar_files(m)
+                        unread += (packed is None) + (not feed_archive(code, m, ctx, packed))
+                        for name, off, k in packed or []:
+                            if k >= 64 and m[off:off + 2] == b'MZ' and ext_of(name) != 'exe':
+                                addons.look(f'{short}\\{name}', bytes(m[off:off + min(k, 64 * MB)]), k)
+                elif ext != 'asar':
+                    head = f.read(1024)
+                    if head[:2] == b'MZ':
+                        if ext != 'exe':
+                            addons.look(short, head + f.read(max(0, min(n, 64 * MB) - len(head))), n, p)
+                        continue
+                    if ext == 'jsc' and len(head) == 1024:
+                        code.compiled = code.compiled or os.path.basename(p)
+                    if ext not in APP_CODE_EXT and b'\0' in head and head[:2] not in _UTF16_MARKS:
+                        continue                        # a picture, a font: Node cannot run it as code
+                    unread += not code.feed(_as_utf8(head + f.read(max(0, min(n, 64 * MB) - len(head)))), ctx)
+                    unread += n > 64 * MB
         except (OSError, ValueError):
             unread += 1
-    places = [os.path.join('resources', os.path.basename(p)) for p in archives + folders]
-    if not places:
+            continue
+        used.add('\\'.join(short.split('\\')[:2]))
+    if not used:
         r['details']['app code'] = 'none found next to this program'
+        incomplete(r, 'this app\'s own code was not found, so Ellis cannot say what the app does')
         return
-    r['details']['app code'] = f'{", ".join(places[:4])} ({human(code.size)} read)'
-    if unread:
+    used = sorted(used, key=lambda x: (x.lower() not in ('resources\\app', 'resources\\app.asar'), '.asar' not in x.lower(), x))
+    r['details']['app code'] = f'{", ".join(used[:4])}{" and more" if len(used) > 4 else ""} ({human(code.size)} read)'
+    if unread or addons.missed:
         incomplete(r, 'not all of this app\'s own code could be read')
-    app_code_reasons(r, code, f'its own code ({places[0]})')
+    app_code_reasons(r, code, f'its own code ({used[0]})')
+    addons.reasons(r, code)
     if r['app_code'] >= 20 and r['sha256']:
         r['allow_id'] = hashlib.sha256(f'{r["sha256"]} {code.sha.hexdigest()}'.encode()).hexdigest()
 
@@ -4715,6 +4819,13 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         pass
 
 
+def scanner_failed(r, e):
+    """The scanner itself stumbled over this file. That says nothing good about the file: 'crashed' tells Gatekeeper to
+    ask instead of letting the program go."""
+    r['error'], r['crashed'] = f'scanner error: {e.__class__.__name__}: {str(e)[:120]}', True
+    incomplete(r, 'Ellis could not finish checking this file')
+
+
 def analyze_file(path, ctx=None):
     """Static analysis of one file on disk (no signature/Defender/online yet)."""
     ctx = ctx or new_ctx()
@@ -4755,8 +4866,10 @@ def analyze_file(path, ctx=None):
         r['error'] = 'in use, or your Windows account may not read it'
     except FileNotFoundError:
         r['error'] = 'the file disappeared while being scanned (possibly removed by your antivirus)'
-    except (OSError, ValueError) as e:
+    except OSError as e:
         r['error'] = str(e)[:200]
+    except ValueError as e:
+        scanner_failed(r, e)
     if attrs & 0x2 and (r['kind'] in ('pe', 'script', 'lnk') or ext_of(path) in DANGEROUS):
         add(r, 8, 'is a hidden file')
     location_checks(r, path)
@@ -5213,6 +5326,7 @@ def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40
         ctx = new_ctx()
         ctx['cancel'] = cancel
         ctx['aegis'] = bool(settings.get('aegis', True))
+        st = None
         try:
             r, st = clean_result_cached(p, gen)
             if r is None:
@@ -5221,11 +5335,13 @@ def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40
                 r = analyze_file(p, ctx)
         except (RecursionError, MemoryError) as e:
             r = new_result(p)                   # nested or expanded so far the scanner ran out: never "low risk"
-            r['error'] = f'scanner error: {e.__class__.__name__}'
+            r['error'], r['crashed'] = f'scanner error: {e.__class__.__name__}', True
             bomb(r, 'nests or expands so far that the scanner had to stop')
         except Exception as e:
             r = new_result(p)
-            r['error'] = f'scanner error: {e.__class__.__name__}: {str(e)[:120]}'
+            scanner_failed(r, e)
+            if st is not None:                      # (worked out before the check began, for the allow list)
+                r['sha256'], r['sha1'], r['md5'] = cache_get(p, st, 'h') or ('', '', '')
         batch_items.append(r)
         done += 1
         if progress:

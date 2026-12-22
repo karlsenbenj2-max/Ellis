@@ -172,6 +172,27 @@ def _png(r):
 
 
 _JPG_FF = re.compile(rb'\xff+([^\xff])')
+_JPG_PARTS = {0xC4, 0xCC, 0xDA, 0xDB, 0xDC, 0xDD, 0xFE, *range(0xE0, 0xF0)}  # between the scans of one picture
+
+
+def _jpg_ends(r, pos, stop):
+    """Follows the picture's data from pos on: True when it comes to its own end before stop, False when something else
+    comes first, None when it did not find out."""
+    r.left += OUT_MAX                       # (only for a file that already looks damaged: few of them)
+    while pos < stop:
+        b = r.at(pos, 1 << 20)
+        if len(b) < 64:
+            return None
+        skip = 0
+        for x in _JPG_FF.finditer(b, 0, len(b) - 3):
+            mark, at = x[1][0], x.end()
+            if at <= skip or not mark or 0xD0 <= mark <= 0xD7:
+                continue
+            if mark not in _JPG_PARTS:
+                return mark == 0xD9
+            skip = at + struct.unpack('>H', b[at:at + 2])[0]
+        pos += max(len(b) - 4, skip)
+    return None
 
 
 def _jpg(r):
@@ -193,8 +214,10 @@ def _jpg(r):
     else:
         return ''
     # The picture itself. In it, FF is followed by 00 or a restart mark; anything else is a mark, and those are few.
+    # Behind its end there may be anything: phones put a short film there.
     bad = 0
     room = r.size - pos
+    start = pos + 2 + struct.unpack('>H', h[2:])[0]
     for share in (0.0, 0.05, 0.2, 0.4, 0.6, 0.8):
         b = r.at(pos + 12 + int(room * share), 16384)
         after = [x[0] for x in _JPG_FF.findall(b)]
@@ -203,6 +226,8 @@ def _jpg(r):
             break                                           # the end of the picture; what follows may be a film or anything
         if len(after) >= 20 and wrong > len(after) * 0.5:
             bad += 1
+            if bad == 1 and _jpg_ends(r, start, pos + 12 + int(room * share) + 16384):
+                break
             if bad == 2 or not share:
                 return 'a part of it is overwritten'
     return ''

@@ -228,6 +228,7 @@ class Detector:
         self.gone = {}                      # path -> (time, path): personal files that were deleted or renamed
         self.fresh = {}                     # path -> (time, path): new files whose name says nothing
         self.copies = {}                    # photo.jpg -> (time, photo.jpg.locked), while photo.jpg is still there
+        self.back = {}                      # path -> (time, path, itself): written again after it, or one of its kind, vanished
         self.lock = threading.Lock()
 
     @staticmethod
@@ -243,7 +244,7 @@ class Detector:
         self.hits = [h for h in self.hits if now - h[0] <= WINDOW]
         self.samples = [t for t in self.samples if now - t <= WINDOW]
         self.notes = {d: v for d, v in self.notes.items() if now - v[0] <= WINDOW * 4}
-        for box, keep in ((self.gone, PAIR), (self.fresh, PAIR), (self.copies, PAIR), (self.damaged, DAY)):
+        for box, keep in ((self.gone, PAIR), (self.fresh, PAIR), (self.copies, PAIR), (self.back, PAIR), (self.damaged, DAY)):
             while box:                                          # oldest first
                 k = next(iter(box))
                 if now - box[k][0] <= keep and len(box) <= LATER_MAX:
@@ -264,6 +265,11 @@ class Detector:
             return False
         return time.time() - getattr(st, 'st_birthtime', st.st_ctime) > DAY
 
+    def _was_there(self, path):
+        """An old file, or one that was put in the place of a file that had been there."""
+        k = path.lower()
+        return k in self.gone or k in self.back and self.back[k][2] or self._old(path)
+
     def _damaged(self, now, path, why, certain):
         self.hits.append((now, path, why))
         if certain:
@@ -280,12 +286,25 @@ class Detector:
                 if any(w in head for w in NOTE_WORDS):
                     self.notes[os.path.dirname(path).lower()] = (now, path)
             elif ext_of(path) in PERSONAL_EXTS or original_of(path).lower() in self.gone:
+                self._returned(now, path)
                 self._start(now, path)
             elif original_of(path):
                 self._put(self.copies, original_of(path), (now, path))
             elif ext_of(path) not in TOOL_ENDS and not name.startswith('~'):
                 self._put(self.fresh, path, (now, path))
             self._check(now)
+
+    def _returned(self, now, path):
+        """A file that is written again did not vanish. A program that keeps the last few of its files (a game its saves,
+        each with a picture) deletes the oldest and writes a new one: then one of the same kind has come for it."""
+        k = path.lower()
+        if k in self.back or not self.gone:
+            return
+        was = k if k in self.gone else next((g for g in self.gone if ext_of(g) == ext_of(k) and
+                                             os.path.dirname(g) == os.path.dirname(k)), None)
+        if was and (was == k or not looks_encrypted(path, self.read(path))):
+            del self.gone[was]
+            self._put(self.back, path, (now, path, was == k))
 
     def _start(self, now, path):
         first = original_of(path)
@@ -294,7 +313,7 @@ class Detector:
             self.samples.append(now)
             why = looks_encrypted(path, self.read(path), ext_of(first) if first else None)
         if why:
-            self._damaged(now, path, why, bool(first) or self._old(path))
+            self._damaged(now, path, why, bool(first) or self._was_there(path))
             self.later.pop(path, None)
         elif len(self.later) < LATER_MAX:
             self.later[path] = now
@@ -307,11 +326,16 @@ class Detector:
             self.fresh.pop(path.lower(), None)
             self.later.pop(path, None)
             if ext_of(path) in PERSONAL_EXTS:
-                self._put(self.gone, path, (now, path))
-                copy = self.copies.pop(path.lower(), None)
-                if copy:                                        # the original went once its copy was ready
-                    self._start(now, copy[1])
-                    self._check(now)
+                self._left(now, path)
+                self._check(now)
+
+    def _left(self, now, path):
+        """A personal file is no longer there under its name."""
+        self.back.pop(path.lower(), None)
+        self._put(self.gone, path, (now, path))
+        copy = self.copies.pop(path.lower(), None)
+        if copy:                                                # the original went once its copy was ready
+            self._start(now, copy[1])
 
     def look_inside(self, seconds=0.5):
         """Checks what has been left alone for a moment: files further in, and new files that may be the encrypted copy
@@ -338,7 +362,7 @@ class Detector:
     def _inside(self, path):
         first = original_of(path)
         try:
-            if getattr(os.stat(path), 'st_file_attributes', 0) & OFFLINE or not (first or self._old(path)):
+            if getattr(os.stat(path), 'st_file_attributes', 0) & OFFLINE or not (first or self._was_there(path)):
                 return ''
         except OSError:
             return ''
@@ -373,7 +397,7 @@ class Detector:
             self._prune(now)
             self.later.pop(old, None)
             if ext_of(old) in PERSONAL_EXTS:
-                self._put(self.gone, old, (now, old))
+                self._left(now, old)
             if added_ending(os.path.basename(old), os.path.basename(new)) and ext_of(new) not in BACKUP_ENDS:
                 self.hits.append((now, new, 'a file was renamed with a new ending added'))
             self._check(now)
@@ -381,11 +405,12 @@ class Detector:
     def _check(self, now):
         if now - self.last_alarm < COOLDOWN:
             return
-        if len({p.lower() for t, p, w in self.hits}) >= TRIGGER:
+        files = {p.lower(): p for t, p, w in self.hits}         # (one file can be reported several times)
+        if len(files) >= TRIGGER:
             reasons = sorted({w for t, p, w in self.hits})
             self.last_alarm = now
-            self.alarm(f'{len(self.hits)} of your files were changed in a way ransomware changes them, '
-                       f'within {int(WINDOW)} seconds', reasons, [p for t, p, w in self.hits][:20])
+            self.alarm(f'{len(files)} of your files were changed in a way ransomware changes them, '
+                       f'within {int(WINDOW)} seconds', reasons, list(files.values())[:20])
             self.hits, self.damaged = [], {}
         elif self._slow() >= SLOW_TRIGGER:
             rows = list(self.damaged.values())

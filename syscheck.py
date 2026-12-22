@@ -149,7 +149,7 @@ def _path_cmd(h, want_cmd, k32=k32, ntdll=ntdll):
     if want_cmd:
         need = ctypes.c_ulong(0)
         ntdll.NtQueryInformationProcess(h, 60, None, 0, ctypes.byref(need))         # ProcessCommandLineInformation
-        if 0 < need.value < 65536:
+        if 0 < need.value < 70000:                     # 32,766 letters and what Windows puts around them
             b = ctypes.create_string_buffer(need.value)
             if ntdll.NtQueryInformationProcess(h, 60, b, need, ctypes.byref(need)) == 0:
                 ln = struct.unpack_from('<H', b.raw, 0)[0]

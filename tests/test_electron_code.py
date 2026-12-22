@@ -80,7 +80,7 @@ class Base(unittest.TestCase):
 class Signs(Base):
     def test_a_harmless_app_is_rated_as_before(self):
         bare, app = self.app(), self.app(HARMLESS)
-        self.assertEqual((app['score'], app['app_code']), (bare['score'], 0), app['reasons'])
+        self.assertEqual((app['score'], app['app_code']), (bare['score'] - 8, 0), app['reasons'])   # 8: no code found
         self.assertIn('app.asar', app['details']['app code'])
         self.assertIn('none found', bare['details']['app code'])
 

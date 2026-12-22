@@ -4,6 +4,19 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-22.6
+
+**Ways around the checks, found in a review and closed.** Ordinary files and commands are rated as before.
+
+- **An Electron app's own code** is now found wherever it is in the folder `resources`: also next to `app`, in a folder named like an archive, in every version folder, and in pages written in UTF-16. Before, an empty folder or a list with impossible numbers was enough to keep Ellis from reading it.
+- **Add-ons of an Electron app** (`.node`, or any file built as one) are checked with the app. One that rates High by itself adds up to 19 points, or more when it is known malware.
+- **Code that cannot be read is said.** A folder that cannot be listed, a link to another folder, or an Electron program without any code next to it gives "Could not fully scan" (8 points).
+- **A check that crashed** never reads as a clean result any more, and Gatekeeper asks you instead of letting the program go.
+- **The mark of Microsoft's empty .NET program** excuses a program only when it also has the size and the parts of the real one. The mark alone is 32 bytes that anyone can copy.
+- **Commands written in another way** are read like the usual way: quotes in the middle of a word, `C:/folder/file`, and a download saved under a name that starts with "delete".
+
+The 20 Electron programs and archives on one PC were rated before and after: none changed.
+
 ## 2026-12-22.5
 
 **Command lines of running programs and start-up entries.** Files are rated as before. Three ways of misusing Windows' own tools were missed:

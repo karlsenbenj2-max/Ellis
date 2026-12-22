@@ -511,12 +511,16 @@ class Gate(threading.Thread):
 
         def scan():
             try:
-                box.append(self.shared('scan', it, lambda: self.scan(it['path'], f'Program started (PID {it["pid"]})')))
+                r = self.shared('scan', it, lambda: self.scan(it['path'], f'Program started (PID {it["pid"]})'))
+                why, sha = (r.get('error') or 'scanner error', r.get('sha256')) if r and r.get('crashed') else ('', '')
             except Exception as e:
                 self.log('error', f'gatekeeper scan: {e.__class__.__name__}: {e}')
+                r, why, sha = None, e.__class__.__name__, ''
+            if why and not (r and r.get('level') in LOCK_LEVELS):
                 # not checked is not the same as clean: the user decides
-                box.append({'level': 'high', 'verdict': 'Could not be checked', 'score': 0, 'sha256': '',
-                            'reasons': [(1, f'Ellis could not finish checking this program ({e.__class__.__name__}).')]})
+                r = {'level': 'high', 'verdict': 'Could not be checked', 'score': 0, 'sha256': sha or '',
+                     'reasons': [(1, f'Ellis could not finish checking this program ({why}).')]}
+            box.append(r)
 
         t = threading.Thread(target=scan, name='gatekeeper-scan-file', daemon=True)
         t.start()

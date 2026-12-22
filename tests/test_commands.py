@@ -158,7 +158,7 @@ class ShortLived(unittest.TestCase):
     def monitor(self, w):
         m = P.Monitor.__new__(P.Monitor)
         m.settings, m.checked_exes, m.known_pids, m.commands, m.said = {}, {}, set(), w, []
-        m.say = lambda level, title, detail='', path='', result=None: m.said.append((level, title, detail))
+        m.say = lambda level, title, detail='', *a, **k: m.said.append((level, title, detail))
         return m
 
     def risky(self):

@@ -1455,17 +1455,23 @@ class Monitor(threading.Thread):
             w.stop()
         self.watchers = {}
 
-    def say(self, level, title, detail='', path='', result=None):
+    MANY = 5                                # notifications about different commands of one tool in DEDUP_WINDOW
+
+    def say(self, level, title, detail='', path='', result=None, what=''):
+        """what: the command it is about. The same tool with another command is another finding."""
+        many = False
         if level in ('medium', 'high', 'critical'):
-            if self.dedup.seen(SG.event_key(level, title, path)):
+            key = SG.event_key(level, title, path)
+            if self.dedup.seen((*key, hash(what))):
                 log_event('info', 'repeat, not shown again: ' + title + (f' [{path}]' if path else ''))
                 return
+            many = bool(what) and all(self.dedup.seen((*key, 'shown', i)) for i in range(self.MANY))
         self.emit({'time': datetime.datetime.now().strftime('%H:%M:%S'), 'level': level, 'title': title,
                    'detail': detail, 'path': path, 'result': result})
         log_event(level, title + (f' [{path}]' if path else ''))
         if level in ('medium', 'high', 'critical'):
             history_add(level, title, detail, path, 'real-time')
-        if self.settings.get('notify') and level in ('medium', 'high', 'critical'):
+        if self.settings.get('notify') and level in ('medium', 'high', 'critical') and not many:
             toast(f'Ellis: {level.upper()} risk', title, urgent=level == 'critical')
 
     def scan_one(self, path, why):
@@ -1771,7 +1777,7 @@ class Monitor(threading.Thread):
                 p['path'] = path = path or p['path']
                 p['cmd'] = cmd
                 for f in S.check_process(p, full):
-                    self.say(f['level'], f['title'], f['detail'], f['path'])
+                    self.say(f['level'], f['title'], f['detail'], f['path'], what=cmd if cmd and cmd[:500] in f['detail'] else '')
         finally:
             if path and E.user_writable(path):
                 self.chains.ran(p['pid'], p.get('ppid'), path)
@@ -1796,8 +1802,11 @@ class Monitor(threading.Thread):
             if key in done:                             # a build can run the same command hundreds of times
                 return
             done.add(key)
+            if not p['cmd'] and p['name'].lower() in S.SCRIPT_HOSTS:
+                log_event('info', f'the command of {p["name"]} (PID {p["pid"]}) could not be read, so it was not checked')
             for f in S.check_process(p, {**procs, **parents}):
-                self.say(f['level'], f['title'], f['detail'], f['path'])
+                self.say(f['level'], f['title'], f['detail'], f['path'],
+                         what=p['cmd'] if p['cmd'] and p['cmd'][:500] in f['detail'] else '')
         try:
             E.each(self.commands.take(), one)
         finally:

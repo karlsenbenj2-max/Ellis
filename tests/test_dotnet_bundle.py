@@ -8,6 +8,7 @@ import os
 import struct
 import unittest
 import zlib
+from unittest import mock
 
 from tests import _env
 from tests.test_fp_fixes import pe
@@ -99,6 +100,8 @@ class Bundle(unittest.TestCase):
         r = scan('fake.exe', bytes(data))
         self.assertTrue(any('claims to be made by' in t for t in why(r)), why(r))   # still judged as before
 
+    @mock.patch.object(E, 'DOTNET_HOST_MIN', 0)
+    @mock.patch.object(E, 'export_names', lambda *a: [b'DotNetRuntimeInfo'])
     def test_the_empty_host_from_the_sdk(self):
         """singlefilehost.exe in the .NET SDK was rated Critical 75 (2026-12-22), so Gatekeeper would have stopped it."""
         img, mark = host(), 0x600 + 0x1000
