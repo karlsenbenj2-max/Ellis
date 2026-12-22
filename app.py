@@ -1841,7 +1841,7 @@ ConvertTo-Json -Compress -InputObject $o
         path = E.disk_path(path or '')
         if not path or not os.path.isfile(path):
             return {'ok': False, 'error': 'Only a file that still exists can be allowed.'}
-        sha = (r or {}).get('sha256') or ''
+        sha = E.allow_id(r)
         if not sha:
             # No scan result to take the hash from: work it out now, so the entry allows this content only and not
             # whatever is later saved under the same name.

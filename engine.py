@@ -77,7 +77,7 @@ SCRIPT = set('ps1 psm1 psd1 bat cmd vbs vbe js jse mjs wsf wsh hta py pyw reg ja
 # rules (analyze_launcher_file); they are not "dangerous" types, because an ordinary one is harmless.
 LAUNCHER = set('msc rdp iqy slk application appref-ms jnlp theme diagcab'.split())
 SHORTCUT = set('lnk url website'.split())
-ARCHIVE = set('zip gz tgz bz2 xz txz tar 7z rar cab iso img ima vfd vhd vhdx one eml'.split())
+ARCHIVE = set('zip gz tgz bz2 xz txz tar 7z rar cab iso img ima vfd vhd vhdx one eml asar'.split())
 RAW_DISK_EXT = set('img ima vfd flp dd raw dsk bin'.split())       # names disk-copying tools give a bare disk
 WEB = set('html htm shtml xhtml svg mht mhtml'.split())
 OFFICE = set('doc docm docx dot dotm xls xlsm xlsx xlsb xlt xltm ppt pptm pptx potm rtf'.split())
@@ -259,7 +259,7 @@ def disk_path(path):
 def apply_allow(r):
     if r['level'] == 'clean' or not allow_items():
         return
-    x = allowed_entry(disk_path(r['path']), r.get('sha256'))
+    x = allowed_entry(disk_path(r['path']), allow_id(r))
     if x and x['kind'] == 'folder' and r.get('known_malware'):
         # "Don't warn me about this folder" was never meant for a file that is on a malware list. Only allowing that
         # exact file (by its SHA-256) does that.
@@ -928,7 +928,10 @@ def finalize(r):
     # checked against a revocation list (apply_signature clears 'sig_discount' when it could not)
     if r['signed_valid'] and r.get('sig_discount', True):
         heur *= 0.4 if r.get('trusted_signer') else 0.6
-    s = int(max(0, min(100, round(hard + heur + neg))))
+    # What an Electron app's own code does is in other files. A signature or a known fingerprint speaks for this file
+    # only, so it takes nothing off those points.
+    app = r.get('app_code') or 0
+    s = int(min(100, round(max(0, hard - app + heur + neg)) + app))
     lvl = level_of(s)
     if r['bomb'] and LEVELS.index(lvl) < 2:
         lvl, s = 'high', max(s, 45)
@@ -1010,6 +1013,8 @@ def sniff(data, name=''):
         return 'disk'
     if tar_header(h):
         return 'tar'
+    if h[:4] == b'\x04\0\0\0' and h[16:17] == b'{' and (ext == 'asar' or h[17:].lstrip()[:7] == b'"files"'):
+        return 'asar'
     try:
         if len(data) > 0x8006 and bytes(data[0x8001:0x8006]) in (b'CD001', b'BEA01'):
             return 'iso'
@@ -1284,7 +1289,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-22.3'          # bump whenever detection rules change
+RULES_REV = '2026-12-22.4'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -1313,7 +1318,7 @@ def clean_result_cached(path, gen):
     except OSError:
         return None, None
     v = cache_get(path, st, 'v')
-    if not isinstance(v, dict) or v.get('g') != gen:
+    if not isinstance(v, dict) or v.get('g') != gen or 'w' in v and app_code_keys(path) != v['w']:
         return None, st
     r = new_result(path, st.st_size)
     for k in ('kind', 'score', 'level', 'verdict', 'sha256', 'sha1', 'md5', 'signed_valid', 'signer', 'sig_status',
@@ -1329,13 +1334,15 @@ def clean_result_cached(path, gen):
 
 def remember_clean(r, st, gen, key=None):
     if st is None or r.get('allowed') or r['error'] or r.get('incomplete') or r['level'] != 'low' or r['score'] >= 20 or r['known_malware'] \
-            or r['bomb'] or r['kind'] in ('cloud', '?'):
+            or r['bomb'] or r['kind'] in ('cloud', '?') or r.get('app_keys', 0) is None:
         return
     v = {k: r[k] for k in ('kind', 'score', 'level', 'verdict', 'sha256', 'sha1', 'md5', 'signed_valid', 'signer',
                            'sig_status', 'downloaded', 'company') if r.get(k) not in (None, '', False, 0) or k in ('score', 'level')}
     v['reasons'] = [list(x) for x in sorted(r['reasons'], key=lambda x: -abs(x[0]))[:4]]
     v['details'] = {k: d for k, d in list(r['details'].items())[:4] if isinstance(d, str) and len(d) < 200}
     v['g'], v['t'] = gen, datetime.date.today().isoformat()
+    if 'app_keys' in r:
+        v['w'] = r['app_keys']                  # an Electron app's own code: it can change while the program does not
     cache_put(r['path'], st, 'v', v, key)
 
 
@@ -1911,7 +1918,7 @@ def analyze_pe(r, m, size, truncated=False):
     engine = not is_dll and any(nm == b'CPADinfo' for nm, *_ in secs) and \
         chromium_engine(export_names(m, dirs[0][0], rva2off, cstr), size)
     if engine:
-        d['built on'] = engine
+        d['built on'] = r['engine'] = engine
     for pts, text, names, need in API_RULES:
         if len(anyform & names) >= need:
             if toolkit and text in TOOLKIT_NORMAL:
@@ -3120,7 +3127,7 @@ def analyze_zip(r, src, name, ctx, depth):
     merge_members(r, members)
 
 
-def merge_members(r, members):
+def merge_members(r, members, app=False):
     members.sort(key=lambda m: -m['score'])
     r['members'] = [{'name': m['path'].split('!', 1)[-1], 'score': m['score'], 'level': m['level'],
                      'verdict': m['verdict'], 'why': [t for p, t, h in sorted(m['reasons'], key=lambda x: -x[0])[:4] if p > 0]}
@@ -3128,12 +3135,14 @@ def merge_members(r, members):
     # A program inside an archive cannot have its signature checked, so a real company's DLL looks like any other.
     # Its soft "could do X" signals (imports, packing) add at most 19 points in total - MEDIUM at most. Hard
     # evidence (a disguised program, known malware, a bomb, a rule match) still counts in full.
+    # app: the same for the scripts packed in an Electron app, unless one rates High by itself. Three install scripts
+    # of a well-known test tool made VS Code's own archive Medium.
     soft_left = 19
     for m in members[:3]:
         if m['score'] >= 20:
             why = next((t for p, t, h in sorted(m['reasons'], key=lambda x: -x[0]) if p > 0), '')
             pts = m['score'] * 0.9
-            if m.get('kind') == 'pe' and not (m['known_malware'] or m['bomb'] or any(h for p, t, h in m['reasons'] if p > 0)):
+            if (m.get('kind') == 'pe' or app and m['score'] < 45) and not (m['known_malware'] or m['bomb'] or any(h for p, t, h in m['reasons'] if p > 0)):
                 pts = min(pts, soft_left)
                 soft_left -= pts
             if pts > 0:
@@ -4199,6 +4208,324 @@ MAX_NEST = 4                    # archives inside archives: zip, gz/bz2/xz, tar 
 
 
 SCRIPT_READ = 32 * MB      # scripts are read in 4 MB windows up to this size
+# ----------------------------------------------------------------------------- the code of Electron apps (app.asar)
+# An Electron program is the same browser engine in every app. What the app does is JavaScript next to it, in
+# resources\app.asar or resources\app, and neither the program's signature nor its fingerprint says anything about
+# that code. The whole code is searched for a few words first; only the text around them is given to the script rules.
+# (All script rules on all scripts took 20 to 55 seconds for ordinary apps, while Gatekeeper keeps the program paused.)
+# Harmless apps have one of these signs now and then, so one alone adds little. Together they add a lot.
+APP_PIECE, APP_NEAR_MAX = 16 * MB, 8 * MB
+APP_READ, APP_FILES, APP_KEYS = 512 * MB, 20000, 8000
+_APP_VERSION_DIR = re.compile(r'[0-9a-f]{8,40}|(app-)?\d+(\.\d+)+', re.I)
+ASAR_HEADER, ASAR_FILES = 32 * MB, 200000               # real ones: up to 6 MB and 23,000 files
+APP_CODE_EXT = set('js cjs mjs json html htm jsc'.split())
+_APP_QUOTED = (b'login data', b'local state', b'web data', b'dpapi', b'discordcanary', b'discordptb', b'lightcord',
+               b'discord_desktop_core', b'tdata')        # everyday words: only as a whole name or a part of a path
+_APP_WORDS = (b'cryptunprotectdata', b'os_crypt', b'logins.json', b'key4.db', b'cookies.sqlite', b'network\\cookies',
+              b'network/cookies', b'dqw4w9wgxcq:', b'leveldb', b'telegram desktop', b'wallet.dat', b'exodus.wallet',
+              b'\\exodus\\', b'electrum\\wallets', b'atomic\\local storage', b'ethereum\\keystore',
+              b'local extension settings', b'nkbihfbeogaeaoehlefnkodbefgpgknn', b'bfnaelmomeimhlpmgjnjophhpkkoljpa',
+              b'ibnejdfjmmkpcnlpebklmnkoeoihofec', b'hnfanknocfeofbddgcijnmhnfnkdnaad', b'discord.com/api/webhooks',
+              b'discordapp.com/api/webhooks', b'api.telegram.org/bot')
+_APP_NEAR = (b'mppreference', b'amsiutils', b'amsiinitfailed', b'amsiscanbuffer', b'disableantispyware',
+             b'disablerealtimemonitoring', b'vssadmin', b'shadowcopy', b'bcdedit', b'wbadmin', b'powershell', b'pwsh')
+# (two patterns that each start with fixed letters: as one pattern the search took ten times as long)
+_APP_ESCAPES = re.compile(rb'\\x[0-9a-f]{2}(?:\\x[0-9a-f]{2}){2,}'), re.compile(rb'\\u00[0-9a-f]{2}(?:\\u00[0-9a-f]{2}){2,}')
+_APP_JOINTS = re.compile(r'["\'`,\[\]\s]+')              # spawn('vssadmin', ['delete', 'shadows']) is one command
+_APP_FETCH_RUN = (Near(_DL, (200, 'line'), r'\s\|\s{0,20}(iex|invoke-expression)["\'`\s;)]'),
+                  Near(r'\b(iex|invoke-expression)\s{0,5}[(&"\'$]', (80, 'line'), _DL, (200, 'line'), r'https?:|\$\{'))
+
+
+class AppCode:
+    """Collects the signs in an app's code, fed to it a file or an archive at a time."""
+
+    def __init__(self):
+        self.words, self.near, self.near_left, self.cut = set(), [], APP_NEAR_MAX, False
+        self.scrambled, self.names, self.compiled, self.marks = 0, set(), '', set()
+        self.size, self.sha = 0, hashlib.sha256()
+        self.known = {s: s.encode() for s in IOCS['strings'] | IOCS['domains'] if len(s) >= 10}
+
+    def feed(self, data, ctx=None):
+        """False when the time ran out before all of it was read."""
+        for pos in range(0, len(data), APP_PIECE):
+            if ctx and (time.time() > ctx['deadline'] or ctx.get('cancel') and ctx['cancel'].is_set()):
+                return False
+            raw = bytes(data[pos:pos + APP_PIECE])
+            self.size += len(raw)
+            self.sha.update(raw)
+            t = (bytes(data[max(0, pos - 1024):pos]) + raw).lower().replace(b'\\\\', b'\\')
+            for rx in _APP_ESCAPES:
+                t = rx.sub(self._letters, t)
+            self._search(t)
+        return True
+
+    @staticmethod
+    def _letters(m):
+        s = m.group(0)
+        return bytes.fromhex(s.replace(b'\\u00', b'').replace(b'\\x', b'').decode()).lower()
+
+    def _search(self, t):
+        self.words.update(w for w in _APP_WORDS if w not in self.words and w in t)
+        for w in _APP_QUOTED:
+            if w not in self.words and w in t and any(
+                    x in t for x in (b'"%b"' % w, b"'%b'" % w, b'`%b`' % w, b'\\' + w, b'/' + w)):
+                self.words.add(w)
+        self.marks.update(s for s, b in self.known.items() if b in t)
+        if t.count(b'_0x') >= 100:
+            for m in re.finditer(rb'\b_0x[0-9a-f]{4,6}\b', t):
+                self.scrambled += 1
+                if len(self.names) < 1000:
+                    self.names.add(m.group(0))
+        spots = []
+        for w in _APP_NEAR:
+            i = t.find(w)
+            while i >= 0 and len(spots) < 100000:
+                spots.append(i)
+                i = t.find(w, i + 200)
+        self.cut |= len(spots) >= 100000
+        end = 0
+        for i in sorted(spots):
+            a, b = max(end, i - 300), min(len(t), i + 700)
+            if b <= a:
+                continue
+            if b - a > self.near_left:
+                self.cut = True
+                break
+            self.near.append(('' if a == end and end else '\n') + t[a:b].decode('latin1'))
+            self.near_left -= b - a
+            end = b
+
+    def signs(self):
+        """[(points, text)]"""
+        w, out = self.words, []
+        shown = lambda *names: ', '.join(x.decode().strip('\\/:') for x in names if x in w)
+        chrome_key = w & {b'local state', b'cryptunprotectdata', b'dpapi', b'os_crypt'}
+        cookies = w & {b'network\\cookies', b'network/cookies'}
+        firefox = w & {b'logins.json', b'key4.db', b'cookies.sqlite'}
+        if b'login data' in w and (chrome_key or cookies or b'web data' in w) or cookies and chrome_key or len(firefox) >= 2:
+            out.append((12, 'looks for passwords or cookies saved in browsers ('
+                        + shown(b'login data', b'local state', *sorted(cookies), *sorted(firefox)) + ')'))
+        other = w & {b'discordcanary', b'discordptb', b'lightcord'}
+        if b'dqw4w9wgxcq:' in w or other and w & {b'leveldb', b'discord_desktop_core'} or {b'telegram desktop', b'tdata'} <= w:
+            out.append((12, 'looks for Discord or Telegram logins'))
+        wallets = w & {b'wallet.dat', b'exodus.wallet', b'\\exodus\\', b'electrum\\wallets', b'atomic\\local storage',
+                       b'ethereum\\keystore'}
+        if len(wallets) >= 2 or b'local extension settings' in w and any(len(x) == 32 and x.isalpha() for x in w):
+            out.append((12, 'looks for crypto wallets'))
+        steals = len(out)
+        if w & {b'discord.com/api/webhooks', b'discordapp.com/api/webhooks', b'api.telegram.org/bot'}:
+            out.append((10, 'has a Telegram bot or Discord webhook address (a common way to send away stolen data)'))
+            if steals:
+                out.append((25, 'can send away what it finds there'))
+        near = ''.join(self.near)
+        texts = [near, '\n'.join(_APP_JOINTS.sub(' ', x) for x in near.split('\n'))]
+        for name in ('tries to switch off or blind antivirus', 'deletes backups or restore points (ransomware behaviour)'):
+            pts, rx = next((p, rx) for p, text, rx in SCRIPT_RULES if text == name)
+            if any(rule_hit(rx, x) for x in texts):
+                out.append((pts, name))
+        if any(map(ps_hidden_encoded, texts)):
+            out.append((20, 'starts PowerShell hidden with an encoded command, so what it does cannot be read'))
+        if any(rule_hit(_APP_FETCH_RUN, x) for x in texts):
+            out.append((20, 'has PowerShell download something from the internet and run it'))
+        if self.scrambled >= 200 and len(self.names) >= 30:
+            out.append((10, 'is partly scrambled on purpose, so that it cannot be read'))
+        if self.compiled:
+            out.append((10, f'is partly compiled ("{self.compiled[:60]}"), so Ellis cannot read it'))
+        if self.marks:
+            out.append((45, f'contains a known malware marker ({", ".join(sorted(self.marks)[:3])})'))
+        return out
+
+
+def app_code_reasons(r, code, what):
+    """Adds the signs. They count in full: a signature or a well-known fingerprint belongs to the program file, not to
+    this code (see finalize)."""
+    signs = code.signs()
+    for pts, text in signs:
+        add(r, pts, f'{what} {text}', True)
+    r['app_code'] = sum(p for p, _ in signs)
+    if code.compiled:
+        _incomplete(r, 'part of the app\'s code is compiled')
+    if code.cut:
+        incomplete(r, 'the app\'s code has more commands in it than Ellis checks')
+
+
+def asar_files(data):
+    """[(name, offset, size)] of the files packed in an Electron archive, or None when its list cannot be read."""
+    try:
+        four, outer, inner, length = struct.unpack_from('<4I', data, 0)
+        if four != 4 or not 2 <= length <= min(ASAR_HEADER, len(data) - 16) or inner + 4 != outer or length > inner:
+            return None
+        base, out, todo = 8 + outer, [], [('', json.loads(bytes(data[16:16 + length])))]
+        while todo:
+            pre, node = todo.pop()
+            for name, x in node['files'].items():
+                if 'files' in x:
+                    todo.append((f'{pre}{name}/', x))
+                elif 'offset' in x and not x.get('unpacked'):
+                    off, size = base + int(x['offset']), int(x['size'])
+                    if min(int(x['offset']), size) < 0:
+                        return None
+                    out.append((pre + name, off, size))
+                if len(out) + len(todo) > ASAR_FILES:
+                    return None
+        return out
+    except (struct.error, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        return None
+
+
+def analyze_asar(r, data, size, ctx, depth):
+    """An Electron archive on its own: the signs in its code, and the programs and archives packed in it."""
+    code, members, skipped = AppCode(), [], 0
+    if not code.feed(data, ctx):
+        incomplete(r, 'the time ran out before all of this app\'s code was read')
+    files = asar_files(data)
+    if len(data) < size:
+        incomplete(r, f'only the first {human(len(data))} of this app\'s code was checked')
+    elif files is None:
+        incomplete(r, 'the list of files in this Electron archive could not be read')
+    for name, off, n in files or []:
+        ext = ext_of(name)
+        if ext == 'jsc' and n >= 1024:
+            code.compiled = code.compiled or name
+        if n < 64 or not (is_program_start(bytes(data[off:off + 20])) or ext in INTERESTING_EXT - WEB - {'js', 'mjs'}):
+            continue
+        if off + n > len(data):
+            if len(data) >= size:
+                incomplete(r, 'files in this Electron archive lie outside it')
+            continue
+        if len(members) >= 200 or ctx_expired(ctx):
+            skipped += 1
+            continue
+        body = bytes(data[off:off + min(n, 64 * MB)])
+        ctx['budget'] -= len(body)
+        sub = new_result(r['path'] + '!' + name, n)
+        analyze_blob(sub, name, body, ctx, depth + 1, size=n)
+        finalize(sub)
+        members.append(sub)
+    if skipped:
+        incomplete(r, f'{skipped:,} more programs or scripts inside were not opened (time/size limit)')
+    if files is not None:
+        r['details']['entries'] = f'{len(files):,}'
+    app_code_reasons(r, code, 'this app code')
+    merge_members(r, members, app=True)
+
+
+def app_code_places(exe):
+    """Where an Electron program finds its code: ([archives], [folders]). That is the folder "resources" next to it,
+    or, as in VS Code, in a folder next to it that is named after the version."""
+    top = os.path.dirname(exe)
+    res = os.path.join(top, 'resources')
+    try:
+        if not os.path.isdir(res):
+            subs = [d for d in os.listdir(top) if _APP_VERSION_DIR.fullmatch(d) and os.path.isdir(os.path.join(top, d, 'resources'))]
+            if not subs:
+                return [], []
+            res = os.path.join(top, max(subs, key=lambda d: os.stat(os.path.join(top, d)).st_mtime_ns), 'resources')
+        names = sorted(os.listdir(res))
+    except OSError:
+        return [], []
+    paths = [(n.lower(), os.path.join(res, n)) for n in names if n.lower() == 'app' or n.lower().endswith(('.asar', '.asar.unpacked'))]
+    return ([p for n, p in paths if n.endswith('.asar') and os.path.isfile(p)],
+            [p for n, p in paths if not n.endswith('.asar') and os.path.isdir(p)])
+
+
+def _app_folder_files(folder):
+    for d, dirs, files in os.walk(folder):
+        dirs.sort()
+        for f in sorted(files):
+            yield os.path.join(d, f)
+
+
+def app_code_keys(exe):
+    """One short text for all files of an Electron program's code as they are now (path and _cache_key), or None when
+    they are too many to keep track of."""
+    archives, folders = app_code_places(exe)
+    files = archives + list(itertools.islice((f for d in folders for f in _app_folder_files(d)), APP_KEYS + 1))
+    if len(files) > APP_KEYS:
+        return None
+    try:
+        return hashlib.sha256(repr([(p, _cache_key(os.stat(p), p)) for p in files]).encode('utf-8', 'replace')).hexdigest()
+    except OSError:
+        return None
+
+
+def app_code_stamp(exe):
+    """A short text that changes with the code an Electron program starts with; '' for a program without any. Used for
+    every program that starts, so of a folder only the file that starts the app and the one that names it are taken."""
+    archives, folders = app_code_places(exe)
+    for d in folders:
+        if os.path.basename(d).lower() == 'app':
+            main = 'index.js'
+            try:
+                with open(os.path.join(d, 'package.json'), encoding='utf-8') as f:
+                    main = str(json.loads(f.read(MB)).get('main') or main)
+            except (OSError, ValueError, AttributeError, RecursionError):
+                pass
+            archives += [os.path.join(d, 'package.json'), os.path.join(d, main), os.path.join(d, main + '.js')]
+    out = []
+    for p in archives:
+        try:
+            out.append((p, _cache_key(os.stat(p), p)))
+        except (OSError, ValueError):
+            pass
+    return hashlib.sha1(repr(out).encode('utf-8', 'replace')).hexdigest()[:16] if out else ''
+
+
+def electron_checks(r, path, ctx):
+    """The code next to an Electron program on the disk. Its signs are added to the program: that is what runs it."""
+    r['app_keys'] = app_code_keys(path)                 # before reading: see cache_put
+    archives, folders = app_code_places(path)
+    code, unread, files = AppCode(), 0, []
+    for p in archives:
+        try:
+            with open_shared(p) as f:
+                if os.fstat(f.fileno()).st_size:
+                    with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+                        unread += not code.feed(m, ctx)
+                        jsc = next((x for x, _, k in asar_files(m) or [] if ext_of(x) == 'jsc' and k >= 1024), '')
+                        code.compiled = code.compiled or jsc
+        except (OSError, ValueError):
+            unread += 1
+    for d in folders:
+        files += itertools.islice(_app_folder_files(d), APP_FILES + 1 - len(files))
+    if len(files) > APP_FILES:
+        unread += 1
+    files.sort(key=lambda p: ext_of(p) not in APP_CODE_EXT)
+    for p in files[:APP_FILES]:
+        ext = ext_of(p)
+        if ctx['deadline'] < time.time() or code.size > APP_READ:
+            unread += 1
+            break
+        try:
+            with open_shared(p) as f:
+                head = f.read(1024)
+                if ext == 'jsc' and len(head) == 1024:
+                    code.compiled = code.compiled or os.path.basename(p)
+                if ext not in APP_CODE_EXT and b'\0' in head:
+                    continue                            # a picture, a font, a program: Node cannot run it as code
+                n = os.fstat(f.fileno()).st_size        # (read(64 MB) would set aside 64 MB for every small file)
+                unread += not code.feed(head + f.read(max(0, min(n, 64 * MB) - len(head))), ctx)
+                unread += n > 64 * MB
+        except (OSError, ValueError):
+            unread += 1
+    places = [os.path.join('resources', os.path.basename(p)) for p in archives + folders]
+    if not places:
+        r['details']['app code'] = 'none found next to this program'
+        return
+    r['details']['app code'] = f'{", ".join(places[:4])} ({human(code.size)} read)'
+    if unread:
+        incomplete(r, 'not all of this app\'s own code could be read')
+    app_code_reasons(r, code, f'its own code ({places[0]})')
+    if r['app_code'] >= 20 and r['sha256']:
+        r['allow_id'] = hashlib.sha256(f'{r["sha256"]} {code.sha.hexdigest()}'.encode()).hexdigest()
+
+
+def allow_id(r):
+    """What an Allow is remembered by: the file's SHA-256. Every app made with the same Electron can have the very same
+    program file, so when the app's own code has serious signs, the code is part of it."""
+    return (r or {}).get('allow_id') or (r or {}).get('sha256') or ''
+
+
 DRESSED_EXT = (SCRIPT | WEB | {'url', 'website'}) - {'jar', 'chm'}
 READ_CAPS = {'script': SCRIPT_READ, 'urlfile': SCRIPT_READ, 'class': 4 * MB, 'lnk': 2 * MB, 'web': 16 * MB, 'pdf': 16 * MB,
              'chm': 16 * MB, 'ole': 32 * MB, 'onenote': 64 * MB, 'rtf': RTF_READ, 'eml': MAIL_READ}
@@ -4208,7 +4535,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     size = len(data) if size is None else size
     kind = kind or sniff(data, name)
     r['kind'] = kind
-    if kind in ('zip', 'gz', 'bz2', 'xz', 'tar', 'iso', 'eml') and depth > MAX_NEST:
+    if kind in ('zip', 'gz', 'bz2', 'xz', 'tar', 'iso', 'eml', 'asar') and depth > MAX_NEST:
         bomb(r, f'archives nested more than {MAX_NEST} levels deep')
         return
     ext = ext_of(name)
@@ -4236,6 +4563,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         src = open_shared(path) if path else io.BytesIO(bytes(data))
         with src:
             analyze_tar(r, src, ctx, depth, partial=truncated)
+    elif kind == 'asar':
+        analyze_asar(r, data, size, ctx, depth)
     elif kind == 'iso':
         analyze_iso(r, data, ctx, depth, truncated)
     elif kind in ('7z', 'rar', 'cab') and path and os.path.isfile(TAR_EXE):
@@ -4368,6 +4697,8 @@ def analyze_file(path, ctx=None):
                     analyze_blob(r, os.path.basename(path), m, ctx, 0, path=path, size=size, kind=kind)
                 finally:
                     m.close()
+                if r.get('engine') == 'Electron':
+                    electron_checks(r, path, ctx)
     except PermissionError:
         r['error'] = 'in use, or your Windows account may not read it'
     except FileNotFoundError:

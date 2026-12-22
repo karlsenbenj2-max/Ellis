@@ -4,6 +4,30 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-22.4
+
+**Ellis reads an Electron app's own code.** The `.exe` of an Electron app is a browser engine that is the same in every app. What the app does is JavaScript next to it, in `resources\app.asar` or `resources\app`, and Ellis did not look there. Since 2026-12-22.3 the engine's own abilities count half, so this matters more. Now the code is searched whenever the program is checked:
+
+| Sign in the code | Points |
+|---|---|
+| Looks for passwords or cookies saved in browsers | 12 |
+| Looks for Discord or Telegram logins | 12 |
+| Looks for crypto wallets | 12 |
+| Has a Telegram bot or Discord webhook address | 10 |
+| Any of the first three together with such an address | 25 more |
+| Tries to switch off or blind antivirus | 25 |
+| Deletes backups or restore points | 35 |
+| Starts PowerShell hidden with an encoded command | 20 |
+| Has PowerShell download something and run it | 20 |
+| Is partly scrambled on purpose, or compiled so that it cannot be read | 10 each |
+| Contains a known malware marker | 45 |
+
+- **One weak sign is not enough.** An unsigned Electron app has 32 points without any. With one sign of 10 or 12 it stays Medium; High starts at 45. Harmless apps do have single signs: Discord's own code reads Discord's login, and Medal is partly scrambled.
+- **The program does not vouch for the code.** A signature or a well-known fingerprint belongs to the `.exe`, so it takes nothing off these points. Every app made with the same Electron can have the very same `.exe`. So an Allow given to one does not cover another whose code has serious signs (20 points or more), and a program remembered as clean is checked again when its code changes.
+- **`.asar` files are checked on their own too**, also inside ZIP, 7z and TAR files. Programs and scripts packed in them are opened. Scripts that do not rate High by themselves add 19 points at most, together.
+
+What this does not see: code scrambled so well that none of these words are left, code the app downloads later, and pictures or other binary files in a loose `resources\app` folder (in an `.asar` everything is searched). On one PC, 17 Electron programs and 17 `.asar` files were checked: every program kept its level, and no `.asar` file rated Medium or above.
+
 ## 2026-12-22.3
 
 **What a built-in browser engine or .NET runtime does counts less.** Of 1,048 different programs in the user folders of one PC, 13 were rated High or Critical, so Gatekeeper would have stopped them. Eight of those were rated for parts that every program of their kind has:

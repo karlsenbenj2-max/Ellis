@@ -414,12 +414,29 @@ class AskTheUser(Base):
         self.assertFalse(GK.is_locked(self.prog))
         self.assertEqual(g.status()[0]['reasons'][0], 'The learned check (Aegis) scores it 0.99')
 
+    def test_allow_of_an_electron_app_is_for_its_own_code_too(self):
+        """Every app made with the same Electron can have the very same program file."""
+        one, other = dict(HIGH, allow_id='a' * 64), dict(HIGH, allow_id='b' * 64)
+        g = self.gate('allow', one)
+        self.start(g, 70)
+        self.assertTrue(wait_for(lambda: self.win.resumed == [70]))
+        self.assertTrue(wait_for(lambda: GK.allow_has('a' * 64)))
+        self.assertFalse(GK.allow_has(HIGH['sha256']))
+        g = self.gate(None, other)                  # after a restart: the same program file with other code
+        self.start(g, 71)
+        self.assertEqual(self.win.resumed, [])
+        g = self.gate(None, one)
+        self.win.start(72, self.prog)
+        g.look()
+        self.assertTrue(wait_for(lambda: self.win.resumed == [72]))
+        self.assertEqual(self.asked, [])
+
     def test_allow_lets_it_continue_and_it_is_not_paused_again(self):
         g = self.gate('allow')
         self.start(g, 62)
         self.assertTrue(wait_for(lambda: self.win.resumed == [62]))
         self.assertEqual((g.status(), self.win.ended, GK.is_locked(self.prog)), ([], [], False))
-        self.assertTrue(GK.allow_has(HIGH['sha256']))
+        self.assertTrue(wait_for(lambda: GK.allow_has(HIGH['sha256'])))     # saved just after it continues
         self.assertEqual(GK.allowed_list()[0]['name'], 'tool.exe')
         self.win.start(63, self.prog)               # started again: left alone, not asked
         g.look()

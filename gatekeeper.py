@@ -137,9 +137,10 @@ def reasons_of(r, limit=6):
 
 def _pkey(path):
     """One program file as it is now (engine._cache_key: size, times, file number and change number). A different file
-    at the same path is new, also when its size and time were made the same."""
+    at the same path is new, also when its size and time were made the same, and so is an Electron program whose own
+    code (resources\\app.asar) was changed."""
     try:
-        return f'{_key(path)}|{E._cache_key(os.stat(path), path)}'
+        return f'{_key(path)}|{E._cache_key(os.stat(path), path)}{E.app_code_stamp(path)}'
     except OSError:
         return _key(path)
 
@@ -525,12 +526,12 @@ class Gate(threading.Thread):
             paused = False
             r = box[0] if box else None
             late = (bool(r) and r.get('level') in LOCK_LEVELS and not r.get('allowed') and not r.get('signed_valid')
-                    and not allow_has(r.get('sha256')))
+                    and not allow_has(E.allow_id(r)))
             if late and it['mode'] == 'block' and self.mode() == 'block':
                 paused = self.pause(it)
         r = box[0] if box else None
         risky = bool(r) and r.get('level') in LOCK_LEVELS and not r.get('allowed') and not r.get('signed_valid')
-        okayed = risky and allow_has(r.get('sha256'))
+        okayed = risky and allow_has(E.allow_id(r))
         if not risky or okayed:
             if r:
                 self.cleared.add(it['key'])
@@ -554,7 +555,7 @@ class Gate(threading.Thread):
             if cur is not it:
                 return                       # released or gone meanwhile
             it.update(state='held', level=r.get('level'), verdict=verdict, score=r.get('score', 0),
-                      sha256=r.get('sha256', ''), reasons=reasons_of(r))
+                      sha256=r.get('sha256', ''), allow_id=E.allow_id(r), reasons=reasons_of(r))
         self.say(r.get('level'), f'Gatekeeper paused {it["name"]} - {verdict}',
                  'It is paused, not closed: nothing it was doing is lost. Choose Allow or Block in the question Ellis '
                  'shows, or later on the Blocked programs page. It continues by itself if real-time protection is '
@@ -623,7 +624,7 @@ class Gate(threading.Thread):
         self.cleared.add(it['key'])
         ok = self.release(pid)                       # first: it must continue even if the list cannot be saved
         try:
-            allow_add(it.get('sha256'), {'name': it['name'], 'path': it['path'], 'verdict': it.get('verdict', ''),
+            allow_add(it.get('allow_id') or it.get('sha256'), {'name': it['name'], 'path': it['path'], 'verdict': it.get('verdict', ''),
                                          'level': it.get('level', ''), 'reasons': it.get('reasons', [])})
         except OSError as e:
             self.log('error', f'Gatekeeper: could not save that {it["name"]} is allowed ({e.strerror or e}), so Ellis '

@@ -151,10 +151,10 @@ def office_lock_file(path):
 
 def program_key(path):
     """What a started program is remembered by, so that it is checked once: its path, size and modified time. A
-    different program put at the same path is then checked again."""
+    different program put at the same path, or an Electron program whose own code changed, is then checked again."""
     try:
         st = os.stat(path)
-        return f'{path.lower()}|{st.st_size}|{st.st_mtime_ns}'
+        return f'{path.lower()}|{st.st_size}|{st.st_mtime_ns}{E.app_code_stamp(path)}'
     except OSError:
         return path.lower()
 
