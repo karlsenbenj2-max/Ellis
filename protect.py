@@ -1144,6 +1144,10 @@ class RansomWatch:
         if len(self.changed) < self.CHANGED_MAX or path in self.changed:
             self.changed[path] = time.time()
 
+    def tick(self):
+        """The part of the check that waits until a file is left alone. Called by the monitor every 2 s."""
+        self.det.look_inside()
+
     def settled(self, quiet):
         """The files that changed and have then been left alone for `quiet` seconds. They are taken off the list."""
         now = time.time()
@@ -1160,6 +1164,8 @@ class RansomWatch:
             if action in (1, 3):
                 if os.path.isfile(path):
                     self.det.written(path)
+            elif action == 2:
+                self.det.removed(path)
             elif action == 4:
                 old = path
             elif action == 5:
@@ -1679,6 +1685,7 @@ class Monitor(threading.Thread):
         roots = ransom.personal_folders(E.HOME, os.environ.get('OneDrive'),
                                         E.personal_dirs('Documents', 'Desktop', 'Pictures', 'Music', 'Videos'))
         self.ransom.sync(roots)
+        self.ransom.tick()
         self.say_ransom_alarms()
         # after the alarms: a folder that cannot be watched must not hold back what the others saw
         if not roots:

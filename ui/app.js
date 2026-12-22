@@ -1386,7 +1386,7 @@ const RT_OPTS = [
   ['rt_clickfix', 'Commands run from the Run box (the fake-CAPTCHA "ClickFix" trick)'],
   ['rt_network', 'Unsigned programs from user folders going online, and connections to known malware servers'],
   ['rt_defender', 'Microsoft Defender being switched off'],
-  ['rt_ransom', 'Ransomware watch: many of your documents and photos suddenly encrypted, renamed or joined by ransom notes (warns only)'],
+  ['rt_ransom', 'Ransomware watch: many of your documents and photos encrypted, renamed or joined by ransom notes (warns only)'],
   ['tripwire', 'Ransomware tripwire: hidden bait files in Documents, Desktop and Pictures'],
   ['auto_quarantine', 'Quarantine known malware automatically (Critical files matched to a malware list or Microsoft Defender)'],
   ['notify', 'Windows notifications for Medium risk and above'],
