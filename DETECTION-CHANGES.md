@@ -4,6 +4,22 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-22.5
+
+**Command lines of running programs and start-up entries.** Files are rated as before. Three ways of misusing Windows' own tools were missed:
+
+| Command | Before | Now |
+|---|---|---|
+| `certutil`, a tool for certificates, used to download a file | not reported | Medium, or High when a program is downloaded |
+| `rundll32` given script code (`javascript:`, `vbscript:`) instead of a DLL | not reported | High |
+| `schtasks` setting up a task that runs an encoded command, a web address, or a script from a folder for temporary or shared files | not looked at | Medium or High |
+
+- **Everyday uses are not reported:** checking a file's fingerprint or emptying the download cache with `certutil`, Windows' own list of trusted roots, Control Panel pages and DLLs through `rundll32`, and ordinary tasks, also with a hidden window. The start-up check still reports a new task that starts PowerShell or a similar tool.
+- **A tool started with its whole path in quotes** is now rated like its plain name. Some rules missed that form.
+- **Commands that are over at once.** These tools often finish in 20 to 60 ms, and Ellis looked for new programs every 2 seconds, so it saw few of them. It now looks every 20 ms and judges the command within about 2 seconds, also when it is already over. It does not stop the command.
+
+2,147 different commands from project files, scheduled tasks and start-up entries on one PC were rated before and after: none was newly reported. What this does not see: a tool that was copied under another name, and a command that ends before Ellis's next look, which happens more often while Ellis is scanning.
+
 ## 2026-12-22.4
 
 **Ellis reads an Electron app's own code.** The `.exe` of an Electron app is a browser engine that is the same in every app. What the app does is JavaScript next to it, in `resources\app.asar` or `resources\app`, and Ellis did not look there. Since 2026-12-22.3 the engine's own abilities count half, so this matters more. Now the code is searched whenever the program is checked:

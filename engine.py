@@ -1289,7 +1289,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-22.4'          # bump whenever detection rules change
+RULES_REV = '2026-12-22.5'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2250,6 +2250,25 @@ SCRIPT_RULES = [
      r'(wevtutil(\.exe)?\s+(cl|clear-log)\s|clear-eventlog\s|remove-eventlog\s|\.clearlog\s*\(\s*\))'),
 ]
 CLICKFIX_RULE = SCRIPT_RULES[12][2]
+# For the command line of a running program or a start-up entry only, on top of SCRIPT_RULES (analyze_command). A script
+# or a manual may well mention these; a command line that has them is doing it. A reason that SCRIPT_RULES has too is
+# counted once.
+_C = (40000, 'any')                             # longer than any command line Windows can start
+_CERT_DL = _DASH + r'(urlcache|verifyctl)\b'
+# an address to download from: not Windows' own list of trusted roots, and not the "delete" that empties the cache
+_CERT_URL = r'\b(?:https?|ftp)://(?!ctldl\.windowsupdate\.com/)[^\s"\']++["\']?+(?!\s+delete\b)'
+_TASK, _TASK_SET = r'\bschtasks\b', r'[-/](create|change)\b'
+COMMAND_RULES = [
+    (25, 'uses certutil, a Windows tool for certificates, to download a file', (
+        Near(r'\bcertutil\b', _C, _CERT_DL, _C, _CERT_URL), Near(r'\bcertutil\b', _C, _CERT_URL, _C, _CERT_DL))),
+    (45, 'runs script code through rundll32, a known attack trick',
+     Near(r'\brundll32\b', _C, r'\b(java|vb)script:|\brunhtmlapplication\b')),
+    (12, SCRIPT_RULES[3][1], Near(_TASK, _C, _TASK_SET)),
+    (15, 'sets up a scheduled task that runs a script from a folder for temporary or shared files',
+     Near(_TASK, _C, _TASK_SET, _C, r'[-/]tr\b', _C,
+          r'(\\temp\\|%temp%\\|%tmp%\\|\\users\\public\\|%public%\\|\\downloads\\|\\programdata\\|%programdata%\\)[^"\n]{0,300}'
+          r'\.(ps1|vbs|vbe|js|jse|wsf|hta|bat|cmd|sct)\b')),
+]
 
 _B64_GAPS = re.compile(r'[^a-z0-9+/]+')
 
@@ -2373,6 +2392,27 @@ def analyze_script_text(r, t, prefix=''):
     for s in IOCS['strings'] | IOCS['domains']:
         if s in t:
             add(r, 45, prefix + f'contains a known malware marker ({s})', True)
+
+
+_QUOTED_EXE = re.compile(r'"(?:[^"\n]*\\)?([\w.-]+)\.exe"')
+
+
+def analyze_command(r, cmd):
+    """Rates the command line of a running program or a start-up entry. A tool started with its whole path in quotes
+    ("C:\\Windows\\System32\\mshta.exe" ...) is rated like its plain name, which is how the rules are written."""
+    t = str(cmd or '').lower()
+    for x in dict.fromkeys((t, _QUOTED_EXE.sub(r'\1.exe', t))):          # (a reason found in both counts once: add)
+        analyze_script_text(r, x)
+        for pts, why, rx in COMMAND_RULES:
+            if rule_hit(rx, x):
+                add(r, pts, why)
+
+
+def plain_task_command(r, cmd):
+    """True for a schtasks command whose only signs are that it sets up a task and that the task's window is hidden, as
+    in an ordinary backup task. The start-up check reports the new task itself, with what it starts."""
+    return ({x[1] for x in r['reasons'] if x[0] > 0} <= {SCRIPT_RULES[1][1], SCRIPT_RULES[3][1]}
+            and not re.search(_ENC_ARG + r'\s|frombase64', str(cmd or '').lower()))
 
 
 def analyze_script(r, data, name):

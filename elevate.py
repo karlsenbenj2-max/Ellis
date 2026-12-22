@@ -9,6 +9,7 @@ nothing on disk to swap. No path or user name is put into the command either, so
 """
 import os
 import gzip
+import time
 import base64
 import ctypes
 from ctypes import wintypes
@@ -34,6 +35,7 @@ if os.name == 'nt':
     _k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
     _k32.WaitForSingleObject.restype = wintypes.DWORD
     _k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    _k32.OpenProcess.restype = wintypes.HANDLE
     _k32.CloseHandle.argtypes = [wintypes.HANDLE]
     _k32.GetSystemDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
     _k32.GetSystemWindowsDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
@@ -129,6 +131,9 @@ def run_as_admin(script, visible=False, keep_open=False, wait=None, verb='runas'
         if not sei.hProcess:
             return 'started', None
         try:
+            _own_admin[_k32.GetProcessId(wintypes.HANDLE(sei.hProcess))] = _handle_born(sei.hProcess)
+            while len(_own_admin) > 100:
+                _own_admin.pop(next(iter(_own_admin)))
             if wait is None:
                 return 'started', None
             if _k32.WaitForSingleObject(sei.hProcess, int(wait * 1000)) != 0:
@@ -143,16 +148,49 @@ def run_as_admin(script, visible=False, keep_open=False, wait=None, verb='runas'
             _ole32.CoUninitialize()
 
 
-OWN_CHILDREN = set()        # helper processes Ellis itself started and that are still running (Popen objects)
+OWN_CHILDREN = set()        # helper processes Ellis itself started (Popen objects): running, or ended a moment ago
+OWN_KEEP = 30.0             # seconds an ended helper is remembered: its command may be judged just after it ended
+_own_ended = {}             # Popen object -> when it was first seen to have ended
+_own_admin = {}             # process number -> creation time, for the PowerShell windows run_as_admin started
 
 
-def own_child(pid):
-    """True if `pid` is a helper Ellis started itself and that has not ended yet. The system check uses this rather
-    than "its parent is Ellis", because a program can start a process with any parent it likes."""
+def _handle_born(h):
+    """Creation time (100 ns units) of the process behind a handle, also after it ended, or None."""
+    t = [wintypes.FILETIME() for _ in range(4)]
+    try:
+        if not _k32.GetProcessTimes(wintypes.HANDLE(int(h)), *(ctypes.byref(x) for x in t)):
+            return None
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return (t[0].dwHighDateTime << 32) | t[0].dwLowDateTime
+
+
+def _pid_born(pid):
+    h = _k32.OpenProcess(0x1000, False, pid)            # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        return _handle_born(h)
+    finally:
+        _k32.CloseHandle(wintypes.HANDLE(h))
+
+
+def own_child(pid, born=None):
+    """True if `pid` is a helper Ellis started itself. The system check uses this rather than "its parent is Ellis",
+    because a program can start a process with any parent it likes. A helper that has ended counts only when `born`,
+    the creation time of the process asked about, is its own: Windows gives its number to another program later."""
+    now = time.monotonic()
     for p in list(OWN_CHILDREN):
-        if p.poll() is not None:
+        if p.poll() is None:
+            if p.pid == pid:
+                return True
+        elif now - _own_ended.setdefault(p, now) > OWN_KEEP:
             OWN_CHILDREN.discard(p)
-    return any(p.pid == pid for p in list(OWN_CHILDREN))
+            _own_ended.pop(p, None)
+        elif born is not None and p.pid == pid and _handle_born(getattr(p, '_handle', None)) == born:
+            return True
+    was = _own_admin.get(pid)
+    return was is not None and was == (born or _pid_born(pid))
 
 
 def run_ps_hidden(script, args=(), timeout=600, env=None, flags=0x08000000):

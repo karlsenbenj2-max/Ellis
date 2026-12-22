@@ -14,7 +14,7 @@ from tests import _env
 import engine as E
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RULES_PIN = ('2026-12-22.4', '789c702935433d53c6851a321ab1aa2565a5289ac7323446f427a06d312a70d2')
+RULES_PIN = ('2026-12-22.5', '5e75c200e94a068341eedd4f4d4c3f5c40690d82bff9848821be96a8fbbea233')
 
 
 def _plain(x):
@@ -38,7 +38,7 @@ def rules_fingerprint():
 
 def _fingerprint():
     h = hashlib.sha256()
-    for table in (E.API_RULES, E.STR_RULES, E.SCRIPT_RULES, E.JAR_RULES):
+    for table in (E.API_RULES, E.STR_RULES, E.SCRIPT_RULES, E.JAR_RULES, E.COMMAND_RULES):
         h.update(_plain(table).encode())
     with open(os.path.join(ROOT, 'yara_rules', 'ellis.yar'), 'rb') as f:
         h.update(f.read().replace(b'\r\n', b'\n'))
@@ -53,7 +53,7 @@ class DetectionLog(unittest.TestCase):
 
     def test_rules_do_not_change_without_a_new_rules_version(self):
         """The check above only sees a new RULES_REV. This one sees rules that changed under the same RULES_REV: the
-        YARA rules and the four rule tables are fingerprinted together with it. Rules written as code are not
+        YARA rules and the five rule tables are fingerprinted together with it. Rules written as code are not
         covered: for those, bumping RULES_REV is still up to whoever changes them."""
         self.assertEqual((E.RULES_REV, rules_fingerprint()), RULES_PIN,
                          'Detection rules changed. Bump RULES_REV in engine.py, add an entry to DETECTION-CHANGES.md, '

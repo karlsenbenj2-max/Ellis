@@ -1063,6 +1063,67 @@ class PartlyWorking(OSError):
     """A check did its work, but not for everything it should watch: shown in the status, never a reason to rest it."""
 
 
+class CommandWatch(threading.Thread):
+    """Notes how Windows' own tools are started (S.SCRIPT_HOSTS, and the programs whose name is often imitated). Many of
+    them are gone after 20 to 60 ms, long before the check of programs every 2 s, so this looks every 20 ms. A look
+    asks Windows only for the list of process numbers; just what is new is opened. Nothing is judged here: the monitor
+    takes the notes with take()."""
+
+    LOOK = 0.02
+    TRIES = 3                               # looks for a program that Windows is still setting up
+    MAX = 2000                              # notes waiting to be taken
+
+    def __init__(self, enabled, stop_ev):
+        super().__init__(daemon=True, name='monitor-commands')
+        self.enabled, self.stop_ev = enabled, stop_ev
+        self.pids = S.pid_list
+        self.last, self.known, self.again = None, None, {}
+        self.notes, self.lost, self.error = collections.deque(), 0, ''
+
+    def run(self):
+        while not self.stop_ev.wait(self.LOOK if self.enabled() else 1.0):
+            try:
+                if self.enabled():
+                    self.look()
+                else:
+                    self.known, self.again = None, {}
+                self.error = ''
+            except Exception as e:
+                self.error = f'{e.__class__.__name__}: {e}'[:200]
+
+    def look(self):
+        row = self.pids()
+        if row == self.last and self.known is not None and not self.again:
+            return                              # nothing started or ended
+        self.last, now = row, set(row)
+        if self.known is None:                  # what already runs is for the system check
+            self.known = now
+            return
+        new, self.known = now - self.known, now
+        again, self.again = self.again, {}
+        for pid in new | (again.keys() & now):
+            p = S.proc_facts(pid)
+            if p is None:                       # already gone, or not Ellis's to look at
+                continue
+            name = p['name'].lower()
+            host = name in S.SCRIPT_HOSTS
+            if (not name or (host and not p['cmd'])) and again.get(pid, 0) < self.TRIES:
+                self.again[pid] = again.get(pid, 0) + 1
+            elif not host and name not in S.SYS_HOME:
+                continue
+            elif len(self.notes) >= self.MAX:
+                self.lost += 1
+            else:
+                self.notes.append((p, S.proc_parents(p)))
+
+    def take(self):
+        """[(program, {pid: the programs that started it})] since the last call."""
+        out = []
+        while self.notes:
+            out.append(self.notes.popleft())
+        return out
+
+
 class RansomWatch:
     """Watches the personal folders with their subfolders and feeds file events to ransom.Detector. Alarms are queued
     and said by the monitor loop, not from the watcher threads."""
@@ -1203,7 +1264,7 @@ def defender_off(answer):
 
 class Monitor(threading.Thread):
     """Cheap checks in one loop: watched folders when Windows reports a change (and every 30 s anyway), new processes
-    every 2 s, network every 10 s, start-up entries every minute, Defender status every 5 min. Calls emit(event_dict)
+    every 2 s (with what CommandWatch noted in between), network every 10 s, start-up entries every minute, Defender status every 5 min. Calls emit(event_dict)
     for anything notable.
 
     Files are scanned on a second thread, fed through a bounded queue, so a folder that suddenly fills with thousands
@@ -1218,6 +1279,8 @@ class Monitor(threading.Thread):
     RETRY_DELAYS = (5, 15, 45, 120)         # seconds between tries for a file that could not be read (still locked)
     FAILS_TO_REPORT = 3                     # failures in a row before a check counts as not working
     NET_SEEN_MAX = 20000
+    commands = None                         # CommandWatch, once started
+    judged = frozenset()                    # process numbers it handed over in the last round
 
     def __init__(self, settings, emit):
         super().__init__(daemon=True, name='monitor')
@@ -1270,6 +1333,15 @@ class Monitor(threading.Thread):
             log_event('error', 'the file-scan thread had stopped and was started again')
         self.scan_thread = threading.Thread(target=self._scan_loop, name='monitor-scan', daemon=True)
         self.scan_thread.start()
+
+    def keep_watching_commands(self):
+        """Starts the thread that notes short-lived commands, and starts it again if it ever ended by itself."""
+        if self.stop_ev.is_set() or (self.commands is not None and self.commands.is_alive()):
+            return
+        if self.commands is not None:
+            log_event('error', 'the thread that notes started commands had stopped and was started again')
+        self.commands = CommandWatch(lambda: self.settings.get('rt_processes', True), self.stop_ev)
+        self.commands.start()
 
     def status(self):
         """What is working right now: {'alive', 'beat_age' (seconds since the loop last went round), 'start_error',
@@ -1443,6 +1515,7 @@ class Monitor(threading.Thread):
             self.start_error = f'{e.__class__.__name__}: {e}'
             self.say('info', f'monitor start-up problem: {e}')
         self.keep_scanning()
+        self.keep_watching_commands()
         self.gate = GK.Gate(self.gate_mode, self.scan_one, self.say, log_event, self.gate_claim,
                             ask=lambda info: self.gate_ask(info) if self.gate_ask else None)
         self.gate.start()
@@ -1467,6 +1540,7 @@ class Monitor(threading.Thread):
                         title, detail, path = self.chain_alarms.pop(0)
                         self.say('high', 'Behaviour chain: ' + title, detail, path)
                     self.keep_scanning()
+                    self.keep_watching_commands()
                     self.poll_retries()
                     if tick % 5 == 0 and TOAST['held']:
                         flush_held_toasts()
@@ -1663,11 +1737,12 @@ class Monitor(threading.Thread):
         procs = S.list_processes(want_cmd=False, want_path=False)       # cheap: names and parents only
         new = [p for pid, p in procs.items() if pid not in self.known_pids]
         self.known_pids = set(procs)
+        self.judge_commands(procs)
         full = None
         for p in new:
             name = p['name'].lower()
             p['path'] = S.proc_path_cmd(p['pid'], want_cmd=False)[0]    # open only the new ones
-            if name in S.SCRIPT_HOSTS or name in S.SYS_HOME:
+            if (name in S.SCRIPT_HOSTS or name in S.SYS_HOME) and p['pid'] not in self.judged:
                 if full is None:
                     full = S.list_processes(want_cmd=False)             # parent chain with paths, for these checks only
                 path, cmd = S.proc_path_cmd(p['pid'])
@@ -1680,6 +1755,31 @@ class Monitor(threading.Thread):
             if path and E.user_writable(path) and program_key(path) not in self.checked_exes:
                 self.checked_exes[program_key(path)] = True
                 self.queue_scan(path, f'Program started (PID {p["pid"]})', urgent=True)
+
+        if self.commands is not None and self.commands.error:
+            raise PartlyWorking('commands that end within 2 seconds may be missed: ' + self.commands.error)
+
+    def judge_commands(self, procs):
+        """Checks what CommandWatch noted since the last round, most of it already ended."""
+        if self.commands is None:
+            return
+        judged, done = set(), set()
+        for p, parents in self.commands.take():
+            judged.add(p['pid'])
+            if p['ppid'] == os.getpid() and not p.get('waited'):
+                # maybe one of Ellis's own helpers that is only just starting: judged next time, when that is known
+                self.commands.notes.append((dict(p, waited=True), parents))
+                continue
+            key = (p['path'].lower(), p['cmd'], parents.get(p['ppid'], {}).get('path', ''))
+            if key in done:                             # a build can run the same command hundreds of times
+                continue
+            done.add(key)
+            for f in S.check_process(p, {**procs, **parents}):
+                self.say(f['level'], f['title'], f['detail'], f['path'])
+        self.judged = frozenset(judged)
+        if self.commands.lost:
+            log_event('error', f'{self.commands.lost} started commands were not checked: too many at once')
+            self.commands.lost = 0
 
     # --- programs from user folders opening internet connections for the first time
     def poll_network(self):

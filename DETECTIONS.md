@@ -45,7 +45,7 @@ Programs such as coding assistants and build tools often run hidden or encoded P
 
 When a command was started by a program signed by a name on your list:
 - A Medium "suspicious command" alert is shown as Info, with the launcher and its signer named.
-- Commands that tamper with antivirus, delete backups or restore points, read saved logins or sessions, send data to a chat bot, add a user, clear event logs, or are heavily disguised are always shown at their real level.
+- Commands that download with `certutil`, run script code through `rundll32`, tamper with antivirus, delete backups or restore points, read saved logins or sessions, send data to a chat bot, add a user, clear event logs, or are heavily disguised are always shown at their real level.
 - Alerts rated High or Critical, and alerts about where a program runs from or a look-alike name, are never lowered.
 
 The launcher is found by walking the process's parent chain and checking the signature of the first program that isn't a shell. A parent can be faked, which is why the list only lowers Medium alerts.

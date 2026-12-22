@@ -109,31 +109,87 @@ ntdll.NtQueryInformationProcess.argtypes = [wintypes.HANDLE, ctypes.c_ulong, cty
                                             ctypes.POINTER(ctypes.c_ulong)]
 
 
+# The same calls for CommandWatch, made while keeping Python's lock (PyDLL). Each takes some microseconds, but a thread
+# that gives the lock away waits up to 5 ms to get it back while a scan is running, and a tool that is gone after 20 ms
+# would be gone before all its questions were asked.
+_k32q, _ntq = ctypes.PyDLL('kernel32'), ctypes.PyDLL('ntdll')
+_k32q.OpenProcess.restype = wintypes.HANDLE
+_k32q.QueryFullProcessImageNameW.argtypes = k32.QueryFullProcessImageNameW.argtypes
+_k32q.CloseHandle.argtypes = k32.CloseHandle.argtypes
+_ntq.NtQueryInformationProcess.argtypes = ntdll.NtQueryInformationProcess.argtypes
+_pids = (wintypes.DWORD * 8192)()
+
+
+def pid_list():
+    """The numbers of the programs running now, in Windows' order. For one thread only (CommandWatch)."""
+    got = wintypes.DWORD()
+    if not _k32q.K32EnumProcesses(_pids, ctypes.sizeof(_pids), ctypes.byref(got)):
+        raise ctypes.WinError()
+    return _pids[:got.value // 4]
+
+
 def proc_path_cmd(pid, want_cmd=True):
     h = k32.OpenProcess(0x1000, False, pid)          # PROCESS_QUERY_LIMITED_INFORMATION
     if not h:
         return '', ''
     try:
-        path = ''
-        for size in (1024, 32768):                    # the long one only for a path that needs it
-            buf, n = ctypes.create_unicode_buffer(size), wintypes.DWORD(size)
-            if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
-                path = buf.value
-                break
-        cmd = ''
-        if want_cmd:
-            need = ctypes.c_ulong(0)
-            ntdll.NtQueryInformationProcess(h, 60, None, 0, ctypes.byref(need))     # ProcessCommandLineInformation
-            if 0 < need.value < 65536:
-                b = ctypes.create_string_buffer(need.value)
-                if ntdll.NtQueryInformationProcess(h, 60, b, need, ctypes.byref(need)) == 0:
-                    ln = struct.unpack_from('<H', b.raw, 0)[0]
-                    ptr = struct.unpack_from('<Q', b.raw, 8)[0]
-                    if ptr and ln:
-                        cmd = ctypes.wstring_at(ptr, ln // 2)
-        return path, cmd
+        return _path_cmd(h, want_cmd)
     finally:
         k32.CloseHandle(h)
+
+
+def _path_cmd(h, want_cmd, k32=k32, ntdll=ntdll):
+    path = ''
+    for size in (1024, 32768):                        # the long one only for a path that needs it
+        buf, n = ctypes.create_unicode_buffer(size), wintypes.DWORD(size)
+        if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
+            path = buf.value
+            break
+    cmd = ''
+    if want_cmd:
+        need = ctypes.c_ulong(0)
+        ntdll.NtQueryInformationProcess(h, 60, None, 0, ctypes.byref(need))         # ProcessCommandLineInformation
+        if 0 < need.value < 65536:
+            b = ctypes.create_string_buffer(need.value)
+            if ntdll.NtQueryInformationProcess(h, 60, b, need, ctypes.byref(need)) == 0:
+                ln = struct.unpack_from('<H', b.raw, 0)[0]
+                ptr = struct.unpack_from('<Q', b.raw, 8)[0]
+                if ptr and ln:
+                    cmd = ctypes.wstring_at(ptr, ln // 2)
+    return path, cmd
+
+
+class _BASIC(ctypes.Structure):                     # PROCESS_BASIC_INFORMATION
+    _fields_ = [('status', ctypes.c_size_t), ('peb', ctypes.c_size_t), ('affinity', ctypes.c_size_t),
+                ('priority', ctypes.c_size_t), ('pid', ctypes.c_size_t), ('ppid', ctypes.c_size_t)]
+
+
+def proc_facts(pid, want_cmd=True):
+    """{pid, ppid, name, path, cmd, born} of one running process, or None when it is gone or Windows does not let Ellis
+    look. Much cheaper than the full list, and asked in one go: the program may only live for some milliseconds."""
+    h = _k32q.OpenProcess(0x1000, False, pid)
+    if not h:
+        return None
+    try:
+        path, cmd = _path_cmd(h, want_cmd, _k32q, _ntq)
+        b, n = _BASIC(), ctypes.c_ulong(0)
+        ok = _ntq.NtQueryInformationProcess(h, 0, ctypes.byref(b), ctypes.sizeof(b), ctypes.byref(n)) == 0
+        return {'pid': pid, 'ppid': b.ppid if ok else 0, 'name': os.path.basename(path), 'path': path, 'cmd': cmd,
+                'born': _born(h, _k32q)}
+    finally:
+        _k32q.CloseHandle(h)
+
+
+def proc_parents(p, depth=8):
+    """{pid: facts} of the programs that started p, from its direct parent upwards, as they are now. A parent that was
+    created after its child is not its parent: that one ended and its number was given to another program."""
+    out = {}
+    for _ in range(depth):
+        q = proc_facts(p['ppid'], want_cmd=False) if p['ppid'] not in (0, 4) and p['ppid'] not in out else None
+        if not q or not q['name'] or (q['born'] or 0) > (p['born'] or q['born'] or 0):
+            break
+        out[q['pid']] = p = q
+    return out
 
 
 def list_processes(want_cmd=True, want_path=True):
@@ -172,7 +228,8 @@ SCRIPT_HOSTS = ('powershell.exe', 'pwsh.exe', 'cmd.exe', 'wscript.exe', 'cscript
                 'regsvr32.exe', 'certutil.exe', 'bitsadmin.exe', 'msbuild.exe', 'installutil.exe',
                 # Windows tools attackers borrow to download or run code (LOLBins); their command lines are checked too
                 'curl.exe', 'msiexec.exe', 'wmic.exe', 'cmstp.exe', 'hh.exe', 'forfiles.exe', 'odbcconf.exe',
-                'msxsl.exe', 'mavinject.exe', 'finger.exe', 'regasm.exe', 'regsvcs.exe', 'esentutl.exe', 'pcalua.exe')
+                'msxsl.exe', 'mavinject.exe', 'finger.exe', 'regasm.exe', 'regsvcs.exe', 'esentutl.exe', 'pcalua.exe',
+                'schtasks.exe')
 
 
 def lev1(a, b):
@@ -214,6 +271,7 @@ def set_trusted_launchers(text):
 # command, register a task). A command that tampers with antivirus, deletes backups, goes after saved logins or
 # sessions, sends data to a chat bot, adds a user or wipes event logs is shown at its real level.
 NEVER_LOWERED = tuple(E.SCRIPT_RULES[i][1] for i in (2, 4, 6, 7, 8, 12, 13, 15)) + (
+    E.COMMAND_RULES[0][1], E.COMMAND_RULES[1][1],
     'the disguise hides commands', 'heavily disguised code')
 PASS_THROUGH = {'cmd.exe', 'powershell.exe', 'pwsh.exe', 'conhost.exe', 'bash.exe', 'sh.exe', 'wsl.exe', 'openconsole.exe'}
 
@@ -228,12 +286,16 @@ def proc_created(pid):
     if not h:
         return None
     try:
-        c, e, kt, ut = _FILETIME(), _FILETIME(), _FILETIME(), _FILETIME()
-        if k32.GetProcessTimes(wintypes.HANDLE(h), ctypes.byref(c), ctypes.byref(e), ctypes.byref(kt), ctypes.byref(ut)):
-            return (c.hi << 32) | c.lo
-        return None
+        return _born(h)
     finally:
         k32.CloseHandle(h)
+
+
+def _born(h, k32=k32):
+    c, e, kt, ut = _FILETIME(), _FILETIME(), _FILETIME(), _FILETIME()
+    if k32.GetProcessTimes(wintypes.HANDLE(h), ctypes.byref(c), ctypes.byref(e), ctypes.byref(kt), ctypes.byref(ut)):
+        return (c.hi << 32) | c.lo
+    return None
 
 
 class _GUID(ctypes.Structure):
@@ -309,12 +371,12 @@ def embedded_signer(path):
 def ancestry(p, procs, depth=8):
     """[{pid, name, path}] from the direct parent upwards. Stops where a parent has exited and its PID was reused."""
     out, cur = [], p
-    born = proc_created(p['pid'])
+    born = p.get('born') or proc_created(p['pid'])          # (it may have ended since it was noticed)
     for _ in range(depth):
         par = procs.get(cur.get('ppid'))
         if not par or par['pid'] in (0, 4, cur['pid']):
             break
-        pb = proc_created(par['pid'])
+        pb = par.get('born') or proc_created(par['pid'])
         if born is not None and pb is not None and pb > born:
             break                                       # "parent" started after the child: PID reuse, chain ends here
         path = par.get('path') or proc_path_cmd(par['pid'], want_cmd=False)[0]
@@ -360,10 +422,10 @@ def check_process(p, procs):
                            'Office/PDF apps starting command tools is a classic sign of a malicious document.\n' + cmd[:500], p['path']))
     if name in SCRIPT_HOSTS and cmd:
         t = E.new_result('process')
-        E.analyze_script_text(t, cmd.lower())
+        E.analyze_command(t, cmd)
         E.finalize(t)
-        if t['score'] >= 20:
-            if E.V.own_child(p['pid']):
+        if t['score'] >= 20 and not (name == 'schtasks.exe' and E.plain_task_command(t, cmd)):
+            if E.V.own_child(p['pid'], p.get('born')):
                 return out                                  # a helper Ellis started itself (its Windows notifications)
             who, chain = launcher(p, procs)
             level, title = t['level'], f'{p["name"]} is running a suspicious command (PID {p["pid"]})'
@@ -623,7 +685,7 @@ def audit_persistence(progress=None):
             tp = cmd
         if lolbin_cmd(cmd):
             t = E.new_result('cmd')
-            E.analyze_script_text(t, low)
+            E.analyze_command(t, low)
             E.finalize(t)
             lvl = 'high' if t['score'] >= 20 else 'medium'
             out.append(finding('Start-up & persistence', lvl, f'{where} "{name}" starts a command tool',
