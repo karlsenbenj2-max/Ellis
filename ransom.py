@@ -128,6 +128,21 @@ def looks_encrypted(path, head, kind=None):
     return ''
 
 
+def damage(path, kind=None, read=None):
+    """Why this file looks encrypted, at its start or further in, or ''. Opens the file: not for one that is only in
+    the cloud."""
+    kind = kind or ext_of(path)
+    why = looks_encrypted(path, (read or read_head)(path) or b'', kind)
+    if why:
+        return why
+    f = open_shared(path)
+    if f is None:
+        return ''
+    with f:
+        why = filecheck.broken(kind, f)
+    return f'a .{kind} file still starts like one, but {why}' if why else ''
+
+
 def added_ending(old, new):
     """True when a personal file was renamed by adding a new ending: photo.jpg -> photo.jpg.wncry."""
     if not new.lower().startswith(old.lower()) or len(new) <= len(old):
@@ -327,16 +342,7 @@ class Detector:
                 return ''
         except OSError:
             return ''
-        kind = ext_of(first or path)
-        why = looks_encrypted(path, self.read(path), kind)      # again: the first look can come while it is being written
-        if why:
-            return why
-        f = open_shared(path)
-        if f is None:
-            return ''
-        with f:
-            why = filecheck.broken(kind, f)
-        return f'a .{kind} file still starts like one, but {why}' if why else ''
+        return damage(path, ext_of(first or path), self.read)   # the start again: the first look can come while it is written
 
     def _pairs(self, now, end):
         """A new file full of random bytes, with a name that says nothing, in the folder a picture or document just

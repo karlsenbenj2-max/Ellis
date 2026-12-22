@@ -22,6 +22,7 @@ Off unless the user turns it on in Settings."""
 import hashlib
 import json
 import os
+import stat
 import threading
 import time
 import zlib
@@ -37,6 +38,44 @@ NOT_ON_DISK = 0x400 | ransom.OFFLINE                 # a link, offline, or fetch
 
 def sha256(b):
     return hashlib.sha256(b).hexdigest()
+
+
+def changed_at(path, st):
+    """When the disk last noted a change to this file (seconds). The modified time alone is no proof: a program can set
+    it back after writing, and some ransomware does. Windows keeps this second time itself, and the usual calls that
+    set a file's dates do not touch it. The file is not opened for reading."""
+    if os.name != 'nt':
+        return st.st_ctime
+    import ctypes
+    from ctypes import wintypes
+    try:
+        k = ctypes.WinDLL('kernel32', use_last_error=True)
+        k.CreateFileW.restype = wintypes.HANDLE
+        k.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                  wintypes.DWORD, wintypes.HANDLE]
+        k.GetFileInformationByHandleEx.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        h = k.CreateFileW(path, 0x80, 0x7, None, 3, 0x02000000, None)       # attributes only, share everything
+        if not h or h == wintypes.HANDLE(-1).value:
+            return st.st_mtime
+        try:
+            info = (ctypes.c_longlong * 5)()            # made, last read, last written, last changed, attributes
+            if not k.GetFileInformationByHandleEx(h, 0, info, ctypes.sizeof(info)) or info[3] <= 0:
+                return st.st_mtime                      # no such time on FAT and exFAT drives
+            return info[3] / 1e7 - 11644473600
+        finally:
+            k.CloseHandle(h)
+    except (OSError, ValueError):
+        return st.st_mtime
+
+
+def _zone(path):
+    """The "downloaded from the internet" mark Windows keeps beside the file, or None."""
+    try:
+        with open(path + ':Zone.Identifier', 'rb') as f:
+            return f.read(65536)
+    except (OSError, ValueError):
+        return None
 
 
 class Vault:
@@ -311,46 +350,82 @@ class Vault:
     # ------------------------------------------------------------------ recovery
     def plan(self, start, end):
         """What can be put back for an incident between start and end (times as from the clock / file times). A file
-        changed after end is left alone, unless what it holds now looks encrypted: an attack does not stop at the
-        alarm."""
+        changed after end is left alone, unless what it holds now looks encrypted or damaged further in: an attack does
+        not stop at the alarm."""
         out = {'restore': [], 'no_version': [], 'changed_since': [], 'unchanged': []}
         for k, path, vs, gone in self._view():
-            before = [v for v in vs if v['taken'] <= start]
+            last = next((v for v in reversed(vs) if v['taken'] <= start), None)
             try:
                 st = os.stat(path)
-                mtime = st.st_mtime_ns / 1e9
             except OSError:
-                st, mtime = None, None
+                st = None
                 if gone is not None and gone < start:
                     continue                               # already gone before the incident: deleted or moved by the user
-            if st is not None and before and before[-1]['size'] == st.st_size and \
-                    before[-1]['mtime_ns'] == st.st_mtime_ns:
-                # Same size and same time is not proof when that time is inside the incident: encrypting in place
-                # keeps the size, and a write within one tick of the file clock keeps the time. Then the contents
-                # decide; a file that cannot be read counts as changed. Files last written well before the incident
-                # are not read, so a plan over a large folder stays quick.
-                same = True
-                if mtime >= start - 2:
-                    data = ransom.read_head(path, MAX_FILE + 1)       # None or b'' when it cannot be read
-                    same = data is not None and sha256(data) == before[-1]['sha']
-                if same:
-                    out['unchanged'].append(path)
-                    continue
-                out['restore'].append({'path': path, 'sha': before[-1]['sha'], 'size': before[-1]['size'],
-                                       'missing': False})
-                continue
-            if st is not None and mtime > end and not ransom.looks_encrypted(path, ransom.read_head(path) or b''):
-                out['changed_since'].append(path)          # edited after the incident: yours, left alone
-                continue
-            if st is not None and mtime < start:
-                out['unchanged'].append(path)
-                continue
-            if before:
-                out['restore'].append({'path': path, 'sha': before[-1]['sha'], 'size': before[-1]['size'],
-                                       'missing': st is None})
+            state = 'restore' if st is None else self._state(path, st, last, start, end)
+            if state != 'restore':
+                out[state].append(path)
+            elif last:
+                out['restore'].append({'path': path, 'sha': last['sha'], 'size': last['size'], 'missing': st is None})
             else:
                 out['no_version'].append(path)
         return out
+
+    @staticmethod
+    def _state(path, st, last, start, end):
+        """'restore', 'changed_since' or 'unchanged' for a file that is there. last: its version from before the
+        incident, or None. Files that nothing touched since then are not read, so a plan over a large folder stays
+        quick."""
+        here = not getattr(st, 'st_file_attributes', 0) & NOT_ON_DISK       # reading any other would download it
+        when = st.st_mtime_ns / 1e9
+        set_back = when < start - 2                                         # written before the incident, it says
+        if set_back:
+            when = changed_at(path, st) if here else when
+            if when < start - 2:
+                return 'unchanged'
+        if last and last['mtime_ns'] == st.st_mtime_ns:
+            # The time of the version Ellis has is not proof that these are its contents: a write within one tick of
+            # the file clock keeps the time, encrypting in place keeps the size, and a time can be set back. The
+            # contents decide; a file that cannot be read counts as changed.
+            if last['size'] == st.st_size:
+                data = ransom.read_head(path, MAX_FILE + 1) if here else None
+                if data is not None and sha256(data) == last['sha']:
+                    return 'unchanged'
+            if when <= end or here and ransom.damage(path):
+                return 'restore'
+            return 'changed_since'
+        if set_back:                                        # its date is from before, but it is not the version Ellis has
+            return 'restore' if ransom.damage(path) else 'unchanged'
+        if when > end and not (here and ransom.damage(path)):
+            return 'changed_since'                          # edited after the incident: yours, left alone
+        return 'restore' if when >= start else 'unchanged'
+
+    @staticmethod
+    def _replace(path, data, st):
+        """Swaps the earlier contents in. A read-only file (the attack may have marked it so) is replaced too and stays
+        read-only, and the "downloaded from the internet" mark is kept."""
+        tmp, zone = path + '.ellis-restore', _zone(path) if st is not None else None
+        locked = st is not None and not st.st_mode & stat.S_IWRITE
+        try:
+            with open(tmp, 'wb') as f:
+                f.write(data)
+            if zone:
+                try:
+                    with open(tmp + ':Zone.Identifier', 'wb') as f:
+                        f.write(zone)
+                except OSError:
+                    pass
+            if locked:
+                os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise
+        finally:
+            if locked and os.path.exists(path):
+                os.chmod(path, stat.S_IREAD)
 
     def restore(self, items):
         """Puts back each planned file and checks it. The current (damaged) contents are stored first, so this
@@ -380,10 +455,7 @@ class Vault:
                             e['versions'].append({'sha': sha256(cur), 'size': len(cur), 'mtime_ns': st.st_mtime_ns,
                                                   'taken': now, 'replaced_by_restore': True})
                     os.makedirs(os.path.dirname(path), exist_ok=True)
-                    tmp = path + '.ellis-restore'
-                    with open(tmp, 'wb') as f:
-                        f.write(data)
-                    os.replace(tmp, path)
+                    self._replace(path, data, st)
                     with open(path, 'rb') as f:
                         if sha256(f.read()) != it['sha']:
                             raise ValueError('the restored file did not match its fingerprint')

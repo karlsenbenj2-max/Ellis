@@ -288,13 +288,18 @@ def history_add(level, title, detail='', path='', source=''):
 
 def history_read(days=HISTORY_DAYS, before=None):
     """Entries from the last `days` days, oldest first. before: ISO time; only entries older than it."""
-    cutoff = (datetime.datetime.now() - datetime.timedelta(days=days)).isoformat(timespec='seconds')
     with _hist_lock:
-        try:
-            with open(HISTORY_FILE, encoding='utf-8', errors='replace') as f:
-                lines = f.read().splitlines()
-        except OSError:
-            return []
+        return _history_rows(days, before) or []
+
+
+def _history_rows(days=HISTORY_DAYS, before=None):
+    """history_read() for a caller that holds the lock. None when the file cannot be read right now."""
+    cutoff = (datetime.datetime.now() - datetime.timedelta(days=days)).isoformat(timespec='seconds')
+    try:
+        with open(HISTORY_FILE, encoding='utf-8', errors='replace') as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
     out = []
     for ln in lines:
         try:
@@ -307,8 +312,12 @@ def history_read(days=HISTORY_DAYS, before=None):
 
 
 def history_prune():
-    keep = history_read()
+    """Drops what is too old. The lock is held from reading to writing, so nothing reported meanwhile is lost, and a
+    history that cannot be read right now is left as it is."""
     with _hist_lock:
+        keep = _history_rows()
+        if keep is None:
+            return
         tmp = HISTORY_FILE + '.tmp'
         try:
             with open(tmp, 'w', encoding='utf-8', errors='backslashreplace') as f:
@@ -1026,7 +1035,7 @@ def watch_folders(chosen=None):
     Documents and OneDrive are watched at their top level only (depth 1), which keeps the 2-second poll cheap."""
     sel = set((DEFAULTS['watch_folders'] if chosen is None else str(chosen)).split(','))
     od = os.environ.get('OneDrive')
-    f = [(d, 1) for d in S.STARTUP_DIRS]
+    f = [(d, 1) for d in S.startup_dirs()]
     if 'downloads' in sel:
         f += [(d, 2) for d in E.personal_dirs('Downloads')]
     if 'desktop' in sel:
@@ -1744,49 +1753,58 @@ class Monitor(threading.Thread):
         procs = S.list_processes(want_cmd=False, want_path=False)       # cheap: names and parents only
         new = [p for pid, p in procs.items() if pid not in self.known_pids]
         self.known_pids = set(procs)
-        self.judge_commands(procs)
-        full = None
-        for p in new:
-            name = p['name'].lower()
-            p['path'] = S.proc_path_cmd(p['pid'], want_cmd=False)[0]    # open only the new ones
-            if (name in S.SCRIPT_HOSTS or name in S.SYS_HOME) and p['pid'] not in self.judged:
-                if full is None:
-                    full = S.list_processes(want_cmd=False)             # parent chain with paths, for these checks only
-                path, cmd = S.proc_path_cmd(p['pid'])
-                p['path'], p['cmd'] = path or p['path'], cmd
-                for f in S.check_process(p, full):
-                    self.say(f['level'], f['title'], f['detail'], f['path'])
-            path = p['path']
-            if path and E.user_writable(path):
-                self.chains.ran(p['pid'], p.get('ppid'), path)
-            if path and E.user_writable(path) and program_key(path) not in self.checked_exes:
-                self.checked_exes[program_key(path)] = True
-                self.queue_scan(path, f'Program started (PID {p["pid"]})', urgent=True)
-
+        full = {}
+        E.each([lambda: self.judge_commands(procs)] + [lambda p=p: self.judge_started(p, full) for p in new], lambda f: f())
         if self.commands is not None and self.commands.error:
             raise PartlyWorking('commands that end within 2 seconds may be missed: ' + self.commands.error)
+
+    def judge_started(self, p, full):
+        """One program that started since the last round. full: the process list with paths, read once when needed."""
+        name = p['name'].lower()
+        p['path'] = S.proc_path_cmd(p['pid'], want_cmd=False)[0]        # open only the new ones
+        path = p['path']
+        try:
+            if (name in S.SCRIPT_HOSTS or name in S.SYS_HOME) and p['pid'] not in self.judged:
+                if not full:
+                    full.update(S.list_processes(want_cmd=False))       # parent chain with paths, for these checks only
+                path, cmd = S.proc_path_cmd(p['pid'])
+                p['path'] = path = path or p['path']
+                p['cmd'] = cmd
+                for f in S.check_process(p, full):
+                    self.say(f['level'], f['title'], f['detail'], f['path'])
+        finally:
+            if path and E.user_writable(path):
+                self.chains.ran(p['pid'], p.get('ppid'), path)
+                if program_key(path) not in self.checked_exes:
+                    self.checked_exes[program_key(path)] = True
+                    self.queue_scan(path, f'Program started (PID {p["pid"]})', urgent=True)
 
     def judge_commands(self, procs):
         """Checks what CommandWatch noted since the last round, most of it already ended."""
         if self.commands is None:
             return
         judged, done = set(), set()
-        for p, parents in self.commands.take():
+
+        def one(row):
+            p, parents = row
             judged.add(p['pid'])
             if p['ppid'] == os.getpid() and not p.get('waited'):
                 # maybe one of Ellis's own helpers that is only just starting: judged next time, when that is known
                 self.commands.notes.append((dict(p, waited=True), parents))
-                continue
+                return
             key = (p['path'].lower(), p['cmd'], parents.get(p['ppid'], {}).get('path', ''))
             if key in done:                             # a build can run the same command hundreds of times
-                continue
+                return
             done.add(key)
             for f in S.check_process(p, {**procs, **parents}):
                 self.say(f['level'], f['title'], f['detail'], f['path'])
-        self.judged = frozenset(judged)
-        if self.commands.lost:
-            log_event('error', f'{self.commands.lost} started commands were not checked: too many at once')
-            self.commands.lost = 0
+        try:
+            E.each(self.commands.take(), one)
+        finally:
+            self.judged = frozenset(judged)
+            if self.commands.lost:
+                log_event('error', f'{self.commands.lost} started commands were not checked: too many at once')
+                self.commands.lost = 0
 
     # --- programs from user folders opening internet connections for the first time
     def poll_network(self):
@@ -1798,32 +1816,33 @@ class Monitor(threading.Thread):
         if not fresh:
             return
         procs = S.list_processes(want_cmd=False)
-        for c in fresh:
-            key = (c['pid'], c['remote'])
-            if key in self.net_seen:
-                continue
-            self.net_seen.add(key)
-            p = procs.get(c['pid'], {})
-            fam = E.c2_family(c['remote'], c['rport'])
-            if fam is not None:
-                self.say('high', f'{p.get("name", c["pid"])} connected to {c["remote"]}:{c["rport"]}, which ThreatFox lists '
-                                 f'as a malware control server' + (f' ({fam})' if fam else ''),
-                         p.get('path', ''), p.get('path', ''))
-            if c['rport'] in S.BAD_PORTS:
-                self.say('high', f'{p.get("name", c["pid"])} connected to {c["remote"]}:{c["rport"]} ({S.BAD_PORTS[c["rport"]]})',
-                         p.get('path', ''), p.get('path', ''))
-            path = (p.get('path') or '').lower()
-            if c['pid'] == os.getpid() or own_program(path):    # Ellis itself (threat lists, update check): only the
-                continue                                        # listed-server and bad-port checks above apply
-            if path and E.user_writable(path):
-                self.chains.connected(c['pid'], p.get('path'), f'{c["remote"]}:{c["rport"]}')
-            if path and E.user_writable(path) and ('net:' + path) not in self.checked_exes:
-                self.checked_exes['net:' + path] = True
-                rs = list(E.scan_files([p['path']], dict(self.settings, defender=False), total=1))
-                if rs and not rs[0]['signed_valid']:
-                    lvl = 'medium' if rs[0]['level'] == 'low' else rs[0]['level']
-                    self.say(lvl, f'unsigned program from a user folder went online: {p["name"]} -> {c["remote"]}:{c["rport"]}',
-                             E.report(rs[0]), p['path'], rs[0])
+        E.each(fresh, lambda c: self.judge_connection(c, procs.get(c['pid'], {})))
+
+    def judge_connection(self, c, p):
+        key = (c['pid'], c['remote'])
+        if key in self.net_seen:
+            return
+        self.net_seen.add(key)
+        fam = E.c2_family(c['remote'], c['rport'])
+        if fam is not None:
+            self.say('high', f'{p.get("name", c["pid"])} connected to {c["remote"]}:{c["rport"]}, which ThreatFox lists '
+                             f'as a malware control server' + (f' ({fam})' if fam else ''),
+                     p.get('path', ''), p.get('path', ''))
+        if c['rport'] in S.BAD_PORTS:
+            self.say('high', f'{p.get("name", c["pid"])} connected to {c["remote"]}:{c["rport"]} ({S.BAD_PORTS[c["rport"]]})',
+                     p.get('path', ''), p.get('path', ''))
+        path = (p.get('path') or '').lower()
+        if c['pid'] == os.getpid() or own_program(path):        # Ellis itself (threat lists, update check): only the
+            return                                              # listed-server and bad-port checks above apply
+        if path and E.user_writable(path):
+            self.chains.connected(c['pid'], p.get('path'), f'{c["remote"]}:{c["rport"]}')
+        if path and E.user_writable(path) and ('net:' + path) not in self.checked_exes:
+            self.checked_exes['net:' + path] = True
+            rs = list(E.scan_files([p['path']], dict(self.settings, defender=False), total=1))
+            if rs and not rs[0]['signed_valid']:
+                lvl = 'medium' if rs[0]['level'] == 'low' else rs[0]['level']
+                self.say(lvl, f'unsigned program from a user folder went online: {p["name"]} -> {c["remote"]}:{c["rport"]}',
+                         E.report(rs[0]), p['path'], rs[0])
 
     # --- new start-up entries, services, tasks, forced extensions
     def poll_persistence(self):
@@ -1839,40 +1858,48 @@ class Monitor(threading.Thread):
             first = {k: v for k, v in now.items() if k.startswith('Task\\') and k not in self.auto}
             self.auto.update(first)
             log_event('info', f'{len(first)} scheduled tasks are now watched (Windows did not list them at the start)')
-        for eid, (where, name, cmd) in now.items():
-            if eid in self.auto and self.auto[eid][2] == cmd:
-                continue
-            verb = 'changed' if eid in self.auto else 'added'
+        was, self.auto = self.auto, now                 # first: an entry that makes the check fail is not new every minute
+        E.each([(k, v) for k, v in now.items() if k not in was or was[k][2] != v[2]],
+               lambda x: self.judge_entry('changed' if x[0] in was else 'added', *x[1]))
+
+    def judge_entry(self, verb, where, name, cmd):
+        """Reports a start-up entry that is new or different, also when its command or file could not be looked at."""
+        r, tp, odd, tool = None, '', None, True
+        try:
+            tool = S.lolbin_cmd(cmd)
             tp = cmd if where == 'Startup folder' else S.target_of(cmd)
             if tp and E.user_writable(tp):
                 self.chains.persisted(tp, where)
-            r = None
             if tp and os.path.isfile(tp):
                 rs = list(E.scan_files([tp], self.settings, total=1))
                 r = rs[0] if rs else None
-            lvl = r['level'] if r else 'medium'
-            if lvl == 'low':
-                lvl = 'medium' if (S.lolbin_cmd(cmd) or (r and not r['signed_valid'] and E.user_writable(tp))) else 'low'
-            if where.startswith(('Winlogon', 'Image File', 'Silent', 'AppInit')) or 'force-installed' in where:
-                lvl = 'high' if lvl in ('low', 'medium') else lvl
-            self.say(lvl if lvl != 'low' else 'info', f'Start-up entry {verb}: {where} "{name}"',
-                     f'Command: {cmd}' + ('\n\n' + E.report(r) if r else ''), tp, r)
-        self.auto = now
+        except Exception as e:
+            odd = e
+        lvl = r['level'] if r else 'medium'
+        if lvl == 'low' and (tool or not r['signed_valid'] and E.user_writable(tp) or where.startswith(S.RARE_PLACES)):
+            lvl = 'medium'
+        if where.startswith(('Winlogon', 'Image File', 'Silent', 'AppInit')) or 'force-installed' in where:
+            lvl = 'high' if lvl in ('low', 'medium') else lvl
+        self.say(lvl if lvl != 'low' else 'info', f'Start-up entry {verb}: {where} "{name}"',
+                 f'Command: {cmd}' + ('\n\n' + E.report(r) if r else ''), tp, r)
+        if odd:
+            raise odd
 
     def poll_clickfix(self):
         now = S.reg_values(S.HKCU, r'Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU')
-        for k, v in now.items():
-            if k != 'MRUList' and self.mru.get(k) != v:
-                cmd = str(v).rsplit('\\1', 1)[0]
-                risk = S.runbox_risk(cmd)
-                if risk:
-                    lvl, why = risk
-                    self.say(lvl, 'A command was just run from the Run box (Win+R)',
-                             cmd[:1000] + (f'\n\nWhy it was flagged: {why}' if why else '')
-                             + '\n\nFake "I am not a robot" pages trick people into doing this (ClickFix). '
-                             'If a website told you to press Win+R and paste, you were tricked: disconnect from the '
-                             'internet, run a full scan, and change passwords from your phone.')
-        self.mru = now
+        was, self.mru = self.mru, now
+        E.each([v for k, v in now.items() if k != 'MRUList' and was.get(k) != v], self.judge_run_box)
+
+    def judge_run_box(self, v):
+        cmd = str(v).rsplit('\\1', 1)[0]
+        risk = S.runbox_risk(cmd)
+        if risk:
+            lvl, why = risk
+            self.say(lvl, 'A command was just run from the Run box (Win+R)',
+                     cmd[:1000] + (f'\n\nWhy it was flagged: {why}' if why else '')
+                     + '\n\nFake "I am not a robot" pages trick people into doing this (ClickFix). '
+                     'If a website told you to press Win+R and paste, you were tricked: disconnect from the '
+                     'internet, run a full scan, and change passwords from your phone.')
 
     def poll_defender(self):
         txt = E.run_ps_file(DEFENDER_WATCH_PS, timeout=60)

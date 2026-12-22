@@ -30,7 +30,7 @@ class Tracker:
     def __init__(self, alarm, clock=time.monotonic):
         self.alarm, self.clock = alarm, clock
         self.steps = {}           # program key -> {step: (time, detail)}
-        self.pid_prog = {}        # pid -> program key
+        self.pid_prog = {}        # pid -> (the program whose chain it belongs to, its own program)
         self.reported = set()
         self.lock = threading.Lock()
 
@@ -44,7 +44,7 @@ class Tracker:
                 self.reported.discard(k)
         if len(self.pid_prog) > 20000:
             live = set(self.steps)
-            self.pid_prog = {p: k for p, k in self.pid_prog.items() if k in live}
+            self.pid_prog = {p: k for p, k in self.pid_prog.items() if k[0] in live}
 
     def _add(self, prog, step, detail):
         now = self.clock()
@@ -71,20 +71,22 @@ class Tracker:
     def ran(self, pid, ppid, path):
         prog = _key(path)
         with self.lock:
-            parent = self.pid_prog.get(ppid)
+            parent = self.pid_prog.get(ppid, ('', ''))[0]
             # a child of a tracked program belongs to the parent's chain unless it is itself tracked
             if parent and parent != prog and prog not in self.steps:
-                self.pid_prog[pid] = parent
                 target = parent
             else:
-                self.pid_prog[pid] = prog
                 target = prog
+            self.pid_prog[pid] = target, prog
         self._add(target, 'ran', f'{path} (PID {pid})')
 
     def persisted(self, target_path, where):
         self._add(_key(target_path), 'starts automatically', f'{where}: {target_path}')
 
     def connected(self, pid, path, remote):
+        own = _key(path)
         with self.lock:
-            prog = self.pid_prog.get(pid) or _key(path)
+            prog, noted = self.pid_prog.get(pid, (own, own))
+        if own and noted != own:                    # Windows has given the number of an ended process to another program
+            prog = own
         self._add(prog, 'went online', f'{path or "PID " + str(pid)} -> {remote}')

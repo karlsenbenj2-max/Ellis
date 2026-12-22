@@ -549,9 +549,29 @@ RUN_KEYS = [(HKCU, r'Software\Microsoft\Windows\CurrentVersion\Run', 0, 'HKCU Ru
             (HKLM, r'Software\Microsoft\Windows\CurrentVersion\Run', W64, 'HKLM Run'),
             (HKLM, r'Software\Microsoft\Windows\CurrentVersion\Run', W32, 'HKLM Run (32-bit)'),
             (HKLM, r'Software\Microsoft\Windows\CurrentVersion\RunOnce', W64, 'HKLM RunOnce'),
+            (HKLM, r'Software\Microsoft\Windows\CurrentVersion\RunOnce', W32, 'HKLM RunOnce (32-bit)'),
             (HKLM, r'Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run', W64, 'HKLM Policies Run')]
 STARTUP_DIRS = [os.path.join(APPDATA, r'Microsoft\Windows\Start Menu\Programs\Startup'),
                 os.path.join(os.environ.get('ProgramData', r'C:\ProgramData'), r'Microsoft\Windows\Start Menu\Programs\StartUp')]
+
+
+def startup_dirs():
+    """The Startup folders: the usual two, and the ones Windows has been told to use instead. Pointing Windows at another
+    folder is a way to have programs start from a place nobody looks at."""
+    out = list(STARTUP_DIRS)
+    seen = {os.path.normcase(os.path.normpath(d)) for d in out}
+    for hive, name in ((HKCU, 'Startup'), (HKLM, 'Common Startup')):
+        for kind in ('User Shell Folders', 'Shell Folders'):
+            v = reg_get(hive, 'Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\' + kind, name, '')
+            d = os.path.normpath(os.path.expandvars(v)) if isinstance(v, str) and v else ''
+            if len(d) > 3 and d[1:3] == ':\\' and '%' not in d and os.path.normcase(d) not in seen:
+                seen.add(os.path.normcase(d))
+                out.append(d)
+    return out
+
+
+# Places that start a program with Windows but are hardly ever used on a home PC.
+RARE_PLACES = ('Logon script', 'Windows Load/Run', 'Screen saver')
 
 
 class Entries(dict):
@@ -592,7 +612,7 @@ def autostart_entries(include_tasks=True):
     for hive, sub, flag, label in RUN_KEYS:
         for n, v in reg_values(hive, sub, flag).items():
             ent[f'{label}\\{n}'] = (label, n, str(v))
-    for d in STARTUP_DIRS:
+    for d in startup_dirs():
         try:
             for e in os.scandir(d):
                 if e.name.lower() != 'desktop.ini':
@@ -607,6 +627,16 @@ def autostart_entries(include_tasks=True):
     for n in ('Shell', 'Userinit'):
         if n in wlu:
             ent[f'Winlogon (user)\\{n}'] = ('Winlogon (user)', n, str(wlu[n]))
+    script = reg_get(HKCU, 'Environment', 'UserInitMprLogonScript', '')
+    if str(script or '').strip():
+        ent['Logon script (user)'] = ('Logon script (user)', 'UserInitMprLogonScript', str(script))
+    old = reg_values(HKCU, r'Software\Microsoft\Windows NT\CurrentVersion\Windows')
+    for n, v in old.items():
+        if n.lower() in ('load', 'run') and str(v).strip():
+            ent[f'Windows Load/Run (user)\\{n}'] = ('Windows Load/Run (user)', n, str(v))
+    saver = str(reg_get(HKCU, r'Control Panel\Desktop', 'SCRNSAVE.EXE', '') or '')
+    if saver.strip() and E.user_writable(target_of(saver)):         # the ones that come with Windows are in its own folder
+        ent['Screen saver'] = ('Screen saver', 'SCRNSAVE.EXE', saver)
     for flag in (W64, W32):
         base = r'Software\Microsoft\Windows NT\CurrentVersion\Image File Execution Options'
         for sk in reg_subkeys(HKLM, base, flag):
@@ -661,6 +691,10 @@ def audit_persistence(progress=None):
         if where.startswith(('Image File', 'Silent process', 'AppInit')):
             out.append(finding('Start-up & persistence', 'high', f'{where}: {name}', f'Runs: {cmd}', target_of(cmd),
                                'Rarely legitimate on a home PC. Hijacks programs or loads into every app.'))
+        if where.startswith(RARE_PLACES):
+            out.append(finding('Start-up & persistence', 'medium', f'{where}: {name}', f'Runs: {cmd}', target_of(cmd),
+                               'Windows starts this when you sign in or when the PC is idle. Hardly any program on a home '
+                               'PC uses this place, and malware does because few people look there. Fine if you set it.'))
         if 'force-installed' in where:
             known = ('ihcjicgdanjaechkgeegckofjjedodee', 'bojobppfploabceghnmlahpoonbcbacn')
             lvl = 'low' if any(k in low for k in known) else 'high'

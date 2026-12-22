@@ -365,14 +365,14 @@ def release_leftovers(win=None):
     win = win or Win()
     n = 0
     for it in left:
-        try:
+        try:                                            # an entry that is not as it should be must not keep the rest paused
             h = win.open(int(it.get('pid', 0)), it.get('path', ''))
-        except (TypeError, ValueError):
-            h = None
-        if h:
-            win.resume(h)
-            win.close(h)
-            n += 1
+            if h:
+                win.resume(h)
+                win.close(h)
+                n += 1
+        except Exception:
+            pass
     return n
 
 
@@ -400,6 +400,7 @@ class Gate(threading.Thread):
         self.known = None                # PIDs seen so far; None until the first look (programs already running are left alone)
         self.held = {}                   # pid -> {'h', 'pid', 'path', 'name', 'at', 'state': 'checking'|'held', ...}
         self.error = ''
+        self.jobs = {}                   # (what, program key) -> the check of it that is under way
 
     # --- the loop
     def run(self):
@@ -444,16 +445,41 @@ class Gate(threading.Thread):
         self.known = pids
         if self.held:
             self.sweep()
-        for pid in sorted(new):
-            if pid == self.own_pid:
-                continue
-            path = self.win.path(pid)
-            if not path or not E.user_writable(path):
-                continue
-            if _pkey(path) in self.cleared or self.win.parent(pid) == self.own_pid:   # known, or Ellis started it
-                continue
-            self.claim(path)
-            self.take(pid, path, mode)
+        E.each(sorted(new - {self.own_pid}), lambda pid: self.look_at(pid, mode))
+
+    def look_at(self, pid, mode):
+        path = self.win.path(pid)
+        if not path or not E.user_writable(path):
+            return
+        if _pkey(path) in self.cleared or self.win.parent(pid) == self.own_pid:       # known, or Ellis started it
+            return
+        self.claim(path)
+        self.take(pid, path, mode)
+
+    def shared(self, what, it, fn):
+        """fn(), or the answer of the same check of the same program that is already under way. A program that starts
+        itself ten times is read once: ten scans at once slow each other so much that all of them miss the deadline
+        and every copy is let go."""
+        key = what, it['key']
+        with self.lock:
+            job = self.jobs.get(key)
+            mine = job is None
+            if mine:
+                job = self.jobs[key] = {'done': threading.Event(), 'value': None, 'error': None}
+        if mine:
+            try:
+                job['value'] = fn()
+            except BaseException as e:
+                job['error'] = e
+            finally:
+                with self.lock:
+                    self.jobs.pop(key, None)
+                job['done'].set()
+        else:
+            job['done'].wait()
+        if job['error'] is not None:
+            raise job['error']
+        return job['value']
 
     def take(self, pid, path, mode):
         name = os.path.basename(path)
@@ -485,7 +511,7 @@ class Gate(threading.Thread):
 
         def scan():
             try:
-                box.append(self.scan(it['path'], f'Program started (PID {it["pid"]})'))
+                box.append(self.shared('scan', it, lambda: self.scan(it['path'], f'Program started (PID {it["pid"]})')))
             except Exception as e:
                 self.log('error', f'gatekeeper scan: {e.__class__.__name__}: {e}')
                 # not checked is not the same as clean: the user decides
@@ -499,7 +525,8 @@ class Gate(threading.Thread):
         # and reports as usual.
         # It reads the whole file though, so for a very large program it takes seconds too: it counts against the same
         # deadline, and it must still be the same file afterwards.
-        ts = threading.Thread(target=lambda: sig.append(self.signed(it['path'])), name='gatekeeper-sign', daemon=True)
+        ts = threading.Thread(target=lambda: sig.append(self.shared('sign', it, lambda: self.signed(it['path']))),
+                              name='gatekeeper-sign', daemon=True)
         ts.start()
         left = lambda: max(0.0, HOLD_DEADLINE - (time.time() - it['at']))
         ts.join(left())

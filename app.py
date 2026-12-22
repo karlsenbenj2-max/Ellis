@@ -368,7 +368,7 @@ def quick_targets(settings=None):
     la, ra, pd = os.environ.get('LOCALAPPDATA', ''), os.environ.get('APPDATA', ''), os.environ.get('ProgramData', r'C:\ProgramData')
     t = [(os.path.join(h, 'Downloads'), 3, False), (os.path.join(h, 'Desktop'), 2, False), (os.path.join(h, 'Documents'), 2, True),
          (os.environ.get('TEMP', ''), 3, True), (r'C:\Windows\Temp', 2, True), (ra, 3, True), (la, 3, True), (pd, 3, True),
-         (r'C:\Users\Public', 3, True), (os.path.join(ra, '.minecraft', 'mods'), 2, False)] + [(d, 1, False) for d in S.STARTUP_DIRS]
+         (r'C:\Users\Public', 3, True), (os.path.join(ra, '.minecraft', 'mods'), 2, False)] + [(d, 1, False) for d in S.startup_dirs()]
     od = os.environ.get('OneDrive')
     if od and settings and 'onedrive' in str(settings.get('watch_folders', '')).split(','):
         t.append((od, 3, True))                     # risky file types only; cloud-only files are skipped, never downloaded
@@ -392,7 +392,7 @@ THREAT_STAGES = [('defs', 'Checking threat list'), ('programs', 'Scanning runnin
 # the system check: there are hundreds of them and nearly all are Windows' own).
 STARTUP_WHERE = ('HKCU Run', 'HKCU RunOnce', 'HKCU Policies Run', 'HKLM Run', 'HKLM RunOnce', 'HKLM Policies Run',
                  'Startup folder', 'Winlogon', 'Scheduled task', 'Image File Execution Options', 'Silent process exit',
-                 'AppInit_DLLs', 'Active Setup')
+                 'AppInit_DLLs', 'Active Setup') + S.RARE_PLACES
 
 
 def reload_iocs():

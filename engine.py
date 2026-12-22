@@ -762,6 +762,18 @@ def personal_dirs(*names):
     return dirs
 
 
+def each(items, fn):
+    """fn(item) for every item. A failure is raised only after the last one, so one odd item cannot hide the others."""
+    first = None
+    for it in items:
+        try:
+            fn(it)
+        except Exception as e:
+            first = first or e
+    if first is not None:
+        raise first
+
+
 def user_writable(p):
     pl = (p or '').lower().replace('/', '\\')
     if pl.startswith('\\\\?\\'):
