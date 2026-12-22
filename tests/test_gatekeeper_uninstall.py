@@ -58,11 +58,13 @@ class ReleaseOnUninstall(unittest.TestCase):
         self.assertTrue(gatelock.has(other))
         gatelock.remove(other)
 
-    def test_no_list_or_a_damaged_one_is_not_an_error(self):
+    def test_no_list_is_fine_and_a_damaged_one_is_said(self):
         self.assertEqual(UN.release_gatekeeper(), (0, []))
         with open(os.path.join(self.tmp, 'gatekeeper.json'), 'w') as f:
             f.write('{not json')
-        self.assertEqual(UN.release_gatekeeper(), (0, []))
+        freed, left = UN.release_gatekeeper()
+        self.assertEqual((freed, len(left)), (0, 1))
+        self.assertIn('could not be read', left[0])
 
 
 if __name__ == '__main__':

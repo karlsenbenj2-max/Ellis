@@ -28,7 +28,8 @@ public sealed class ScanAnimation : UserControl
     public bool HeardEvent { get; private set; }
 
     // ---- view state (scanview.js `view`)
-    string _phase = "idle";             // idle | running | paused | done | stopped
+    string _phase = "idle";             // idle | running | paused | done | stopped | failed
+    long _unread, _closed;               // files that could not be scanned, folders that could not be opened
     string _label = "", _kind = "";
     DateTime _t0 = DateTime.MinValue;
     double? _finalSecs;
@@ -309,7 +310,7 @@ public sealed class ScanAnimation : UserControl
         _kind = J.Str(evt, "kind");
         _t0 = DateTime.UtcNow;
         _finalSecs = null;
-        _scanned = 0; _det = 0; _done = 0;
+        _scanned = 0; _det = 0; _done = 0; _unread = 0; _closed = 0;
         _total = evt != null && J.Num(evt, "total") is double t ? (long)t : 0;
         _path = ""; _stages = null; _counts = null;
         _busyPause = false; _stopping = false; _note = "";
@@ -377,8 +378,10 @@ public sealed class ScanAnimation : UserControl
 
             case "scan_done":
             {
-                bool stopped = J.Bool(evt, "stopped");
-                _phase = stopped ? "stopped" : "done";
+                bool failed = J.Bool(evt, "failed") && !J.Bool(evt, "stopped");
+                bool stopped = J.Bool(evt, "stopped") || failed;         // either way it did not get to the end
+                _phase = failed ? "failed" : stopped ? "stopped" : "done";
+                _unread = J.Long(evt, "errors"); _closed = J.Long(evt, "folders_unread");
                 _counts = evt["counts"] as JsonObject;
                 if (_counts != null)
                 {
@@ -429,7 +432,7 @@ public sealed class ScanAnimation : UserControl
         _akTimer.Stop();
         var now = DateTime.UtcNow;
         string clip;
-        if (Reduced || _phase is "paused" or "stopped" or "idle") clip = "still";
+        if (Reduced || _phase is "paused" or "stopped" or "failed" or "idle") clip = "still";
         else if (now < _burstUntil)
         {
             clip = "burst";
@@ -520,10 +523,14 @@ public sealed class ScanAnimation : UserControl
         var parts = new List<string>();
         foreach (var k in new[] { "critical", "high", "medium" }) if (J.Long(_counts, k) > 0) parts.Add(Fmt.Num(J.Long(_counts, k)) + " " + k);
         var detLine = Plural(det, "detection") + (parts.Count > 0 ? " (" + string.Join(", ", parts) + ")" : "");
+        var missed = (_unread > 0 ? " " + Plural(_unread, "file") + " could not be scanned." : "")
+            + (_closed > 0 ? " " + Plural(_closed, "folder") + " could not be opened." : "");
+        if (_phase == "failed")
+            return "The scan did not finish. " + (det > 0 ? detLine + " in the " + items + " it checked." : "Nothing risky in the " + items + " it checked.") + missed;
         if (_phase == "stopped")
-            return "Stopped after " + items + " in " + dur + ". " + (det > 0 ? detLine + " so far." : "Nothing risky found before it stopped.");
-        if (det > 0) return detLine + ". " + items + " scanned in " + dur + ".";
-        return "No threats found. " + items + " scanned in " + dur + ".";
+            return "Stopped after " + items + " in " + dur + ". " + (det > 0 ? detLine + " so far." : "Nothing risky found before it stopped.") + missed;
+        if (det > 0) return detLine + ". " + items + " scanned in " + dur + "." + missed;
+        return "No threats found. " + items + " scanned in " + dur + "." + missed;
     }
 
     void LedLook()
@@ -539,7 +546,7 @@ public sealed class ScanAnimation : UserControl
         else
         {
             _led.BorderThickness = new Thickness(0);
-            _led.SetResourceReference(Border.BackgroundProperty, alert ? "Critical" : _phase == "running" ? "Rust" : _phase == "done" ? "Ok" : "Ink3");
+            _led.SetResourceReference(Border.BackgroundProperty, alert ? "Critical" : _phase == "running" ? "Rust" : _phase == "done" ? "Ok" : _phase == "failed" ? "High" : "Ink3");
         }
         bool pulse = _phase == "running" && !Reduced && _shown && IsVisible;
         if (pulse && !_ledPulsing)
@@ -566,6 +573,7 @@ public sealed class ScanAnimation : UserControl
         _title.Text = ph == "paused" ? "Paused"
             : ph == "done" ? "Threat scan complete"
             : ph == "stopped" ? "Scan stopped"
+            : ph == "failed" ? "The scan did not finish"
             : ph == "running" ? (_stopping ? "Stopping…" : "Threat scan in progress…")
             : "Ready to scan";
         bool showPath = active && _path.Length > 0;
@@ -612,7 +620,7 @@ public sealed class ScanAnimation : UserControl
             _progBar.Set(known ? Math.Min(1, (double)_done / _total) : null, ph == "paused", Reduced);
         }
 
-        bool finished = ph is "done" or "stopped";
+        bool finished = ph is "done" or "stopped" or "failed";
         _summary.Visibility = finished ? Visibility.Visible : Visibility.Collapsed;
         if (finished) _summary.Text = SummaryText();
         _summary.SetResourceReference(TextBlock.ForegroundProperty, alert ? "Ink" : "Ink2");

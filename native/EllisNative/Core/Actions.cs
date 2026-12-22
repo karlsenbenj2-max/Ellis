@@ -129,7 +129,7 @@ public static class Actions
             },
             one ? "Quarantine" : "Quarantine " + Fmt.Num(list.Count));
         if (!ok) return;
-        var res = await S.Call("quarantine", new JsonArray(list.Select(r => r["id"]?.DeepClone()).ToArray()));
+        var res = await InParts("quarantine", list.Select(r => r["id"]).ToList(), 500);
         var running = await ApplyQuarantineResults(res, true);
         if (running.Count == 0) return;
         var names = new StackPanel();
@@ -139,7 +139,22 @@ public static class Actions
             running.Count == 1 ? J.Str(running[0], "name") + " is running" : Fmt.Plural(running.Count, "program") + " are running",
             new object[] { "Ellis can stop " + (running.Count == 1 ? "the program" : "them") + " and then quarantine the file. Anything unsaved in " + (running.Count == 1 ? "it" : "them") + " is lost.", names },
             "Stop and quarantine");
-        if (stop) await ApplyQuarantineResults(await S.Call("quarantine_stop", new JsonArray(running.Select(b => b["id"]?.DeepClone()).ToArray())), false);
+        if (stop) await ApplyQuarantineResults(await InParts("quarantine_stop", running.Select(b => b["id"]).ToList(), 50), false);
+    }
+
+    /// <summary>The engine takes a limited number of items in one go: a long list is sent in parts, so none is left out.</summary>
+    static async Task<JsonNode> InParts(string call, List<JsonNode?> ids, int size)
+    {
+        var all = new JsonArray();
+        for (int i = 0; i < ids.Count; i += size)
+        {
+            var part = ids.Skip(i).Take(size).ToList();
+            var r = await S.Call(call, new JsonArray(part.Select(x => x?.DeepClone()).ToArray()));
+            if (r is JsonArray a) foreach (var x in a) all.Add(x?.DeepClone());
+            else if (ids.Count <= size) return r;
+            else foreach (var id in part) all.Add(new JsonObject { ["id"] = id?.DeepClone(), ["ok"] = false, ["info"] = J.ErrText(r) });
+        }
+        return all;
     }
 
     /// <summary>Raised after quarantine results are applied, so grids can repaint rows.</summary>

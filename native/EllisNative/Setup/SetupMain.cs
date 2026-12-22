@@ -61,6 +61,13 @@ public static class SetupMain
             if (!silent) MessageBox.Show("Ellis Setup is already open.", "Ellis Setup", MessageBoxButton.OK, MessageBoxImage.Information);
             return 3;
         }
+        if (!silent && !f.Contains("--update") && Inst.Sandbox == null && Inst.OtherAccount())
+        {
+            Inst.Log("refused: started with the rights of another account than the desktop's");
+            MessageBox.Show("Setup was started with another account's administrator rights, so Ellis would be installed for that account and not for yours.\n\nEllis needs no administrator rights: close this, and open Setup with a double-click.",
+                            "Ellis Setup", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return 1;
+        }
         var inst = new Installer(o.GetValueOrDefault("--payload"));
         bool agreedBefore = false;
         if (f.Contains("--update"))
@@ -147,7 +154,13 @@ public static class SetupMain
         var un = new Uninstaller(folder!, f.Contains("--files-only"), parent);
         try
         {
-            if (!quiet && !Inst.SingleInstance("EllisUninstall")) return 3;
+            // the same name as Setup's: installing and removing at the same time would leave half of each
+            if (!Inst.SingleInstance("EllisSetup"))
+            {
+                Inst.Log("refused: Setup or another uninstall is open");
+                if (!quiet) MessageBox.Show("Ellis Setup, or another uninstall of Ellis, is already open. Finish that one first.", "Uninstall Ellis", MessageBoxButton.OK, MessageBoxImage.Information);
+                return 3;
+            }
             if (quiet) return un.Run(f.Contains("--delete-data"), f.Contains("--delete-quarantine")) ? 0 : 1;
             Theme.Apply("legacy");
             var hard = f.Contains("--files-only") ? null : Uninstaller.HardeningInfo();

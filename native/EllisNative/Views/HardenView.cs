@@ -25,8 +25,8 @@ public sealed class HardenView : ViewBase
 
     public HardenView()
     {
-        _apply = Ui.Btn("Apply selected", () => _ = ApplySelected(), "BtnPrimary");
-        _undo = Ui.Btn("Undo", () => _ = Undo());
+        _apply = Ui.Btn("Apply selected", () => _ = Once(ApplySelected), "BtnPrimary");
+        _undo = Ui.Btn("Undo", () => _ = Once(Undo));
         var header = Header("Harden Windows", null, _apply, _undo);
 
         var page = new StackPanel { Margin = new Thickness(24, 0, 24, 24), MaxWidth = 860, HorizontalAlignment = HorizontalAlignment.Left };
@@ -153,6 +153,16 @@ public sealed class HardenView : ViewBase
             ? "Your previous settings are backed up, so Undo can put them back."
             : "No backup yet. One is saved automatically the first time you apply.";
         _undo.IsEnabled = backup && (hs?["undo_exists"] == null || J.Bool(hs, "undo_exists"));
+    }
+
+    bool _busy;
+
+    /// <summary>One at a time: a second click while Windows' prompt was open started a second script next to the first.</summary>
+    async Task Once(Func<Task> run)
+    {
+        if (_busy) return;
+        _busy = true;
+        try { await run(); } finally { _busy = false; }
     }
 
     async Task ApplySelected()

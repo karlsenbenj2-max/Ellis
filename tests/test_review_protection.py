@@ -315,7 +315,7 @@ class Uninstalling(unittest.TestCase):
     def test_the_new_uninstaller_does_it_too(self):
         spec = importlib.util.spec_from_file_location('uh', os.path.join(_env.ROOT, 'native', 'engine', 'uninstall_host.py'))
         with open(spec.origin, encoding='utf-8') as f:
-            self.assertIn('gatelock.release(state)', f.read())
+            self.assertIn('gatelock.release(state or {})', f.read())
 
 
 class Rewind(unittest.TestCase):

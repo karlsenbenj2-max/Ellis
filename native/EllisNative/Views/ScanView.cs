@@ -302,13 +302,14 @@ public sealed class ScanView : ViewBase
                 var parts = Fmt.CountLine(ev["counts"]);
                 var secsN = J.Num(ev, "seconds");
                 var secs = secsN != null ? " in " + (secsN < 90 ? Math.Round(secsN.Value) + " s" : Math.Round(secsN.Value / 60) + " min") : "";
-                long unread = J.Long(ev, "errors");
+                long unread = J.Long(ev, "errors"), closed = J.Long(ev, "folders_unread");
                 bool stopped = J.Bool(ev, "stopped"), failed = J.Bool(ev, "failed");
                 _status.Text = (string.IsNullOrEmpty(S.ScanLabel) ? "Scan" : S.ScanLabel)
                     + (stopped ? " stopped after " : failed ? " did not finish (scanner error) after " : " finished" + secs + ": ")
                     + Fmt.Plural(J.Long(ev, "files"), "file") + (stopped || failed ? ". " : " checked. ")
                     + (parts.Count > 0 ? string.Join(", ", parts) + "." : failed ? "Nothing risky in what was checked." : "Nothing risky found.")
-                    + (unread > 0 ? " " + Fmt.Plural(unread, "file") + " could not be scanned." : "");
+                    + (unread > 0 ? " " + Fmt.Plural(unread, "file") + " could not be scanned." : "")
+                    + (closed > 0 ? " " + Fmt.Plural(closed, "folder") + " could not be opened." : "");
                 break;
             }
         }
@@ -349,6 +350,8 @@ public sealed class ScanView : ViewBase
             if (failed) _tally.Children.Add(TallyItem(Ui.Risk("high", "scan did not finish")));
             long errN = Math.Max(err, !S.Scanning && S.ScanDone != null ? J.Long(S.ScanDone, "errors") : 0);
             if (errN > 0) _tally.Children.Add(TallyItem(Ui.T(Fmt.Num(errN) + " could not be scanned", size: 13, brush: "Ink2", wrap: false)));
+            long closed = !S.Scanning ? J.Long(S.ScanDone, "folders_unread") : 0;
+            if (closed > 0) _tally.Children.Add(TallyItem(Ui.T(Fmt.Plural(closed, "folder") + " could not be opened", size: 13, brush: "Ink2", wrap: false)));
             if (q > 0) _tally.Children.Add(TallyItem(Ui.T(Fmt.Num(q) + " quarantined", size: 13, brush: "Ink2", wrap: false)));
         }
         else _tally.Children.Add(TallyItem(Ui.T("Results", size: 13, brush: "Ink2", wrap: false)));

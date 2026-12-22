@@ -72,7 +72,8 @@ public static class Buddy
         if (st == null) return;
         if (Store.I.Scanning || Store.I.Checking) return;
         if (SayKey == "result") return;
-        if (J.Bool(st, "realtime_on")) Say("watch", "Watching your downloads");
+        if (Store.I.Lost && !Store.I.EngineGone) Say("off", "Ellis is not answering");
+        else if (J.Bool(st, "realtime_on")) Say("watch", "Watching your downloads");
         else Say("off", "Real-time protection is off");
     }
 }

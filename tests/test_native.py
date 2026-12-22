@@ -38,7 +38,7 @@ class UninstallHost(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             rc, out = uninstall_host('release', d)
         self.assertEqual(rc, 0)
-        self.assertEqual(json.loads(out.strip().splitlines()[-1]), {'freed': 0, 'stuck': []})
+        self.assertEqual(json.loads(out.strip().splitlines()[-1]), {'freed': 0, 'stuck': [], 'unread': ''})
 
     def test_release_skips_paths_that_are_gone(self):
         with tempfile.TemporaryDirectory() as d:
@@ -46,7 +46,7 @@ class UninstallHost(unittest.TestCase):
                 json.dump({'locks': {'a': {'path': os.path.join(d, 'no-such-file.exe')}, 'b': 'not a dict'}}, f)
             rc, out = uninstall_host('release', d)
         self.assertEqual(rc, 0)
-        self.assertEqual(json.loads(out.strip().splitlines()[-1]), {'freed': 0, 'stuck': []})
+        self.assertEqual(json.loads(out.strip().splitlines()[-1]), {'freed': 0, 'stuck': [], 'unread': ''})
 
     def test_info_reports_hardening_as_null_or_a_folder_in_the_data_folder(self):
         with tempfile.TemporaryDirectory() as d:

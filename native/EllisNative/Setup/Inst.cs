@@ -184,6 +184,8 @@ public static class Inst
                 return "That folder overlaps the Ellis data folder. Choose another one.";
         if (File.Exists(path)) return "A file with that name already exists.";
         bool hasEllis = File.Exists(System.IO.Path.Combine(path, ExeName)) || File.Exists(System.IO.Path.Combine(path, Manifest));
+        // the uninstaller never removes through a link, so what is installed there could not be removed again
+        if (!hasEllis && Directory.Exists(path) && IsLinkOrJunction(path)) return "That folder is a link to another folder. Choose the folder itself.";
         if (!InOwnProfile(path) && !hasEllis && !VolumeHasPermissions(path))
             return "That drive cannot keep other accounts on this PC from changing the program files. Choose a folder in your own user profile.";
         if (Directory.Exists(path))
@@ -611,6 +613,62 @@ public static class Inst
         Process.Start(psi)?.Dispose();
     }
 
+    // ------------------------------------------------------------------ administrator rights
+    [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr token, int cls, out int value, int size, out int needed);
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
+
+    /// <summary>True when this process was started with "Run as administrator" (it has the full one of two tokens). On a
+    /// PC without UAC there is only one kind, and starting a program from here is the same as starting it by hand.</summary>
+    public static bool RunAsAdmin()
+    {
+        if (!OpenProcessToken(GetCurrentProcess(), 0x0008, out var t)) return false;
+        try { return GetTokenInformation(t, 18, out int type, 4, out _) && type == 2; }      // TokenElevationTypeFull
+        finally { CloseHandle(t); }
+    }
+
+    /// <summary>True when the desktop belongs to somebody else: an ordinary account that typed an administrator's
+    /// password. Setup would then install into the administrator's profile, not into theirs.</summary>
+    public static bool OtherAccount()
+    {
+        if (GetShellWindow() is var w && w == IntPtr.Zero) return false;
+        GetWindowThreadProcessId(w, out int pid);
+        var h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (h == IntPtr.Zero) return false;
+        try
+        {
+            if (!OpenProcessToken(h, 0x0008, out var t)) return false;
+            try
+            {
+                using var desk = new System.Security.Principal.WindowsIdentity(t);
+                using var me = System.Security.Principal.WindowsIdentity.GetCurrent();
+                return desk.User != null && me.User != null && desk.User != me.User;
+            }
+            finally { CloseHandle(t); }
+        }
+        catch { return false; }
+        finally { CloseHandle(h); }
+    }
+
+    /// <summary>Has the desktop (Explorer) start a program, so it runs with the user's ordinary rights and not with the
+    /// administrator rights of this process. Microsoft's documented way: the desktop window's own ShellExecute.</summary>
+    public static bool LaunchFromDesktop(string exe, string cwd, string args = "", int show = 1)
+    {
+        try
+        {
+            var type = Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39"));          // ShellWindows
+            dynamic windows = Activator.CreateInstance(type!)!;
+            object desktop = 0, none = Type.Missing;
+            dynamic? view = windows.FindWindowSW(ref desktop, ref none, 8, out int _, 1);                // SWC_DESKTOP, SWFO_NEEDDISPATCH
+            if (view == null) return false;
+            view.Document.Application.ShellExecute(exe, args, cwd, "open", show);
+            return true;
+        }
+        catch (Exception e) { Log("could not start through the desktop:", e.Message); return false; }
+    }
+
     public static (int rc, string output) RunHidden(string exe, IEnumerable<string> args, int timeoutS)
     {
         try
@@ -638,12 +696,17 @@ public static class Inst
         return Math.Max(1, n / 1024).ToString(CultureInfo.InvariantCulture) + " KB";
     }
 
-    /// <summary>Holds a named mutex for the life of the process. False if another copy has it.</summary>
+    /// <summary>Holds a named mutex for the life of the process. False if another copy has it, also one that runs as
+    /// administrator (its mutex may not be opened from here).</summary>
     public static bool SingleInstance(string name)
     {
-        var m = new Mutex(false, @"Local\" + name + (Sandbox == null ? "" : ".sandbox"), out bool created);
-        _mutexes.Add(m);
-        return created;
+        try
+        {
+            var m = new Mutex(false, @"Local\" + name + (Sandbox == null ? "" : ".sandbox"), out bool created);
+            _mutexes.Add(m);
+            return created;
+        }
+        catch (UnauthorizedAccessException) { return false; }
     }
     static readonly List<Mutex> _mutexes = new();
 

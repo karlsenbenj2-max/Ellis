@@ -41,6 +41,7 @@ public sealed class Store
     public int UnseenAlerts;
     // quarantine
     public List<JsonObject> QItems = new();
+    public string QError = "";                      // why the list could not be read, "" when it could
     // Gatekeeper (gate_status): paused programs waiting for an answer, blocked files, allowed programs
     public JsonObject? Gate;
     public int GateHeld, GateLocked;
@@ -98,7 +99,15 @@ public sealed class Store
     public void Heard()
     {
         LastOkAt = DateTime.UtcNow;
-        if (Lost) { Lost = false; Mark("side", "overview"); }
+        if (Lost) { Lost = false; Mark("side", "overview", "realtime"); }
+    }
+
+    /// <summary>The engine runs but does not answer: from here on nothing shows the last status as if it were current.</summary>
+    public void ContactLost()
+    {
+        if (Lost || EngineGone) return;
+        Lost = true;
+        Mark("side", "overview", "realtime");
     }
 
     public event Action? StateRefreshed;
@@ -127,13 +136,22 @@ public sealed class Store
     public void EngineStopped()
     {
         EngineGone = true;
-        Scanning = false;
         if (State != null)
         {
             State["realtime_on"] = false;
             State["protection"] = new JsonObject { ["state"] = "off", ["problems"] = new JsonArray(GoneText) };
+            foreach (var l in J.Arr(State, "layers").OfType<JsonObject>()) if (J.Str(l, "state") != "planned") l["state"] = "off";
         }
-        if (Checking) EndCheck();
+        if (Gate != null) Gate["realtime_on"] = false;
+        foreach (var run in new[] { Daily, Weekly }) if (run != null) run["running"] = false;
+        if (Scanning)
+        {
+            // the scan ended with the engine: every page hears that it did not finish, and what it had found by then
+            var counts = new JsonObject();
+            foreach (var g in Results.Values.GroupBy(r => J.Str(r, "level"))) counts[g.Key] = g.Count();
+            HandleEvent(new JsonObject { ["type"] = "scan_done", ["failed"] = true, ["files"] = J.Long(ScanProg, "done"), ["counts"] = counts });
+        }
+        if (Checking) EndCheck(false);
         Buddy.ResetSay();
         Mark("side", "navn", "overview", "realtime", "scan", "scanprog", "check", "checkprog", "blocked", "settings");
     }
@@ -152,9 +170,11 @@ public sealed class Store
         if (r is JsonArray a)
         {
             QItems = a.OfType<JsonObject>().ToList();
+            QError = "";
             if (State != null) State["quarantine_count"] = QItems.Count;
             Mark("quarantine", "navn", "overview");
         }
+        else { QError = J.ErrText(r); Mark("quarantine"); }
     }
 
     bool _gateBusy;
@@ -179,9 +199,9 @@ public sealed class Store
     public (string state, List<string> problems) Protection()
     {
         var st = State;
-        if (st == null) return ("checking", new());
         if (EngineGone) return ("off", new() { GoneText });
         if (Lost) return ("partial", new() { "This window has stopped getting answers from Ellis, so the status may be out of date. Close Ellis from the tray icon and open it again." });
+        if (st == null) return ("checking", new());
         bool rt = J.Bool(st, "realtime_on");
         if (st["protection"] is JsonObject p && p["state"] is JsonValue && p["problems"] is JsonArray pa && (J.Str(p, "state") == "off") == !rt)
             return (J.Str(p, "state"), pa.Select(x => x?.ToString() ?? "").ToList());
@@ -207,7 +227,7 @@ public sealed class Store
 
     // ---- checks (shared because events start and end them)
     public event Action<bool>? CheckBegan;          // here?
-    public event Action? CheckEnded;
+    public event Action<bool>? CheckEnded;          // finished? (false: it stopped without a result)
 
     public void BeginCheck(bool here)
     {
@@ -220,12 +240,12 @@ public sealed class Store
         Mark("check", "checkprog", "overview", "navn");
     }
 
-    public void EndCheck()
+    public void EndCheck(bool finished = true)
     {
         Checking = false;
         CheckProg = null;
         Buddy.Tick();
-        CheckEnded?.Invoke();
+        CheckEnded?.Invoke(finished);
         Mark("check", "checkprog", "overview", "navn");
     }
 
@@ -251,7 +271,7 @@ public sealed class Store
                 if ((DateTime.UtcNow - LastStateAt).TotalMilliseconds > (Checking ? 20000 : 30000))
                 {
                     var st = await RefreshState();
-                    if (st != null && st["checking"] is JsonValue cv && cv.TryGetValue(out bool c) && !c && Checking) EndCheck();
+                    if (st != null && st["checking"] is JsonValue cv && cv.TryGetValue(out bool c) && !c && Checking) EndCheck(false);   // its result has not arrived
                 }
                 await Task.Delay(Scanning || Checking ? 300 : 1000);
             }
@@ -303,11 +323,12 @@ public sealed class Store
                 ScanDone = (JsonObject)ev.DeepClone();
                 var counts = ev["counts"] as JsonObject;
                 long risky = J.Long(counts, "critical") + J.Long(counts, "high") + J.Long(counts, "medium");
-                long unread = J.Long(ev, "errors");
+                long unread = J.Long(ev, "errors"), closed = J.Long(ev, "folders_unread");
                 if (J.Bool(ev, "stopped")) Buddy.Say("result", "Scan stopped");
                 else if (J.Bool(ev, "failed")) Buddy.Say("result", "Scan did not finish");
                 else if (risky > 0) { Buddy.Say("result", "Found " + Fmt.Plural(risky, "risky file")); Buddy.Review(2 * Buddy.ReviewMs); }
                 else if (unread > 0) { Buddy.Say("result", Fmt.Plural(unread, "file") + " not scanned"); Buddy.Review(Buddy.ReviewMs); }
+                else if (closed > 0) { Buddy.Say("result", Fmt.Plural(closed, "folder") + " not opened"); Buddy.Review(Buddy.ReviewMs); }
                 else { Buddy.Say("result", "No problems found"); Buddy.Hop(); }
                 Buddy.Tick();
                 Mark("scan", "scanprog", "overview", "navn");

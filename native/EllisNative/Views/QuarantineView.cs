@@ -96,7 +96,8 @@ public sealed class QuarantineView : ViewBase
         pane.Children.Clear();
         if (sel.Count == 0)
         {
-            pane.Children.Add(DetailA.Empty(S.QItems.Count > 0 ? "Select an item to see why it was quarantined." : "Files you quarantine are kept here until you restore or delete them."));
+            if (S.QError != "") pane.Children.Add(Ui.P("Ellis could not read the quarantine folder: " + S.QError + " Your quarantined files are still there.", "High"));
+            pane.Children.Add(DetailA.Empty(S.QItems.Count > 0 || S.QError != "" ? "Select an item to see why it was quarantined." : "Files you quarantine are kept here until you restore or delete them."));
             return;
         }
         if (sel.Count > 1)

@@ -41,8 +41,10 @@ public sealed class UninstallWindow : WizardShell
         if (hard != null)
         {
             var t = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13 };
-            t.Inlines.Add(new System.Windows.Documents.Bold(new System.Windows.Documents.Run("Windows hardening stays in place. ")));
-            t.Inlines.Add($"Ellis changed some Windows settings when you asked it to. Removing Ellis does not change them back. The undo script is kept in {J.Str(hard, "folder")}.");
+            bool unknown = J.Bool(hard, "unknown");
+            t.Inlines.Add(new System.Windows.Documents.Bold(new System.Windows.Documents.Run(unknown ? "Windows hardening could not be checked. " : "Windows hardening stays in place. ")));
+            t.Inlines.Add(unknown ? "If you used the Harden Windows page, undo it there before you remove Ellis: removing Ellis does not change those settings back."
+                : "Ellis changed some Windows settings when you asked it to. Removing Ellis does not change them back. Your earlier settings stay saved in Windows, so you can also undo it later by installing Ellis again.");
             c.Children.Add(Msg("warn", t));
             if (J.Bool(hard, "script")) { _oHard.Margin = new Thickness(0, 12, 0, 0); c.Children.Add(_oHard); }
         }

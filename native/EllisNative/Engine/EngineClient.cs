@@ -22,6 +22,8 @@ public sealed class EngineClient : IDisposable
     long _next;
     Process? _proc;
     StreamWriter? _in;
+    string _dir = "";
+    bool _heard, _quit;
 
     /// <summary>{"ui": ...} messages: show, hide, quit, tray, hello, already_running.</summary>
     public event Action<JsonObject>? UiMessage;
@@ -38,7 +40,7 @@ public sealed class EngineClient : IDisposable
     /// <summary>Unpacks the embedded engine once per build into %LOCALAPPDATA%\Ellis\native\engine-HASH and starts it.</summary>
     public void Start(bool trayMode)
     {
-        var dir = Unpack();
+        var dir = _dir = Unpack();
         var exe = System.IO.Path.Combine(dir, "ellis-engine.exe");
         var psi = new ProcessStartInfo(exe)
         {
@@ -144,6 +146,7 @@ public sealed class EngineClient : IDisposable
                 JsonObject? msg;
                 try { msg = JsonNode.Parse(line) as JsonObject; } catch { continue; }
                 if (msg == null) continue;
+                _heard = true;
                 if (msg.TryGetPropertyValue("id", out var idn) && idn != null && msg.ContainsKey("r"))
                 {
                     long id = idn.GetValue<long>();
@@ -176,12 +179,21 @@ public sealed class EngineClient : IDisposable
         catch { /* pipe closed */ }
         int code = -1;
         try { p.WaitForExit(2000); code = p.HasExited ? p.ExitCode : -1; } catch { }
+        if (!_heard && !_quit) Distrust(_dir);
         lock (_lock)
         {
             foreach (var t in _pending.Values) t.TrySetResult(new JsonObject { ["ok"] = false, ["error"] = "The Ellis engine stopped." });
             _pending.Clear();
         }
         System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => Exited?.Invoke(code));
+    }
+
+    /// <summary>The engine ended without a word. One of its files may be damaged in a way its size does not show (a power
+    /// cut can leave zeros), so the next start unpacks them all again instead of failing the same way every time.</summary>
+    public static void Distrust(string dir)
+    {
+        if (dir.Length == 0) return;
+        try { File.Delete(System.IO.Path.Combine(dir, ".complete")); } catch { }
     }
 
     static void DrainErr(Process p)
@@ -249,6 +261,7 @@ public sealed class EngineClient : IDisposable
     /// <summary>Asks the engine to stop (monitor, scans) and exit, then waits briefly.</summary>
     public void Quit()
     {
+        _quit = true;
         try
         {
             if (Running)

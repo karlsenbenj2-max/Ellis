@@ -1832,6 +1832,8 @@ ConvertTo-Json -Compress -InputObject $o
         if not isinstance(item_ids, (list, tuple)):
             return {'ok': False, 'error': 'item_ids must be a list'}
         out, done_paths = [], set()
+        out += [{'id': iid, 'name': '', 'ok': False, 'info': 'not done: more than 1,000 files at once. Select it and try again'}
+                for iid in list(item_ids)[1000:100000]]
         for iid in list(item_ids)[:1000]:
             it = self.get_item(iid)
             if not it:
@@ -1866,7 +1868,7 @@ ConvertTo-Json -Compress -InputObject $o
             item_ids = [item_ids]
         if not isinstance(item_ids, (list, tuple)):
             return {'ok': False, 'error': 'item_ids must be a list'}
-        for iid in list(item_ids)[:50]:
+        for iid in list(item_ids)[:1000]:
             it = self.get_item(iid)
             path = self._path_and_result(it)[0] if it else ''
             why = P.stop_refused(path) if path else 'unknown item'
@@ -1939,6 +1941,10 @@ ConvertTo-Json -Compress -InputObject $o
         threading.Thread(target=self._auto_worker, name='auto-update', daemon=True).start()
 
     def _auto_worker(self):
+        try:
+            self.tell_update_result()
+        except Exception:
+            log_crash('update result')
         if self.auto_stop.wait(300):                 # first look 5 minutes after start, not during sign-in
             return
         while True:
@@ -2056,12 +2062,17 @@ ConvertTo-Json -Compress -InputObject $o
                     last[0] = time.time()
                     self.emit('ellis_update_progress', done=done, total=total)
             path = U.download(info, self.UPDATE_DIR, progress=progress)
+            if silent and not self._idle_for_update():
+                return {'ok': False, 'error': 'A scan or check is still running; Ellis tries again later.'}
         except U.UpdateError as e:
             P.log_event('error', f'update download: {e}')
             return {'ok': False, 'error': str(e)}
         finally:
             self._update_busy = False
             self.emit('update_state', update=self.update_status())
+        if silent:                                   # nobody watches this one: the next start tells how it ended
+            self.state['update_started'] = info['latest']
+            self._save_state()
         try:
             U.launch(path, info['sha256'], ['--update', '--launch'] if silent else [])
         except U.UpdateError as e:
@@ -2072,6 +2083,29 @@ ConvertTo-Json -Compress -InputObject $o
         P.log_event('info', f'update: started Setup for Ellis {info["latest"]} '
                             f'({"automatic" if silent else "by you"}; SHA-256 matched the release)')
         return {'ok': True, 'version': info['latest']}
+
+    def _idle_for_update(self, most=3600):
+        """An automatic update closes Ellis, so it waits for a scan or check that began while it was downloading."""
+        end = time.monotonic() + most
+        while self.scan_busy or self.checking or self.daily_running or self.weekly_running:
+            if time.monotonic() > end or self.auto_stop.wait(5):
+                return False
+        return True
+
+    def tell_update_result(self):
+        """After an automatic update: says so when the version it was to install is not the one that runs now."""
+        import updater as U
+        want = self.state.pop('update_started', None)
+        if not want:
+            return
+        self._save_state()
+        if not isinstance(want, str) or not U.is_newer(want, VERSION):
+            return
+        text = (f'Ellis {want} could not be installed automatically; this is still {VERSION}. '
+                'You can install it from Settings > Updates.')
+        P.log_event('error', 'update: ' + text)
+        self.notice('warning', text)
+        P.toast('The Ellis update did not install', text)
 
     def open_release_page(self):
         import updater as U

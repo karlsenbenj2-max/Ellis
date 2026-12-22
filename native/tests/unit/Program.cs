@@ -48,6 +48,9 @@ static class Program
     static int Main(string[] a)
     {
         var scratch = a[2];
+        // Setup and the uninstaller work on copies of the registry keys and folders in here, never on the real ones
+        Environment.SetEnvironmentVariable("ELLIS_SETUP_SANDBOX", Path.Combine(scratch, "sandbox"));
+        Ellis.MainWindow.ShowTray = false;
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         var ellis = typeof(Store).Assembly;
         typeof(Application).GetField("_resourceAssembly", Any).SetValue(null, ellis);
@@ -62,6 +65,7 @@ static class Program
         blank.Freeze();
         typeof(Ellis.Controls.Akari).GetField("_still", Any).SetValue(null, blank);
 
+        SilentEngine(a[0], Path.Combine(scratch, "engine-x"));
         var client = new EngineClient();
         var psi = new ProcessStartInfo(a[0]) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true };
         psi.ArgumentList.Add("-I");
@@ -79,9 +83,13 @@ static class Program
             HalfPair();
             Dialog(client);
             SecondStart();
+            HandOver();
+            ManyFiles();
+            Uninstall(Path.Combine(scratch, "sandbox"));
+            InstallFolder(scratch);
             Unpack(Path.Combine(scratch, "unpack"));
             Relaunch(Path.Combine(scratch, "inst"));
-            EngineCrash(engine);
+            EngineCrash(engine, client);
         }
         catch (Exception e) { Check("the tests ran to the end", false, e); }
         finally { try { engine.Kill(); } catch { } }
@@ -133,6 +141,11 @@ static class Program
     /// <summary>NTFS allows a file name with half of a surrogate pair; it must not hide the detection.</summary>
     static void HalfPair()
     {
+        var sv = new ScanView();
+        S.HandleEvent(Obj("""{"type":"scan_start","label":"Scan","kind":"threat","total":3}"""));
+        S.HandleEvent(Obj("""{"type":"scan_done","counts":{},"files":3,"seconds":1,"errors":2,"folders_unread":1}"""));
+        Check("a scan says what it could not open", Text(sv, "_status").Contains("2 files could not be scanned. 1 folder could not be opened."), Text(sv, "_status"));
+        Check("... also in the animation", Text(Field(sv, "_sv"), "_summary").Contains("1 folder could not be opened."), Text(Field(sv, "_sv"), "_summary"));
         int unseen = S.UnseenAlerts;
         S.View = "overview";
         S.HandleEvent(Obj("""{"type":"scan_result","item":{"id":"r50","path":"C:\\x\\evil\ud800.exe","name":"evil\ud800.exe","level":"critical"}}"""));
@@ -174,6 +187,104 @@ static class Program
         bool? got = null;
         try { got = Ellis.App.AlreadyRunning(name); } catch (Exception) { }
         Check("an Ellis whose mutex cannot be opened counts as running", got == true, got);
+    }
+
+    /// <summary>Clicking Ellis while another one is there: it shows itself, or the user is told. Before, an Ellis that
+    /// did not answer, or was only just closing, made the click do nothing at all.</summary>
+    static void HandOver()
+    {
+        var m = @"Local\EllisUnitTest.M" + Environment.ProcessId; var e = @"Local\EllisUnitTest.E" + Environment.ProcessId;
+        Check("no other Ellis: starts", Ellis.App.HandOver(m, e, false, 0) == Ellis.App.Other.None);
+        var held = new Mutex(false, m);
+        using var ev = new EventWaitHandle(false, EventResetMode.AutoReset, e);
+        Check("an Ellis that does not take the message is noticed", Ellis.App.HandOver(m, e, false, 500) == Ellis.App.Other.Silent);
+        Check("... and the message is taken back", !ev.WaitOne(0));
+        bool shown = false;
+        var t = new Thread(() => { shown = ev.WaitOne(8000); }) { IsBackground = true };
+        t.Start();
+        Check("an Ellis that listens takes over", Ellis.App.HandOver(m, e, false, 5000) == Ellis.App.Other.Shown && shown);
+        new Thread(() => { Thread.Sleep(900); held.Dispose(); }) { IsBackground = true }.Start();
+        Check("one that is just closing is waited for", Ellis.App.HandOver(m, e, true, 8000) == Ellis.App.Other.None);
+        var name = "EllisUnitSetup" + Environment.ProcessId;
+        var sec = new System.Security.AccessControl.MutexSecurity();
+        sec.AddAccessRule(new System.Security.AccessControl.MutexAccessRule(new System.Security.Principal.SecurityIdentifier("S-1-5-18"),
+            System.Security.AccessControl.MutexRights.FullControl, System.Security.AccessControl.AccessControlType.Allow));
+        using var admin = MutexAcl.Create(false, @"Local\" + name + ".sandbox", out _, sec);
+        bool? first = null;
+        try { first = Ellis.Setup.Inst.SingleInstance(name); } catch (Exception) { }
+        Check("a Setup that runs as administrator counts as open", first == false, first);
+    }
+
+    /// <summary>An engine that ends without a word: its files are unpacked again at the next start.</summary>
+    static void SilentEngine(string python, string dir)
+    {
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, ".complete"), "x");
+        var c = new EngineClient();
+        var psi = new ProcessStartInfo(python) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+        psi.ArgumentList.Add("-I"); psi.ArgumentList.Add("-c"); psi.ArgumentList.Add("pass");
+        using var p = Process.Start(psi);
+        typeof(EngineClient).GetField("_dir", Any)?.SetValue(c, dir);
+        typeof(EngineClient).GetMethod("ReadLoop", Any).Invoke(c, new object[] { p });
+        Check("an engine that ends without a word is unpacked again", !File.Exists(Path.Combine(dir, ".complete")));
+    }
+
+    static void ManyFiles()
+    {
+        var parts = typeof(Actions).GetMethod("InParts", Any);
+        if (parts == null) { Check("more than 1000 files go to quarantine in parts", false); return; }
+        var ids = Enumerable.Range(1, 2300).Select(i => (JsonNode)JsonValue.Create("r" + i)).ToList();
+        var t = (Task<JsonNode>)parts.Invoke(null, new object[] { "quarantine", ids, 500 });
+        for (int i = 0; i < 50 && !t.IsCompleted; i++) Pump(100);
+        var got = t.IsCompleted ? ((JsonArray)t.Result).Select(x => J.Str(x, "id")).Distinct().Count() : -1;
+        Check("more than 1000 files go to quarantine in parts", got == 2300, got);
+    }
+
+    /// <summary>A whole uninstall in the sandbox, with a helper that cannot answer (this build carries no engine).</summary>
+    static void Uninstall(string sandbox)
+    {
+        var f = Path.Combine(sandbox, "Programs", "Ellis"); var data = Environment.GetEnvironmentVariable("ELLIS_DATA_DIR");
+        void Put(params string[] parts) { var p = Path.Combine(parts); Directory.CreateDirectory(Path.GetDirectoryName(p)); File.WriteAllText(p, "x"); }
+        Put(f, "Ellis.exe"); Put(f, "uninstall.exe"); Put(f, "_internal", "other.dll");
+        File.WriteAllText(Path.Combine(f, "installed-files.txt"), "# Ellis 1.7.7 - files\nEllis.exe\n");
+        Put(data, "settings.json"); Put(data, "gatekeeper.json"); Put(data, "native", "engine-abc", "app", "x.py"); Put(data, "held.log");
+        var un = new Ellis.Setup.Uninstaller(f);
+        bool ok;
+        using (new FileStream(Path.Combine(data, "held.log"), FileMode.Open, FileAccess.Read, FileShare.None)) ok = un.Run(deleteData: true);
+        var s = un.Snapshot();
+        var said = string.Join(" | ", s.Summary.Select(x => x.Item1 + ": " + x.Item2));
+        Check("the uninstall finishes", ok && !File.Exists(Path.Combine(f, "Ellis.exe")), s.Error);
+        Check("another program's _internal and uninstall.exe stay", File.Exists(Path.Combine(f, "_internal", "other.dll")) && File.Exists(Path.Combine(f, "uninstall.exe")));
+        Check("without an answer from the helper, Gatekeeper's list is kept", File.Exists(Path.Combine(data, "gatekeeper.json")));
+        Check("... and the user hears that a file may still be blocked", said.Contains("Gatekeeper: ") && said.Contains("may still be stopped"), said);
+        Check("... and that the hardening could not be checked", said.Contains("could not check whether its Windows hardening"), said);
+        Check("what could not be deleted is named", said.Contains("Not deleted: held.log"), said);
+        Check("the rest of the data is gone", !File.Exists(Path.Combine(data, "settings.json")) && !Directory.Exists(Path.Combine(data, "native")));
+        File.Delete(Path.Combine(data, "held.log")); File.Delete(Path.Combine(data, "gatekeeper.json"));
+
+        Put(f, "Ellis.exe"); Put(f, "_internal", "old.dll"); Put(data, "settings.json"); Put(data, "native", "engine-abc", "x.py");
+        File.WriteAllText(Path.Combine(f, "installed-files.txt"), "# Ellis 1.6.0 - files\nEllis.exe\n_internal\\old.dll\nuninstall.exe\n");
+        ok = new Ellis.Setup.Uninstaller(f).Run();
+        Check("an earlier version's own _internal and uninstall.exe go", ok && !Directory.Exists(f));
+        Check("the unpacked engine goes, the settings stay", !Directory.Exists(Path.Combine(data, "native", "engine-abc")) && File.Exists(Path.Combine(data, "settings.json")));
+        File.Delete(Path.Combine(data, "settings.json"));
+
+        var r = Ellis.Setup.Uninstaller.Released(Obj("""{"freed":2,"stuck":["C:\\a.exe"],"unread":""}"""));
+        Check("the helper's answer is read", r.freed == 2 && r.stuck.Count == 1 && r.unread == "");
+        Check("an error of the helper is not \"nothing blocked\"", Ellis.Setup.Uninstaller.Released(Obj("""{"error":"x"}""")).unread == "x");
+        Check("a declined prompt is called that", Ellis.Setup.Uninstaller.UndoText(Obj("""{"rc":1223}""")).Contains("permission was not given"));
+        foreach (var bad in new[] { """{"rc":1}""", """{"rc":-1}""", """{"error":"x"}""" })
+            Check("a failed undo is not called a declined prompt " + bad, Ellis.Setup.Uninstaller.UndoText(Obj(bad)) is { } u && u.StartsWith("Not undone") && !u.Contains("permission"));
+    }
+
+    static void InstallFolder(string scratch)
+    {
+        var real = Path.Combine(scratch, "real"); var link = Path.Combine(scratch, "link");
+        Directory.CreateDirectory(real);
+        using (var p = Process.Start(new ProcessStartInfo("cmd.exe", $"/d /c mklink /J \"{link}\" \"{real}\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })) p.WaitForExit();
+        Check("an empty folder is fine to install in", Ellis.Setup.Inst.InstallDirProblem(real) == null, Ellis.Setup.Inst.InstallDirProblem(real));
+        Check("a link is not (the uninstaller would refuse it)", Directory.Exists(link) && Ellis.Setup.Inst.InstallDirProblem(link)?.Contains("link") == true);
+        Directory.Delete(link);
     }
 
     static void Unpack(string root)
@@ -225,17 +336,58 @@ static class Program
         Check("a finished update starts Ellis", Ellis.Setup.SetupMain.ShouldLaunch(true, folder));
     }
 
-    static void EngineCrash(Process engine)
+    static void EngineCrash(Process engine, EngineClient client)
     {
         S.State["realtime_on"] = true;
         Check("protection shows as on before", S.Protection().state == "protected", S.Protection().state);
         var w = new Ellis.MainWindow(true);
+        object View(string k) => typeof(Ellis.MainWindow).GetMethod("ViewFor", Any).Invoke(w, new object[] { k });
+        void Side() => typeof(Ellis.MainWindow).GetMethod("RenderSide", Any).Invoke(w, null);
+
+        // an engine that takes its time: there is an icon from the start, and after a while a word about it
+        S.State = null;
+        _ = client.Call("slow", 2.0);
+        typeof(Ellis.MainWindow).GetField("FirstAnswerMs", Any)?.SetValue(null, 700);
         w.Boot();
-        Pump(1500);
+        Check("the tray icon does not wait for the engine", Field(w, "_ni") != null);
+        Pump(1300);
+        var cards = (Panel)Field(w, "_notices");
+        Check("an engine that does not answer is told about", S.Lost && cards.Children.Count == 1, cards.Children.Count);
+        Pump(2500);
+        Check("... until it answers", !S.Lost && S.State != null && cards.Children.Count == 0, cards.Children.Count);
+
+        w.Notice("warning", "Something else changed a file of Ellis's own.", false);
+        w.Notice("info", "Nothing much.", false);
+
+        S.State["layers"] = JsonNode.Parse("""[{"name":"Files","state":"on"},{"name":"Later","state":"planned"}]""");
+        var rt = (RealtimeView)View("realtime");
+        typeof(Store).GetMethod("ContactLost", Any)?.Invoke(S, null);
+        rt.Render(new HashSet<string> { "realtime" }); Side();
+        Check("without contact the sidebar does not say protection is on", !Text(w, "_watch").Contains("PROTECTION ON"), Text(w, "_watch"));
+        Check("... nor does the Real-time page", Text(rt, "_switchLabel") == "Unknown", Text(rt, "_switchLabel"));
+        S.Heard();
+        rt.Render(new HashSet<string> { "realtime" }); Side();
+        Check("with contact they do again", Text(w, "_watch").Contains("PROTECTION ON") && Text(rt, "_switchLabel") == "On", Text(w, "_watch"));
+
+        var check = View("check"); var scan = View("scan");
+        S.Gate = Obj("""{"ok":true,"mode":"block","realtime_on":true,"held":[],"locked":[],"allowed":[]}""");
+        S.HandleEvent(Obj("""{"type":"scan_start","label":"Threat scan","kind":"threat","total":100}"""));
+        S.HandleEvent(Obj("""{"type":"scan_progress","done":40,"total":100,"path":"C:\\x"}"""));
+        S.BeginCheck(true);
+        Pump(300);
         engine.Kill();
         engine.WaitForExit();
         Pump(3000);
-        typeof(Ellis.MainWindow).GetMethod("RenderSide", Any).Invoke(w, null);
+        Side();
+        Check("a check the engine did not finish does not say all is well", Text(check, "_status").Contains("did not finish"), Text(check, "_status"));
+        Check("nor does a scan", !S.Scanning && Text(scan, "_status").Contains("did not finish"), Text(scan, "_status"));
+        var sv = Field(scan, "_sv");
+        Check("nor does its animation", Text(sv, "_title").Contains("did not finish") && Text(sv, "_summary").StartsWith("The scan did not finish"), Text(sv, "_title") + " / " + Text(sv, "_summary"));
+        rt.Render(new HashSet<string> { "realtime" });
+        Check("the layers are shown as off", J.Str(J.Arr(S.State, "layers")[0], "state") == "off" && J.Str(J.Arr(S.State, "layers")[1], "state") == "planned");
+        Check("Gatekeeper is not shown as running", !J.Bool(S.Gate, "realtime_on"));
+        Pump(7000);
+        Check("a warning stays until it is dismissed, a remark does not", cards.Children.Count == 2, cards.Children.Count);     // the warning, and the engine's end
         Check("after the engine stops, protection is off", S.Protection().state == "off", S.Protection().state);
         Check("the sidebar says so", Text(w, "_watch").Contains("OFF"), Text(w, "_watch"));
         Check("closing the window closes Ellis", !J.Bool(S.State, "realtime_on"));

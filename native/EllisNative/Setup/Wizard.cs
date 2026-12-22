@@ -636,7 +636,8 @@ public sealed class SetupWindow : WizardShell
         if (_page == "finish")
         {
             _finished = true;
-            if (_oLaunch.IsChecked == true) LaunchInstalled(_installedTo);
+            if (_oLaunch.IsChecked == true && !LaunchInstalled(_installedTo))
+                MessageBox.Show("Ellis is installed, but Setup could not start it. Start it from the Start menu.", "Ellis Setup", MessageBoxButton.OK, MessageBoxImage.Information);
             Close();
             return;
         }
@@ -659,15 +660,20 @@ public sealed class SetupWindow : WizardShell
 
     public bool Succeeded => _inst.Snapshot().State is "done" or "idle";
 
-    public static void LaunchInstalled(string folder)
+    /// <summary>Starts Ellis with the user's ordinary rights. From a Setup that runs as administrator the desktop starts
+    /// it: as administrator Ellis would run code from a folder every program of this user can write to.</summary>
+    public static bool LaunchInstalled(string folder)
     {
         try
         {
             var exe = System.IO.Path.Combine(folder, Inst.ExeName);
-            Inst.LaunchDetached(exe, folder);
-            Inst.Log("launched", exe);
+            bool ok = true;
+            if (Inst.RunAsAdmin()) ok = Inst.LaunchFromDesktop(exe, folder);
+            else Inst.LaunchDetached(exe, folder);
+            Inst.Log(ok ? "launched" : "not launched: Setup runs as administrator and the desktop did not start it", exe);
+            return ok;
         }
-        catch (Exception e) { Inst.Log("launch failed", e.Message); }
+        catch (Exception e) { Inst.Log("launch failed", e.Message); return false; }
     }
 
     /// <summary>Setup showed the numbered rules, so the app doesn't ask the same question again straight after

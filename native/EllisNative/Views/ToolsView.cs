@@ -816,6 +816,8 @@ public sealed class ToolsView : ViewBase
 
     // ================================================================ device security
 
+    string _devWarn = "";
+
     async Task LoadDevice(bool refresh)
     {
         if (_devBusy) return;
@@ -823,7 +825,7 @@ public sealed class ToolsView : ViewBase
         RenderDevice();
         var r = refresh ? await S.Call("device_security", true) : await S.Call("device_security");
         _devBusy = false;
-        if (J.IsOk(r) && r is JsonObject o && o["items"] is JsonArray a) { _devItems = a.OfType<JsonObject>().ToList(); _devErr = null; }
+        if (J.IsOk(r) && r is JsonObject o && o["items"] is JsonArray a) { _devItems = a.OfType<JsonObject>().ToList(); _devErr = null; _devWarn = J.Str(r, "warning"); }
         else { _devItems = null; _devErr = ErrOf(r); }
         RenderDevice();
     }
@@ -850,6 +852,7 @@ public sealed class ToolsView : ViewBase
         _devList.Children.Clear();
         if (_devItems == null && _devErr == null) { _devList.Children.Add(NoneRow(_devBusy ? "Reading Windows security settings…" : "Not checked yet.")); return; }
         if (_devItems == null) { _devList.Children.Add(NoneRow("Could not read device security: " + _devErr)); return; }
+        if (_devWarn != "") _devList.Children.Add(NoneRow(_devWarn));
         if (_devItems.Count == 0) { _devList.Children.Add(NoneRow("Nothing to show.")); return; }
         foreach (var it in _devItems)
         {

@@ -94,8 +94,10 @@ public sealed class Installer
             if (Inst.FindRunning(folder).Count > 0 && !Inst.TerminateRunning(folder))
                 throw new SetupError("Ellis started again and could not be closed. Quit it from its tray icon and try again.");
             SwapIn(folder, staging);
-            Directory.Delete(staging);
-            Inst.WriteManifest(folder, rels);
+            // From here on the new version is in place: a leftover folder or a scanner holding the file list must not turn
+            // that into "the install failed".
+            try { Directory.Delete(staging); } catch (Exception x) { Inst.Log("staging folder left behind:", x.Message); }
+            try { Retry(() => Inst.WriteManifest(folder, rels)); } catch (Exception x) { Inst.Log("could not write the file list:", x.Message); }
             long sizeKb = rels.Sum(r => SizeOf(System.IO.Path.Combine(folder, r))) / 1024;
             Task("copy", "ok");
             Inst.Log("copied", rels.Count, "files,", sizeKb, "KB");
@@ -181,8 +183,10 @@ public sealed class Installer
         var names = new HashSet<string>(Directory.EnumerateFileSystemEntries(staging).Select(System.IO.Path.GetFileName)!, StringComparer.OrdinalIgnoreCase);
         if (File.Exists(System.IO.Path.Combine(folder, Inst.ExeName)) || File.Exists(System.IO.Path.Combine(folder, Inst.Manifest)))
         {
-            foreach (var n in new[] { "_internal", Inst.ExeName, Inst.OldUninstaller, Inst.Manifest }) names.Add(n);
-            foreach (var rel in Inst.ReadManifest(folder).rels ?? new()) names.Add(rel.Split('\\')[0]);
+            foreach (var n in new[] { Inst.ExeName, Inst.Manifest }) names.Add(n);
+            // "_internal" and "uninstall.exe" are names many programs use: only what our own list names is ours
+            if (Inst.ReadManifest(folder).rels is { } rels) foreach (var rel in rels) names.Add(rel.Split('\\')[0]);
+            else foreach (var n in new[] { "_internal", Inst.OldUninstaller }) names.Add(n);
         }
         return names.Where(n => n.Length > 0 && n != "." && n != ".." && !n.Contains(':') && !n.Contains('\\') && !n.Contains('/')
                                 && !n.Equals(Inst.Staging, StringComparison.OrdinalIgnoreCase) && !n.Equals(Inst.OldFiles, StringComparison.OrdinalIgnoreCase)

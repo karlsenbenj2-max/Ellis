@@ -96,13 +96,37 @@ public sealed class Uninstaller
     }
 
     /// <summary>{"backup", "script", "folder"} when Windows hardening is in place, else null.</summary>
-    public static JsonObject? HardeningInfo() => Helper("info", 60)?["hardening"] as JsonObject;
+    public static JsonObject? HardeningInfo()
+    {
+        var r = Helper("info", 60);
+        // an answer that did not come is not "nothing was changed": {"unknown": true}
+        return r == null || !r.ContainsKey("hardening") ? new JsonObject { ["unknown"] = true } : r["hardening"] as JsonObject;
+    }
+
+    /// <summary>What the release helper's answer means: (files freed, files still blocked, why it is not known, or "").</summary>
+    public static (int freed, List<string> stuck, string unread) Released(JsonObject? r)
+    {
+        if (r == null) return (0, new(), "Ellis's helper did not answer");
+        if (J.Str(r, "error") is { Length: > 0 } e) return (0, new(), e);
+        return ((int)J.Long(r, "freed"), J.Arr(r, "stuck").Select(x => x?.ToString() ?? "").ToList(), J.Str(r, "unread"));
+    }
+
+    /// <summary>What became of the undo, in words. 1223 is Windows' code for a prompt that was declined.</summary>
+    public static string UndoText(JsonObject? r)
+    {
+        const string how = " Your earlier settings are still saved in Windows: install Ellis again and choose Undo on the Harden Windows page.";
+        long rc = r != null && r["rc"] is JsonValue ? J.Long(r, "rc", -1) : -1;
+        if (rc == 0) return "Undone. Restart the PC to finish.";
+        if (rc == 1223) return "Not undone: Windows permission was not given." + how;
+        return "Not undone, or only in part: the undo did not finish" + (rc > 0 ? " (code " + rc + ")." : ".") + how;
+    }
 
     // ------------------------------------------------------------------ the uninstall itself
     public bool Run(bool deleteData = false, bool deleteQuarantine = false, bool undoHard = false, JsonObject? hard = null)
     {
         var f = Folder;
         hard ??= _filesOnly ? null : HardeningInfo();
+        bool hardUnknown = J.Bool(hard, "unknown"), gateLeft = false;
         bool doUndo = undoHard && hard != null && J.Bool(hard, "script") && !_filesOnly;
         var tasks = new List<TaskItem> { new() { Key = "close", Label = "Close Ellis" } };
         if (doUndo) tasks.Add(new() { Key = "hard", Label = "Undo Windows hardening" });
@@ -129,14 +153,17 @@ public sealed class Uninstaller
             Task("close", "run");
             if (Inst.FindRunning(f).Count > 0 && !Inst.TerminateRunning(f))
                 throw new SetupError("Ellis is still running and could not be closed. Quit it from its tray icon and try again.");
+            // the engine stops by itself once Ellis.exe is gone; until then it could block a file again behind our back
+            if (!_filesOnly) Inst.EndEngines(Inst.DataDirPath);
             Task("close", "ok");
 
             bool undone = false;
+            JsonObject? undo = null;
             if (doUndo)
             {
                 Task("hard", "run");
-                var r = Helper("undo", 960);
-                undone = r != null && r["rc"]?.GetValue<int>() == 0;
+                undo = Helper("undo", 960);
+                undone = undo != null && undo["rc"] is JsonValue && J.Long(undo, "rc", -1) == 0;
                 Task("hard", undone ? "ok" : "bad");
             }
 
@@ -151,14 +178,15 @@ public sealed class Uninstaller
                 Task("trip", "run");
                 var left = TripwireFiles().Where(p => !RmFile(p, 4)).ToList();
                 foreach (var p in left) Inst.Log("tripwire file could not be removed:", p);
-                var rel = Helper("release", 120);
-                int freed = rel?["freed"]?.GetValue<int>() ?? 0;
-                var stuck = (rel?["stuck"] as JsonArray)?.Select(x => x?.GetValue<string>() ?? "").ToList() ?? new();
-                Inst.Log("gatekeeper: files allowed to run again", freed, "not released", stuck.Count);
-                if (freed > 0 || stuck.Count > 0)
-                    summary.Add(("Gatekeeper", $"{freed} file(s) it had stopped from running can be started again."
-                        + (stuck.Count > 0 ? $" {stuck.Count} could not be released: " + string.Join("; ", stuck.Take(3)) : "")));
-                Task("trip", left.Count > 0 ? "bad" : "ok");
+                var (freed, stuck, unread) = Released(Helper("release", 120));
+                gateLeft = stuck.Count > 0 || unread != "";             // then its list is kept, also with "delete my data"
+                Inst.Log("gatekeeper: files allowed to run again", freed, "not released", stuck.Count, unread);
+                if (freed > 0 || gateLeft)
+                    summary.Add(("Gatekeeper", (freed > 0 ? $"{freed} file(s) it had stopped from running can be started again." : "")
+                        + (stuck.Count > 0 ? $" {stuck.Count} could not be released: " + string.Join("; ", stuck.Take(3)) + (stuck.Count > 3 ? " and more." : ".") : "")
+                        + (unread != "" ? $" Its list could not be read completely ({unread}), so a file may still be stopped from running." : "")
+                        + (gateLeft ? $" The list is kept in {System.IO.Path.Combine(Inst.DataDirPath, "gatekeeper.json")}: install Ellis again and unblock them on the Blocked programs page." : "")));
+                Task("trip", left.Count > 0 || gateLeft ? "bad" : "ok");
 
                 Task("lnk", "run");
                 var removed = Inst.RemoveShortcutsIfOurs(f, new[] { Inst.StartMenuLnk(), Inst.DesktopLnk() });
@@ -186,9 +214,11 @@ public sealed class Uninstaller
                 if (deleteData || deleteQuarantine)
                 {
                     Task("data", "run");
-                    RemoveData(deleteData, deleteQuarantine, keepHard);
-                    Task("data", "ok");
+                    var kept = RemoveData(deleteData, deleteQuarantine, keepHard, gateLeft);
+                    Task("data", kept.Count > 0 ? "bad" : "ok");
+                    if (kept.Count > 0) summary.Add(("Not deleted", string.Join(", ", kept.Take(6)) + (kept.Count > 6 ? $" and {kept.Count - 6} more" : "") + " (in use, or access was denied)."));
                 }
+                else RemoveEngines();
                 var dd = Inst.DataDirPath;
                 if (Directory.Exists(dd))
                 {
@@ -197,13 +227,9 @@ public sealed class Uninstaller
                     int qn = QuarantineCount();
                     if (qn > 0) summary.Add(("Quarantine", $"Kept, {qn} file(s). They are scrambled and harmless."));
                 }
-                if (hard != null)
-                {
-                    var hf = J.Str(hard, "folder");
-                    if (undone) summary.Add(("Hardening", "Undone. Restart the PC to finish."));
-                    else if (doUndo) summary.Add(("Hardening", $"Not undone (Windows permission was not given). Still in place; the undo script is kept in {hf}."));
-                    else summary.Add(("Hardening", $"Still in place. The undo script is kept in {hf}."));
-                }
+                if (hardUnknown) summary.Add(("Hardening", "Ellis could not check whether its Windows hardening is still in place. If you used the Harden Windows page, install Ellis again and choose Undo there."));
+                else if (doUndo) summary.Add(("Hardening", UndoText(undo)));
+                else if (hard != null) summary.Add(("Hardening", "Still in place. Your earlier settings are saved in Windows: to put them back later, install Ellis again and choose Undo on the Harden Windows page."));
             }
             lock (_lock) { _p.State = "done"; _p.Summary = summary; }
             Inst.Log("done", string.Join(" | ", summary.Select(s => s.Item1 + ": " + s.Item2)));
@@ -238,6 +264,13 @@ public sealed class Uninstaller
         return false;
     }
 
+    /// <summary>Removes a link itself, never what it points to.</summary>
+    static bool RmLink(string p)
+    {
+        try { if (Directory.Exists(p)) Directory.Delete(p, false); else File.Delete(p); return true; }
+        catch { return false; }
+    }
+
     static bool RmTree(string p, int tries = 12)
     {
         for (int i = 0; i < tries; i++)
@@ -264,12 +297,15 @@ public sealed class Uninstaller
             var d = System.IO.Path.GetDirectoryName(p);
             while (d != null && Inst.IsInside(d, f)) { dirs.Add(d); d = System.IO.Path.GetDirectoryName(d); }
         }
-        foreach (var name in new[] { "_internal", Inst.Staging, Inst.OldFiles })
+        // "_internal" and "uninstall.exe" were parts of earlier versions, but many other programs use the same names:
+        // they are only ours when our own list of files says so (or there is no list to ask)
+        bool Ours(string name) => rels == null || rels.Any(r => r.Split('\\')[0].Equals(name, StringComparison.OrdinalIgnoreCase));
+        foreach (var name in new[] { "_internal", Inst.Staging, Inst.OldFiles }.Where(n => n != "_internal" || Ours(n)))
         {
             var p = System.IO.Path.Combine(f, name);
             if (Directory.Exists(p) && !Inst.IsLinkOrJunction(p) && Inst.IsInside(p, f)) RmTree(p);
         }
-        foreach (var name in new[] { Inst.ExeName, Inst.OldUninstaller })
+        foreach (var name in new[] { Inst.ExeName, Inst.OldUninstaller }.Where(n => n != Inst.OldUninstaller || Ours(n)))
         {
             var p = System.IO.Path.Combine(f, name);
             if (File.Exists(p)) RmFile(p);
@@ -305,23 +341,44 @@ public sealed class Uninstaller
         catch { return p; }
     }
 
-    void RemoveData(bool deleteData, bool deleteQuarantine, bool keepHard)
+    /// <summary>The data folder, when it is one this may delete in: only the real %LOCALAPPDATA%\Ellis, or the test data
+    /// folder a sandboxed run was given.</summary>
+    static string? OwnDataDir()
     {
         var dd = Inst.DataDirPath;
-        if (!Directory.Exists(dd) || Inst.IsLinkOrJunction(dd)) return;
-        // only the real %LOCALAPPDATA%\Ellis, or the test data folder a sandboxed run was given
-        if (Inst.Norm(dd) != Inst.Norm(Inst.RealDataDir) && Inst.Sandbox == null) return;
+        if (!Directory.Exists(dd) || Inst.IsLinkOrJunction(dd)) return null;
+        return Inst.Norm(dd) == Inst.Norm(Inst.RealDataDir) || Inst.Sandbox != null ? dd : null;
+    }
+
+    /// <summary>The unpacked engine is program, not data (some 100 MB): it goes also when the data is kept.</summary>
+    static void RemoveEngines()
+    {
+        var dd = OwnDataDir();
+        var native = dd == null ? null : System.IO.Path.Combine(dd, "native");
+        if (native == null || !Directory.Exists(native) || Inst.IsLinkOrJunction(native)) return;
+        Inst.EndEngines(dd!);
+        foreach (var d in Directory.GetDirectories(native, "engine-*")) if (!Inst.IsLinkOrJunction(d)) RmTree(d, 4);
+    }
+
+    /// <summary>Returns the names of what could not be deleted.</summary>
+    static List<string> RemoveData(bool deleteData, bool deleteQuarantine, bool keepHard, bool keepGate)
+    {
+        var failed = new List<string>();
+        if (OwnDataDir() is not { } dd) return failed;
         Inst.EndEngines(dd);
         foreach (var p in Directory.EnumerateFileSystemEntries(dd).ToList())
         {
             var low = System.IO.Path.GetFileName(p).ToLowerInvariant();
             if (low == "quarantine") { if (!deleteQuarantine) continue; }
             else if (low == "hardening") { if (keepHard || !deleteData) continue; }
+            else if (low.StartsWith("gatekeeper.json", StringComparison.Ordinal) && keepGate) continue;
             else if (!deleteData) continue;
-            if (Directory.Exists(p) && !Inst.IsLinkOrJunction(p)) RmTree(p, 4);
-            else RmFile(p, 4);
+            bool gone = Inst.IsLinkOrJunction(p) ? RmLink(p) : Directory.Exists(p) ? RmTree(p, 4) : RmFile(p, 4);
+            if (!gone) { failed.Add(System.IO.Path.GetFileName(p)); Inst.Log("could not delete", p); }
         }
+        if (!deleteData) RemoveEngines();
         try { Directory.Delete(dd); } catch { }
+        return failed;
     }
 
     // ------------------------------------------------------------------ running from %TEMP%

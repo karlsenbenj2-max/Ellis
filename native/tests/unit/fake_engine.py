@@ -4,6 +4,7 @@
 import json
 import sys
 import threading
+import time
 
 lock = threading.Lock()
 
@@ -17,6 +18,7 @@ def send(o):
 STATE = {'realtime_on': True, 'protection': {'state': 'protected', 'problems': []}, 'settings': {}, 'quarantine_count': 0,
          'rules_agreed': True, 'first_run': False, 'version': '0.0.0', 'started_hidden': True}
 
+slow = 0
 for line in sys.stdin:
     m = json.loads(line)
     if 'answer' in m:
@@ -29,8 +31,13 @@ for line in sys.stdin:
         r = {'ok': True, 'text': f'report for {args[0]}'}
     elif name in ('poll', 'quarantine_list'):
         r = []
+    elif name == 'slow':                        # the next get_state takes this many seconds
+        slow, r = args[0], {'ok': True}
     elif name == 'get_state':
-        r = STATE
+        time.sleep(slow)
+        slow, r = 0, STATE
+    elif name == 'quarantine':                  # as the engine: at most 1000 at once
+        r = [{'id': i, 'ok': True} for i in args[0][:1000]]
     else:
         r = {'ok': True}
     send({'id': m.get('id'), 'r': r})

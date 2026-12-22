@@ -205,8 +205,14 @@ public sealed class CheckView : ViewBase
         CheckDetail(new List<JsonObject>());
     }
 
-    void OnEnd()
+    void OnEnd(bool finished)
     {
+        if (!finished)
+        {
+            _status.Text = "The check did not finish, so it says nothing about this PC. Start it again.";
+            _ = S.RefreshState();
+            return;
+        }
         var c = new Dictionary<string, long>();
         foreach (var f in S.Findings.Values) { var l = J.Str(f, "level"); c[l] = (c.TryGetValue(l, out var n) ? n : 0) + 1; }
         var counts = new JsonObject();

@@ -211,7 +211,7 @@ async function refreshQuarantine() {
     S.qitems = r.filter((m) => m && typeof m === 'object');
     if (S.state) S.state.quarantine_count = S.qitems.length;
     mark('quarantine', 'navn', 'overview');
-  }
+  } else if (r && r.error) notice('warning', `Ellis could not read the quarantine folder: ${r.error} Your quarantined files are still there.`);
 }
 
 /* ======================================================================= render scheduling */

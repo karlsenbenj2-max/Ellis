@@ -177,7 +177,7 @@ class AppUpdate(unittest.TestCase):
         c = app.Core.__new__(app.Core)
         c.lock = threading.Lock()
         c.state, c.settings = dict(state), dict(app.P.DEFAULTS)
-        c.scan_busy = c.daily_running = c.weekly_running = False
+        c.scan_busy = c.checking = c.daily_running = c.weekly_running = False
         c.emit = lambda *a, **k: None
         return app, c
 

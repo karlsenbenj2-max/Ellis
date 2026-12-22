@@ -719,8 +719,8 @@ def quarantine_list():
     items = []
     try:
         names = sorted(os.listdir(E.QDIR), reverse=True)
-    except OSError:
-        return items
+    except FileNotFoundError:
+        return items                                # nothing was ever quarantined
     for qid in names:
         if not QID_RX.match(qid):
             continue

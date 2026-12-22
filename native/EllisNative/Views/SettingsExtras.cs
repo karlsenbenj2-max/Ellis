@@ -247,7 +247,7 @@ public sealed partial class SettingsView
         _updStatus = Status();
         _updCheck = Small("Check for updates", UpdateCheck);
         _updInstall = Small("Update now", UpdateInstall, primary: true);
-        _updInstall.ToolTip = "Opens the release page on GitHub, where you can download the new version.";
+        _updInstall.ToolTip = "Downloads the new version from GitHub, checks it, and opens its Setup.";
         _updInstall.Visibility = Visibility.Collapsed;
         var ctl = new StackPanel();
         _updStatus.Margin = new Thickness(0, 0, 0, 8);
@@ -345,6 +345,8 @@ public sealed partial class SettingsView
         RenderUpdate();
         var r = await S.Call("update_install");
         _updPct = null;
+        // an answer without a download (a scan is running) sends no event that takes "Downloading…" away again
+        if (J.Obj(S.State, "update") is JsonObject u1) u1["busy"] = false;
         if (J.IsErr(r)) _updError = J.ErrText(r);
         else S.Notice("low", "Setup for Ellis " + J.Str(r, "version") + " is opening. Follow its steps to finish the update.");
         RenderUpdate();

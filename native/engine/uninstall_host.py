@@ -4,13 +4,17 @@
 uninstaller: it runs  ellis-engine.exe -X utf8 app\\uninstall_host.py <command> <data folder>  and reads one JSON line.
 
   info     <data>   {"hardening": {"backup", "script", "folder"} | null}
-  release  <data>   {"freed": n, "stuck": [paths]}       lets files Gatekeeper stopped from starting run again
+  release  <data>   {"freed": n, "stuck": [paths], "unread": text}   lets files Gatekeeper stopped from starting run
+                                                         again; unread: why its list could not be read ("" = it could)
   undo     <data>   {"rc": n}                            undoes Windows hardening (Windows asks for permission);
                                                          0 = done, 1223 = the prompt was declined
 """
+import glob
 import json
 import os
+import re
 import sys
+import time
 
 
 def hardening_info(dd):
@@ -24,14 +28,56 @@ def hardening_info(dd):
 
 
 def release_gatekeeper(dd):
-    try:
-        with open(os.path.join(dd, 'gatekeeper.json'), encoding='utf-8') as f:
-            state = json.load(f)
-    except (OSError, ValueError):
-        return {'freed': 0, 'stuck': []}
     import gatelock
-    done, left, _ = gatelock.release(state)         # also lets go any program that was still paused
-    return {'freed': done, 'stuck': left}
+    main = os.path.join(dd, 'gatekeeper.json')
+    text, why = '', ''
+    for wait in (0, 0.5, 1, 2):                     # the engine that was just closed, or a backup, can still have it open
+        time.sleep(wait)
+        try:
+            with open(main, encoding='utf-8-sig', errors='replace') as f:
+                text, why = f.read(), ''
+            break
+        except FileNotFoundError:
+            break
+        except OSError as e:
+            why = e.strerror or str(e)
+    state = None
+    if text:
+        try:
+            state = json.loads(text)
+        except ValueError:
+            pass
+        if not isinstance(state, dict):
+            state, why = None, 'the list is damaged'
+    done, left, _ = gatelock.release(state or {})   # also lets go any program that was still paused
+    # The file names in a damaged list, and in one Ellis put aside earlier, are read as text. Taking the entry off a file
+    # that does not have it changes nothing.
+    old = [text] if text and state is None else []
+    for p in glob.glob(glob.escape(main) + '.changed-*'):
+        try:
+            with open(p, encoding='utf-8-sig', errors='replace') as f:
+                old.append(f.read())
+        except OSError:
+            pass
+    for p in {p for t in old for p in saved_paths(t)}:
+        if os.path.isfile(p) and gatelock.has(p):
+            if gatelock.remove(p)[0]:
+                done += 1
+            elif p not in left:
+                left.append(p)
+    return {'freed': done, 'stuck': left, 'unread': why}
+
+
+def saved_paths(text):
+    out = set()
+    for m in re.findall(r'"path"\s*:\s*("(?:[^"\\]|\\.)*")', text):
+        try:
+            p = json.loads(m)
+        except ValueError:
+            continue
+        if re.match(r'^[A-Za-z]:\\', p):
+            out.add(p)
+    return out
 
 
 def undo_hardening(dd):

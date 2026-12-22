@@ -268,8 +268,11 @@ public sealed class RealtimeView : ViewBase
         if (st == null) return;
         bool on = J.Bool(st, "realtime_on");
         _switch.IsChecked = on;
-        _switchLabel.Text = on ? "On" : "Off";
-        _sub.Text = on
+        bool lost = S.Lost && !S.EngineGone;
+        _switchLabel.Text = lost ? "Unknown" : on ? "On" : "Off";
+        _sub.Text = S.EngineGone ? Store.GoneText
+            : lost ? S.Protection().problems[0]
+            : on
             ? "Watching with the options ticked below. Changes take effect when you press Apply changes."
             : "Off. Nothing is being watched. The options below apply when you switch it on.";
         SyncOpts();
@@ -290,7 +293,7 @@ public sealed class RealtimeView : ViewBase
     };
     static readonly Dictionary<string, (string cls, string word)> LayerState = new()
     {
-        ["on"] = ("ok", "On"), ["watching"] = ("", "Watching only"), ["off"] = ("", "Off"), ["offline"] = ("warn", "Offline"), ["planned"] = ("", "Planned"),
+        ["on"] = ("ok", "On"), ["watching"] = ("", "Watching only"), ["off"] = ("", "Off"), ["offline"] = ("warn", "Offline"), ["planned"] = ("", "Planned"), ["unknown"] = ("warn", "Unknown"),
     };
 
     void RenderLayers()
@@ -304,6 +307,7 @@ public sealed class RealtimeView : ViewBase
         foreach (var l in layers)
         {
             var state = J.Str(l, "state");
+            if (S.Lost && !S.EngineGone && state != "planned") state = "unknown";
             var (cls, word) = LayerState.TryGetValue(state, out var ls) ? ls : ("", state);
             var g = new Grid();
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star), MinWidth = 170 });
@@ -411,7 +415,9 @@ public sealed class RealtimeView : ViewBase
             if (file) btns.Add(Ui.Btn("Show in folder", () => Actions.ShowInFolder(path), "BtnSmall"));
             btns.Add(Actions.CopyButton("Copy path", path, "BtnSmall"));
             bool risky = Fmt.Rank(J.Str(ev, "level")) >= 3 && !J.Bool(ev, "quarantined");
-            if (file && risky) btns.Add(Ui.Btn("Quarantine the file", () => _ = Actions.QuarantineFlow(new[] { WithName(ev) }), "BtnSmall"));
+            // an entry from before this start is only a line in the history: the engine has no item to quarantine for it
+            if (file && risky && J.Bool(ev, "past")) btns.Add(Ui.Btn("Scan this file", () => _ = Actions.ScanPaths(new[] { path }), "BtnSmall"));
+            else if (file && risky) btns.Add(Ui.Btn("Quarantine the file", () => _ = Actions.QuarantineFlow(new[] { WithName(ev) }), "BtnSmall"));
             if (file && ev["result_id"] is JsonValue && J.Bool(ev, "result_id") && risky && !J.Bool(ev, "allowed"))
                 btns.Add(Ui.Btn("Allow", () => { ev["name"] = Fmt.BaseOf(path); _ = Actions.AllowFlow(ev); }, "BtnSmall"));
             pane.Children.Add(DetailA.Sec("Location", DetailA.Path(path), DetailA.Btns(btns.ToArray())));

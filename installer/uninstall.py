@@ -84,8 +84,10 @@ def release_gatekeeper():
     try:
         with open(os.path.join(C.data_dir(), 'gatekeeper.json'), encoding='utf-8') as f:
             state = json.load(f)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return 0, []
+    except (OSError, ValueError):
+        return 0, ['the files on its list, which could not be read']
     import gatelock
     return gatelock.release(state)[:2]              # also lets go any program that was still paused
 

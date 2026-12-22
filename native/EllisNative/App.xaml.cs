@@ -41,9 +41,12 @@ public partial class App : Application
 
         // The engine owns the real mutex; this only looks whether another Ellis already holds it.
         var suffix = DataDir.InstanceSuffix;
-        if (AlreadyRunning(MutexName + suffix))
+        var other = HandOver(MutexName + suffix, ShowEventName + suffix, tray, 10000);
+        if (other != Other.None)
         {
-            if (!tray) SignalFirstInstance(ShowEventName + suffix);
+            if (other == Other.Silent && !tray)
+                MessageBox.Show("Ellis is already running, but it does not answer.\n\nOpen it from its icon near the clock. If that does not work, sign out of Windows and in again, or end Ellis in Task Manager, and then start it again.",
+                                "Ellis", MessageBoxButton.OK, MessageBoxImage.Warning);
             Shutdown(0);
             return;
         }
@@ -61,6 +64,25 @@ public partial class App : Application
             return;
         }
         win.Boot();
+    }
+
+    public enum Other { None, Shown, Silent }
+
+    /// <summary>
+    /// Whether another Ellis is there. Shown: it took over (its window opens). Silent: it is there, but nobody took the
+    /// message; before, clicking Ellis then did nothing at all. An engine that is just closing (Setup ended the old
+    /// version a moment ago) still holds the mutex, so this keeps looking for a few seconds: None as soon as it is gone.
+    /// </summary>
+    public static Other HandOver(string mutex, string showEvent, bool tray, int waitMs)
+    {
+        var end = DateTime.UtcNow.AddMilliseconds(waitMs);
+        while (AlreadyRunning(mutex))
+        {
+            if (!tray && SignalFirstInstance(showEvent)) return Other.Shown;
+            if (DateTime.UtcNow >= end) return Other.Silent;
+            Thread.Sleep(300);
+        }
+        return Other.None;
     }
 
     /// <summary>True when another Ellis holds the mutex. One that runs as administrator holds a mutex this process may
@@ -99,11 +121,22 @@ public partial class App : Application
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(uint pid);
 
-    static void SignalFirstInstance(string name)
+    [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
+
+    /// <summary>Asks the running Ellis to show itself. False when nobody took the message (the event is still set a
+    /// moment later: this takes it back).</summary>
+    static bool SignalFirstInstance(string name)
     {
         try { AllowSetForegroundWindow(0xFFFFFFFF); } catch { }
-        var h = OpenEventW(0x0002, false, name);
-        if (h != IntPtr.Zero) { SetEvent(h); CloseHandle(h); }
+        var h = OpenEventW(0x0002 | 0x00100000, false, name);            // EVENT_MODIFY_STATE | SYNCHRONIZE
+        if (h == IntPtr.Zero) return false;
+        try
+        {
+            SetEvent(h);
+            Thread.Sleep(700);                                          // the engine waits on it all the time
+            return WaitForSingleObject(h, 0) != 0;
+        }
+        finally { CloseHandle(h); }
     }
 
     public static void LogUi(string what, Exception ex)

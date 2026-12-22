@@ -246,11 +246,26 @@ public sealed class MainWindow : Window
         S.GoRequested += v => Go(v);
         Akari.Preload();
         if (!_tray) Show();
-        var st = await S.RefreshState();
+        // The icon comes first: with an engine that never answers, everything below waits, and an Ellis started with
+        // Windows would then run without a window, an icon or a word.
+        StartTray();
+        WatchContact();
+        Border? slow = null;
+        var first = S.RefreshState();
+        if (await Task.WhenAny(first, Task.Delay(FirstAnswerMs)) != first && !_quitting)
+        {
+            S.ContactLost();
+            UpdateTray();
+            slow = Notice("critical", NoAnswerText, true);
+            _ni?.ShowBalloonTip(15000, "Ellis is not protecting this PC", NoAnswerText, WF.ToolTipIcon.Warning);
+        }
+        var st = await first;
+        if (_quitting) return;
+        if (slow != null) _notices.Children.Remove(slow);
         if (st == null)
         {
             S.Notice("critical", "Could not talk to the Ellis engine. Try closing and reopening the app.", true);
-            S.State = new JsonObject { ["version"] = "1.6.0", ["settings"] = new JsonObject(), ["realtime_on"] = false, ["quarantine_count"] = 0 };
+            S.State = new JsonObject { ["version"] = Setup.Inst.Version, ["settings"] = new JsonObject(), ["realtime_on"] = false, ["quarantine_count"] = 0 };
         }
         S.Scanning = J.Bool(S.State, "scanning");
         if (J.Bool(S.State, "checking")) S.BeginCheck(false);
@@ -272,13 +287,25 @@ public sealed class MainWindow : Window
         else if (needWelcome) ShowOverlay(new WelcomeView(HideOverlay));
         _ = S.RefreshQuarantine();
         S.Mark("side", "navn", "overview", "realtime", "settings", "scanprog", "scan", "check", "other");
-        StartTray();
+        UpdateTray();
         _ = S.Call("host_ready");
         S.PollLoop();
         _ = Task.Delay(5000).ContinueWith(_ => Dispatcher.BeginInvoke(() => _ = S.RefreshState()));
         Buddy.IdleSay();
         Buddy.Tick();
-        // If Ellis stops answering, stop showing the last status as if it were current.
+#if DEBUG
+        var snap = Environment.GetCommandLineArgs().SkipWhile(x => x != "--snap").Skip(1).FirstOrDefault();
+        if (snap != null) _ = Snap(snap);
+#endif
+    }
+
+    /// <summary>How long the engine may take for its first answer (it loads its models first) before Ellis says so.</summary>
+    public static int FirstAnswerMs = 45000;
+    public const string NoAnswerText = "The Ellis engine has started but does not answer, so nothing is being watched yet. If this does not go away in a minute, quit Ellis from its tray icon and open it again.";
+
+    /// <summary>If Ellis stops answering, stop showing the last status as if it were current.</summary>
+    void WatchContact()
+    {
         var lostTick = DateTime.UtcNow;
         var lt = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
         lt.Tick += (_, _) =>
@@ -287,13 +314,9 @@ public sealed class MainWindow : Window
             lostTick = DateTime.UtcNow;
             if (gap.TotalMilliseconds > 15000) S.LastOkAt = DateTime.UtcNow;
             if (S.LastOkAt == DateTime.MinValue || S.Lost || S.EngineGone) return;
-            if ((DateTime.UtcNow - S.LastOkAt).TotalMilliseconds > Store.LostAfterMs) { S.Lost = true; S.Mark("side", "overview"); }
+            if ((DateTime.UtcNow - S.LastOkAt).TotalMilliseconds > Store.LostAfterMs) S.ContactLost();
         };
         lt.Start();
-#if DEBUG
-        var snap = Environment.GetCommandLineArgs().SkipWhile(x => x != "--snap").Skip(1).FirstOrDefault();
-        if (snap != null) _ = Snap(snap);
-#endif
     }
 
 #if DEBUG
@@ -528,12 +551,13 @@ public sealed class MainWindow : Window
     {
         var st = S.State;
         if (st == null) return;
-        bool on = J.Bool(st, "realtime_on"), quiet = J.Bool(st, "quiet");
-        _watchSq.Fill = Theme.Brush(on ? "Ok" : "Critical");
-        _watch.Text = ((on ? "Real-time protection on" : "Real-time protection off") + (on && quiet ? " · quiet mode" : "")).ToUpperInvariant();
-        _watch.SetResourceReference(TextBlock.ForegroundProperty, on ? "Ink" : "Critical");
-        _watch.ToolTip = on && quiet ? "A full-screen app is running, so notifications are held until it closes." : null;
-        _ver.Text = "Version " + J.Str(st, "version", "1.6.0") + (J.Bool(st, "is_admin") ? " · administrator" : "");
+        bool lost = S.Lost && !S.EngineGone;            // then what was last heard is not known to be true any more
+        bool on = J.Bool(st, "realtime_on") && !lost, quiet = J.Bool(st, "quiet");
+        _watchSq.Fill = Theme.Brush(on ? "Ok" : lost ? "High" : "Critical");
+        _watch.Text = (lost ? "Ellis is not answering" : (on ? "Real-time protection on" : "Real-time protection off") + (on && quiet ? " · quiet mode" : "")).ToUpperInvariant();
+        _watch.SetResourceReference(TextBlock.ForegroundProperty, on || lost ? "Ink" : "Critical");
+        _watch.ToolTip = lost ? S.Protection().problems.FirstOrDefault() : on && quiet ? "A full-screen app is running, so notifications are held until it closes." : null;
+        _ver.Text = "Version " + J.Str(st, "version", Setup.Inst.Version) + (J.Bool(st, "is_admin") ? " · administrator" : "");
         if (Buddy.SayKey is "watch" or "off" or "") Buddy.IdleSay();
     }
 
@@ -604,7 +628,7 @@ public sealed class MainWindow : Window
 
     // ================================================================= notices
 
-    public void Notice(string level, string text, bool sticky)
+    public Border Notice(string level, string text, bool sticky)
     {
         var l = (level ?? "info").ToLowerInvariant();
         var card = new Border { BorderThickness = new Thickness(3, 1, 1, 1), Padding = new Thickness(12, 8, 8, 8), Margin = new Thickness(0, 0, 0, 6) };
@@ -625,12 +649,13 @@ public sealed class MainWindow : Window
         card.Child = dp;
         _notices.Children.Add(card);
         while (_notices.Children.Count > 4) _notices.Children.RemoveAt(0);
-        if (!sticky && l is not ("critical" or "high" or "error"))
+        if (!sticky && l is not ("critical" or "high" or "error" or "warning"))
         {
             var tm = new DispatcherTimer { Interval = TimeSpan.FromSeconds(9) };
             tm.Tick += (_, _) => { tm.Stop(); _notices.Children.Remove(card); };
             tm.Start();
         }
+        return card;
     }
 
     // ================================================================= engine messages, tray, closing
@@ -662,6 +687,9 @@ public sealed class MainWindow : Window
         _ = S.Call("host_visible", true);
     }
 
+    /// <summary>False in the unit tests: no icon and no Windows notification of theirs belongs on anyone's desktop.</summary>
+    public static bool ShowTray = true;
+
     void StartTray()
     {
         _niToggle = new WF.ToolStripMenuItem("Pause protection");
@@ -680,7 +708,7 @@ public sealed class MainWindow : Window
         var menu = new WF.ContextMenuStrip();
         menu.Items.AddRange(new WF.ToolStripItem[] { open, _niToggle, new WF.ToolStripSeparator(), quit });
         menu.Opening += (_, _) => _niToggle.Text = J.Bool(S.State, "realtime_on") ? "Pause protection" : "Resume protection";
-        _ni = new WF.NotifyIcon { ContextMenuStrip = menu, Visible = true, Text = "Ellis" };
+        _ni = new WF.NotifyIcon { ContextMenuStrip = menu, Visible = ShowTray, Text = "Ellis" };
         _ni.MouseClick += (_, e) => { if (e.Button == WF.MouseButtons.Left) ShowFromTray(); };
         UpdateTray();
     }
@@ -689,7 +717,7 @@ public sealed class MainWindow : Window
     void UpdateTray()
     {
         if (_ni == null) return;
-        var st = S.State == null ? "checking" : S.Protection().state;
+        var st = S.Protection().state;
         if (st == _trayKey) return;
         _trayKey = st;
         var colour = st switch { "protected" => System.Drawing.Color.FromArgb(0xd9, 0x53, 0x2c), "off" => System.Drawing.Color.FromArgb(0x8a, 0x87, 0x80), _ => System.Drawing.Color.FromArgb(0xe6, 0xb8, 0x2e) };
