@@ -107,7 +107,7 @@ public sealed class ToolsView : ViewBase
         var pkNote = Ui.T("Keep one antivirus with real-time protection: Microsoft Defender (with Ellis as a second opinion) is enough. The free Malwarebytes app only scans when you ask, so it doesn't clash with Defender.", size: 13, brush: "Ink2");
         pkNote.Margin = new Thickness(0, 12, 0, 0); pkNote.MaxWidth = 640; pkNote.HorizontalAlignment = HorizontalAlignment.Left;
         page.Children.Add(Section(false, "Recommended add-ons",
-            "Free extensions and apps that cover what an antivirus can't: scam sites, phishing and reused passwords. Each button opens the official store or download page in your browser. Ellis doesn't install anything itself.",
+            "Free extensions and apps that cover what an antivirus can't: scam sites, phishing and reused passwords. Each button opens the official store or download page in your browser. Ellis doesn't install anything itself, isn't connected with the makers of these products, and nobody pays for a place here.",
             new UIElement[] { _picksBtn }, PkH("Browser extensions", 4), WrapList(_picksExt), PkH("Apps", 16), WrapList(_picksApps), pkNote));
 
         // ---------------------------------------------------- software updates
@@ -138,7 +138,7 @@ public sealed class ToolsView : ViewBase
         _updBody = new StackPanel();
         _updWrap = UpdTable();
         _updWrap.Visibility = Visibility.Collapsed;
-        page.Children.Add(Section(false, "Software updates", "Keeps your apps patched against known security holes.",
+        page.Children.Add(Section(false, "Software updates", "Helps you keep your apps patched against known security holes.",
             new UIElement[] { _updCheck }, _updNoWinget, bar, _updWrap));
 
         // ---------------------------------------------------- device security
@@ -149,13 +149,13 @@ public sealed class ToolsView : ViewBase
 
         // ---------------------------------------------------- compact tools
         _wifiBtn = Ui.Btn("Check Wi-Fi", () => _ = LoadWifi()); _wifiOut = Read();
-        page.Children.Add(Compact("Wi-Fi check", "How the Wi-Fi network you are on is encrypted. Open, WEP and old WPA networks can be read by anyone nearby.", _wifiOut, _wifiBtn));
+        page.Children.Add(Compact("Wi-Fi check", "How the Wi-Fi network you are on is encrypted. On Open, WEP and old WPA networks, people nearby can read traffic that isn't encrypted in another way.", _wifiOut, _wifiBtn));
         _tmpBtn = Ui.Btn("Clean", () => _ = TempCleanFlow()); _tmpBtn.IsEnabled = false; _tmpOut = Read();
         page.Children.Add(Compact("Temporary files", "Installers and apps leave files in your Temp folder and rarely remove them. Cleaning deletes only inside %TEMP% and skips files in use.", _tmpOut, _tmpBtn));
         _rpBtn = Ui.Btn("Create restore point", () => _ = RestorePointFlow()); _rpOut = Read();
         page.Children.Add(Compact("Restore point", "A snapshot of Windows settings and system files to roll back to if an install or update goes wrong. Windows asks for administrator permission and makes at most one every 24 hours.", _rpOut, _rpBtn));
         _wdoBtn = Ui.Btn("Restart and scan…", () => _ = OfflineScanFlow()); _wdoOut = Read();
-        page.Children.Add(Compact("Microsoft Defender Offline scan", "Restarts the PC and scans before Windows starts, when rootkits and other hidden malware can't hide or defend themselves. Takes about 15 minutes. Windows asks for administrator permission.", _wdoOut, _wdoBtn));
+        page.Children.Add(Compact("Microsoft Defender Offline scan", "Restarts the PC and scans before Windows starts, when hidden malware such as rootkits is easier to find. Takes about 15 minutes. Windows asks for administrator permission.", _wdoOut, _wdoBtn));
 
         var root = new DockPanel();
         var head = Header("Tools", null);
@@ -749,7 +749,7 @@ public sealed class ToolsView : ViewBase
             int fin = all.Count(p => p.State is "done" or "failed");
             Fill(_updStatus, ("Updating " + Fmt.Num(Math.Min(fin + 1, all.Count)) + " of " + Fmt.Num(all.Count) + ".", true), (" Approve any Windows prompt that appears.", false));
         }
-        else if (u == null) Fill(_updStatus, ("Not checked yet. Ellis asks winget, the Windows Package Manager, which of your apps have newer versions. Nothing is installed until you choose.", false));
+        else if (u == null) Fill(_updStatus, ("Not checked yet. Ellis asks winget, the Windows Package Manager, which of your apps have newer versions, and accepts the terms of its sources (Microsoft's winget and Microsoft Store) for you. Nothing is installed until you choose.", false));
         else if (!u.Winget) Fill(_updStatus, ("Could not check: winget is missing.", false));
         else if (u.Error != "" && items.Count == 0) Fill(_updStatus, ("Could not check: " + u.Error, false));
         else if (items.Count == 0) Fill(_updStatus, ("Everything winget knows about is up to date.", true), (" Checked " + Fmt.When(u.When) + ".", false));
@@ -791,7 +791,7 @@ public sealed class ToolsView : ViewBase
         var ok = await Ui.Confirm(one ? "Update " + list[0].Name + "?" : "Update " + Fmt.Plural(list.Count, "app") + "?",
             new object[]
             {
-                "winget downloads each update from its publisher and installs it quietly, one app at a time.",
+                "winget downloads each update from its publisher and installs it quietly, one app at a time. Pressing Update accepts, for you, the licence terms of each app listed and the terms of the source it comes from. They are on each publisher's site. If you have not agreed to them, press Cancel.",
                 ulb,
                 warn,
                 SheetP("Close the apps first if you can. An app that is open may fail to update.", "Ink2"),

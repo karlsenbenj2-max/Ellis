@@ -269,7 +269,8 @@ class Uninstaller:
                 dd = C.data_dir()
                 if os.path.isdir(dd):
                     if delete_data:
-                        summary.append(('Your data', 'Deleted' + (', except what is listed below.' if os.listdir(dd) else '.')))
+                        summary.append(('Your data', 'Deleted' + (', except what is listed below.' if os.listdir(dd) else '.')
+                                        + ' The setup and uninstall logs stay in your Temp folder.'))
                     else:
                         summary.append(('Your data', f'Kept in {dd}'))
                     qn = quarantine_count()

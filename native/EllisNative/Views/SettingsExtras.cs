@@ -23,7 +23,7 @@ public sealed partial class SettingsView
         AutomationProperties.SetLiveSetting(_gateState, AutomationLiveSetting.Polite);
         Row(f, "Pause risky programs and ask me", new[]
         {
-            "Works on programs in your own folders (Downloads, Desktop and so on), never on Windows, on installed programs in Program Files or on programs with a valid signature. **Watch only** pauses nothing and writes in the log what it would have done. **Pause and ask** pauses a program as it starts, for at most 3 seconds, while it is scanned. If it is rated High or Critical it stays paused and Ellis asks you, with the reasons: **Allow** (asked twice) lets it carry on and it is not paused again; **Block** closes it and stops the file from being started until you unblock it on the Blocked programs page.",
+            "Works on every program that starts from a folder outside Windows and Program Files. That is Downloads and Desktop, and also many apps that are installed only for you. A program with a valid signature continues as soon as the signature is checked. **Watch only** pauses nothing and writes in the log what it would have done. **Pause and ask** pauses a program as it starts, for at most 3 seconds, while it is scanned. If it is rated High or Critical, or can't be checked, it stays paused and Ellis asks you, with the reasons: **Allow** (asked twice) lets it carry on and it is not paused again; **Block** closes it, so unsaved work in it is lost, and stops the file from being started until you unblock it on the Blocked programs page.",
             "Ellis could be completely wrong about a program: safe programs sometimes look like malware. That is why it asks instead of deciding, and why nothing is deleted.",
             "The limits: Ellis notices a program a moment after it has started (up to about 0.2 seconds), so this is a pause, not a block before the first instruction. Everything paused continues by itself when real-time protection is turned off.",
         }, Sel("gatekeeper", "Pause risky programs and ask me", ("off", "Off"), ("watch", "Watch only"), ("block", "Pause and ask")),
@@ -255,7 +255,7 @@ public sealed partial class SettingsView
         ctl.Children.Add(Ui.Row(_updCheck, _updInstall));
         Row(f, "Ellis version", new[]
         {
-            "Checks the official Ellis releases on GitHub. An update is downloaded only when you choose, and Setup runs only after the installer matches the SHA-256 published with that release. GitHub sees your internet address; nothing about your files is sent.",
+            "Checks the official Ellis releases on GitHub. A new version is downloaded only when you choose; a newer Aegis detection model is downloaded with the check. Setup runs only after the installer matches the SHA-256 published with that release. GitHub sees your internet address; nothing about your files is sent.",
         }, ctl);
         Row(f, "Check automatically", new[]
         {
@@ -544,7 +544,7 @@ public sealed partial class SettingsView
         ctl.Children.Add(Ui.Row(Small("Allow a folder…", AllowFolder)));
         Row(f, "Trusted by you", new[]
         {
-            "Scans and real-time protection treat these as clean. A file is trusted by its fingerprint, so if it changes it is checked again. To allow a file, select it in scan results and press Allow.",
+            "Scans and real-time protection skip these. A file is trusted by its fingerprint, so if it changes it is checked again. To allow a file, select it in scan results and press Allow.",
         }, ctl);
 
         _launchers = new TextBox { Tag = "Example, Inc.", MaxLength = 512 };
@@ -702,7 +702,7 @@ public sealed partial class SettingsView
         _appDir.Margin = new Thickness(0, 0, 0, 8);
         ctl.Children.Add(_appDir);
         ctl.Children.Add(Ui.Row(Small("Open folder", () => OpenFolder("data")), Small("Open log file", () => OpenFolder("log")), _showLog));
-        Row(f, "Data folder", new[] { "Settings, the event log, quarantine, the allow list, threat lists and hardening scripts." }, ctl);
+        Row(f, "Data folder", new[] { "Settings, the event log, the history, quarantine, your lists and more. The privacy page (About, below) lists all of it. The log can hold file names, addresses and command lines: if other people use this PC, tell them, and look it over before you share it." }, ctl);
         _log = new TextBox
         {
             IsReadOnly = true, Height = double.NaN, MaxHeight = 280, FontFamily = Ui.Mono, FontSize = 12, Padding = new Thickness(8),
@@ -811,8 +811,8 @@ public sealed partial class SettingsView
             t.Margin = new Thickness(0, 0, 0, 14);
             return t;
         }
-        _page.Children.Add(Indep("Ellis is free software under the GNU General Public License v3.0 or later, and comes with no warranty. It is a second opinion, not a replacement for your antivirus: keep Microsoft Defender switched on. You use it at your own risk, under the terms of use in TERMS.txt in the install folder. Microsoft, Microsoft Defender and Windows are trademarks of the Microsoft group of companies; Ellis is not affiliated with or endorsed by Microsoft."));
-        var docs = Ui.Row(Small("Terms of use", () => OpenDoc("terms")), Small("Privacy", () => OpenDoc("privacy")), Small("How ratings work", () => OpenDoc("detections")));
+        _page.Children.Add(Indep("Ellis is free software under the GNU General Public License v3.0 or later, and comes with no warranty. It is a second opinion, not a replacement for your antivirus: keep Microsoft Defender switched on. The terms of use below say what can go wrong and what its authors don't take responsibility for. Microsoft, Microsoft Defender and Windows are trademarks of the Microsoft group of companies; Ellis is not affiliated with or endorsed by Microsoft."));
+        var docs = Ui.Row(Small("Terms of use", () => OpenDoc("terms")), Small("Privacy", () => OpenDoc("privacy")), Small("How ratings work", () => OpenDoc("detections")), Small("Licence texts", () => OpenDoc("licence-texts")));
         docs.Margin = new Thickness(0, 0, 0, 14);
         _page.Children.Add(docs);
         _page.Children.Add(Indep("The buddy in the sidebar, on the scan screen and in the opening animation is Akari, a character made for Ellis by its author with ChatGPT image generation. The tick logo is original too."));
@@ -848,7 +848,8 @@ public sealed partial class SettingsView
         Add("Detection rules", NumOr(ao["engine_rules"]));
         Add("Known-bad list", NumOr(ao["known_bad_entries"], " entries"));
         Add("Python", J.Str(ao, "python"));
-        Add("Publisher", "Ellis");
+        Add("Publisher", Setup.Inst.Publisher);
+        Add("Copyright", "Copyright (C) 2026 " + Setup.Inst.Publisher);
         _aboutFacts.Children.Clear();
         _aboutFacts.Children.Add(Ui.Facts(rows, 150));
         _licences.Text = J.Str(ao, "licenses_text") is { Length: > 0 } lt ? lt : "No licence text available.";

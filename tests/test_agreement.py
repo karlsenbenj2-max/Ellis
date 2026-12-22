@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
-"""The "Do you agree to these rules?" agreement, and ellis-scan, the command-line file checker for Linux and macOS.
-Every place that shows the rules must show the same ones, and nothing is checked before they are agreed."""
+"""The main points of the terms, which everyone confirms first, and ellis-scan, the command-line file checker for
+Linux and macOS. Every place that shows the points must show the same ones, and nothing is checked before that."""
 import contextlib
 import io
 import json
@@ -33,10 +33,22 @@ def flat(s):
 class Rules(unittest.TestCase):
     def test_every_copy_shows_the_same_rules(self):
         for name, text in (('TERMS.md', read('TERMS.md')), ('setup.html', read('installer', 'wizard', 'setup.html')),
-                           ('index.html', read('ui', 'index.html')), ('README.md', read('README.md'))):
+                           ('index.html', read('ui', 'index.html')), ('README.md', read('README.md')),
+                           ('AgreeView.cs', read('native', 'EllisNative', 'Views', 'AgreeView.cs'))):
             t = flat(text)
             for i, r in enumerate(agreement.RULES, 1):
                 self.assertIn(r, t, f'{name} lacks rule {i}')
+            self.assertNotIn('Do you agree to these rules', t, name)
+
+    def test_the_sentence_next_to_the_tick_box_is_the_same_everywhere(self):
+        for parts in (('ui', 'index.html'), ('installer', 'wizard', 'setup.html'), ('native', 'EllisNative', 'Views', 'AgreeView.cs')):
+            t = flat(read(*parts))
+            for half in agreement.CONFIRM.split('. ', 1):
+                self.assertIn(half.rstrip('.'), t, parts)
+            self.assertIn(agreement.TITLE, t, parts)
+        # Setup takes the title, the sentence, the points and the full terms from one file made from agreement.py
+        self.assertIn("'confirm': A.CONFIRM", read('native', 'build-engine.ps1'))
+        self.assertIn('Ui.T(Rules.Confirm', read('native', 'EllisNative', 'Setup', 'Wizard.cs'))
 
     def test_ellis_scan_version_matches_the_app(self):
         m = re.search(r"^VERSION = '([\d.]+)'", read('app.py'), re.M)
@@ -46,12 +58,28 @@ class Rules(unittest.TestCase):
         self.assertIn(f'Terms version {agreement.TERMS_VERSION},', read('TERMS.md'))
 
     def test_no_wording_that_could_be_unfair_or_misleading(self):
-        # An absolute "never responsible" or a promise to pay for any damage is not used: see agreement.py.
+        # The user's rights come first and the rest is subject to them. An absolute "never responsible" or a promise to
+        # pay for any damage is not used: see agreement.py.
         t = ' '.join(agreement.RULES).lower()
-        self.assertIn('to the extent the law allows', t)
-        self.assertIn('consumer law', t)
+        self.assertTrue(agreement.RULES[0].startswith('Your legal rights come first.'))
+        self.assertIn('australian consumer law', agreement.RULES[0].lower())
+        self.assertIn('subject to this one', agreement.RULES[0])
+        self.assertIn('subject to point 1, the authors do not accept responsibility', t)
         for bad in ('indemnif', 'any and all', 'under no circumstances', 'pay for any', 'compensate'):
             self.assertNotIn(bad, t)
+
+    def test_what_ellis_does_by_itself_is_said_before_it_does_it(self):
+        t = ' '.join(agreement.RULES)
+        for x in ('without asking you each time', 'moves a file into quarantine', 'Gatekeeper pauses programs', 'unsaved work',
+                  'You can switch both off', 'If other people use the computer, tell them', 'Never use it to watch anyone'):
+            self.assertIn(x, t)
+
+    def test_the_record_also_names_the_full_terms(self):
+        import hashlib
+        full = hashlib.sha256(read('TERMS.md').encode('utf-8')).hexdigest()
+        self.assertTrue(agreement.stamp('test').endswith(f'|rules sha256 {agreement.digest()}|terms sha256 {full}'))
+        with mock.patch.object(agreement, 'open', side_effect=OSError, create=True):    # not there: the rest still counts
+            self.assertTrue(agreement.stamp('test').endswith(f'|rules sha256 {agreement.digest()}'))
 
     def test_record_keeps_history(self):
         d = _env.work_dir('agree')
@@ -66,7 +94,7 @@ class Rules(unittest.TestCase):
     def test_older_version_must_be_agreed_again(self):
         d = _env.work_dir('agree-old')
         with open(agreement.record_path(d), 'w', encoding='utf-8') as f:
-            f.write('2026-01-01|Ellis 1.1.3|terms version 2|rules sha256 x\n')
+            f.write('2026-01-01|Ellis 1.1.3|terms version 2|rules sha256 x\n2026-12-20|Ellis 1.7.7|terms version 4|rules sha256 x\n')
         self.assertFalse(agreement.accepted(d))
 
 
@@ -169,6 +197,7 @@ class Scan(unittest.TestCase):
         code, o, _ = self.run_cli('--rules')
         self.assertEqual(code, 0)
         self.assertIn('9. The full Terms of Use', o)
+        self.assertIn('1. Your legal rights come first.', o)
 
     def test_offline(self):
         with mock.patch.object(E, 'scan_files', wraps=E.scan_files) as sf:
@@ -209,7 +238,8 @@ class ReviewFixes(unittest.TestCase):
         with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e), mock.patch('sys.stdin', io.StringIO('yes\n')):
             self.assertTrue(ellis_scan.ask_agreement(d, False, True))
         self.assertEqual(o.getvalue(), '')
-        self.assertIn('Type "yes" to agree', e.getvalue())
+        self.assertIn('Type "yes" to confirm', e.getvalue())
+        self.assertNotIn('point 3 says', e.getvalue().split('9. The full', 1)[1])       # point 3 is about Windows
 
     def test_unwritable_data_folder_is_an_error_not_a_finding(self):
         o, e = io.StringIO(), io.StringIO()

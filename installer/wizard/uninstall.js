@@ -25,7 +25,7 @@
         return { state: f >= 1 ? 'done' : 'running', tasks: tasks(f), summary: [
           ['Program', 'Removed from C:\\Users\\you\\AppData\\Local\\Programs\\Ellis'],
           ['Your data', 'Kept in C:\\Users\\you\\AppData\\Local\\Ellis'],
-          ['Quarantine', 'Kept, 3 files. They are scrambled and harmless.'],
+          ['Quarantine', 'Kept, 3 files. They are scrambled so they can't run by accident.'],
           ...(q.get('hardening') ? [['Hardening', 'Still in place. The undo script is in C:\\Users\\you\\AppData\\Local\\Ellis\\hardening.']] : [])] };
       },
       quit: async () => { document.body.style.opacity = .4; },

@@ -18,7 +18,7 @@ These rules keep Ellis what it is: a free community tool, with no commercial int
 
 ## Releases
 
-- Every release is built by GitHub Actions from a public tag ([`.github/workflows/release.yml`](.github/workflows/release.yml)), with pinned build tools.
+- Every release is built by GitHub Actions from a public tag ([`.github/workflows/release.yml`](.github/workflows/release.yml)), with pinned Python build packages.
 - The release notes give the SHA-256 checksums.
 - Each installer carries a signed build-provenance attestation, which proves which commit and workflow built it. Anyone can check it:
 

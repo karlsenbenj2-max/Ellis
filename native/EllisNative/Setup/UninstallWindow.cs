@@ -34,7 +34,7 @@ public sealed class UninstallWindow : WizardShell
         c.Children.Add(H1("Remove Ellis"));
         c.Children.Add(Lede($"This removes the program from {un.Folder}, its shortcuts, its start-with-Windows entry and the hidden tripwire files it placed in your folders."));
         _oData = Option("Also delete my Ellis data (settings, logs, versions saved by Rewind)", $"Stored in {dd}. Keep it if you might reinstall.", false);
-        _oQuar = Option("Also delete quarantined files" + (qn > 0 ? $" ({qn})" : ""), "They are scrambled so they can't run, so keeping them is harmless. Deleting them can't be undone.", false);
+        _oQuar = Option("Also delete quarantined files" + (qn > 0 ? $" ({qn})" : ""), "They are scrambled so they can't run by accident. Deleting them can't be undone.", false);
         _oHard = Option("Undo the Windows hardening first", "Windows will ask for permission. Restart the PC afterwards to finish.", false);
         if (Directory.Exists(dd)) c.Children.Add(_oData);
         if (qn > 0) c.Children.Add(_oQuar);

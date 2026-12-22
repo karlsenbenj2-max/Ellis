@@ -292,7 +292,7 @@ public sealed class OverviewView : ViewBase
             foreach (var p in prot.problems)
             {
                 if (p.StartsWith("No antivirus is active") && o.Count > 0 && o[0].Level == "critical") continue;   // already listed above
-                o.Add(new("high", "Not fully protected", p, "Real-time settings", () => S.Go("realtime")));
+                o.Add(new("high", "Real-time protection needs attention", p, "Real-time settings", () => S.Go("realtime")));
             }
         }
         var intel = J.Obj(st, "intel");
@@ -369,7 +369,7 @@ public sealed class OverviewView : ViewBase
             : prot.state == "checking" ? "Checking which antivirus is active…"
             : !on ? "Real-time protection is off."
             : defOff ? "Real-time protection is on, but no antivirus is active."
-            : prot.problems.FirstOrDefault() is { Length: > 0 } p0 ? p0 : "Not fully protected.";
+            : prot.problems.FirstOrDefault() is { Length: > 0 } p0 ? p0 : "Real-time protection needs attention.";
         _sub.Text = S.Scanning ? "A scan is running. " + AvLine(st) : S.Checking ? "A system check is running. " + AvLine(st) : AvLine(st);
 
         double? sc = J.Num(st, "score");

@@ -8,7 +8,7 @@ body:
         - **Security problem?** Don't post it here. Use private reporting from the Security tab (see SECURITY.md).
         - **Wrong rating?** Use the "Wrong detection" form instead.
         - Ellis is a volunteer project with no guaranteed response time (see SUPPORT.md).
-        - Remove your Windows user name and personal folder names from anything you paste.
+        - This form is public. Remove your Windows user name, personal folder names, keys and passwords from anything you paste. Ellis's log can contain command lines, and those can contain passwords.
   - type: textarea
     id: what
     attributes:

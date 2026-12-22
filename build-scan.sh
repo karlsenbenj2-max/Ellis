@@ -27,17 +27,20 @@ cp LICENSES.txt "dist/$NAME/LICENSES.txt"
 cp -r licenses "dist/$NAME/licenses"
 cp TERMS.md "dist/$NAME/TERMS.txt"
 cp PRIVACY.md "dist/$NAME/PRIVACY.txt"
+cp DETECTIONS.md "dist/$NAME/DETECTIONS.txt"
 cat > "dist/$NAME/README.txt" <<TXT
 ellis-scan $VERSION ($PLAT)
 
 Checks files for Windows threats (programs, scripts, shortcuts, documents and archives). It works offline:
-nothing leaves this computer, and it never changes, moves or deletes a file.
+nothing leaves this computer unless you run --check-update, which asks GitHub for the newest version. It never
+changes, moves or deletes a file.
 
   ./ellis-scan ~/Downloads            check a folder
   ./ellis-scan --json file.exe        one JSON line per file
-  ./ellis-scan --rules                show the rules you agree to on first use
+  ./ellis-scan --rules                show the main points of the terms
 
-Exit codes: 0 nothing rated Medium or above, 1 something was, 2 error, 3 the rules were not agreed.
+Exit codes: 0 nothing rated Medium or above, 1 something was, 2 error, 3 the terms were not confirmed,
+4 nothing rated Medium or above, but something could not be fully checked.
 
 Linux: to look inside 7z, RAR and CAB archives, install bsdtar (Debian/Ubuntu: sudo apt install libarchive-tools).
 
@@ -46,7 +49,7 @@ System Settings > Privacy & Security and choose "Allow Anyway" for ellis-scan, t
   xattr -d com.apple.quarantine ./ellis-scan
 
 Ellis is free software under the GNU GPL, version 3 or later (LICENSE.txt), and comes with no warranty.
-Terms of use: TERMS.txt. Source code: https://github.com/karlsenbenj2-max/Ellis
+Terms of use: TERMS.txt. How files are rated: DETECTIONS.txt. Source code: https://github.com/karlsenbenj2-max/Ellis
 Not affiliated with or endorsed by Microsoft or Apple.
 TXT
 # The binary carries the time it was built, so only the archive layout is made reproducible here.

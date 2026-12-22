@@ -62,7 +62,7 @@ HARDEN_ITEMS = [  # key, label, default, PowerShell
      "Set-GReg 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' PromptOnSecureDesktop 1 DWord"),
     ('rdp', 'Turn off Remote Desktop', True,
      "Set-GReg 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server' fDenyTSConnections 1 DWord"),
-    ('lsa', 'Local Security Authority protection (stops password dumping; needs restart)', False,
+    ('lsa', 'Local Security Authority protection (makes stealing passwords from memory harder; needs restart)', False,
      "Set-GReg 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa' RunAsPPL 2 DWord"),
     ('cfa', 'Ransomware protection / controlled folder access (games may need allowing)', False,
      'Set-MpPreference -EnableControlledFolderAccess Enabled -ErrorAction Stop'),
@@ -70,7 +70,7 @@ HARDEN_ITEMS = [  # key, label, default, PowerShell
      "Set-GReg 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity' Enabled 1 DWord"),
     ('exploit', 'Exploit protection: keep DEP, SEHOP, CFG and ASLR on for every program (the Windows defaults)', True,
      'Set-ProcessMitigation -System -Enable DEP,SEHOP,CFG,BottomUp,HighEntropy -ErrorAction Stop'),
-    ('wsh', 'Disable Windows Script Host (.vbs/.js files) - blocks a big malware family', False,
+    ('wsh', 'Disable Windows Script Host (.vbs/.js files) - stops the malware that needs it', False,
      "Set-GReg 'HKLM:\\SOFTWARE\\Microsoft\\Windows Script Host\\Settings' Enabled 0 DWord"),
 ]
 
@@ -366,7 +366,7 @@ def build_undo_script(folder):
     L.append('}')
     L += drop_legacy
     L.append("if ($bad.Count) { Write-Host ('Ignored saved values that are not valid settings: ' + ($bad -join ', ')) }")
-    L.append("if ($kept.Count) { Write-Host ('Left on, because Ellis never switches protections off: ' + ($kept -join ', ') + '. You can turn them off in Windows Security if you really need to.') }")
+    L.append("if ($kept.Count) { Write-Host ('Left on, because undoing this would switch a protection off: ' + ($kept -join ', ') + '. You can turn them off in Windows Security if you really need to.') }")
     L.append("if ($left.Count -or $asrLeft.Count) { Write-Host 'Undo did not finish.'; Stop-G 4 }")
     L.append("Write-Host 'Previous settings restored (SMBv1 and PowerShell 2.0 stay removed). Restart the PC to finish.'")
     return '\n'.join(L) + '\n'

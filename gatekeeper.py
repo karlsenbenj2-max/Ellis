@@ -20,8 +20,8 @@ Only for programs in folders the user can write to, and everything can be undone
 Modes (the 'gatekeeper' setting): 'off'; 'watch' pauses nothing and writes what it would have done to the log;
 'block' pauses and asks.
 
-What it never does: touch a program outside user folders (Windows, Program Files), one with a valid signature,
-one on the allow list, Ellis itself or a program Ellis started; end or block a program by itself; keep anything
+What it never does: touch a program in Windows or Program Files; keep one with a valid signature paused once the
+signature is checked; touch one on the allow list, Ellis itself or a program Ellis started; end or block a program by itself; keep anything
 paused once real-time protection stops (everything is released). A scan that is not finished in time lets the
 program go.
 """
@@ -588,9 +588,9 @@ class Gate(threading.Thread):
             it.update(state='held', level=r.get('level'), verdict=verdict, score=r.get('score', 0),
                       sha256=r.get('sha256', ''), allow_id=E.allow_id(r), reasons=reasons_of(r))
         self.say(r.get('level'), f'Gatekeeper paused {it["name"]} - {verdict}',
-                 'It is paused, not closed: nothing it was doing is lost. Choose Allow or Block in the question Ellis '
-                 'shows, or later on the Blocked programs page. It continues by itself if real-time protection is '
-                 'turned off.', it['path'])
+                 'It is paused, not closed, but a download or connection it had open can time out. Choose Allow or '
+                 'Block in the question Ellis shows, or later on the Blocked programs page. It continues by itself if '
+                 'real-time protection is turned off.', it['path'])
         if self.ask:
             try:
                 choice = self.ask(self._public(it))

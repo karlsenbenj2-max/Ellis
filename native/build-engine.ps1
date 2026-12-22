@@ -82,7 +82,7 @@ import json, sys
 sys.path.insert(0, sys.argv[1])
 import agreement as A
 terms = open(sys.argv[1] + '/TERMS.md', encoding='utf-8').read()
-json.dump({'terms_version': A.TERMS_VERSION, 'title': A.TITLE, 'rules': A.RULES, 'digest': A.digest(), 'terms': terms},
+json.dump({'terms_version': A.TERMS_VERSION, 'title': A.TITLE, 'confirm': A.CONFIRM, 'rules': A.RULES, 'digest': A.digest(), 'terms': terms},
           open(sys.argv[2], 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 '@
 $rulesTmp = Join-Path $Here 'build\rules.py'

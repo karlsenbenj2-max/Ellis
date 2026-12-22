@@ -96,7 +96,7 @@ public sealed class ScanView : ViewBase
         _filter = new TextBox { Tag = "Filter by name or folder", Width = 220, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Filter results" };
         _filter.TextChanged += (_, _) => { _filterT.Stop(); _filterT.Start(); };
         _filterT.Tick += (_, _) => { _filterT.Stop(); _filterText = _filter.Text.Trim(); _grid!.Refilter(); S.Mark("scan"); };
-        _clean = new CheckBox { Content = "Show clean files", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+        _clean = new CheckBox { Content = "Show low-risk files", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
         _clean.Checked += (_, _) => CleanChanged();
         _clean.Unchecked += (_, _) => CleanChanged();
         _quar = Ui.Btn("Quarantine selected", () => _ = Actions.QuarantineFlow(_grid!.Selected()));
@@ -147,7 +147,7 @@ public sealed class ScanView : ViewBase
         _grid.Note = () =>
         {
             long low = J.Long(J.Obj(S.ScanDone, "counts"), "low");
-            return S.Results.Count > 0 && !S.ShowClean && S.ScanDone != null && low > 0 ? Fmt.Num(low) + " clean files hidden" : "";
+            return S.Results.Count > 0 && !S.ShowClean && S.ScanDone != null && low > 0 ? Fmt.Num(low) + " low-risk files hidden" : "";
         };
         _grid.Selected_ += sel => { ScanDetail(sel); _quar.IsEnabled = sel.Any(r => !J.Bool(r, "quarantined")); };
         _grid.Open += () => ScHelp.FocusDetail(_detail!, _detailScroll!);
@@ -483,7 +483,7 @@ public sealed class ScanView : ViewBase
         var signer = J.Str(it, "signer");
         Fact("Signed by", signer != "" ? signer + (J.Bool(it, "signed_valid") ? "" : " (signature not valid)") : "Not signed");
         Fact("From internet", J.Bool(it, "downloaded") ? "Yes, marked as downloaded" : "No mark");
-        if (J.Bool(it, "known_malware")) Fact("Known malware", "Yes, on a threat list or flagged by Microsoft Defender");
+        if (J.Bool(it, "known_malware")) Fact("Reported as malware", "Yes: the reasons say by which list or scanner. It can be a false alarm.");
         if (J.Bool(it, "pup") && !J.Bool(it, "known_malware")) Fact("Potentially unwanted", "It may do things you did not ask for (see the reasons). Many people choose to remove such programs; it is your call.");
         if (allowed) Fact("Allowed", "Yes, by you" + (J.Str(it, "allowed_level") is { Length: > 0 } al ? " (was rated " + al + ")" : ""));
         if (J.Bool(it, "bomb")) Fact("Archive", "Zip bomb. Do not extract.");

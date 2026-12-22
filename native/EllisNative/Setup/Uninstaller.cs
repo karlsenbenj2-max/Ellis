@@ -222,10 +222,10 @@ public sealed class Uninstaller
                 var dd = Inst.DataDirPath;
                 if (Directory.Exists(dd))
                 {
-                    if (deleteData) summary.Add(("Your data", "Deleted" + (Directory.EnumerateFileSystemEntries(dd).Any() ? ", except what is listed below." : ".")));
+                    if (deleteData) summary.Add(("Your data", "Deleted" + (Directory.EnumerateFileSystemEntries(dd).Any() ? ", except what is listed below." : ".") + " The setup and uninstall logs stay in your Temp folder."));
                     else summary.Add(("Your data", $"Kept in {dd}"));
                     int qn = QuarantineCount();
-                    if (qn > 0) summary.Add(("Quarantine", $"Kept, {qn} file(s). They are scrambled and harmless."));
+                    if (qn > 0) summary.Add(("Quarantine", $"Kept, {qn} file(s). They are scrambled so they can't run by accident."));
                 }
                 if (hardUnknown) summary.Add(("Hardening", "Ellis could not check whether its Windows hardening is still in place. If you used the Harden Windows page, install Ellis again and choose Undo there."));
                 else if (doUndo) summary.Add(("Hardening", UndoText(undo)));

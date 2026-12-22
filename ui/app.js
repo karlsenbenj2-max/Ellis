@@ -748,7 +748,7 @@ function attentionItems() {
   if (prot.state === 'partial') {
     for (const p of prot.problems) {
       if (/^No antivirus is active/.test(p) && out.length && out[0].level === 'critical') continue;   // already listed above
-      out.push({ level: 'high', text: 'Not fully protected', sub: p, act: 'Real-time settings', fn: () => go('realtime') });
+      out.push({ level: 'high', text: 'Real-time protection needs attention', sub: p, act: 'Real-time settings', fn: () => go('realtime') });
     }
   }
   const intel = st.intel;
@@ -814,7 +814,7 @@ function renderOverview() {
     : prot.state === 'checking' ? 'Checking which antivirus is active…'
     : !on ? 'Real-time protection is off.'
     : defOff ? 'Real-time protection is on, but no antivirus is active.'
-    : prot.problems[0] || 'Not fully protected.';
+    : prot.problems[0] || 'Real-time protection needs attention.';
   $('ov-sub').textContent = S.scanning ? 'A scan is running. ' + avLine(st) : S.checking ? 'A system check is running. ' + avLine(st) : avLine(st);
 
   const score = typeof st.score === 'number' ? Math.round(st.score) : null;
@@ -919,7 +919,7 @@ function setupScan() {
     onSelect: (sel, cur) => { scanDetail(sel, cur); $('scan-quar').disabled = !sel.some((r) => !r.quarantined); },
     onOpen: () => focusDetail('scan-detail'),
     onDelete: (sel) => quarantineFlow(sel),
-    note: () => (S.results.size && !S.showClean && S.scanDone && S.scanDone.counts && S.scanDone.counts.low ? num(S.scanDone.counts.low) + ' clean files hidden' : ''),
+    note: () => (S.results.size && !S.showClean && S.scanDone && S.scanDone.counts && S.scanDone.counts.low ? num(S.scanDone.counts.low) + ' low-risk files hidden' : ''),
   });
 
   for (const b of document.querySelectorAll('[data-scan]')) b.addEventListener('click', () => askScan(b.dataset.scan));
@@ -1088,7 +1088,7 @@ function scanDetail(sel, cur) {
   fact('Type', kindLabel(r.kind));
   fact('Signed by', r.signer ? r.signer + (r.signed_valid ? '' : ' (signature not valid)') : 'Not signed');
   fact('From internet', r.downloaded ? 'Yes, marked as downloaded' : 'No mark');
-  if (r.known_malware) fact('Known malware', 'Yes, on a threat list or flagged by Microsoft Defender');
+  if (r.known_malware) fact('Reported as malware', 'Yes: the reasons say by which list or scanner. It can be a false alarm.');
   if (r.pup && !r.known_malware) fact('Potentially unwanted', 'It may do things you did not ask for (see the reasons). Many people choose to remove such programs; it is your call.');
   if (r.allowed) fact('Allowed', 'Yes, by you' + (r.allowed_level ? ' (was rated ' + r.allowed_level + ')' : ''));
   if (r.bomb) fact('Archive', 'Zip bomb. Do not extract.');
@@ -1388,7 +1388,7 @@ const RT_OPTS = [
   ['rt_defender', 'Microsoft Defender being switched off'],
   ['rt_ransom', 'Ransomware watch: many of your documents and photos encrypted, renamed or joined by ransom notes (warns only)'],
   ['tripwire', 'Ransomware tripwire: hidden bait files in Documents, Desktop and Pictures'],
-  ['auto_quarantine', 'Quarantine known malware automatically (Critical files matched to a malware list or Microsoft Defender)'],
+  ['auto_quarantine', 'Quarantine reported malware automatically (Critical files that a malware list or Microsoft Defender reports)'],
   ['notify', 'Windows notifications for Medium risk and above'],
   ['quiet_mode', 'Quiet mode: hold notifications while a full-screen game, video or presentation runs (Critical ones still show)'],
 ];
@@ -1793,7 +1793,7 @@ function setupHarden() {
     const ok = await confirmSheet({
       title: 'Undo hardening?',
       body: [h('p', null, 'Puts back each setting Ellis changed, the way it was before Ellis first changed it. Attack-surface rules added by you or your organisation are left alone. Windows will ask for administrator permission.'),
-        h('p', { class: 'mut' }, 'Ellis never switches protections off, so the firewall, UAC and Defender scanning stay on, and SMBv1 and PowerShell 2.0 stay removed.')],
+        h('p', { class: 'mut' }, 'Undo leaves these as they are: the firewall, UAC and Defender scanning stay on, and SMBv1 and PowerShell 2.0 stay removed.')],
       ok: 'Undo',
     });
     if (!ok) return;
@@ -2342,7 +2342,8 @@ async function loadAbout() {
   row('Detection rules', typeof a.engine_rules === 'number' ? num(a.engine_rules) : a.engine_rules);
   row('Known-bad list', typeof a.known_bad_entries === 'number' ? num(a.known_bad_entries) + ' entries' : a.known_bad_entries);
   row('Python', a.python);
-  row('Publisher', 'Ellis');
+  row('Publisher', 'Riza Karlsen');
+  row('Copyright', 'Copyright (C) 2026 Riza Karlsen');
   $('about-lic').textContent = a.licenses_text || 'No licence text available.';
 }
 
@@ -2544,7 +2545,7 @@ function renderUpdates() {
     const fin = all.filter((p) => p.state === 'done' || p.state === 'failed').length;
     status.append(h('strong', null, 'Updating ' + num(Math.min(fin + 1, all.length)) + ' of ' + num(all.length) + '.'), ' Approve any Windows prompt that appears.');
   } else if (!u) {
-    status.append('Not checked yet. Ellis asks winget, the Windows Package Manager, which of your apps have newer versions. Nothing is installed until you choose.');
+    status.append("Not checked yet. Ellis asks winget, the Windows Package Manager, which of your apps have newer versions, and accepts the terms of its sources (Microsoft's winget and Microsoft Store) for you. Nothing is installed until you choose.");
   } else if (u.winget === false) {
     status.append('Could not check: winget is missing.');
   } else if (u.error && !items.length) {
@@ -2573,7 +2574,7 @@ async function updInstallFlow(ids) {
   const ok = await confirmSheet({
     title: one ? 'Update ' + list[0].name + '?' : 'Update ' + plural(list.length, 'app') + '?',
     body: [
-      h('p', null, 'winget downloads each update from its publisher and installs it quietly, one app at a time.'),
+      h('p', null, "winget downloads each update from its publisher and installs it quietly, one app at a time. Pressing Update accepts, for you, the licence terms of each app listed and the terms of the source it comes from. They are on each publisher's site. If you have not agreed to them, press Cancel."),
       ul,
       h('p', null, h('strong', null, 'Some updates show a Windows administrator prompt.'), ' Approve it to let that update continue. If you decline, that app is skipped.'),
       h('p', { class: 'mut' }, 'Close the apps first if you can. An app that is open may fail to update.'),
@@ -3189,7 +3190,7 @@ function buddyIdleSay() {
 const W = { step: 1, n: 8, hdLoaded: false, skipAt: 0, skipTimer: 0, busy: false };
 const FOLDER_NAMES = { downloads: 'Downloads', desktop: 'Desktop', documents: 'Documents', onedrive: 'OneDrive' };
 
-// "Do you agree to these rules?": shown before anything else until this terms version is agreed on this PC.
+// "Read this before you use Ellis": shown before anything else until this terms version is confirmed on this PC.
 function agreeSay(text) {
   const p = $('agree-err');
   p.textContent = text;
@@ -3209,7 +3210,7 @@ function showAgree(then) {
     yes.disabled = true;
     const r = await call('agree_rules');
     if (!isOk(r)) {
-      agreeSay('Could not save your agreement: ' + errText(r) + '. Please try again.');
+      agreeSay('Could not save your answer: ' + errText(r) + '. Please try again.');
       yes.disabled = false;
       return;
     }
@@ -3335,7 +3336,7 @@ function wSummary() {
     row('Watched folders', folders.length ? listWords(folders.map((f) => FOLDER_NAMES[f])) + ', plus start-up folders' : 'Start-up folders only'),
     row('abuse.ch key', mb ? 'Added' : ss.has_mb_key ? 'Already added' : h('span', { class: 'off' }, 'Not added')),
     row('VirusTotal key', vt ? 'Added' : ss.has_vt_key ? 'Already added' : h('span', { class: 'off' }, 'Not added')),
-    row('Online look-ups', $('w-online').checked ? 'On: fingerprints only, never files' : h('span', { class: 'off' }, 'Off')),
+    row('Online look-ups', $('w-online').checked ? 'On: sends fingerprints and your keys, never files' : h('span', { class: 'off' }, 'Off')),
     row('Daily check runs', listWords(daily.map((t) => DAILY_NAMES[t] || t))),
     row('Time zone for the daily check', tzName(wTzValue())),
     row('Harden Windows', hd ? plural(nHd, 'change') + ' now. Windows will ask for administrator permission, and a restart finishes it.' : h('span', { class: 'off' }, 'Not now (you can do it later from its page)')),
@@ -3562,7 +3563,7 @@ function makeDemoApi(mode) {
     layers: [
       { name: 'Aegis', role: 'File scanner', can: 'detects', state: 'on', what: 'Scans new files, USB drives and programs you run, with the rules and the learned check.' },
       { name: 'Sentinel', role: 'Behaviour monitoring', can: 'detects', state: 'on', what: 'Watches programs as they start, start-up entries, connections and mass file changes. It warns after something has started; it does not stop it.' },
-      { name: 'Gatekeeper', role: 'Pauses risky programs (trial)', can: 'pauses', state: 'watching', what: 'Pauses a program that starts from your own folders while it is scanned. One rated High risk stays paused and Ellis asks you, with the reasons: Allow or Block. A blocked program is on the Blocked programs list and can be unblocked there. Watching only until you choose Pause and ask in Settings.' },
+      { name: 'Gatekeeper', role: 'Pauses risky programs (trial)', can: 'pauses', state: 'watching', what: 'Pauses a program that starts from outside Windows and Program Files while it is scanned. One rated High risk stays paused and Ellis asks you, with the reasons: Allow or Block. A blocked program is on the Blocked programs list and can be unblocked there. Watching only until you choose Pause and ask in Settings.' },
       { name: 'Rewind', role: 'Ransomware recovery', can: 'planned', state: 'planned', what: 'Not built into the app yet. Keep backups or OneDrive version history.' },
       { name: 'Spectre', role: 'New and rare software', can: 'planned', state: 'planned', what: 'Not built yet.' },
     ], scanning: false, checking: false,
@@ -3995,11 +3996,11 @@ function makeDemoApi(mode) {
       ['pslog', 'Record PowerShell script activity in the event log', true],
       ['uac', 'UAC: always ask on the secure desktop', true],
       ['rdp', 'Turn off Remote Desktop', true],
-      ['lsa', 'Local Security Authority protection (stops password dumping; needs restart)', false],
+      ['lsa', 'Local Security Authority protection (makes stealing passwords from memory harder; needs restart)', false],
       ['cfa', 'Ransomware protection / controlled folder access (games may need allowing)', false],
       ['hvci', 'Memory integrity / core isolation (some RGB & anti-cheat drivers refuse it; needs restart)', false],
       ['exploit', 'Exploit protection: keep DEP, SEHOP, CFG and ASLR on for every program (the Windows defaults)', true],
-      ['wsh', 'Disable Windows Script Host (.vbs/.js files) - blocks a big malware family', false],
+      ['wsh', 'Disable Windows Script Host (.vbs/.js files) - stops the malware that needs it', false],
     ].map(([key, label, d]) => ({ key, label, default: d }))),
     harden_apply: () => later(() => { st._hb = true; return { ok: true }; }),
     harden_undo: () => later(() => ({ ok: true })),
@@ -4097,7 +4098,7 @@ function makeDemoApi(mode) {
     security_picks: () => later(() => ({ ok: true, browsers: ['Chrome', 'Edge'],
       extensions: [
         { key: 'ubol', name: 'uBlock Origin Lite', what: 'Blocks ads, trackers and many malicious sites. Light, and needs no access to your browsing data.', installed_in: ['Chrome'], stores: ['chrome', 'edge'] },
-        { key: 'mbg', name: 'Malwarebytes Browser Guard', what: 'Stops scam pages, fake "your PC is infected" pop-ups, phishing and card skimmers on shopping sites.', installed_in: [], stores: ['chrome', 'edge'] },
+        { key: 'mbg', name: 'Malwarebytes Browser Guard', what: 'Helps block scam pages, fake "your PC is infected" pop-ups, phishing and card skimmers on shopping sites.', installed_in: [], stores: ['chrome', 'edge'] },
         { key: 'bw', name: 'Bitwarden', what: 'Free password manager. A strong, different password for every site, filled in only on the real site, so look-alike phishing pages get nothing.', installed_in: ['Chrome', 'Edge'], stores: ['chrome', 'edge'] },
       ],
       apps: [
@@ -4285,7 +4286,7 @@ async function allowFlow(item) {
     body: [
       h('p', null, 'Ellis will stop flagging this exact file in scans and real-time protection. If the file changes, it is checked again. You can undo this in Settings.'),
       item.known_malware
-        ? h('p', { class: 'warn-text' }, 'This file matches known malware. Only allow it if you are sure it is a false alarm.')
+        ? h('p', { class: 'warn-text' }, 'A list or scanner reports this file as malware. Only allow it if you are sure it is a false alarm.')
         : h('p', { class: 'mut' }, 'Only do this if you trust where the file came from.'),
       nameList([{ name: item.name, path: item.path, level: item.level }]),
     ],

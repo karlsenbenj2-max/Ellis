@@ -210,7 +210,7 @@ public static class Actions
         {
             "Ellis will stop flagging this exact file in scans and real-time protection. If the file changes, it is checked again. You can undo this in Settings.",
             J.Bool(item, "known_malware")
-                ? Ui.P("This file matches known malware. Only allow it if you are sure it is a false alarm.", "Critical")
+                ? Ui.P("A list or scanner reports this file as malware. Only allow it if you are sure it is a false alarm.", "Critical")
                 : Ui.P("Only do this if you trust where the file came from.", "Ink3"),
             Ui.NameList(new[] { (J.Str(item, "name"), (string?)J.Str(item, "level"), (string?)J.Str(item, "path")) }),
         }, "Allow", focusCancel: true);
@@ -383,7 +383,7 @@ public static class Pending
         ("rt_defender", "Microsoft Defender being switched off"),
         ("rt_ransom", "Ransomware watch: many of your documents and photos encrypted, renamed or joined by ransom notes (warns only)"),
         ("tripwire", "Ransomware tripwire: hidden bait files in Documents, Desktop and Pictures"),
-        ("auto_quarantine", "Quarantine known malware automatically (Critical files matched to a malware list or Microsoft Defender)"),
+        ("auto_quarantine", "Quarantine reported malware automatically (Critical files that a malware list or Microsoft Defender reports)"),
         ("notify", "Windows notifications for Medium risk and above"),
         ("quiet_mode", "Quiet mode: hold notifications while a full-screen game, video or presentation runs (Critical ones still show)"),
     };

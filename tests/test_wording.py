@@ -31,9 +31,13 @@ class AppWording(unittest.TestCase):
 
 
 class SetupTerms(unittest.TestCase):
-    def test_checkbox_keeps_the_legal_limit(self):
-        self.assertIn('To the extent the law allows, the authors are not responsible for any damage or loss.',
-                      read('installer', 'wizard', 'setup.html'))
+    def test_the_tick_box_asks_for_consent_and_waives_nothing(self):
+        import agreement
+        page = read('installer', 'wizard', 'setup.html')
+        self.assertIn(agreement.CONFIRM.split('. ', 1)[1], page)
+        label = page[page.index('id="o-accept"'):page.index('</label>', page.index('id="o-accept"'))]
+        for bad in ('at my own risk', 'not responsible', 'agree'):         # a limit belongs in the terms, after the rights
+            self.assertNotIn(bad, label)
 
     def test_acceptance_needs_the_terms_to_have_been_shown(self):
         js = read('installer', 'wizard', 'setup.js')
@@ -47,7 +51,12 @@ class SetupTerms(unittest.TestCase):
 class Documents(unittest.TestCase):
     def test_terms_keep_non_excludable_rights(self):
         terms = read('TERMS.md')
-        self.assertIn('including under the Australian Consumer Law) that cannot lawfully be excluded or limited', terms)
+        rights, limits = terms.index('1. YOUR LEGAL RIGHTS COME FIRST'), terms.index('5. WHAT THE AUTHORS DO NOT PROMISE')
+        self.assertLess(rights, limits)                 # not taken back in small print further down
+        self.assertIn('Nothing in these terms, in LICENSES.txt or in the app excludes, restricts or changes any right, remedy, '
+                      'guarantee or liability that the law does not allow to be excluded', terms[rights:limits])
+        self.assertIn('Australian Consumer Law', terms[rights:limits])
+        self.assertTrue(terms[limits:].split('\n\n')[1].startswith('This section is subject to section 1.'))
         self.assertIn('published by an individual in Australia', terms)
 
     def test_no_vendor_is_trusted_by_name(self):
@@ -122,7 +131,7 @@ class LegalRecord(unittest.TestCase):
         stamp = S.terms_stamp(text)
         self.assertRegex(stamp, r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ')
         self.assertIn('Ellis ' + S.C.VERSION, stamp)
-        self.assertIn('terms version 4, 12 December 2026', stamp)
+        self.assertIn('terms version 5, 23 December 2026', stamp)
         self.assertIn(hashlib.sha256(text.encode('utf-8')).hexdigest(), stamp)
         self.assertIn('terms version unknown', S.terms_stamp('no version line here'))
 
@@ -136,6 +145,9 @@ class LegalRecord(unittest.TestCase):
             with mock.patch.object(A, 'HERE', ROOT):
                 self.assertTrue(A.Core.open_doc('terms')['ok'])
             self.assertTrue(sf.call_args[0][0].endswith('TERMS.md'))
+            with mock.patch.object(A, 'HERE', ROOT):            # the licences of Ellis and of what is inside it
+                self.assertTrue(A.Core.open_doc('licence-texts')['ok'])
+            self.assertEqual(os.path.basename(sf.call_args[0][0]), 'licenses')
 
 
 class TermsContent(unittest.TestCase):

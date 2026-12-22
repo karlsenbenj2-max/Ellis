@@ -7,8 +7,8 @@ using System.Windows.Input;
 
 namespace Ellis.Views;
 
-/// <summary>"Do you agree to these rules?" (index.html #agree; app.js agreeSay/showAgree). Shown over everything
-/// until this terms version is agreed on this PC.</summary>
+/// <summary>"Read this before you use Ellis" (index.html #agree; app.js agreeSay/showAgree). Shown over everything until this
+/// terms version is confirmed on this PC.</summary>
 public sealed class AgreeView : UserControl
 {
     readonly Action _done;
@@ -19,15 +19,15 @@ public sealed class AgreeView : UserControl
 
     static readonly string[] Rules =
     {
-        "Ellis is free and comes with no warranty. It is given \"as is\".",
-        "You use Ellis at your own risk. To the extent the law allows, the authors are not responsible for any damage to your device, loss of data or other loss that comes from using it.",
-        "You are responsible for the choices you make in Ellis, such as what you quarantine, delete, stop or change, and for keeping backups of anything that matters to you.",
-        "You use Ellis only on computers you own or are allowed to manage.",
-        "Ratings are automated opinions and can be wrong. Ellis does not replace your antivirus: keep it switched on.",
-        "If you turn on online checks, you follow the terms of those services.",
-        "You use Ellis lawfully: not to harm other people or their computers, and not where export or sanctions laws forbid it.",
-        "Nothing in these rules takes away rights you have under consumer law that cannot be excluded, or under the GPL licence.",
-        "The full Terms of Use (TERMS) apply. By agreeing, you confirm you have read them.",
+        "Your legal rights come first. Nothing here takes away a right that the law does not let anyone take away, such as your rights under the Australian Consumer Law, or your rights under the GPL licence. Every point below is subject to this one.",
+        "Ellis does not catch everything, and it can be wrong. Its ratings are automated opinions. It does not replace your antivirus: keep that switched on, and keep backups of anything that matters to you.",
+        "On Windows, Ellis does two things without asking you each time. It moves a file into quarantine when it is rated Critical and reported as malware; you can restore it. And its Gatekeeper pauses programs that start from outside Windows and Program Files while it checks them. One that looks risky stays paused until you choose Allow or Block. Block closes it, so unsaved work in it is lost. You can switch both off.",
+        "Everything else is your choice. Quarantining, deleting, stopping or blocking the wrong thing, or changing Windows settings, can stop a program or part of Windows from working. Most of it can be undone. Deleting cannot.",
+        "Ellis is free, made by a volunteer, and given as it is, with no promise that it works or suits you. Subject to point 1, the authors do not accept responsibility for loss or damage from using it, such as lost files, missed malware or a computer that stops working, even if a mistake in Ellis caused it. If you do not want to take that risk, do not use Ellis.",
+        "Use Ellis only on a computer you own or are allowed to manage. It keeps a record on that computer of programs that start and commands that look suspicious. If other people use the computer, tell them. Never use it to watch anyone.",
+        "Online checks are off until you turn them on. The services behind them have their own terms, and some are not for use at work.",
+        "Use Ellis lawfully, and never to harm other people or their computers.",
+        "The full Terms of Use say all of this in more detail.",
     };
 
     public AgreeView(Action done)
@@ -42,9 +42,9 @@ public sealed class AgreeView : UserControl
         top.Children.Add(WelcomeView.StepText("Before you start"));
 
         var page = new StackPanel { Margin = new Thickness(0, 0, 0, 32) };
-        _h = WelcomeView.H1("Do you agree to these rules?");
+        _h = WelcomeView.H1("Read this before you use Ellis");
         page.Children.Add(_h);
-        page.Children.Add(WelcomeView.Lede("Please read these rules. Ellis only starts once you agree to them."));
+        page.Children.Add(WelcomeView.Lede("What Ellis does to your computer, what can go wrong, and what its makers do not take responsibility for. Until you confirm, Ellis does nothing."));
 
         var rules = new Grid { MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 20) };
         rules.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
@@ -70,15 +70,15 @@ public sealed class AgreeView : UserControl
         System.Windows.Automation.AutomationProperties.SetLiveSetting(_err, System.Windows.Automation.AutomationLiveSetting.Assertive);
         page.Children.Add(_err);
 
-        _tick = new CheckBox { Content = new TextBlock { Text = "I have read and agree to these rules and the Terms of Use", FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap } };
+        _tick = new CheckBox { Content = new TextBlock { Text = "I have read this. The computer is mine or I am allowed to manage it, and I want to use Ellis, including what point 3 says it does by itself.", FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap } };
         var tickBox = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 12, 14, 12), Margin = new Thickness(0, 18, 0, 0), MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left, Child = _tick };
         tickBox.SetResourceReference(Border.BorderBrushProperty, "Line");
         tickBox.MouseLeftButtonUp += (_, e) => { if (e.OriginalSource == tickBox) _tick.IsChecked = _tick.IsChecked != true; };
         page.Children.Add(tickBox);
 
         // nav
-        _no = Ui.Btn("I don't agree, close Ellis", Decline);
-        _yes = Ui.Btn("I agree", Agree, "BtnBig");
+        _no = Ui.Btn("Close Ellis", Decline);
+        _yes = Ui.Btn("Continue", Agree, "BtnBig");
         _yes.IsEnabled = false;
         _tick.Checked += (_, _) => _yes.IsEnabled = true;
         _tick.Unchecked += (_, _) => _yes.IsEnabled = false;
@@ -102,7 +102,7 @@ public sealed class AgreeView : UserControl
         var r = await S.Call("agree_rules");
         if (J.IsErr(r))
         {
-            Say("Could not save your agreement: " + J.ErrText(r) + ". Please try again.");
+            Say("Could not save your answer: " + J.ErrText(r) + ". Please try again.");
             _yes.IsEnabled = true;
             return;
         }

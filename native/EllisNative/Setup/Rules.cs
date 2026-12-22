@@ -15,7 +15,9 @@ namespace Ellis.Setup;
 public static class Rules
 {
     public static string TermsVersion { get; private set; } = "";
-    public static string Title { get; private set; } = "Do you agree to these rules?";
+    public static string Title { get; private set; } = "Read this before you use Ellis";
+    /// <summary>The sentence next to the tick box (agreement.CONFIRM).</summary>
+    public static string Confirm { get; private set; } = "";
     public static List<string> List { get; } = new();
     public static string Digest { get; private set; } = "";
     public static string TermsText { get; private set; } = "";
@@ -30,6 +32,7 @@ public static class Rules
             var j = JsonNode.Parse(s)!.AsObject();
             TermsVersion = j["terms_version"]!.GetValue<string>();
             Title = j["title"]?.GetValue<string>() ?? Title;
+            Confirm = j["confirm"]!.GetValue<string>();
             foreach (var r in j["rules"]!.AsArray()) List.Add(r!.GetValue<string>());
             Digest = j["digest"]!.GetValue<string>();
             TermsText = j["terms"]?.GetValue<string>() ?? "";
@@ -63,7 +66,7 @@ public static class Rules
     public static string Record(string dataDir, string product)
     {
         Directory.CreateDirectory(dataDir);
-        var line = $"{Now()}|{product}|terms version {TermsVersion}|rules sha256 {Digest}";
+        var line = $"{Now()}|{product}|terms version {TermsVersion}|rules sha256 {Digest}|terms sha256 {TermsSha()}";
         File.AppendAllText(RecordPath(dataDir), line + "\n", new UTF8Encoding(false));
         return line;
     }
@@ -73,7 +76,9 @@ public static class Rules
     public static string TermsStamp()
     {
         var m = Regex.Match(TermsText, @"^Terms version (.+)$", RegexOptions.Multiline);
-        var sha = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(TermsText))).ToLowerInvariant();
-        return $"{Now()}, Ellis {Inst.Version}, terms version {(m.Success ? m.Groups[1].Value.Trim() : "unknown")}, terms SHA-256 {sha}";
+        return $"{Now()}, Ellis {Inst.Version}, terms version {(m.Success ? m.Groups[1].Value.Trim() : "unknown")}, terms SHA-256 {TermsSha()}";
     }
+
+    /// <summary>SHA-256 of the full terms as shown (agreement.terms_digest).</summary>
+    static string TermsSha() => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(TermsText))).ToLowerInvariant();
 }

@@ -9,7 +9,9 @@ body:
         Thanks. [DETECTIONS.md](../blob/main/DETECTIONS.md) explains how ratings work.
 
         - **Don't attach or link the file itself**, and don't post live malware. The SHA-256 is enough.
-        - Remove your Windows user name and any personal folder names from paths before posting.
+        - This form is public. Leave out personal details: your name, your Windows user name, personal folder names, e-mail addresses. If you posted some by mistake, edit the post or ask for it to be removed.
+        - Say what Ellis showed and what the file is. Please don't accuse a company or a person of anything.
+        - Leave out VirusTotal results: its terms don't allow sharing them. Ellis leaves them out of the text it fills in.
         - If you publish the software and would rather not post publicly, use private reporting from the Security tab instead.
   - type: dropdown
     id: kind

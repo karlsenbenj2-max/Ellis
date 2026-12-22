@@ -941,7 +941,7 @@ def reason(p, why, model=None):
         return None
     because = f' - mostly {", ".join(why)}' if why else ''
     if p >= strong:
-        return STRONG_POINTS, f'Aegis model: its structure closely matches known malware ({p:.1%}){because}'
+        return STRONG_POINTS, f'Aegis model: its structure looks much like malware the model learned from (score {p:.1%}){because}'
     if p >= mild:
-        return MILD_POINTS, f'Aegis model: its structure resembles malware ({p:.1%}){because}'
+        return MILD_POINTS, f'Aegis model: its structure looks somewhat like malware the model learned from (score {p:.1%}){because}'
     return None

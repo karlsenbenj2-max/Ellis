@@ -413,7 +413,7 @@ def check_process(p, procs):
                                p['path'], 'Quarantine the file and run a full Defender scan.'))
     for real in SYS_HOME:
         if lev1(name, real) and name not in SYS_HOME and path and not path.startswith(WINDIR.rstrip('\\') + '\\'):
-            out.append(finding('Programs running', 'high', f'"{p["name"]}" imitates the name of {real}',
+            out.append(finding('Programs running', 'high', f'"{p["name"]}" has almost the same name as {real}',
                                f'Path: {p["path"]} (PID {p["pid"]})', p['path']))
             break
     par = procs.get(p['ppid'], {})
@@ -496,9 +496,17 @@ def tcp_table():
     return rows
 
 
-BAD_PORTS = {4444: 'Metasploit default', 1337: 'hacker port', 6667: 'IRC (old botnets)', 6666: 'IRC', 9001: 'Tor',
-             9050: 'Tor', 9150: 'Tor', 31337: 'back-door port', 5552: 'njRAT', 1604: 'DarkComet', 7707: 'RAT',
-             8808: 'RAT', 2404: 'Remcos', 4782: 'Quasar RAT', 55615: 'AsyncRAT'}
+_RAT = 'a port often used by the remote-control program '
+BAD_PORTS = {4444: 'the usual port of the attack tool Metasploit', 1337: 'a port some malware uses',
+             6667: 'a chat port (IRC) that old botnets used', 6666: 'a chat port (IRC)', 9001: 'a port of the Tor network',
+             9050: 'a port of the Tor network', 9150: 'a port of the Tor network', 31337: 'a port some back doors use',
+             5552: _RAT + 'njRAT', 1604: _RAT + 'DarkComet', 7707: _RAT + 'AsyncRAT', 8808: _RAT + 'AsyncRAT',
+             2404: _RAT + 'Remcos', 4782: _RAT + 'Quasar RAT', 55615: _RAT + 'AsyncRAT'}
+
+
+def port_note(port):
+    """What a port says about a connection. Any program may use any port, so it never names what the program is."""
+    return BAD_PORTS[port] + '; other programs can use it too'
 
 
 def is_private(ip):
@@ -525,7 +533,7 @@ def audit_network():
             lines.append(f'{c["remote"]}:{c["rport"]:<6} <- {path}')
             if c['rport'] in BAD_PORTS:
                 out.append(finding('Network', 'high', f'{os.path.basename(path)} is connected to port {c["rport"]} '
-                                                      f'({BAD_PORTS[c["rport"]]})', f'{c["remote"]}:{c["rport"]}\n{path}', p.get('path', '')))
+                                                      f'({port_note(c["rport"])})', f'{c["remote"]}:{c["rport"]}\n{path}', p.get('path', '')))
             if p.get('path') and E.user_writable(p['path']):
                 check.setdefault(p['path'], []).append(f'{c["remote"]}:{c["rport"]}')
         if c['state'] == 'LISTEN' and c['local'] in ('0.0.0.0', '::') and p.get('path') and E.user_writable(p['path']):
@@ -1054,7 +1062,7 @@ def audit_clickfix():
             out.append(finding('ClickFix / pasted commands', risk[0],
                                'a command was typed or pasted into the Run box (Win+R)', cmd[:1000] + '\n\n'
                                'Fake "verify you are human" pages trick people into pasting commands like this. '
-                               'If you did not type it yourself, treat the PC as infected.', '',
+                               'If you did not type it yourself, the PC may be infected.', '',
                                'Run a full scan and change passwords from another device.'))
     hist = os.path.join(APPDATA, r'Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt')
     try:
@@ -1161,7 +1169,7 @@ def posture():
     else:
       item(g('RealTimeProtectionEnabled'), 20, 'Defender real-time protection is on', 'Defender real-time protection is OFF',
          'Windows Security > Virus & threat protection > Manage settings > Real-time protection', 'critical')
-    item(g('IsTamperProtected'), 8, 'Tamper protection is on (malware cannot switch Defender off)', 'Tamper protection is OFF',
+    item(g('IsTamperProtected'), 8, 'Tamper protection is on (makes it harder for malware to switch Defender off)', 'Tamper protection is OFF',
          'Windows Security > Virus & threat protection > Manage settings > Tamper Protection', 'high')
     item(g('BehaviorMonitorEnabled'), 5, 'Defender behaviour monitoring is on', 'Defender behaviour monitoring is off', 'Hardening tab', 'high')
     item(None if g('AntivirusSignatureAge') is None else g('AntivirusSignatureAge') <= 3, 5,
@@ -1216,7 +1224,7 @@ def posture():
     vdb = reg_get(HKLM, r'System\CurrentControlSet\Control\CI\Config', 'VulnerableDriverBlocklistEnable', 1)
     item(vdb != 0, 5, 'Microsoft vulnerable-driver blocklist is on', 'Vulnerable-driver blocklist is off', 'Hardening tab', 'medium')
     ppl = reg_get(HKLM, r'System\CurrentControlSet\Control\Lsa', 'RunAsPPL', 0)
-    item(ppl in (1, 2), 4, 'Local Security Authority protection is on (stops password dumping)', 'LSA protection is off',
+    item(ppl in (1, 2), 4, 'Local Security Authority protection is on (makes stealing passwords from memory harder)', 'LSA protection is off',
          'Windows Security > Device security > Core isolation > Local Security Authority protection', 'low')
     sb = reg_get(HKLM, r'System\CurrentControlSet\Control\SecureBoot\State', 'UEFISecureBootEnabled', None)
     item(None if sb is None else sb == 1, 4, 'Secure Boot is on', 'Secure Boot is off (boot-level malware possible)',
@@ -1231,7 +1239,7 @@ def posture():
     wsh = reg_get(HKLM, r'Software\Microsoft\Windows Script Host\Settings', 'Enabled', 1)
     out.append(finding('Security settings', 'ok' if str(wsh) == '0' else 'info',
                        'Windows Script Host (.vbs/.js) is ' + ('disabled' if str(wsh) == '0' else 'enabled'),
-                       'Most home users never need .vbs/.js scripts; disabling them blocks a big malware family. Optional.',
+                       'Most home users never need .vbs/.js scripts; disabling them stops the malware that needs them. Optional.',
                        '', 'Hardening tab (optional item)'))
     lh = g('LastHotfix')
     if lh:

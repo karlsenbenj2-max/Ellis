@@ -16,8 +16,8 @@ It works alongside Microsoft Defender, not instead of it. **Microsoft Defender r
 
 - **It shows its working.** Every rating lists the reasons behind it, with the points each one adds, so you can make up your own mind.
 - **It looks where trouble hides.** Not just files: start-up entries, scheduled tasks, services, drivers, browser extensions, and traces of the copy-and-paste "ClickFix" trick.
-- **It stays out of your way.** Scans run at low priority and pause while you type.
-- **Your files stay on your PC.** Online look-ups are off until you turn them on, and then send only fingerprints.
+- **It stays out of your way.** Scans run at low priority and slow down a little while you use the PC.
+- **Your files stay on your PC.** Ellis never uploads them. Online look-ups are off until you turn them on, and then send file fingerprints and, for services that need one, your own key.
 - **It's yours to check.** All the code and every detection rule are public, under the GPL.
 
 ## Download
@@ -30,19 +30,19 @@ On Linux or macOS? There's a command-line file checker, [ellis-scan](#linux-and-
 
 The green **Code** button on this page downloads the source code, not the app. To get the app, use the link above or the [Releases](../../releases/latest) page.
 
-> **By downloading, installing or using Ellis you agree to these rules and the full [terms of use and disclaimer](TERMS.md):**
+> **Read this before you download Ellis.** It is the short form of the [terms of use](TERMS.md):
 >
-> 1. Ellis is free and comes with no warranty. It is given "as is".
-> 2. You use Ellis at your own risk. To the extent the law allows, the authors are not responsible for any damage to your device, loss of data or other loss that comes from using it.
-> 3. You are responsible for the choices you make in Ellis, such as what you quarantine, delete, stop or change, and for keeping backups of anything that matters to you.
-> 4. You use Ellis only on computers you own or are allowed to manage.
-> 5. Ratings are automated opinions and can be wrong. Ellis does not replace your antivirus: keep it switched on.
-> 6. If you turn on online checks, you follow the terms of those services.
-> 7. You use Ellis lawfully: not to harm other people or their computers, and not where export or sanctions laws forbid it.
-> 8. Nothing in these rules takes away rights you have under consumer law that cannot be excluded, or under the GPL licence.
-> 9. The full Terms of Use (TERMS) apply. By agreeing, you confirm you have read them.
+> 1. Your legal rights come first. Nothing here takes away a right that the law does not let anyone take away, such as your rights under the Australian Consumer Law, or your rights under the GPL licence. Every point below is subject to this one.
+> 2. Ellis does not catch everything, and it can be wrong. Its ratings are automated opinions. It does not replace your antivirus: keep that switched on, and keep backups of anything that matters to you.
+> 3. On Windows, Ellis does two things without asking you each time. It moves a file into quarantine when it is rated Critical and reported as malware; you can restore it. And its Gatekeeper pauses programs that start from outside Windows and Program Files while it checks them. One that looks risky stays paused until you choose Allow or Block. Block closes it, so unsaved work in it is lost. You can switch both off.
+> 4. Everything else is your choice. Quarantining, deleting, stopping or blocking the wrong thing, or changing Windows settings, can stop a program or part of Windows from working. Most of it can be undone. Deleting cannot.
+> 5. Ellis is free, made by a volunteer, and given as it is, with no promise that it works or suits you. Subject to point 1, the authors do not accept responsibility for loss or damage from using it, such as lost files, missed malware or a computer that stops working, even if a mistake in Ellis caused it. If you do not want to take that risk, do not use Ellis.
+> 6. Use Ellis only on a computer you own or are allowed to manage. It keeps a record on that computer of programs that start and commands that look suspicious. If other people use the computer, tell them. Never use it to watch anyone.
+> 7. Online checks are off until you turn them on. The services behind them have their own terms, and some are not for use at work.
+> 8. Use Ellis lawfully, and never to harm other people or their computers.
+> 9. The full Terms of Use say all of this in more detail.
 >
-> Ratings are explained in [DETECTIONS](DETECTIONS.md). Setup, the app and ellis-scan all ask "Do you agree to these rules?" before they start.
+> Setup, the app and ellis-scan show this list and ask you to confirm it before Ellis does anything. [DETECTIONS](DETECTIONS.md) explains the ratings.
 
 This repository contains no live malware or working exploits. Detection rules and test files are harmless text written to recognise threats. Some antivirus products may flag rule files because they contain strings that describe malware. Ellis is for defensive use on computers you own or manage.
 
@@ -52,18 +52,18 @@ This repository contains no live malware or working exploits. Detection rules an
 - **Full scan goes by content**: on every drive it checks the file types malware uses, and also any program or shortcut saved under another ending, such as `photo.jpg`.
 - **Checks Windows**: weak security settings, start-up entries, services, scheduled tasks, drivers, browser extensions and browser policies, plus traces of "ClickFix" copy-and-paste attacks.
 - **Real-time alerts (optional)**: watches the folders you choose and warns when something new and risky appears, including on USB sticks and SD cards.
-- **Aegis learned check**: a small model built into Ellis compares each program's structure with millions of known clean and malicious programs. It runs offline, adds a reason with its points, and never acts on its own. Details and measured error rates are in [DETECTIONS.md](DETECTIONS.md#aegis-learned-check).
-- **Quarantine**: moves a suspicious file somewhere it can't run. You can restore it later. Without asking first, Ellis only quarantines files that are Critical *and* match known malware (a threat list, Microsoft Defender, an online look-up or a documented malware family), in a folder your account can write to. The exact rule is in [DETECTIONS.md](DETECTIONS.md#what-ellis-does-with-a-rating).
+- **Aegis learned check**: a small model built into Ellis rates each program's structure, using what it learned from data on millions of clean and malicious programs. It runs offline, adds a reason with its points, and never acts on its own. Details and measured error rates are in [DETECTIONS.md](DETECTIONS.md#aegis-learned-check).
+- **Quarantine**: moves a suspicious file somewhere it can't run. You can restore it later. Without asking first, Ellis only quarantines files that are Critical *and* reported as malware (by a threat list, Microsoft Defender, an online look-up or the markers of a documented malware family), in a folder your account can write to. The exact rule is in [DETECTIONS.md](DETECTIONS.md#what-ellis-does-with-a-rating).
 - **Daily and weekly checks**: one button runs your chosen scans and checks, and Home keeps a streak.
 - **Threat lists**: uses the free abuse.ch MalwareBazaar, URLhaus and ThreatFox lists, with your own free Auth-Key, and names the malware family when the list does.
 - **Ransomware watch**: warns when many of your documents or photos are encrypted, renamed with a new ending, or joined by ransom notes, all at once or little by little over a day, also when only a part of each file is damaged. It warns only; keep backups or OneDrive version history to get files back.
-- **Gatekeeper (on by default; Settings can set it to Watch only or Off)**: pauses a program that starts from your own folders while it is scanned. One rated High risk stays paused and Ellis asks you, showing its reasons and saying plainly that it could be completely wrong: **Allow** (asked twice) lets it carry on, **Block** closes it and stops the file from being started. Blocked programs are listed on their own page, next to Quarantine, with the reasons and an Unblock button. It needs no administrator rights and never touches Windows, installed programs or signed programs. It notices a program a moment after it starts, so it is a pause shortly after launch, not a block before it.
+- **Gatekeeper (on by default; Settings can set it to Watch only or Off)**: pauses each program that starts from a folder outside Windows and Program Files, which includes many apps installed only for you, for up to 3 seconds while it is checked. One rated High or Critical, or that could not be checked, stays paused and Ellis asks you, showing its reasons and saying plainly that it could be completely wrong: **Allow** (asked twice) lets it carry on, **Block** closes it, so unsaved work in it is lost, and stops the file from being started. Blocked programs are listed on their own page, next to Quarantine, with the reasons and an Unblock button. It needs no administrator rights and leaves alone what runs from the Windows and Program Files folders. A signed program goes on as soon as its signature is found valid. It notices a program a moment after it starts, so it is a pause shortly after launch, not a block before it.
 - **Rewind (trial, off until you turn it on)**: keeps earlier versions of the files in Documents, Desktop and Pictures in Ellis's own folder on your PC, stops saving when the ransomware watch raises an alarm, and puts the earlier versions back when you ask. It is new and is not a backup: the copies are on the same disk as the files.
 - **Harden Windows (optional)**: applies recommended Windows security settings only when you click Apply. It asks for administrator permission and saves your previous settings first, so Undo puts them back. A setting that is already stricter than what Ellis would set is left alone. Two things Undo leaves as they are: SMBv1 and PowerShell 2.0 stay removed, and the firewall, User Account Control and Defender's block at first sight, behaviour monitoring, download scanning and script scanning are never switched off, even if they were off before (you can do that yourself in Windows).
 - **Tools**: check a link without opening it, start a Microsoft Defender Offline scan, and see recommended add-ons from their official stores.
 - **Updates**: Settings > Updates checks the official GitHub releases, and **Update now** installs a newer version after checking its SHA-256 against the release's `SHA256.txt`. That shows the download is the file in the official release; Ellis is not code-signed, so it cannot show who published the release. Automatic daily checks are off until you turn them on.
 - **Guards its own choices**: before Ellis restores or allows a file rated High or Critical (or one whose rating is not known), or switches a protection off, Windows asks once more in a box outside the app. Ellis also notices when its allow list, settings or list of clean files were changed by something other than Ellis, and stops trusting the changed list. This catches hand edits and simple scripts; a program built to attack Ellis under your account can still get past it.
-- **Light on your PC**: scans run at low priority, pause while you type, and skip files that haven't changed since they were found clean.
+- **Light on your PC**: scans run at low priority, slow down a little while you use the PC, and skip files that haven't changed since they were found clean.
 
 ## Screenshots
 
@@ -84,44 +84,44 @@ This repository contains no live malware or working exploits. Detection rules an
 
    With the [GitHub CLI](https://cli.github.com/) you can also check that GitHub Actions built it from this repository:
    `gh attestation verify .\Ellis-Setup.exe --repo karlsenbenj2-max/Ellis`
-3. Double-click the installer. Ellis isn't code-signed yet, so Windows SmartScreen will probably say "Windows protected your PC". If you choose to continue, click **More info**, then **Run anyway**. Continuing is your decision; see the [terms of use](TERMS.md). Some antivirus products distrust any unsigned program packaged with PyInstaller, and may warn about it.
-4. Setup asks "Do you agree to these rules?", shows the full terms of use, and installs only after you agree. It installs Ellis for your Windows account only, in `%LOCALAPPDATA%\Programs\Ellis`, and doesn't need administrator rights. Ellis opens when it's done.
+3. Double-click the installer. Ellis isn't code-signed yet, so Windows SmartScreen will probably say "Windows protected your PC". If you choose to continue, click **More info**, then **Run anyway**. Continuing is your decision; see the [terms of use](TERMS.md). Some antivirus products distrust new, unsigned programs, and may warn about it.
+4. Setup shows "Read this before you use Ellis" with the full terms of use, and installs only after you confirm that you have read it. It installs Ellis for your Windows account only, in `%LOCALAPPDATA%\Programs\Ellis`, and doesn't need administrator rights. Ellis opens when it's done.
 
-For scripted installs: `Ellis-Setup.exe --silent --accept-terms`. The `--accept-terms` flag states that whoever runs it has read and accepted the terms of use; without it, a silent install does nothing.
+For scripted installs: `Ellis-Setup.exe --silent --accept-terms`. The `--accept-terms` flag states that whoever runs it has read the [terms of use](TERMS.md), and confirms what Setup asks; without it, a silent install does nothing.
 
 To uninstall, go to **Settings > Apps > Installed apps > Ellis > Uninstall** (on Windows 10: **Settings > Apps > Apps & features > Ellis > Uninstall**). You choose whether to keep your settings and quarantine, and whether to undo any Windows hardening.
 
 ## Linux and macOS: ellis-scan
 
-The full app is for Windows. On Linux and macOS there is **ellis-scan**, a command-line file checker that uses the same checks. It rates files for Windows threats, such as downloads, a USB stick or a shared folder, before they reach a Windows PC. It works offline: nothing leaves your computer, and it never changes, moves or deletes a file.
+The full app is for Windows. On Linux and macOS there is **ellis-scan**, a command-line file checker that uses the same rules for files, but without Microsoft Defender, online look-ups or Windows' signature check. It rates files for Windows threats, such as downloads, a USB stick or a shared folder, before they reach a Windows PC. It works offline: nothing leaves your computer unless you run `--check-update`, which asks GitHub for the newest version. It never changes, moves or deletes a file.
 
 1. From the [latest release](../../releases/latest), download `ellis-scan-<version>-linux-x86_64.tar.gz` (Linux on x86_64) or `ellis-scan-<version>-macos-arm64.tar.gz` (Macs with Apple silicon). Check its SHA-256 against `SHA256.txt` with `sha256sum` (Linux) or `shasum -a 256` (macOS).
 2. Unpack it: `tar -xzf ellis-scan-*.tar.gz`
-3. Go into the folder it made, then run it: `cd ellis-scan-*/` and then `./ellis-scan ~/Downloads`. The first time, it shows the rules and asks whether you agree. For scripts, add `--accept-terms` to agree without a prompt.
+3. Go into the folder it made, then run it: `cd ellis-scan-*/` and then `./ellis-scan ~/Downloads`. The first time, it shows the main points of the [terms](TERMS.md) and asks you to confirm them. For scripts, add `--accept-terms` to confirm without a prompt.
 
 **macOS:** ellis-scan isn't signed by Apple, so macOS will probably refuse to open it the first time. If you choose to continue, open **System Settings > Privacy & Security**, choose **Allow Anyway** for ellis-scan, and run it again. Or, in Terminal, `xattr -d com.apple.quarantine ./ellis-scan`. As with Windows SmartScreen, continuing is your decision.
 
 **Linux:** to look inside 7z, RAR and CAB archives, ellis-scan needs `bsdtar` (on Debian and Ubuntu: `sudo apt install libarchive-tools`). Without it those archives are still flagged, but their contents aren't checked. macOS includes it.
 
-`--check-update` tells you if a newer version is out (it changes nothing). `--json` prints one line per file, and `--all` lists Low files too. Exit codes: 0 means nothing was rated Medium or above, 1 means something was, 2 means an error, 3 means the rules weren't agreed, and 4 means nothing was rated Medium or above but some files or folders could not be fully checked (they are listed). From source, with Python 3.13 or later: `python3 ellis_scan.py <files or folders>`. The source version works without YARA; install `yara-python` to add the YARA rules.
+`--check-update` tells you if a newer version is out (it changes nothing). `--json` prints one line per file, and `--all` lists Low files too. Exit codes: 0 means nothing was rated Medium or above, 1 means something was, 2 means an error, 3 means the terms weren't confirmed, and 4 means nothing was rated Medium or above but some files or folders could not be fully checked (they are listed). From source, with Python 3.13 or later: `python3 ellis_scan.py <files or folders>`. The source version works without YARA; install `yara-python` to add the YARA rules.
 
 ## Privacy
 
-Ellis has no account, no telemetry and no advertising, and it never uploads your files. Online look-ups and threat-list updates are **off** until you turn them on. When they're on, only file fingerprints (hashes) are sent. See [PRIVACY.md](PRIVACY.md) for exactly what goes where.
+Ellis has no account, no telemetry and no advertising, and it never uploads your files. Online look-ups and threat-list updates are **off** until you turn them on. When they're on, file fingerprints (hashes) and, for services that need one, your own key are sent, and each service sees your internet address. See [PRIVACY.md](PRIVACY.md) for exactly what goes where, and for what Ellis records on your PC.
 
 ## Online services
 
-All optional. Ellis isn't affiliated with any of these services, and each has its own terms. By adding your own key you agree to that service's terms.
+All optional. Ellis isn't affiliated with any of these services, and each has its own terms, which are between you and the service. If you use Ellis at work, check them first: VirusTotal's free keys, abuse.ch's free access and Team Cymru's look-up are for non-commercial use.
 
 | Service | Used for | Terms |
 |---|---|---|
 | [CIRCL hashlookup](https://www.circl.lu/services/hashlookup/) | recognising known-good files | free, best effort |
 | [Team Cymru Malware Hash Registry](https://www.team-cymru.com/mhr) | known-malware check (MD5, over DNS) | free for non-commercial use |
-| [VirusTotal](https://www.virustotal.com/) | antivirus-engine verdicts (your own API key) | [public API: non-commercial use only](https://docs.virustotal.com/docs/terms-of-service) |
+| [VirusTotal](https://www.virustotal.com/) | antivirus-engine verdicts (your own API key) | [public API: non-commercial use only](https://docs.virustotal.com/reference/public-vs-premium-api), under [Google's terms](https://cloud.google.com/terms/secops/service-terms) |
 | [GitHub](https://github.com/) releases | checking for and downloading Ellis updates (only when you ask, or turn on automatic checks) | [GitHub terms](https://docs.github.com/site-policy/github-terms/github-terms-of-service) |
-| [abuse.ch](https://abuse.ch/) MalwareBazaar, URLhaus and ThreatFox | threat lists and known-malware check (your own Auth-Key) | [abuse.ch terms](https://abuse.ch/terms-of-use/) |
+| [abuse.ch](https://abuse.ch/) MalwareBazaar, URLhaus and ThreatFox | threat lists and known-malware check (your own Auth-Key) | [not-for-profit use, abuse.ch terms](https://abuse.ch/terms-of-use/) |
 
-Because the free tiers above are for non-commercial use, Ellis is free software with no paid edition. If you build a commercial product from Ellis, the free service tiers it uses won't cover you.
+These limits are the services' own and don't change your rights under Ellis's licence. If you build a commercial product from Ellis, the free service tiers won't cover you.
 
 Known-good file data comes from [CIRCL hashlookup](https://www.circl.lu/services/hashlookup/), shared under a Creative Commons Attribution licence.
 
@@ -138,9 +138,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File native\release.ps1
 
 The installer appears in `native\dist`. `requirements-build.txt` pins every Python build tool and dependency by version and SHA-256. Releases are built the same way by [`.github/workflows/release.yml`](.github/workflows/release.yml) whenever a release is published. `build.ps1` still builds the earlier version with the web-page interface, for testing.
 
-The build uses `py -3.13`. To use a different Python, set `ELLIS_PYTHON` to its full path. The installer, the app folder and the SHA-256 end up in `dist\`.
+The build uses `py -3.13`. To use a different Python, set `ELLIS_PYTHON` to its full path.
 
-- To run Ellis without building it: `python app.py`.
+- `python app.py` runs the earlier version with the web-page interface, without building it.
 - To check that the scanner still catches its harmless samples: `python app.py --selftest`. Your antivirus may react to those samples. The self-test is not part of the installed app.
 - To build ellis-scan on Linux or macOS, use Python 3.13: `python3 -m pip install --require-hashes -r requirements-scan.txt`, then `./build-scan.sh`. The download ends up in `dist/`.
 
@@ -156,7 +156,7 @@ In Ellis, choose **Allow** on a file you trust. To get a rule fixed for everyone
 
 | | |
 |---|---|
-| [TERMS.md](TERMS.md) | terms of use and disclaimer |
+| [TERMS.md](TERMS.md) | terms of use: what Ellis does, what can go wrong, and what its authors don't take responsibility for |
 | [PRIVACY.md](PRIVACY.md) | what Ellis keeps and sends |
 | [DETECTIONS.md](DETECTIONS.md) | how files are rated, and how to dispute a rating |
 | [SECURITY.md](SECURITY.md) | reporting vulnerabilities |
@@ -177,11 +177,13 @@ Ellis is free software under the [GNU General Public License v3.0 or later](LICE
 - You may use, study, share and change it.
 - Copies you hand out, changed or not, must stay under the same licence, with their source code.
 
-It comes with **no warranty**: see sections 15 and 16 of the licence. The entire risk of using it is yours.
+It comes with **no warranty**: see sections 15 and 16 of the licence and section 5 of the [terms of use](TERMS.md). Neither takes away rights that the law gives you and that can't be excluded, such as those in the Australian Consumer Law.
 
-Ellis includes third-party software under its own licences: Python, pywebview, pystray, Pillow, pythonnet, YARA and others. They're listed in [LICENSES.txt](LICENSES.txt), with full texts in [licenses/](licenses/).
+The licence has one **additional permission**: Ellis may be combined and passed on with the Microsoft .NET and WPF files it is built with. The text is in [licenses/Ellis-additional-permission.txt](licenses/Ellis-additional-permission.txt).
 
-- **Name, logo and mascot:** the Ellis name, the Ellis logo (a white tick on a rust tile) and the mascots, Akari and Pixel the gatekeeper before her, belong to this project. The licence covers the code, not the right to use them as the name or brand of a modified version. See [TRADEMARKS.md](TRADEMARKS.md).
+Ellis includes third-party software under its own licences: Python, the .NET 8 runtime with WPF and Windows Forms, Pillow, YARA and others. They're listed in [LICENSES.txt](LICENSES.txt), with full texts in [licenses/](licenses/).
+
+- **Name, logo and mascot:** the Ellis name, the Ellis logo (a white tick on a rust tile) and the mascots, Akari and Pixel the gatekeeper before her, belong to this project. The licence covers the code and the picture files, but not the right to use the name, the logo or the characters as the name or brand of a modified version. See [TRADEMARKS.md](TRADEMARKS.md).
 - **Trademarks:** Microsoft, Microsoft Defender and Windows are trademarks of the Microsoft group of companies. Ellis is not affiliated with or endorsed by Microsoft. Other names belong to their owners and are used only to identify their products.
 - **AI assistance:** Portions of Ellis were written with the help of an AI tool and reviewed and edited by the author, who licenses all copyright they hold under GPL-3.0-or-later. Copyright is claimed only as far as the law allows.
 - **Mascot artwork:** Akari's drawings and animations (`ui/akari/`) were made by the author with ChatGPT image generation. Where the law gives AI-assisted artwork no copyright, none is claimed, but she is still Ellis's mascot (see TRADEMARKS.md).

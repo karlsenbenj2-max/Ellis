@@ -96,7 +96,7 @@ import tools as T           # noqa: E402  (the "Other" page)
 import tzday as TZ          # noqa: E402  (time zones: when the daily check's day begins and ends)
 import streak as SK         # noqa: E402  (the signed daily-check record behind the streak)
 import elevate as V         # noqa: E402  (full paths of Windows programs, PowerShell from memory)
-import agreement            # noqa: E402  (the "Do you agree to these rules?" screen)
+import agreement            # noqa: E402  (the "Read this before you use Ellis" screen)
 import seal                 # noqa: E402  (notices changes made to Ellis's own files by something else)
 
 UI_DIR = os.path.join(BUNDLE, 'ui')
@@ -115,6 +115,7 @@ MAX_POLL = 400
 MAX_CLEAN = 5000            # clean results sent per scan when "Show clean files" is on
 QID_RX = re.compile(r'^\d{8}-\d{6}-[0-9a-f]{6}$')
 SHA_RX = re.compile(r'^[0-9a-fA-F]{64}$')
+ONLINE_REASON_RX = re.compile(r'VirusTotal|MalwareBazaar|Team Cymru')
 
 CHECKS = {  # which -> (label, function)
     'posture': ('Security settings', S.posture),
@@ -133,17 +134,16 @@ Copyright (C) 2026 Riza Karlsen
 Ellis is free software under the GNU General Public License v3.0 or later, and comes with NO WARRANTY.
 See https://www.gnu.org/licenses/gpl-3.0.html. It is a second opinion: keep Microsoft Defender switched on.
 
-Ellis is built with these open-source components:
+Ellis is built with these components:
 
+- .NET 8 runtime, WPF and Windows Forms - MIT License. Copyright (c) .NET Foundation and Contributors. Some files are
+  under the Microsoft .NET Library License or the Windows SDK License.
 - Python - Python Software Foundation License (PSF). https://docs.python.org/3/license.html
-- pywebview - BSD 3-Clause License. Copyright (c) Roman Sirokov and contributors.
-- pystray - GNU Lesser General Public License v3 (LGPL-3.0). Copyright (c) Moses Palmer.
-  pystray is used unmodified as a separate library module.
 - Pillow - MIT-CMU / HPND License. Copyright (c) Alex Clark and contributors; PIL (c) Secret Labs AB and Fredrik Lundh.
 - yara-python - Apache License 2.0; YARA - BSD 3-Clause License. Copyright (c) VirusTotal and the YARA authors.
-- Microsoft Edge WebView2 runtime - part of Windows, used under Microsoft's licence terms.
 
-The full notices are in LICENSES.txt, and the licence texts in the licenses folder, in the install folder."""
+The full notices were not found on this PC. They are at https://github.com/karlsenbenj2-max/Ellis (LICENSES.txt and the
+folder licenses)."""
 
 
 # ============================================================================= helpers shared with guardian.py
@@ -279,7 +279,7 @@ class _ACTCTX(ctypes.Structure):
 GATE_TITLE = 'Ellis Gatekeeper'
 GATE_BUTTONS = ((101, 'allow', 'Allow it to run\nOnly if you know where it came from and trust it. Ellis asks once more.'),
                 (102, 'block', 'Block it\nIt is closed and cannot be started until you unblock it in Ellis > Blocked programs.'),
-                (103, None, 'Decide later\nIt stays paused. Nothing is lost. You can choose in Ellis > Blocked programs.'))
+                (103, None, 'Decide later\nIt stays paused until you choose, in Ellis > Blocked programs.'))
 
 
 def gate_text(info):
@@ -288,7 +288,7 @@ def gate_text(info):
     body = [str(info.get('path', '')), '', f'Rated: {info.get("verdict", "")}']
     if reasons:
         body += ['', 'Why Ellis paused it:'] + ['  \u2022 ' + t for t in reasons]
-    body += ['', GATE_CAUTION, '', 'It is paused, not closed: nothing it was doing is lost while you decide.']
+    body += ['', GATE_CAUTION, '', 'It is paused, not closed. If you allow it, it carries on from where it stopped, but a download or connection it had open may have timed out.']
     return f'Ellis paused {info.get("name", "a program")} before it could go on', '\n'.join(body)
 
 
@@ -874,10 +874,10 @@ ConvertTo-Json -Compress -InputObject $o
         self.update_tray()
         if not quiet and old is not None and old[0] == 'protected' and p['state'] in ('partial', 'off') and not self.quitting:
             why = p['problems'][0] if p['problems'] else ''
-            P.log_event('warning', 'no longer fully protected: ' + ' '.join(p['problems']))
+            P.log_event('warning', 'real-time protection needs attention: ' + ' '.join(p['problems']))
             if self.settings.get('notify', True) and not self.smoke and not self.window_visible():
                 try:
-                    P.toast('Ellis: no longer fully protected', why or 'Open Ellis to see why.')
+                    P.toast('Ellis: real-time protection needs attention', why or 'Open Ellis to see why.')
                 except Exception:
                     pass
         return p
@@ -1179,7 +1179,7 @@ ConvertTo-Json -Compress -InputObject $o
                     r['verdict'] += ' - QUARANTINED' if ok else ' (quarantine failed)'
                     r['_quarantined'] = ok
                     if ok:
-                        self.notice('high', f'{r["name"]} matches known malware and was moved into quarantine.')
+                        self.notice('high', f'{r["name"]} was reported as malware and moved into quarantine. You can restore it.')
                 if r['level'] in ('medium', 'high', 'critical'):
                     P.history_add(r['level'], f'{label}: {r["name"]} - {r["verdict"]} ({r["score"]}/100)',
                                   E.report(r), r['path'], 'scan')
@@ -1729,7 +1729,7 @@ ConvertTo-Json -Compress -InputObject $o
             P.toast('Do your daily check',
                     (f'Keep your {streak}-day streak going. ' if streak else '')
                     + ('Last daily check: ' + day_text(last.get('when')) + '. ' if last else 'No daily check yet. ')
-                    + 'Open Ellis and press Daily check to make sure your PC is protected.')
+                    + 'Open Ellis and press Daily check to look over your PC.')
             sent['daily'] = today
         w = self.weekly_status()
         if w.get('due') and sent.get('weekly') != today:
@@ -1906,7 +1906,7 @@ ConvertTo-Json -Compress -InputObject $o
         level = str((r or it['data']).get('level') or '').lower()
         if ((r or {}).get('known_malware') or level not in NO_QUESTION_LEVELS + (() if r else ('info',))) and not self.confirm(
                 'Ellis: allow this file?', f'{path}\n\nEllis rated this file {level.title() or "risky"}'
-                + (' and it matches known malware' if (r or {}).get('known_malware') else '') + '. Once allowed, Ellis stops '
+                + (' and it was reported as malware (see the reasons)' if (r or {}).get('known_malware') else '') + '. Once allowed, Ellis stops '
                 'warning about it.\n\nChoose Yes only if you asked for this yourself and are sure the file is safe.'):
             return {'ok': False, 'error': 'cancelled'}
         x = E.allow_add('file', path, sha, (r or {}).get('verdict', ''))
@@ -2611,21 +2611,29 @@ ConvertTo-Json -Compress -InputObject $o
     @staticmethod
     def open_doc(which):
         """Opens one of the documents that come with Ellis (TERMS, PRIVACY, DETECTIONS) as plain text, in Notepad or
-        whatever opens .txt files. Only these names: the page can't choose a path."""
+        whatever opens .txt files, or the folder with the licence texts. Only these names: the page can't choose a path."""
         names = {'terms': 'TERMS', 'privacy': 'PRIVACY', 'detections': 'DETECTIONS'}
+        if which == 'licence-texts':                        # the folder with the licences of Ellis and what is in it
+            for p in (os.path.join(HERE, 'licenses'), os.path.join(BUNDLE, 'licenses')):
+                if os.path.isdir(p):
+                    os.startfile(p)
+                    return {'ok': True}
+            return {'ok': False, 'error': 'The folder with the licence texts was not found in Ellis\'s program files.'}
         if which not in names:
             return {'ok': False, 'error': f'unknown document: {which}'}
         for p in (os.path.join(HERE, names[which] + '.txt'), os.path.join(HERE, names[which] + '.md')):
             if os.path.isfile(p):
                 os.startfile(p)
                 return {'ok': True}
-        return {'ok': False, 'error': f'{names[which]}.txt was not found in the install folder.'}
+        return {'ok': False, 'error': f'{names[which]}.txt was not found in Ellis\'s program files.'}
 
     @staticmethod
     def _reason_without_names(text):
         """A reason as it may leave this PC. Reasons quote what they found: file and folder names, names inside
         archives, addresses. In the engine's texts these stand in quotes, in brackets or after "e.g.", so all of that
         goes, and so does anything that looks like a path. What is left still says which check it was."""
+        if ONLINE_REASON_RX.search(text):           # VirusTotal's terms don't let its results be shared, and the form is public
+            return 'an online look-up you switched on has a result for it'
         m = re.match(r'(?s)contains ".*" \((\w+)\): (.*)$', text)
         if m:                                       # what was found in a file inside this one
             return f'contains a file rated {m.group(1)}: ' + Core._reason_without_names(m.group(2))
@@ -3410,7 +3418,7 @@ def run_app(tray_mode=False, smoke=False):
 
         def start_background():
             """Everything Ellis does on its own. It runs only once the rules are agreed on this PC (now, or when the
-            user agrees on the "Do you agree to these rules?" screen); until then Ellis watches and changes nothing."""
+            user confirms the "Read this before you use Ellis" screen); until then Ellis watches and changes nothing."""
             if FROZEN:
                 core.sync_explorer_menu()
 

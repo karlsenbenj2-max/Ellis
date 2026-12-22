@@ -13,30 +13,33 @@ https://www.gnu.org/licenses/gpl-3.0.html
 
 NO WARRANTY. Ellis is distributed in the hope that it will be useful, but
 WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
-FITNESS FOR A PARTICULAR PURPOSE. See sections 15 and 16 of the GNU General
-Public License: the entire risk as to the quality and performance of the
-program is with you, and in no event will any copyright holder or anyone who
-modifies or conveys the program be liable to you for damages, including any
-general, special, incidental or consequential damages (including loss of data)
-arising out of the use or inability to use the program.
+FITNESS FOR A PARTICULAR PURPOSE. Sections 15 and 16 of the GNU General Public
+License say this in full, and TERMS.txt (TERMS.md in the source code) says in
+plain words what can go wrong and what the authors do not take responsibility
+for. Nothing in these texts takes away a right that the law does not let anyone
+take away, such as those in the Australian Consumer Law.
+
+ADDITIONAL PERMISSION. Under section 7 of the GPL, the copyright holder lets
+everyone combine Ellis with the Microsoft files it is built with and pass the
+result on. The text is in licenses\Ellis-additional-permission.txt.
 
 WHAT ELLIS IS, AND IS NOT. Ellis is a second-opinion security scanner. It does
 not replace Microsoft Defender or any other antivirus product: keep yours
 switched on. Ellis can miss threats and can flag safe files. Quarantining,
-hardening Windows and the other actions it offers change your PC; they ask
-first and can be undone, but you use them at your own risk. Ellis is not
-certified or tested by any antivirus testing lab.
+blocking programs, hardening Windows and the other actions it offers change
+your PC. Most ask first; automatic quarantine and Gatekeeper do not. Most can
+be undone; deleting a file cannot. No antivirus testing lab has certified or
+tested Ellis.
 
 The buddy in the app's sidebar, on the scan screen and in the opening
 animation is Akari, a character made for Ellis by Riza Karlsen with ChatGPT
-image generation. Before her it was Pixel the gatekeeper. The Ellis name, the
-shield logo, Akari and Pixel belong to this project. The GPL covers the code.
-It gives no right to use them as the name or brand of a modified version (see
-TRADEMARKS.md).
+image generation. Before her it was Pixel the gatekeeper. The picture files are
+under the same licence as the rest of Ellis, as far as there is copyright in
+them. That licence gives no right to use the Ellis name, the Ellis logo, Akari
+or Pixel as the name or brand of a modified version (see TRADEMARKS.md).
 
-ADDITIONAL TERMS UNDER SECTION 7 OF THE GPL. Ellis's terms of use and
-disclaimer are in TERMS.txt next to this file (TERMS.md in the source code).
-Under section 7 of the GPL, they add:
+ADDITIONAL TERMS UNDER SECTION 7 OF THE GPL. Sections 5 and 8 of the terms of
+use (TERMS.txt) add terms of the kinds that section 7 allows:
   - a further warranty disclaimer and limitation of liability (7(a))
   - the requirement to keep legal notices (7(b))
   - the requirement to mark modified versions as different (7(c))
@@ -47,189 +50,70 @@ They take away no right the GPL gives you. Where they conflict with the GPL,
 the GPL prevails.
 
 Ellis's detection rules (yara_rules/ellis.yar) are part of Ellis, under the
-same GPL-3.0-or-later licence. All of them were written for Ellis.
+same licence. All of them were written for Ellis. They are for detection and
+testing only.
 
 Data sources. Ellis bundles no third-party threat lists. It ships a short
-starter list of markers in its own code (a few file names, folder names,
-site names, addresses and fingerprints), which the user can edit in
-iocs.json. When the user turns
-them on, it looks up fingerprints with online services under their own terms.
-Known-good file data comes from CIRCL hashlookup
+starter list of markers in its own code (DEFAULT_IOCS in engine.py: a few file
+names, folder names, site names, addresses and fingerprints that malware has
+used), which the user can edit in iocs.json. When the user turns them on, it
+looks up fingerprints with online services under their own terms. Known-good
+file data comes from CIRCL hashlookup
 (https://www.circl.lu/services/hashlookup/), shared under a Creative Commons
 Attribution licence.
 
-The source code is published with each release, together with the build
-script (build.ps1) used to make the installer.
+The source code of every release, with the build scripts, is at the release's
+tag on https://github.com/karlsenbenj2-max/Ellis
 
 
-THIRD-PARTY SOFTWARE INCLUDED IN THIS PROGRAM
----------------------------------------------
-Ellis is built with the components below. Each keeps its own licence.
-Short texts are reproduced where the licence asks for it; otherwise a summary
-and a link to the full text is given.
+THIRD-PARTY SOFTWARE
+--------------------
+Each component keeps its own licence. The full texts are in the folder
+"licenses" next to this file, or below. In Ellis for Windows, Settings > About
+> Licence texts opens that folder.
 
 
-1. Python 3.13 (runtime)
+PART A - IN ELLIS FOR WINDOWS (Ellis.exe, which is also its Setup)
+==================================================================
+
+A1. .NET 8 runtime, Windows Presentation Foundation (WPF) and Windows Forms
+   Ellis.exe is a .NET 8 program. It carries the parts of .NET it needs inside
+   the one file, so nothing has to be installed first. They are unmodified.
+   Copyright (c) .NET Foundation and Contributors, and Microsoft Corporation.
+
+   Most of these files are under the MIT License: licenses\dotnet-MIT.txt
+   These are not. Microsoft licenses them under its .NET Library License
+   (licenses\dotnet-library-license.txt):
+   - the .NET runtime that is built into Ellis.exe (coreclr)
+   - PresentationNative_cor3.dll, wpfgfx_cor3.dll and vcruntime140_cor3.dll
+   And this one under the Windows SDK License
+   (https://learn.microsoft.com/legal/windows-sdk/license):
+   - D3DCompiler_47_cor3.dll
+   Source: https://github.com/dotnet/core/blob/main/license-information-windows.md
+   Microsoft's terms apply to these files only, not to Ellis itself.
+
+   Components inside .NET have their own notices:
+   licenses\dotnet-THIRD-PARTY-NOTICES.txt, licenses\wpf-THIRD-PARTY-NOTICES.txt
+   and licenses\winforms-THIRD-PARTY-NOTICES.txt
+
+
+A2. Python 3.13 (runtime of the scanning engine)
    Licence: Python Software Foundation License Version 2 (PSF-2.0)
    Copyright (c) 2001-2026 Python Software Foundation. All rights reserved.
-   Full text: https://docs.python.org/3/license.html
-   The Python runtime also contains components under their own permissive
-   licences (for example OpenSSL - Apache 2.0, libffi - MIT, zlib, bzip2,
-   liblzma/xz, expat, SQLite - public domain). They are listed at the link above.
+   Full text: PYTHON-LICENSE.txt in Ellis's program files, and
+   https://docs.python.org/3/license.html. It also covers bzip2, libffi and
+   OpenSSL (Apache License 2.0: licenses\Apache-2.0.txt), and the Microsoft
+   Visual C++ runtime files vcruntime140.dll and vcruntime140_1.dll, which are
+   under Microsoft's terms.
+   The licences of other software in Python, such as expat, zlib and libmpdec,
+   are in licenses\python-incorporated-software.txt. SQLite is in the public
+   domain.
+   Changes made to Python: python.exe is renamed ellis-engine.exe, and parts of
+   the standard library that Ellis does not use (such as tkinter, IDLE and the
+   test suite) are left out. No Python file is changed.
 
 
-2. pywebview (window and web view)
-   Licence: BSD 3-Clause
-   https://github.com/r0x0r/pywebview
-
-   Copyright (c) 2014-2017, Roman Sirokov
-   All rights reserved.
-
-   Redistribution and use in source and binary forms, with or without
-   modification, are permitted provided that the following conditions are met:
-
-   * Redistributions of source code must retain the above copyright notice,
-     this list of conditions and the following disclaimer.
-
-   * Redistributions in binary form must reproduce the above copyright notice,
-     this list of conditions and the following disclaimer in the documentation
-     and/or other materials provided with the distribution.
-
-   * Neither the name of the copyright holder nor the names of its
-     contributors may be used to endorse or promote products derived from
-     this software without specific prior written permission.
-
-   THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-   AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-   IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-   ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
-   LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
-   CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
-   SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
-   INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
-   CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
-   ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
-   POSSIBILITY OF SUCH DAMAGE.
-
-
-3. pystray (notification-area icon)
-   Licence: GNU Lesser General Public License v3.0 (LGPL-3.0)
-   Copyright (C) Moses Palmer
-   Source: https://github.com/moses-palmer/pystray
-   Licence text: licenses\LGPL-3.0.txt (also https://www.gnu.org/licenses/lgpl-3.0.txt)
-
-   Ellis uses pystray as an unmodified library. It is shipped as plain
-   Python source files in the "_internal\pystray" folder of the install folder,
-   separate from Ellis's own code, so you may replace it with your own
-   modified version of pystray. Ellis loads whatever version is in that
-   folder at start-up. Ellis's own source code and build script are published
-   too, so you can also rebuild Ellis with a different pystray.
-   Copies of the LGPL-3.0 and GPL-3.0 are in licenses\LGPL-3.0.txt and
-   licenses\GPL-3.0.txt next to this file.
-
-
-4. Pillow (image handling for the tray icon)
-   Licence: MIT-CMU (also known as the HPND licence)
-   https://github.com/python-pillow/Pillow
-
-   The Python Imaging Library (PIL) is
-       Copyright (c) 1997-2011 by Secret Labs AB
-       Copyright (c) 1995-2011 by Fredrik Lundh and contributors
-   Pillow is the friendly PIL fork. It is
-       Copyright (c) 2010 by Jeffrey 'Alex' Clark and contributors
-
-   Permission to use, copy, modify and distribute this software and its
-   documentation for any purpose and without fee is hereby granted, provided
-   that the above copyright notice appears in all copies, and that both that
-   copyright notice and this permission notice appear in supporting
-   documentation, and that the name of Secret Labs AB or the author not be
-   used in advertising or publicity pertaining to distribution of the software
-   without specific, written prior permission.
-
-   SECRET LABS AB AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS
-   SOFTWARE, INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS.
-   IN NO EVENT SHALL SECRET LABS AB OR THE AUTHOR BE LIABLE FOR ANY SPECIAL,
-   INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
-   LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE
-   OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
-   PERFORMANCE OF THIS SOFTWARE.
-
-   Pillow's bundled image libraries (libjpeg-turbo, libpng, zlib, libtiff,
-   libwebp, FreeType and others) carry their own permissive licences, listed at
-   https://github.com/python-pillow/Pillow/blob/main/LICENSE
-
-
-5. MIT-licensed components
-   - pythonnet (Python.NET, .NET bridge used by pywebview)
-       Copyright (c) 2006-2021 the contributors of the Python.NET project
-       https://github.com/pythonnet/pythonnet
-   - clr_loader          Copyright (c) 2019-2026 Benedikt Reinartz
-       https://github.com/pythonnet/clr-loader
-   - bottle              Copyright (c) 2009-2024, Marcel Hellkamp
-       https://bottlepy.org
-   - proxy_tools         Copyright (c) Jonathan Tushman
-       https://github.com/jtushman/proxy_tools
-   - six                 Copyright (c) 2010-2024 Benjamin Peterson
-       https://github.com/benjaminp/six
-   - setuptools (a few support files the build includes, with its copy of
-     jaraco.text, also MIT)
-       https://github.com/pypa/setuptools
-
-   For each of the above (MIT):
-
-   Permission is hereby granted, free of charge, to any person obtaining a copy
-   of this software and associated documentation files (the "Software"), to
-   deal in the Software without restriction, including without limitation the
-   rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
-   sell copies of the Software, and to permit persons to whom the Software is
-   furnished to do so, subject to the following conditions:
-
-   The above copyright notice and this permission notice shall be included in
-   all copies or substantial portions of the Software.
-
-   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-   FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
-   IN THE SOFTWARE.
-
-
-6. Other small Python libraries
-   - typing_extensions   PSF-2.0       https://github.com/python/typing_extensions
-   - pycparser           BSD-3-Clause  https://github.com/eliben/pycparser
-                         Copyright (c) 2008-2024, Eli Bendersky
-   - cffi                MIT-0 (MIT No Attribution)
-                         https://github.com/python-cffi/cffi
-   - packaging           Apache-2.0 or BSD-2-Clause, at your choice
-                         https://github.com/pypa/packaging
-                         Copyright (c) Donald Stufft and individual contributors
-                         Apache text: licenses\Apache-2.0.txt next to this file
-
-
-7. PyInstaller bootloader (the small program that starts Ellis.exe,
-   uninstall.exe and the installer)
-   Licence: GNU General Public License v2.0 with the PyInstaller bootloader
-   exception. https://github.com/pyinstaller/pyinstaller/blob/develop/COPYING.txt
-   Copyright (c) 2010-2026, PyInstaller Development Team
-   The exception allows the bootloader to be distributed inside programs that
-   use any licence, so it places no conditions on Ellis itself.
-
-
-8. Microsoft Edge WebView2
-   The WebView2 Runtime is Microsoft software that is part of Windows 11 and
-   is installed by Microsoft on Windows 10. Ellis uses the copy already on
-   your PC and does not include or redistribute it. Its terms:
-   https://developer.microsoft.com/microsoft-edge/webview2/
-   The small WebView2 SDK interface libraries that ship with pywebview
-   (Microsoft.Web.WebView2.Core.dll, Microsoft.Web.WebView2.WinForms.dll and
-   WebView2Loader.dll) are Copyright (C) Microsoft Corporation and are
-   distributed under Microsoft's BSD-style WebView2 SDK licence:
-   https://www.nuget.org/packages/Microsoft.Web.WebView2/
-
-
-9. yara-python and YARA (pattern-matching detection rules)
+A3. yara-python and YARA (pattern-matching detection rules)
    yara-python - Licence: Apache License 2.0
    https://github.com/VirusTotal/yara-python
    Copyright (c) Victor M. Alvarez and VirusTotal. Full licence text:
@@ -269,8 +153,52 @@ and a link to the full text is given.
    ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
    POSSIBILITY OF SUCH DAMAGE.
 
+   Inside YARA:
+   - authenticode-parser. Licence: MIT. Copyright (c) 2021 Avast Software
+     (MIT text under "A6. MIT License" below)
+   - TLSH, Copyright Trend Micro Incorporated. Used under the Apache License
+     2.0. https://github.com/trendmicro/tlsh
+   - OpenSSL. Apache License 2.0. Copyright The OpenSSL Project Authors
+   Apache License 2.0: licenses\Apache-2.0.txt
 
-10. Aegis model training data: EMBER2024
+
+A4. Pillow (image handling)
+   Licence: MIT-CMU (also known as the HPND licence)
+   https://github.com/python-pillow/Pillow
+
+   The Python Imaging Library (PIL) is
+       Copyright (c) 1997-2011 by Secret Labs AB
+       Copyright (c) 1995-2011 by Fredrik Lundh and contributors
+   Pillow is the friendly PIL fork. It is
+       Copyright (c) 2010 by Jeffrey 'Alex' Clark and contributors
+
+   Permission to use, copy, modify and distribute this software and its
+   documentation for any purpose and without fee is hereby granted, provided
+   that the above copyright notice appears in all copies, and that both that
+   copyright notice and this permission notice appear in supporting
+   documentation, and that the name of Secret Labs AB or the author not be
+   used in advertising or publicity pertaining to distribution of the software
+   without specific, written prior permission.
+
+   SECRET LABS AB AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS
+   SOFTWARE, INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS.
+   IN NO EVENT SHALL SECRET LABS AB OR THE AUTHOR BE LIABLE FOR ANY SPECIAL,
+   INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+   LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE
+   OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+   PERFORMANCE OF THIS SOFTWARE.
+
+   Pillow's bundled image libraries (libjpeg-turbo, libpng, zlib, libtiff,
+   libwebp, FreeType and others) carry their own permissive licences. All of
+   them are in the file LICENSE in the folder
+   Lib\site-packages\pillow-<version>.dist-info\licenses of Ellis's program
+   files, and at https://github.com/python-pillow/Pillow/blob/main/LICENSE
+   Portions of this software are copyright (c) 1996-2026 The FreeType Project
+   (https://freetype.org). All rights reserved.
+   This software is based in part on the work of the Independent JPEG Group.
+
+
+A5. Aegis model training data: EMBER2024
    The Aegis model (aegis_model.json) was trained on the EMBER2024 feature
    set: numbers and labels describing Windows programs, not the programs
    themselves. No part of the data ships with Ellis; the model is learned
@@ -288,26 +216,149 @@ and a link to the full text is given.
    libraries (oleaut32, ws2_32, wsock32).
 
 
-11. .NET 8 runtime and WPF (the native Ellis, since 1.7.0)
-   Ellis.exe is a .NET 8 program with a WPF window. It carries the .NET
-   runtime inside the one file, so nothing has to be installed first.
-   Licence: MIT License. https://github.com/dotnet/runtime/blob/main/LICENSE.TXT
-   and https://github.com/dotnet/wpf/blob/main/LICENSE.TXT
-   Copyright (c) .NET Foundation and Contributors
-   The MIT licence text is under "5. MIT-licensed components" above.
-   The .NET runtime contains components under their own permissive
-   licences, listed in its THIRD-PARTY-NOTICES.TXT:
-   https://github.com/dotnet/runtime/blob/main/THIRD-PARTY-NOTICES.TXT
-   The native Ellis does not use pywebview, pystray, PyInstaller or WebView2
-   (sections 2, 3, 7 and 8); they apply to the pywebview version.
+A6. MIT License
+   For pefile (A5) and authenticode-parser (A3), with the copyright lines given
+   there, and for the components in C3:
+
+   Permission is hereby granted, free of charge, to any person obtaining a copy
+   of this software and associated documentation files (the "Software"), to
+   deal in the Software without restriction, including without limitation the
+   rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+   sell copies of the Software, and to permit persons to whom the Software is
+   furnished to do so, subject to the following conditions:
+
+   The above copyright notice and this permission notice shall be included in
+   all copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+   FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+   IN THE SOFTWARE.
+
+
+PART B - IN ELLIS-SCAN (Linux and macOS)
+========================================
+ellis-scan contains Python (A2, without the Microsoft files and with the
+libraries of the system it is built on), yara-python and YARA (A3), the Aegis
+model (A5), and:
+
+B1. PyInstaller bootloader (the small program that starts ellis-scan)
+   Licence: GNU General Public License v2.0 with the PyInstaller bootloader
+   exception. https://github.com/pyinstaller/pyinstaller/blob/develop/COPYING.txt
+   Copyright (c) 2010-2026, PyInstaller Development Team
+   The exception allows the bootloader to be distributed inside programs that
+   use any licence, so it places no conditions on Ellis itself.
+
+
+PART C - ONLY IN THE EARLIER VERSION WITH THE WEB-PAGE INTERFACE
+================================================================
+Ellis 1.6 and older, and a copy you build from source with build.ps1, use
+Python (A2), Pillow (A4), YARA (A3) and PyInstaller (B1), and also the
+components below. Ellis for Windows since 1.7.0 and ellis-scan do not contain
+them.
+
+
+C1. pywebview (window and web view)
+   Licence: BSD 3-Clause
+   https://github.com/r0x0r/pywebview
+
+   Copyright (c) 2014-2017, Roman Sirokov
+   All rights reserved.
+
+   Redistribution and use in source and binary forms, with or without
+   modification, are permitted provided that the following conditions are met:
+
+   * Redistributions of source code must retain the above copyright notice,
+     this list of conditions and the following disclaimer.
+
+   * Redistributions in binary form must reproduce the above copyright notice,
+     this list of conditions and the following disclaimer in the documentation
+     and/or other materials provided with the distribution.
+
+   * Neither the name of the copyright holder nor the names of its
+     contributors may be used to endorse or promote products derived from
+     this software without specific prior written permission.
+
+   THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+   AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+   IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+   ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+   LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+   CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+   SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+   INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+   CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+   ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+   POSSIBILITY OF SUCH DAMAGE.
+
+
+C2. pystray (notification-area icon)
+   Licence: GNU Lesser General Public License v3.0 (LGPL-3.0)
+   Copyright (C) Moses Palmer
+   Source: https://github.com/moses-palmer/pystray
+   Licence text: licenses\LGPL-3.0.txt (also https://www.gnu.org/licenses/lgpl-3.0.txt)
+
+   Ellis uses pystray as an unmodified library. It is shipped as plain
+   Python source files in the "_internal\pystray" folder of the install folder,
+   separate from Ellis's own code, so you may replace it with your own
+   modified version of pystray. Ellis loads whatever version is in that
+   folder at start-up. Ellis's own source code and build script are published
+   too, so you can also rebuild Ellis with a different pystray.
+   Copies of the LGPL-3.0 and GPL-3.0 are in licenses\LGPL-3.0.txt and
+   licenses\GPL-3.0.txt next to this file.
+
+
+C3. MIT-licensed components (MIT text: A6)
+   - pythonnet (Python.NET, .NET bridge used by pywebview)
+       Copyright (c) 2006-2021 the contributors of the Python.NET project
+       https://github.com/pythonnet/pythonnet
+   - clr_loader          Copyright (c) 2019-2026 Benedikt Reinartz
+       https://github.com/pythonnet/clr-loader
+   - bottle              Copyright (c) 2009-2024, Marcel Hellkamp
+       https://bottlepy.org
+   - proxy_tools         Copyright (c) Jonathan Tushman
+       https://github.com/jtushman/proxy_tools
+   - six                 Copyright (c) 2010-2024 Benjamin Peterson
+       https://github.com/benjaminp/six
+   - setuptools (a few support files the build includes, with its copy of
+     jaraco.text, also MIT)
+       https://github.com/pypa/setuptools
+
+
+C4. Other small Python libraries
+   - typing_extensions   PSF-2.0       https://github.com/python/typing_extensions
+   - pycparser           BSD-3-Clause  https://github.com/eliben/pycparser
+                         Copyright (c) 2008-2024, Eli Bendersky
+   - cffi                MIT-0 (MIT No Attribution)
+                         https://github.com/python-cffi/cffi
+   - packaging           Apache-2.0 or BSD-2-Clause, at your choice
+                         https://github.com/pypa/packaging
+                         Copyright (c) Donald Stufft and individual contributors
+                         Apache text: licenses\Apache-2.0.txt next to this file
+
+
+C5. Microsoft Edge WebView2
+   The WebView2 Runtime is Microsoft software that is part of Windows 11 and
+   is installed by Microsoft on Windows 10. Ellis uses the copy already on
+   your PC and does not include or redistribute it. Its terms:
+   https://developer.microsoft.com/microsoft-edge/webview2/
+   The small WebView2 SDK interface libraries that ship with pywebview
+   (Microsoft.Web.WebView2.Core.dll, Microsoft.Web.WebView2.WinForms.dll and
+   WebView2Loader.dll) are Copyright (C) Microsoft Corporation and are
+   distributed under Microsoft's BSD-style WebView2 SDK licence:
+   https://www.nuget.org/packages/Microsoft.Web.WebView2/
 
 
 ONLINE SERVICES (all optional, and OFF until you turn them on)
---------------------------------------------------------------
+==============================================================
 When online look-ups or threat-list updates are switched on, Ellis contacts
-the services below. Ellis sends file fingerprints (hashes) only, never your
-files, their names or their locations. Each service has its own terms and
-privacy policy, and you are responsible for following them. Ellis is not
+the services below. Ellis sends file fingerprints (hashes) and, where a service
+needs one, your own key. It never sends your files, their names or their
+locations. The service also sees your internet address. Each has its own terms
+and privacy policy, and you are responsible for following them. Ellis is not
 affiliated with, sponsored by or endorsed by any of them.
 
   - CIRCL hashlookup (Computer Incident Response Center Luxembourg), to
@@ -317,9 +368,10 @@ affiliated with, sponsored by or endorsed by any of them.
   - Team Cymru Malware Hash Registry, queried over DNS with a file's MD5.
     Free for non-commercial use. https://www.team-cymru.com/mhr
   - VirusTotal (needs your own free API key). The free public API is for
-    non-commercial use only. https://docs.virustotal.com/docs/terms-of-service
+    non-commercial use only. Google runs VirusTotal, under these terms:
+    https://cloud.google.com/terms/secops/service-terms
   - abuse.ch MalwareBazaar, URLhaus and ThreatFox (needs your own free
-    Auth-Key). https://abuse.ch/terms-of-use/
+    Auth-Key). For not-for-profit use. https://abuse.ch/terms-of-use/
   - GitHub, only for Ellis's own updates: when you click "Check for updates"
     or "Update now", or once a day if you chose automatic checks. No
     fingerprint, and nothing else about your files, is sent.
@@ -329,10 +381,11 @@ Ellis itself has no servers, no accounts, no telemetry and no advertising.
 
 
 TRADEMARKS
-----------
-Microsoft, Windows, Microsoft Defender and Microsoft Edge are trademarks of
+==========
+Microsoft, .NET, Windows, Microsoft Defender and Microsoft Edge are trademarks of
 the Microsoft group of companies. VirusTotal, abuse.ch, MalwareBazaar,
-URLhaus, ThreatFox, GitHub, CIRCL, Team Cymru, Claude, Anthropic and the other
+URLhaus, ThreatFox, GitHub, CIRCL, Team Cymru, ChatGPT, OpenAI, Claude,
+Anthropic and the other
 product and company names mentioned in Ellis belong to their respective
 owners. They are used only to name those products and services, and their use
 does not imply any affiliation with or endorsement by them.

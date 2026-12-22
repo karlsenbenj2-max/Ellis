@@ -52,32 +52,32 @@
       <p class="muted">In plain terms, before anything is copied.</p>
       <dl class="ledger">
         <div><dt>Reads</dt><dd>Files you ask it to scan, plus Windows settings, start-up entries, services, drivers and browser extensions it checks for weak spots.</dd></div>
-        <div><dt>Never</dt><dd>Uploads your files. Scanning happens entirely on this PC.</dd></div>
-        <div><dt>Online lookups</dt><dd>Off by default. If you turn them on, only a file's fingerprint is sent (to CIRCL, Team Cymru and, with your keys, VirusTotal and MalwareBazaar), never the file or its name.</dd></div>
-        <div><dt>Changes</dt><dd>Only what you ask for, with one exception you can switch off: a file rated critical that a threat list, Microsoft Defender, an online look-up or a documented malware family identifies as malware is moved into quarantine, where you can restore it. Hardening Windows settings happens only when you ask. Windows asks for your permission first. Most changes can be undone. Emptying the quarantine, and some clean-up actions, can't.</dd></div>
+        <div><dt>Never</dt><dd>Uploads your files. Ellis scans on this PC. If it asks Microsoft Defender for a second look, Defender works under your own Windows settings.</dd></div>
+        <div><dt>Online lookups</dt><dd>Off by default. If you turn them on, a file's fingerprint is sent (to CIRCL, Team Cymru and, with your keys, VirusTotal and MalwareBazaar), never the file or its name.</dd></div>
+        <div><dt>Changes</dt><dd>Only what you ask for, with two exceptions you can switch off. A file rated critical that a threat list, Microsoft Defender, an online look-up or a documented malware family identifies as malware is moved into quarantine, where you can restore it. And Gatekeeper pauses each new program that starts from outside Windows and Program Files for up to 3 seconds while it is checked; one rated high or critical, or that could not be checked, stays paused until you choose Allow or Block. Ellis also adds Scan with Ellis to the right-click menu, which you can switch off. Hardening Windows settings happens only when you ask. Windows asks for your permission first. Most changes can be undone. Emptying the quarantine, and some clean-up actions, can't.</dd></div>
         <div><dt>Keeps</dt><dd>Settings, logs and quarantined files in <span class="path">%LOCALAPPDATA%\Ellis</span>.<span class="muted">Quarantined files are scrambled so they can't run.</span></dd></div>
       </dl>
     </section>
 
     <!-- 3 terms -->
     <section class="page" id="p-terms" aria-labelledby="h-terms">
-      <h1 id="h-terms" tabindex="-1">Do you agree to these rules?</h1>
-      <p class="muted">Ellis is free and comes with no warranty. Please read the rules and the full terms below before you install it.</p>
-      <div class="terms" tabindex="0" role="document" aria-label="The rules, then the terms of use and disclaimer">
+      <h1 id="h-terms" tabindex="-1">Read this before you use Ellis</h1>
+      <p class="muted">What Ellis does to your computer, what can go wrong, and what its makers do not take responsibility for. The full terms follow below the list.</p>
+      <div class="terms" tabindex="0" role="document" aria-label="The main points, then the full terms of use">
         <ol class="rules">
-          <li>Ellis is free and comes with no warranty. It is given "as is".</li>
-          <li>You use Ellis at your own risk. To the extent the law allows, the authors are not responsible for any damage to your device, loss of data or other loss that comes from using it.</li>
-          <li>You are responsible for the choices you make in Ellis, such as what you quarantine, delete, stop or change, and for keeping backups of anything that matters to you.</li>
-          <li>You use Ellis only on computers you own or are allowed to manage.</li>
-          <li>Ratings are automated opinions and can be wrong. Ellis does not replace your antivirus: keep it switched on.</li>
-          <li>If you turn on online checks, you follow the terms of those services.</li>
-          <li>You use Ellis lawfully: not to harm other people or their computers, and not where export or sanctions laws forbid it.</li>
-          <li>Nothing in these rules takes away rights you have under consumer law that cannot be excluded, or under the GPL licence.</li>
-          <li>The full Terms of Use (TERMS) apply. By agreeing, you confirm you have read them.</li>
+          <li>Your legal rights come first. Nothing here takes away a right that the law does not let anyone take away, such as your rights under the Australian Consumer Law, or your rights under the GPL licence. Every point below is subject to this one.</li>
+          <li>Ellis does not catch everything, and it can be wrong. Its ratings are automated opinions. It does not replace your antivirus: keep that switched on, and keep backups of anything that matters to you.</li>
+          <li>On Windows, Ellis does two things without asking you each time. It moves a file into quarantine when it is rated Critical and reported as malware; you can restore it. And its Gatekeeper pauses programs that start from outside Windows and Program Files while it checks them. One that looks risky stays paused until you choose Allow or Block. Block closes it, so unsaved work in it is lost. You can switch both off.</li>
+          <li>Everything else is your choice. Quarantining, deleting, stopping or blocking the wrong thing, or changing Windows settings, can stop a program or part of Windows from working. Most of it can be undone. Deleting cannot.</li>
+          <li>Ellis is free, made by a volunteer, and given as it is, with no promise that it works or suits you. Subject to point 1, the authors do not accept responsibility for loss or damage from using it, such as lost files, missed malware or a computer that stops working, even if a mistake in Ellis caused it. If you do not want to take that risk, do not use Ellis.</li>
+          <li>Use Ellis only on a computer you own or are allowed to manage. It keeps a record on that computer of programs that start and commands that look suspicious. If other people use the computer, tell them. Never use it to watch anyone.</li>
+          <li>Online checks are off until you turn them on. The services behind them have their own terms, and some are not for use at work.</li>
+          <li>Use Ellis lawfully, and never to harm other people or their computers.</li>
+          <li>The full Terms of Use say all of this in more detail.</li>
         </ol>
         <div id="terms-text"></div>
       </div>
-      <label class="opt accept"><input type="checkbox" id="o-accept"><div><b>I have read and agree to these rules and the terms of use.</b><span>I choose to install and use Ellis at my own risk. To the extent the law allows, the authors are not responsible for any damage or loss.</span></div></label>
+      <label class="opt accept"><input type="checkbox" id="o-accept"><div><b>I have read this.</b><span>The computer is mine or I am allowed to manage it, and I want to use Ellis, including what point 3 says it does by itself.</span></div></label>
     </section>
 
     <!-- 4 location -->
@@ -136,7 +136,7 @@
     <section class="page" id="p-error" aria-labelledby="h-error">
       <h1 id="h-error" tabindex="-1">Setup couldn't finish</h1>
       <div class="msg err"><b id="err-text">Something went wrong.</b></div>
-      <p class="muted gap">Nothing outside the install folder was changed. A log of what happened is in <span class="path" id="err-log"></span>.</p>
+      <p class="muted gap">Ellis was not installed. Setup kept only the note that you agreed, if you did, and a log of what happened in <span class="path" id="err-log"></span>.</p>
     </section>
 
     <footer class="bar" id="bar">

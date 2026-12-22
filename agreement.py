@@ -1,38 +1,54 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
-"""The rules everyone agrees to before using Ellis: shown by the app on first run, by Setup and by ellis-scan.
-TERMS.md has the same list under "THE RULES IN SHORT"; tests/test_agreement.py keeps every copy in step.
+"""The main points everyone confirms before using Ellis: shown by the app on first run, by Setup and by ellis-scan.
+TERMS.md has the same list under "THE MAIN POINTS"; tests/test_agreement.py keeps every copy in step.
 
-Wording note: these are written to hold up under the Australian Consumer Law. They limit liability "to the extent the
-law allows" and keep non-excludable rights, instead of claiming absolute immunity or making the user pay for any
-damage, which could be misleading or an unfair term and so unenforceable."""
+Wording note, for whoever changes these (reviewed 23 December 2026):
+- The user's legal rights come first and everything else is subject to them. Courts in Australia have found terms
+  misleading that denied rights people have and only took it back in small print further down.
+- They say what Ellis does by itself and what can go wrong before the user chooses. A plain warning, given in time, is
+  worth more than a long list of exclusions, and Ellis may only act on a computer with the consent of whoever manages it.
+- They claim no absolute immunity and never make the user pay for anything.
+- They are not a condition of the GPL, which needs no acceptance to run a program.
+A change here needs a new TERMS_VERSION, and then everyone is asked again."""
 import hashlib
 import os
+import sys
 import time
 
-TERMS_VERSION = '4'
+TERMS_VERSION = '5'
 
-TITLE = 'Do you agree to these rules?'
+TITLE = 'Read this before you use Ellis'
+CONFIRM = ('I have read this. The computer is mine or I am allowed to manage it, and I want to use Ellis, including what '
+           'point 3 says it does by itself.')
 
 RULES = [
-    'Ellis is free and comes with no warranty. It is given "as is".',
-    'You use Ellis at your own risk. To the extent the law allows, the authors are not responsible for any damage '
-    'to your device, loss of data or other loss that comes from using it.',
-    'You are responsible for the choices you make in Ellis, such as what you quarantine, delete, stop or change, '
-    'and for keeping backups of anything that matters to you.',
-    'You use Ellis only on computers you own or are allowed to manage.',
-    'Ratings are automated opinions and can be wrong. Ellis does not replace your antivirus: keep it switched on.',
-    'If you turn on online checks, you follow the terms of those services.',
-    'You use Ellis lawfully: not to harm other people or their computers, and not where export or sanctions laws '
-    'forbid it.',
-    'Nothing in these rules takes away rights you have under consumer law that cannot be excluded, or under the GPL '
-    'licence.',
-    'The full Terms of Use (TERMS) apply. By agreeing, you confirm you have read them.',
+    'Your legal rights come first. Nothing here takes away a right that the law does not let anyone take away, such as '
+    'your rights under the Australian Consumer Law, or your rights under the GPL licence. Every point below is subject '
+    'to this one.',
+    'Ellis does not catch everything, and it can be wrong. Its ratings are automated opinions. It does not replace your '
+    'antivirus: keep that switched on, and keep backups of anything that matters to you.',
+    'On Windows, Ellis does two things without asking you each time. It moves a file into quarantine when it is rated '
+    'Critical and reported as malware; you can restore it. And its Gatekeeper pauses programs that start from outside '
+    'Windows and Program Files while it checks them. One that looks risky stays paused until you choose Allow or Block. '
+    'Block closes it, so unsaved work in it is lost. You can switch both off.',
+    'Everything else is your choice. Quarantining, deleting, stopping or blocking the wrong thing, or changing Windows '
+    'settings, can stop a program or part of Windows from working. Most of it can be undone. Deleting cannot.',
+    'Ellis is free, made by a volunteer, and given as it is, with no promise that it works or suits you. Subject to '
+    'point 1, the authors do not accept responsibility for loss or damage from using it, such as lost files, missed '
+    'malware or a computer that stops working, even if a mistake in Ellis caused it. If you do not want to take that '
+    'risk, do not use Ellis.',
+    'Use Ellis only on a computer you own or are allowed to manage. It keeps a record on that computer of programs that '
+    'start and commands that look suspicious. If other people use the computer, tell them. Never use it to watch anyone.',
+    'Online checks are off until you turn them on. The services behind them have their own terms, and some are not for '
+    'use at work.',
+    'Use Ellis lawfully, and never to harm other people or their computers.',
+    'The full Terms of Use say all of this in more detail.',
 ]
 
 
 def text():
-    """The rules as numbered plain text."""
+    """The main points as numbered plain text."""
     return '\n'.join(f'{i}. {r}' for i, r in enumerate(RULES, 1))
 
 
@@ -40,17 +56,33 @@ def digest():
     return hashlib.sha256(text().encode('utf-8')).hexdigest()
 
 
+def terms_digest():
+    """SHA-256 of the full terms that came with this copy, or '' when they are not there. It goes into the record, so it
+    also says which full text belonged to the points that were confirmed."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for folder in (here, os.path.dirname(os.path.abspath(sys.executable))):     # next to the code, or next to ellis-scan
+        for name in ('TERMS.txt', 'TERMS.md'):
+            try:
+                with open(os.path.join(folder, name), encoding='utf-8') as f:   # line ends as \n, like Setup's copy
+                    return hashlib.sha256(f.read().encode('utf-8')).hexdigest()
+            except (OSError, UnicodeDecodeError):
+                pass
+    return ''
+
+
 def record_path(data_dir):
     return os.path.join(data_dir, 'agreement.txt')
 
 
 def stamp(product):
-    """One line that records what was agreed to, and when."""
-    return f'{time.strftime("%Y-%m-%d %H:%M:%S %z")}|{product}|terms version {TERMS_VERSION}|rules sha256 {digest()}'
+    """One line that records what was confirmed, and when."""
+    full = terms_digest()
+    return (f'{time.strftime("%Y-%m-%d %H:%M:%S %z")}|{product}|terms version {TERMS_VERSION}|rules sha256 {digest()}'
+            + (f'|terms sha256 {full}' if full else ''))
 
 
 def accepted(data_dir):
-    """True when the current terms version was agreed to on this computer."""
+    """True when the current terms version was confirmed on this computer."""
     try:
         with open(record_path(data_dir), encoding='utf-8', errors='replace') as f:     # one odd byte must not stop Ellis
             return any(f'|terms version {TERMS_VERSION}|' in line for line in f)
@@ -59,7 +91,7 @@ def accepted(data_dir):
 
 
 def record(data_dir, product):
-    """Adds a line; earlier lines are kept so there is a history of what was agreed."""
+    """Adds a line; earlier lines are kept so there is a history of what was confirmed."""
     os.makedirs(data_dir, exist_ok=True)
     line = stamp(product)
     with open(record_path(data_dir), 'a', encoding='utf-8') as f:

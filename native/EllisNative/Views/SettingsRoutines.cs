@@ -18,7 +18,7 @@ public sealed partial class SettingsView
         ("threat", "Threat scan", "running programs, start-up items, then your usual folders"),
         ("quick", "Quick scan", "Downloads, Desktop and start-up folders (skipped when the threat scan is ticked: it covers them)"),
         ("check", "System check", "start-up entries, Windows protection, connections"),
-        ("updates", "Check for app updates", "only checks: installing stays your choice"),
+        ("updates", "Check for app updates", "only checks (accepts the terms of winget's sources for you): installing stays your choice"),
     };
     static readonly (string name, string sub)[] WeeklySteps =
     {
@@ -27,7 +27,7 @@ public sealed partial class SettingsView
         ("Clean temporary files", "only old files that aren't in use"),
         ("Full scan", "every drive, the longest step"),
         ("System check", "start-up entries, Windows protection, connections"),
-        ("Check for app updates", "only checks: installing stays your choice"),
+        ("Check for app updates", "only checks (accepts the terms of winget's sources for you): installing stays your choice"),
     };
     static readonly string[] WeeklyNames = { "Threat list update", "Restore point", "Temporary files clean-up", "Full scan", "System check", "App update check" };
     static readonly Dictionary<string, string> TierNames = new() { ["orange"] = "orange", ["red"] = "red", ["purple"] = "purple", ["ellis"] = "ember" };
@@ -72,7 +72,7 @@ public sealed partial class SettingsView
         ctl.Children.Add(_dailyHist);
         _dailyRow = Row(f, "Run daily check for the day", new[]
         {
-            "One button for your daily look-over. It runs what you tick, one after the other, and keeps a record of every run. Scans never start by themselves.",
+            "One button for your daily look-over. It runs what you tick, one after the other, and keeps a record of every run. Threat, quick and full scans never start by themselves.",
             "Once a day: after a finished run the button opens again at 12:00 am. A run counts towards your streak when it finishes every step and includes a scan or the system check.",
         }, ctl);
 

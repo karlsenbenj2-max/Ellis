@@ -1,0 +1,33 @@
+Ellis - additional permission under section 7 of the GNU General Public License
+==============================================================================
+
+Copyright (C) 2026 Riza Karlsen
+
+Ellis is licensed under the GNU General Public License, version 3 or (at your
+option) any later version, with this additional permission:
+
+Additional permission under GNU GPL version 3 section 7
+
+If you modify this Program, or any covered work, by linking or combining it
+with the Microsoft .NET runtime, Windows Presentation Foundation, Windows
+Forms, the Microsoft Visual C++ runtime or the Microsoft Direct3D shader
+compiler (or a modified version of any of those libraries), containing parts
+covered by the terms of the Microsoft .NET Library License, the Microsoft
+Windows SDK license or the Microsoft Visual C++ redistributable terms, the
+licensors of this Program grant you additional permission to convey the
+resulting work, including as one executable file. The Corresponding Source of
+such a work need not include the source code of those libraries. Those
+libraries stay under their own licences, which are listed in LICENSES.txt.
+
+
+What this is for (an explanation, not part of the permission)
+
+Ellis.exe is one file that also contains the Microsoft files a Windows program
+of this kind needs. Some of them are not under a licence that the GPL allows to
+be combined with it. Without this permission, people who pass Ellis on, changed
+or not, could not follow both licences at once. The permission only adds a
+right. It takes none away, and it says nothing about any other library.
+
+Section 7 of the GPL lets you remove this permission from a copy that you
+convey. Whoever contributes to Ellis gives it for their contribution too (see
+CONTRIBUTING.md).

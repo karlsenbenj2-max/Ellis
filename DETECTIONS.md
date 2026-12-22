@@ -12,32 +12,37 @@ Ellis rates files with published, behaviour-based rules. It never rates a file a
 2. Each reason has points. Some reasons lower the score, for example a valid signature from a known publisher. Every reason and its points are shown to the user next to the file.
 3. The total gives the level: **Low** (under 20), **Medium** (20 to 44), **High** (45 to 74) or **Critical** (75 and over).
 4. The label shown with the level ("Suspicious", "High risk", "Very high risk") is **Ellis's automated opinion, based on the reasons shown**. It is not a statement of fact about the file, its author or its publisher. The app tells users so, and lets them Allow any file they trust.
-5. **"Listed as known malware"** appears only when an outside source or a documented malware family identifies the exact file:
-   - its fingerprint is on the abuse.ch MalwareBazaar list, or on a threat list the user added themselves
+5. **"Reported as malware"** appears only when a source outside Ellis's own scoring identifies the file, something inside it (such as a file in an archive), or the web address it came from:
+   - its fingerprint is on the abuse.ch MalwareBazaar list, on the short list that comes with Ellis, or on a list the user added themselves
+   - it was downloaded from, or contains, an address that URLhaus lists as spreading malware, or a site on the short list or the user's own list
    - Microsoft Defender identifies it
    - five or more VirusTotal engines detect it (only with the user's own VirusTotal key)
    - it contains the published indicators of a documented malware family, such as the Fractureiser Minecraft malware
 
-   The reason names the source. A Team Cymru match is shown as a reason, never as "known malware" on its own.
+   The reason names the source, and Ellis only passes on what that source says: sources can be wrong or out of date, and a harmless file, such as a security article, can contain a listed address or marker. A Team Cymru match is shown as a reason, never as "Reported as malware" on its own.
+
+Other labels are "Zip bomb - do not extract", "Could not fully scan", "Not checked: only online", "Low risk", "Trusted (signed)" and "No threats found". The last one means that Ellis found nothing, not that nothing is there.
 
 The rules are in the source code (`engine.py`, `syscheck.py` and `yara_rules/`), so anyone can see exactly why a file got its rating.
 
 ## What Ellis does with a rating
 
-- Ellis only **acts without asking** when a file is Critical *and* listed as known malware *and* in a folder the user's account can write to: it moves the file to quarantine. It leaves Windows's own files where they are, and doesn't move a file again after the user restored it. Users can turn this off, and can restore any quarantined file.
-- Everything else is the **user's decision**: quarantine, Allow, or leave the file alone.
+- Ellis only **moves a file without asking** when it is Critical *and* reported as malware *and* in a folder the user's account can write to: it goes to quarantine. It leaves Windows's own files where they are, and doesn't move a file again after the user restored it. Users can turn this off, and can restore any quarantined file.
+- What happens to a file is otherwise the **user's decision**: quarantine, Allow, or leave the file alone.
 - Ellis **never deletes a scanned file on its own**. Files are only deleted when the user asks, for example when emptying the quarantine.
-- Ellis doesn't block programs from starting, and only stops a running program when the user asks it to.
+- **Gatekeeper pauses, and asks.** It is on by default, and can be set to Watch only or Off in Settings. A program that starts from any folder outside Windows and Program Files, which includes apps installed only for the user, is paused for up to 3 seconds while Ellis checks it. It continues as soon as Ellis finds a valid signature, or a rating of Low or Medium. If it is rated High or Critical, or an error kept Ellis from checking it, it stays paused and Ellis asks: **Allow** or **Block**. If the scan takes longer than 3 seconds the program is let go, and is paused again only if the finished scan rates it High or Critical. The question shows the reasons and says plainly that Ellis can be wrong. Only if the user chooses Block is the program closed and stopped from starting again (Windows then refuses it with "Access is denied"), and Unblock takes that off again. Block adds a permission to the file; what is in it isn't changed, and it isn't moved or deleted.
+- Apart from that, Ellis stops a running program only when the user asks it to.
 
 ## Rules Ellis follows
 
 - **No paid listings.** Nobody can pay to get software rated lower, or to get a competitor rated higher. Ellis is free and has no paid edition.
-- **No labels by name.** Ellis has no lists of companies or products marked "bad". Reasons describe behaviour. Some checks recognise well-known file-sharing sites or remote-access tools, and those reasons are worded neutrally. Remote-access tools, for example, are described as legitimate.
+- **No blacklist of companies.** Ellis has no list of companies marked "bad", and no reason says that a maker is. Two lists do contain names. The system check knows about 35 drivers with published security holes, by file name and maker, because attackers misuse them; it says that legitimate tools use them too. And a few file, folder and site names that malware has used come with Ellis (`DEFAULT_IOCS` in `engine.py`); a file name alone adds 20 points at most, and the reason says only that malware has also used that name.
+- **Tools people use for good and bad.** Some checks recognise file-sharing sites and tools for remote access or administration. The reason says what was seen, not that the tool is bad.
 - **No hidden rules.** Every rule that affects a rating is in the public source code.
 - **Our own rules.** Every detection rule, including the YARA rules in `yara_rules/ellis.yar`, was written for Ellis and is under the same GPL-3.0-or-later licence. Rules from anywhere else would be listed with their source and licence in LICENSES.txt.
-- **Files, not people.** Reasons describe the file: "not signed", "signed by a certificate that was withdrawn", "matches a MalwareBazaar entry". They never say a person or company is malicious.
+- **Files, not people.** Reasons describe the file: "not signed", "signed by a certificate that was withdrawn", "is on the abuse.ch list of malware samples". They never say a person or company is malicious.
 - **Same rules for everyone.** A rating changes only when a rule changes, and that rule change applies to every file it matches.
-- **A signature can lower a score, never raise one.** A valid signature that Windows could check for withdrawal takes 15 points off, and the heuristic reasons then count for 60%. For a short list of large publishers it takes 25 points off and they count for 40%. That list is `TRUSTED_SIGNERS` in `engine.py`: the whole certificate name must match, and as with every rule, nobody can pay to be on it. Points from hard evidence are never discounted, and a file "Listed as known malware" stays Critical whoever signed it. You can also choose your own trusted command launchers, as below.
+- **A valid signature can only lower a score.** A broken, untrusted or false one raises it, and a program without any gets a few points more. A valid signature that Windows could check for withdrawal takes 15 points off, and the heuristic reasons then count for 60%. For a short list of large publishers it takes 25 points off and they count for 40%. That list is `TRUSTED_SIGNERS` in `engine.py`: the whole certificate name must match, and as with every rule, nobody can pay to be on it. Points from hard evidence are never discounted, and a file "Reported as malware" stays Critical whoever signed it. You can also choose your own trusted command launchers, as below.
 
 ### Trusted command launchers (your choice)
 
@@ -58,17 +63,17 @@ Some programs aren't malware but do things many people don't want. Ellis labels 
 - a browser policy that force-installs extensions you can't remove
 - several pieces of alarming "errors found, buy now to fix" wording (scareware style)
 
-Each reason adds only 8 or 10 points, so the label alone stays Low. A potentially unwanted file is never quarantined by itself. Whether to keep it is your call.
+Each reason adds only 8 or 10 points, so one or two of them stay Low; three or more can make it Medium. A potentially unwanted file is never quarantined by itself. Whether to keep it is your call.
 
 ### Aegis learned check
 
-Aegis is a learned model that compares the structure of a Windows program (`.exe`, `.dll`, `.sys` and other PE files) with millions of known clean and malicious programs. It looks at the file's layout, not who made it: headers, sections, imported functions, byte statistics and printable strings. It was built from the public EMBER2024 feature set (see LICENSES.txt); no malware was downloaded or run to make it.
+Aegis is a learned model that rates the structure of a Windows program (`.exe`, `.dll`, `.sys` and other PE files). It learned what to look for from data describing millions of clean and malicious programs; it doesn't look a program up in a list of them. It looks at the file's layout, not who made it: headers, sections, imported functions, byte statistics and printable strings. It was built from the public EMBER2024 feature set (see LICENSES.txt); no malware was downloaded or run to make it.
 
 - **Offline.** Aegis runs on your computer and sends nothing anywhere.
 - **Open.** The whole model is `aegis_model.json` in the source, and the code that reads it is `aegis.py`. Ellis checks the model file's fingerprint before using it and ignores a changed file.
-- **A reason, never a verdict.** A close match adds 20 points ("closely matches known malware"), a weaker match 10 points ("resembles malware"). Like every other heuristic, these count less for a validly signed program. On its own Aegis can rate a file **Medium** at most. It never makes a file "Listed as known malware", and never quarantines anything by itself.
-- **The reason says why.** It names the parts of the file that weighed most, for example its imports or its section layout. The match percentage is shown in the file's details.
-- **Measured mistakes.** On a held-out set of programs from 2024, about 1 clean program in 700 got the weaker reason and about 1 in 1,900 the stronger one. Unusual but legitimate programs, such as packed, protected or very old ones, are the most likely to be flagged. On the same set it caught about 88% of malicious programs, but only about a third of the harder samples in the set's "challenge" group, so a clean Aegis result means little on its own.
+- **A reason, never a verdict.** A high score adds 20 points ("looks much like malware the model learned from"), a lower one 10 points ("looks somewhat like"). Like every other heuristic, these count less for a validly signed program. On its own Aegis can rate a file **Medium** at most. It never makes a file "Reported as malware", and never quarantines anything by itself.
+- **The reason says why.** It names the parts of the file that weighed most, for example its imports or its section layout. The model's score is shown with the reason. It is a number between 0 and 100% that the model gives, not the chance that the file is malware.
+- **Measured mistakes.** These figures are for the model in this version, on four later weeks of EMBER2024 data that it wasn't trained on. About 1 clean program in 1,000 got the weaker reason, and about 1 in 10,000 the stronger one. Unusual but legitimate programs, such as packed, protected or very old ones, are the most likely to be flagged. On the same weeks the weaker reason caught about 92% of the malicious programs and the stronger one about 83%, but the weaker reason caught only about 42% of the harder samples in the set's "challenge" group, so a clean Aegis result means little on its own. These are results on one set of data, not a promise: on your PC, and with newer malware, they can be worse.
 - **Limits.** Aegis reads at most 256 MB of a file; above 4 MB it ignores byte and string statistics. It skips Ellis's own program files. Turn it off in **Settings > Aegis learned check**.
 
 ## Think a rating is wrong?
@@ -87,7 +92,13 @@ Open an issue with the **Wrong detection** form. If you'd rather not post public
 - where users download it (official URL)
 - if it's signed, the signer name
 
-We'll look at it as soon as we can. This is a volunteer project, so there's no guaranteed response time; see [SUPPORT.md](SUPPORT.md). If a rule was wrong, it is fixed in the next release, and the fix is listed in [DETECTION-CHANGES.md](DETECTION-CHANGES.md) and the [changelog](CHANGELOG.md).
+The aim is to look at a report from a publisher within about 7 days. This is a volunteer project, so that is an aim, not a promise; see [SUPPORT.md](SUPPORT.md). What happens then:
+1. The rating is made again with the current rules, and the reasons are checked one by one.
+2. If a rule or a list entry that comes with Ellis was wrong, it is fixed in the next release and the issue says so publicly.
+3. If the rating came from another source (abuse.ch, VirusTotal, Microsoft Defender), you are told which one, because only that source can correct its entry.
+4. If the rating stays, you are told why.
+
+Posts on the issue that attack a company or a person are removed; tell us through the private channel if you see one. A fix is listed in [DETECTION-CHANGES.md](DETECTION-CHANGES.md) and the [changelog](CHANGELOG.md).
 
 Things that often lower a rating are a valid code signature, product and company information in the file, and not using packers or obfuscation that hide code.
 

@@ -3,10 +3,11 @@
 """ellis-scan: Ellis's file checks as a command, for Linux, macOS and Windows.
 
 It rates files for Windows threats (programs, scripts, shortcuts, documents and archives), for example downloads
-or a USB stick before they reach a Windows PC. It works offline: nothing leaves the computer, and it never changes,
-moves or deletes a file.
+or a USB stick before they reach a Windows PC. It works offline: nothing leaves the computer (only --check-update asks
+GitHub for the newest version), and it never changes, moves or deletes a file.
 
-Exit codes: 0 nothing rated Medium or above, 1 something was, 2 error or usage problem, 3 the rules were not agreed.
+Exit codes: 0 nothing rated Medium or above, 1 something was, 2 error or usage problem, 3 the main points of the terms
+were not confirmed, 4 nothing rated Medium or above, but something could not be fully checked.
 """
 import argparse
 import json
@@ -29,14 +30,14 @@ def err(s=''):
 
 
 def ask_agreement(data_dir, assume_yes, interactive):
-    """True when the rules are agreed (now or earlier)."""
+    """True when the main points of the terms are confirmed (now or earlier)."""
     if agreement.accepted(data_dir):
         return True
     if assume_yes:
         agreement.record(data_dir, f'{PRODUCT} {VERSION} --accept-terms')
         return True
     err('=' * 72)
-    err(f'  BEFORE YOU START: {agreement.TITLE.upper()}')
+    err(f'  {agreement.TITLE.upper()}')
     err('=' * 72)
     err()
     for i, r in enumerate(agreement.RULES, 1):
@@ -46,9 +47,10 @@ def ask_agreement(data_dir, assume_yes, interactive):
     err('  https://github.com/karlsenbenj2-max/Ellis')
     err()
     if not interactive:
-        err('To agree without a prompt, run again with --accept-terms.')
+        err('To confirm this without a prompt, run again with --accept-terms.')
         return False
-    sys.stderr.write('Type "yes" to agree, anything else to stop: ')     # stderr: never mixed into --json output
+    err('  ' + agreement.CONFIRM.replace(', including what point 3 says it does by itself', ''))      # point 3 is about Windows
+    sys.stderr.write('Type "yes" to confirm, anything else to stop: ')     # stderr: never mixed into --json output
     sys.stderr.flush()
     try:
         a = input()
@@ -56,7 +58,7 @@ def ask_agreement(data_dir, assume_yes, interactive):
         a = ''
         err()
     if a.strip().lower() not in ('yes', 'y'):
-        err('Not agreed. Nothing was checked.')
+        err('Not confirmed. Nothing was checked.')
         return False
     agreement.record(data_dir, f'{PRODUCT} {VERSION}')
     err()
@@ -83,16 +85,16 @@ def main(argv=None):
 def _main(argv=None):
     p = argparse.ArgumentParser(
         prog=PRODUCT,
-        description='Check files for Windows threats. Offline; never changes, moves or deletes a file. '
+        description='Check files for Windows threats. Offline, apart from --check-update; never changes, moves or deletes a file. '
                     'Not affiliated with or endorsed by Microsoft.',
-        epilog='Exit codes: 0 nothing Medium or above, 1 something was, 2 error, 3 rules not agreed, '
+        epilog='Exit codes: 0 nothing Medium or above, 1 something was, 2 error, 3 terms not confirmed, '
                '4 nothing Medium or above, but something could not be fully checked.')
     p.add_argument('paths', nargs='*', help='files or folders to check')
     p.add_argument('--json', action='store_true', help='one JSON object per file, on standard output')
     p.add_argument('--all', action='store_true', help='list Low files too')
     p.add_argument('--accept-terms', action='store_true',
-                   help='agree to the rules (shown with --rules) without a prompt, for scripts')
-    p.add_argument('--rules', action='store_true', help='show the rules and exit')
+                   help='confirm the main points of the terms (shown with --rules) without a prompt, for scripts')
+    p.add_argument('--rules', action='store_true', help='show the main points of the terms and exit')
     p.add_argument('--version', action='version', version=f'{PRODUCT} {VERSION}')
     p.add_argument('--check-update', action='store_true',
                    help='ask GitHub whether a newer Ellis is out, then exit (nothing is downloaded or changed)')

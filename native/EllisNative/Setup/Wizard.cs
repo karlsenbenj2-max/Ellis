@@ -336,7 +336,7 @@ public sealed class SetupWindow : WizardShell
         w.Children.Add(H1("Ellis Setup " + Inst.Version));
         w.Children.Add(Lede("Ellis checks files for signs of risk, looks over Windows for weak settings and suspicious start-up entries, and can keep watch on your Downloads and start-up folders while you work."));
         w.Children.Add(Msg("note", Ui.T("It is a second opinion. Keep Microsoft Defender, or the antivirus you already use, switched on.", size: 13)));
-        var wf = Facts(("Installs to", _info.Dir), ("Space needed", "about " + Inst.FmtSize(_inst.Total)),
+        var wf = Facts(("Installs to", _info.Dir), ("Space needed", "about " + Inst.FmtSize(_inst.Total + Installer.EngineSize())),
             ("Who it's for", "Only this Windows account. Other people on this PC won't see it."),
             ("Takes", "Under a minute. You can remove it any time from Settings, Apps."));
         wf.Margin = new Thickness(0, 16, 0, 0);
@@ -349,16 +349,16 @@ public sealed class SetupWindow : WizardShell
         a.Children.Add(Lede("In plain terms, before anything is copied."));
         a.Children.Add(Facts(
             ("Reads", "Files you ask it to scan, plus Windows settings, start-up entries, services, drivers and browser extensions it checks for weak spots."),
-            ("Never", "Uploads your files. Scanning happens entirely on this PC."),
-            ("Online lookups", "Off by default. If you turn them on, only a file's fingerprint is sent (to CIRCL, Team Cymru and, with your keys, VirusTotal and MalwareBazaar), never the file or its name."),
-            ("Changes", "Only what you ask for, with one exception you can switch off: a file rated critical that a threat list, Microsoft Defender, an online look-up or a documented malware family identifies as malware is moved into quarantine, where you can restore it. Hardening Windows settings happens only when you ask. Windows asks for your permission first. Most changes can be undone. Emptying the quarantine, and some clean-up actions, can't."),
+            ("Never", "Uploads your files. Ellis scans on this PC. If it asks Microsoft Defender for a second look, Defender works under your own Windows settings."),
+            ("Online lookups", "Off by default. If you turn them on, a file's fingerprint is sent (to CIRCL, Team Cymru and, with your keys, VirusTotal and MalwareBazaar), never the file or its name."),
+            ("Changes", "Only what you ask for, with two exceptions you can switch off. A file rated critical that a threat list, Microsoft Defender, an online look-up or a documented malware family identifies as malware is moved into quarantine, where you can restore it. And Gatekeeper pauses each new program that starts from outside Windows and Program Files for up to 3 seconds while it is checked; one rated high or critical, or that could not be checked, stays paused until you choose Allow or Block. Ellis also adds Scan with Ellis to the right-click menu, which you can switch off. Hardening Windows settings happens only when you ask. Windows asks for your permission first. Most changes can be undone. Emptying the quarantine, and some clean-up actions, can't."),
             ("Keeps", $"Settings, logs and quarantined files in {_info.DataDir}. Quarantined files are scrambled so they can't run.")));
         _views["about"] = a;
 
         // terms
         var t = new StackPanel();
         t.Children.Add(H1(Rules.Title));
-        t.Children.Add(Lede("Ellis is free and comes with no warranty. Please read the rules and the full terms below before you install it."));
+        t.Children.Add(Lede("What Ellis does to your computer, what can go wrong, and what its makers do not take responsibility for. The full terms follow below the list."));
         int n = 1;
         foreach (var r in Rules.List)
         {
@@ -380,7 +380,7 @@ public sealed class SetupWindow : WizardShell
         t.Children.Add(termsBox);
         _accept = new CheckBox
         {
-            Content = Ui.T("I have read and agree to these rules and the terms of use. I choose to install and use Ellis at my own risk. To the extent the law allows, the authors are not responsible for any damage or loss.", size: 13),
+            Content = Ui.T(Rules.Confirm, size: 13),
             IsEnabled = Rules.Loaded,
         };
         _accept.Checked += (_, _) => Nav();
@@ -451,7 +451,7 @@ public sealed class SetupWindow : WizardShell
         e.Children.Add(H1("Setup couldn't finish"));
         _errText.Margin = new Thickness(0, 8, 0, 10);
         e.Children.Add(_errText);
-        e.Children.Add(Ui.T("Nothing outside the install folder was changed. A log of what happened is in", size: 12.5, brush: "Ink2"));
+        e.Children.Add(Ui.T("Ellis was not installed. Setup kept only the note that you agreed, if you did, and a log of what happened in", size: 12.5, brush: "Ink2"));
         e.Children.Add(_errLog);
         _views["error"] = e;
     }

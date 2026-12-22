@@ -198,7 +198,7 @@ public sealed class HardenView : ViewBase
         var ok = await Ui.Confirm("Undo hardening?", new object[]
         {
             "Puts back each setting Ellis changed, the way it was before Ellis first changed it. Attack-surface rules added by you or your organisation are left alone. Windows will ask for administrator permission.",
-            Ui.P("Ellis never switches protections off, so the firewall, UAC and Defender scanning stay on, and SMBv1 and PowerShell 2.0 stay removed.", "Ink3"),
+            Ui.P("Undo leaves these as they are: the firewall, UAC and Defender scanning stay on, and SMBv1 and PowerShell 2.0 stay removed.", "Ink3"),
         }, "Undo");
         if (!ok) return;
         S.Notice("info", "Approve the Windows prompt to continue.");

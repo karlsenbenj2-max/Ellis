@@ -277,7 +277,7 @@ def apply_allow(r):
     if x and x['kind'] == 'folder' and r.get('known_malware'):
         # "Don't warn me about this folder" was never meant for a file that is on a malware list. Only allowing that
         # exact file (by its SHA-256) does that.
-        add(r, 0, 'in a folder you allowed, but listed as known malware, so it is still shown')
+        add(r, 0, 'in a folder you allowed, but reported as malware, so it is still shown')
         return
     if x:
         r['allowed'] = True
@@ -981,7 +981,7 @@ def finalize(r):
         lvl, s = 'critical', max(s, 90)
     r['score'], r['level'] = s, lvl
     if r['known_malware']:
-        v = 'Listed as known malware'
+        v = 'Reported as malware'       # by the list, scanner or marker that the reasons name: Ellis itself only passes it on
     elif r['bomb']:
         v = 'Zip bomb - do not extract'
     elif lvl == 'critical':
@@ -1331,7 +1331,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-22.6'          # bump whenever detection rules change
+RULES_REV = '2026-12-23.1'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -1464,10 +1464,16 @@ def location_checks(r, path):
             folder = os.path.dirname(path)
             try:
                 if any(e.lower().endswith('.exe') for e in os.listdir(folder)):
-                    add(r, 18, f'"{r["name"]}" copies the name of a Windows library next to a program - '
-                               f'a trick (DLL side-loading) to make a trusted app load malware')
+                    add(r, 18, f'"{r["name"]}" has the name of a Windows library and lies next to a program - '
+                               f'this can be a trick (DLL side-loading) to make a trusted app load malware')
             except OSError:
                 pass
+
+
+def whose_list(kind, value):
+    """Who says so: the list that comes with Ellis, or an entry the user added to iocs.json. A reason must name its
+    source, so nobody reads the maker's entry as the user's, or the other way round."""
+    return "Ellis's built-in list" if value in DEFAULT_IOCS[kind] else 'the list you added to Ellis'
 
 
 def ioc_checks(r, path):
@@ -1475,17 +1481,20 @@ def ioc_checks(r, path):
     for h in ('sha256', 'sha1', 'md5'):
         if r[h] and r[h] in IOCS[h]:
             r['known_malware'] = True
-            add(r, 95, 'matches a malware sample on your threat list', True)
+            add(r, 95, f'is the same file as a malware sample on {whose_list(h, r[h])}', True)
     if r['sha256'] and r['sha256'] in INTEL_HASHES:
         r['known_malware'] = True
         fam = INTEL_FAMILY.get(r['sha256'])
         add(r, 95, 'is on the abuse.ch list of malware samples' + (f' ({fam})' if fam else ''), True)
     if user_writable(pl):
-        if r['name'].lower() in IOCS['names']:
-            add(r, 45, f'has the same name as known malware ({r["name"]})', True)
+        low = r['name'].lower()
+        if low in DEFAULT_IOCS['names']:    # a name proves nothing about a file: another product may have the same one
+            add(r, 20, f'has a file name that malware has also used ({r["name"]})')
+        elif low in IOCS['names']:
+            add(r, 45, f'has a file name on the list you added to Ellis ({r["name"]})', True)
         for f in IOCS['folders']:
             if f'\\{f}\\' in pl:
-                add(r, 45, f'is inside a folder used by known malware ("{f}")', True)
+                add(r, 45, f'is inside a folder with a name that is on {whose_list("folders", f)} of folders used by malware ("{f}")', True)
 
 
 def listed_hash(r, data):
@@ -1494,10 +1503,12 @@ def listed_hash(r, data):
     if not (INTEL_HASHES or IOCS['sha256'] or IOCS['sha1'] or IOCS['md5']):
         return
     sha = hashlib.sha256(data).hexdigest()
-    if sha in IOCS['sha256'] or IOCS['sha1'] and hashlib.sha1(data).hexdigest() in IOCS['sha1'] \
-            or IOCS['md5'] and hashlib.md5(data).hexdigest() in IOCS['md5']:
-        r['known_malware'] = True
-        add(r, 95, 'matches a malware sample on your threat list', True)
+    for h, digest in (('sha256', sha), ('sha1', IOCS['sha1'] and hashlib.sha1(data).hexdigest()),
+                      ('md5', IOCS['md5'] and hashlib.md5(data).hexdigest())):
+        if digest and digest in IOCS[h]:
+            r['known_malware'] = True
+            add(r, 95, f'is the same file as a malware sample on {whose_list(h, digest)}', True)
+            break
     if sha in INTEL_HASHES:
         r['known_malware'] = True
         fam = INTEL_FAMILY.get(sha)
@@ -1542,9 +1553,10 @@ def judge_url(r, url, what='downloaded from', exec_like=True):
         dom = hn if hn in INTEL_DOMAINS else next(d for d in _parents(hn) if d in INTEL_DOMAINS)
         fam = INTEL_FAMILY.get(dom)
         add(r, 60, f'{what} a site ThreatFox lists as used by malware ({dom}' + (f', {fam})' if fam else ')'), True)
-    if hn in IOCS['domains'] or any(hn.endswith('.' + d) for d in IOCS['domains']):
+    dom = next((d for d in IOCS['domains'] if hn == d or hn.endswith('.' + d)), None)
+    if dom:
         r['known_malware'] = True
-        add(r, 70, f'{what} a site on your threat list ({hn})', True)
+        add(r, 70, f'{what} a site on {whose_list("domains", dom)} of malware sites ({hn})', True)
     if re.fullmatch(r'[\d.]+', hn) or ':' in hn:
         add(r, 15, f'{what} a bare IP address ({hn}) instead of a named website')
     elif tld in BAD_TLDS and exec_like:
@@ -1994,7 +2006,7 @@ def analyze_pe(r, m, size, truncated=False):
     pup_checks(r, blob)
     iocs = [s for s in IOCS['strings'] if s.encode() in blob or s.encode() in far]
     if iocs:
-        add(r, 45, f'contains markers of known malware ({", ".join(iocs[:3])})', True)
+        add(r, 45, f'contains text found in malware samples ({", ".join(iocs[:3])})', True)
     # version info
     rs_lo, rs_hi = 0, 0
     for nm, vs, va, rs, rp, ch in secs:
@@ -2024,7 +2036,7 @@ def analyze_pe(r, m, size, truncated=False):
                     os.path.splitext(on)[0].replace(' ', '') not in fn.replace(' ', '') and not fn.startswith('~'):
                 add(r, 5, f'was renamed (built as "{orig}")')
                 if on in SYSTEM_PROC_NAMES or on in ('psexec.exe', 'procdump.exe', 'nc.exe', 'rclone.exe', 'anydesk.exe'):
-                    add(r, 25, f'is a renamed copy of "{orig}" - attackers rename tools to avoid detection')
+                    add(r, 25, f'is a renamed copy of "{orig}" - attackers sometimes rename tools to avoid detection')
         if not (comp or prod or desc) and not is_dll and not bundle and not host:
             add(r, 4, 'has no product or company information')
 
@@ -2435,7 +2447,7 @@ def analyze_script_text(r, t, prefix=''):
                 + ', '.join(sorted(x.strip() for x in now - was)[:3]) + ')')
     for s in IOCS['strings'] | IOCS['domains']:
         if s in t:
-            add(r, 45, prefix + f'contains a known malware marker ({s})', True)
+            add(r, 45, prefix + f'contains text found in malware samples ({s})', True)
 
 
 _QUOTED_EXE = re.compile(r'"(?:[^"\n]*\\)?([\w.-]+)\.exe"')
@@ -4426,7 +4438,7 @@ class AppCode:
         if self.compiled:
             out.append((10, f'is partly compiled ("{self.compiled[:60]}"), so Ellis cannot read it'))
         if self.marks:
-            out.append((45, f'contains a known malware marker ({", ".join(sorted(self.marks)[:3])})'))
+            out.append((45, f'contains text found in malware samples ({", ".join(sorted(self.marks)[:3])})'))
         return out
 
 
@@ -5042,7 +5054,7 @@ def apply_signature(r, st, cn, typ='', flags=None):
     if comp and st != 'Valid' and not r.get('no_code'):
         for b in ('microsoft', 'google', 'nvidia', 'adobe', 'apple', 'intel', 'valve', 'discord', 'mozilla', 'g.skill'):
             if b in comp:
-                add(r, 25, f'claims to be made by "{r["company"]}" but is not signed by them')
+                add(r, 25, f'claims to be made by "{r["company"]}" but has no valid signature')
                 break
 
 

@@ -95,7 +95,7 @@ class NothingPersonalLeaves(unittest.TestCase):
         r = {'reasons': [], 'details': {}, 'kind': 'pe', 'name': 'SecretName.pdf.exe', 'score': 0, 'bomb': False}
         names = ('double extension "SecretName.pdf.exe": looks like a document or picture but is a program',
                  'sits in a randomly named folder ("SecretName"), a common malware hiding place',
-                 'has the same name as known malware (SecretName.exe)',
+                 'has a file name that malware has also used (SecretName.exe)',
                  'contains "SecretName (1).exe" (high): double extension "SecretName.pdf.exe": looks like a document',
                  'contains 2 program/script file(s), e.g. SecretName letter.exe',
                  'disk image contains hidden files (SecretName, SecretName (2))',
@@ -108,6 +108,16 @@ class NothingPersonalLeaves(unittest.TestCase):
         out = self.sent(*names)
         self.assertIn('looks like a document or picture but is a program', out)
         self.assertIn('contains a file rated high: double extension', out)
+
+    def test_results_of_online_look_ups_are_left_out(self):
+        # the form is public, and VirusTotal's terms do not let its results be shared
+        for t in ('VirusTotal: 45 of 70 antivirus engines detect it as trojan.x', 'listed in MalwareBazaar as SomeFamily',
+                  'reported as malware: 61% of antivirus engines detected it, according to Team Cymru',
+                  'contains "a.exe" (critical): VirusTotal: 45 of 70 antivirus engines detect it as trojan.x'):
+            out = self.sent(t)
+            self.assertIn('an online look-up you switched on has a result for it', out)
+            for x in ('45', '70', 'trojan', 'SomeFamily', '61%'):
+                self.assertNotIn(x, out.split('\n', 1)[1], t)
 
     def test_an_ordinary_reason_is_sent_whole(self):
         self.assertIn('- +10 reads browser passwords', self.sent('reads browser passwords'))

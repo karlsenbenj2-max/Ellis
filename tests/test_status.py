@@ -241,7 +241,7 @@ class Watchdog(unittest.TestCase):
             c.publish_protection()
             c.defender = {'mode': 'off', 'av_name': '', 'answered': True}
             c.publish_protection()
-        self.assertTrue(any('no longer fully protected' in str(x) for x in log.call_args_list))
+        self.assertTrue(any('real-time protection needs attention' in str(x) for x in log.call_args_list))
 
 
 if __name__ == '__main__':

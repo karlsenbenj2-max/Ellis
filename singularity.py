@@ -28,8 +28,8 @@ AGENTS = {
                  'what': 'Watches programs as they start, start-up entries, connections and mass file changes. '
                          'It warns after something has started; it does not stop it.'},
     'Gatekeeper': {'role': 'Pauses risky programs (trial)', 'can': 'pauses', 'checks': (), 'mode': 'gatekeeper',
-                   'what': 'Pauses a program that starts from your own folders while it is scanned. One rated High '
-                           'risk stays paused and Ellis asks you, with the reasons: Allow or Block. Ellis can be '
+                   'what': 'Pauses a program that starts from outside Windows and Program Files while it is scanned. One '
+                           'rated High risk stays paused and Ellis asks you, with the reasons: Allow or Block. Ellis can be '
                            'wrong, so it never blocks by itself. It notices a program a moment after it starts, so '
                            'it is not a block before launch. "Watching" means it only writes down what it would '
                            'have done.'},

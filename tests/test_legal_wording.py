@@ -1,0 +1,218 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Riza Karlsen
+"""What Ellis tells people about itself has to be true and complete: what it does without asking, whose terms it
+accepts for them, and how often it is wrong. A wrong statement here is a legal problem as well as an unkind one."""
+import json
+import os
+import re
+import unittest
+from unittest import mock
+
+from tests import _env  # noqa: F401
+import engine as E
+import protect as P
+import syscheck as S
+
+ROOT = _env.ROOT
+
+
+def read(*parts):
+    with open(os.path.join(ROOT, *parts), encoding='utf-8') as f:
+        return re.sub(r'\s+', ' ', f.read())
+
+
+class ActsWithoutAsking(unittest.TestCase):
+    """Ellis does two things without asking: it moves known malware to quarantine, and Gatekeeper pauses programs."""
+
+    def test_gatekeeper_is_on_by_default(self):
+        self.assertEqual(P.DEFAULTS['gatekeeper'], 'block', 'the texts below say it is on by default: change them too')
+
+    def test_both_setups_name_both(self):
+        for parts in (('native', 'EllisNative', 'Setup', 'Wizard.cs'), ('installer', 'wizard', 'setup.html')):
+            t = read(*parts)
+            self.assertNotIn('with one exception', t, parts)
+            m = re.search(r'Only what you ask for, with two exceptions.{0,900}', t)
+            self.assertTrue(m, parts)
+            self.assertIn('moved into quarantine', m.group(0), parts)
+            self.assertIn('Gatekeeper pauses each new program that starts from outside Windows and Program Files', m.group(0), parts)
+            self.assertIn('or that could not be checked', m.group(0), parts)
+
+    def test_first_run_page_says_programs_are_paused(self):
+        for parts in (('native', 'EllisNative', 'Views', 'WelcomeView.cs'), ('ui', 'index.html')):
+            self.assertRegex(read(*parts), r'It watches quietly.{0,400}is paused for up to 3 seconds while Ellis checks it, and a risky one stays paused', parts)
+
+    def test_detections_page(self):
+        t = read('DETECTIONS.md')
+        self.assertNotIn("doesn't block programs from starting", t)
+        self.assertRegex(t, r'Gatekeeper pauses, and asks\.\*\* It is on by default')
+
+    def test_the_full_terms_say_it_too(self):
+        t = read('TERMS.md')
+        for x in ('without asking you each time', 'Automatic quarantine. Ellis moves a file', 'Gatekeeper. While real-time protection is on',
+                  'for up to 3 seconds while it checks it', 'unsaved work in it is lost', 'you can switch both off'):
+            self.assertIn(x, t)
+        self.assertNotIn('Ellis asks before it changes anything important', t)
+
+    def test_gatekeeper_is_not_said_to_leave_installed_or_signed_programs_alone(self):
+        for f in ('README.md', 'DETECTIONS.md', 'TERMS.md'):
+            t = read(f)
+            self.assertIn('outside Windows and Program Files', t, f)
+            self.assertNotIn('never touches Windows, installed programs', t, f)
+        # apps installed only for the user are in AppData: "your own folders" does not tell people they are covered
+        for f in ('singularity.py', 'ui/index.html', 'ui/app.js', 'native/EllisNative/Views/SettingsExtras.cs', 'native/EllisNative/Views/BlockedView.cs'):
+            t = read(*f.split('/'))
+            self.assertIn('outside Windows and Program Files', t, f)
+            self.assertNotRegex(t, r'[Pp]rograms? (in|that starts from)( one of)? your own folders', f)
+            self.assertNotIn('or on programs with a valid signature', t, f)
+
+    def test_no_promise_that_a_paused_program_loses_nothing(self):
+        for f in ('app.py', 'gatekeeper.py'):
+            self.assertNotRegex(read(f).lower(), r"nothing (is|it was doing is) lost", f)
+
+
+class ReasonsNameTheirSource(unittest.TestCase):
+    """A reason may say what was seen and who says so. It may not state a guess about somebody's program as a fact."""
+
+    def reasons(self, path, iocs=None, **r):
+        r = dict({'name': os.path.basename(path), 'reasons': [], 'details': {}, 'sha256': '', 'sha1': '', 'md5': '', 'known_malware': False}, **r)
+        lists = {k: set(map(str.lower, v)) for k, v in E.DEFAULT_IOCS.items() if k != '_note'}
+        for k, v in (iocs or {}).items():
+            lists[k] = lists[k] | set(v)
+        with mock.patch.object(E, 'IOCS', lists), mock.patch.object(E, 'user_writable', return_value=True):
+            E.ioc_checks(r, path)
+        return r
+
+    def test_a_file_name_alone_is_no_proof(self):
+        r = self.reasons(r'C:\Users\you\AppData\Local\Programs\Twake\twake.exe')
+        self.assertEqual([(p, t) for p, t, h in r['reasons']], [(20, 'has a file name that malware has also used (twake.exe)')])
+        self.assertFalse(r['reasons'][0][2], 'a valid signature must be able to lower it')
+        self.assertFalse(r['known_malware'])
+        r = self.reasons(r'C:\x\mine.exe', {'names': ['mine.exe']})           # the user's own list keeps its weight
+        self.assertEqual([(p, t) for p, t, h in r['reasons']], [(45, 'has a file name on the list you added to Ellis (mine.exe)')])
+
+    def test_a_listed_fingerprint_says_whose_list(self):
+        r = self.reasons(r'C:\x\a.exe', sha1=E.DEFAULT_IOCS['sha1'][0])
+        self.assertIn("on Ellis's built-in list", r['reasons'][0][1])
+        r = self.reasons(r'C:\x\a.exe', {'sha256': ['c' * 64]}, sha256='c' * 64)
+        self.assertIn('on the list you added to Ellis', r['reasons'][0][1])
+
+    def test_a_listed_site_says_whose_list(self):
+        r = {'reasons': [], 'known_malware': False}
+        E.judge_url(r, 'https://' + E.DEFAULT_IOCS['domains'][0] + '/a')
+        self.assertTrue(any("on Ellis's built-in list of malware sites" in t for p, t, h in r['reasons']), r['reasons'])
+
+    def test_the_label_passes_on_a_report(self):
+        r = {'reasons': [], 'known_malware': True, 'bomb': False, 'signed_valid': False, 'kind': 'pe', 'error': ''}
+        self.assertIn("v = 'Reported as malware'", read('engine.py'))
+        for f in ('engine.py', 'app.py', 'DETECTIONS.md', 'TERMS.md'):
+            self.assertNotIn('Listed as known malware', read(f), f)
+        self.assertTrue(r)
+
+    def test_a_port_names_no_culprit(self):
+        for port in S.BAD_PORTS:
+            self.assertIn('other programs can use it too', S.port_note(port))
+
+    def test_no_reason_calls_something_proven_malware_by_its_name_or_looks(self):
+        for f in ('engine.py', 'syscheck.py', 'protect.py', 'aegis.py', 'app.py'):
+            t = read(f)
+            for bad in ('has the same name as known malware', 'imitates the name of', 'is not signed by them', 'treat the PC as infected',
+                        'closely matches known malware', 'matches known malware', 'pretends to be a folder'):
+                self.assertNotIn(bad, t, f)
+
+    def test_the_page_about_ratings_admits_the_names_ellis_knows(self):
+        t = read('DETECTIONS.md')
+        self.assertNotIn('no lists of companies or products', t)
+        m = re.search(r'about (\d+) drivers', t)
+        self.assertTrue(m)
+        self.assertLessEqual(abs(int(m.group(1)) - len(S.VULN_DRIVERS)), 3)
+
+
+class Privacy(unittest.TestCase):
+    def test_everything_that_is_kept_and_read_is_on_the_page(self):
+        t = read('PRIVACY.md')
+        for x in ('Ellis-setup.log', 'Ellis-uninstall.log', r'HKLM\SOFTWARE\Ellis', 'Ellis recovered', 'tripwire', 'sometimes contain a password',
+                  'history, to find traces', 'administrator accounts', 'browser extensions', 'If other people use this PC', 'Windows may send an error report'):
+            self.assertIn(x, t)
+        self.assertNotIn('Everything Ellis keeps is in', t)
+        self.assertNotIn('follows them as good practice', t)
+
+    def test_no_page_says_that_only_fingerprints_are_sent(self):
+        for parts in (('README.md',), ('LICENSES.txt',), ('ui', 'index.html'), ('native', 'EllisNative', 'Views', 'WelcomeView.cs'),
+                      ('native', 'EllisNative', 'Views', 'SettingsView.cs'), ('native', 'EllisNative', 'Setup', 'Wizard.cs')):
+            t = read(*parts)
+            for bad in ('fingerprints only', 'only fingerprints', 'Only the fingerprint is sent', "only a file's fingerprint is sent", '(hashes) only', 'only file fingerprints'):
+                self.assertNotIn(bad, t, parts)
+
+    def test_terms_describe_the_cryptography_that_is_there(self):
+        t = read('TERMS.md')
+        self.assertNotIn('cryptography only for hashing', t)
+        for x in ('check digital signatures', 'keep your service keys encrypted', 'connect securely'):
+            self.assertIn(x, t)
+
+
+class Licences(unittest.TestCase):
+    """Ellis.exe carries other people's work. Their notices have to travel with it, and be true."""
+    FILES = ('GPL-3.0.txt', 'LGPL-3.0.txt', 'Apache-2.0.txt', 'Ellis-additional-permission.txt', 'dotnet-MIT.txt', 'dotnet-library-license.txt',
+             'dotnet-THIRD-PARTY-NOTICES.txt', 'wpf-THIRD-PARTY-NOTICES.txt', 'winforms-THIRD-PARTY-NOTICES.txt', 'python-incorporated-software.txt')
+
+    def test_every_licence_text_is_there_and_named(self):
+        with open(os.path.join(ROOT, 'LICENSES.txt'), encoding='utf-8') as f:
+            t = f.read()
+        for name in self.FILES:
+            self.assertGreater(os.path.getsize(os.path.join(ROOT, 'licenses', name)), 900, name)
+            self.assertIn(f'licenses\\{name}', t, name)
+        for x in ('coreclr', 'PresentationNative_cor3.dll', 'wpfgfx_cor3.dll', 'vcruntime140_cor3.dll', 'D3DCompiler_47_cor3.dll',
+                  'Avast Software', 'TLSH', 'The FreeType Project', 'Independent JPEG Group', 'Changes made to Python'):
+            self.assertIn(x, t)
+
+    def test_they_are_packed_with_the_app(self):
+        self.assertIn("(Join-Path $Guardian 'licenses') -Destination $App -Recurse", read('native', 'build-engine.ps1'))
+        self.assertIn('cp -r licenses ', read('build-scan.sh'))
+
+    def test_the_notices_are_for_the_net_version_that_ships(self):
+        """Another .NET needs its own notices: copy LICENSE.TXT and THIRD-PARTY-NOTICES.TXT from its runtime pack, read
+        dotnet/core's license-information-windows.md again, change LICENSES.txt (A1), then this."""
+        self.assertIn('<TargetFramework>net8.0-windows', read('native', 'EllisNative', 'Ellis.csproj'))
+        self.assertIn('A1. .NET 8 runtime', read('LICENSES.txt'))
+
+    def test_the_additional_permission_is_mentioned_where_the_licence_is(self):
+        for f in ('README.md', 'CONTRIBUTING.md', 'LICENSES.txt'):
+            self.assertIn('Ellis-additional-permission.txt', read(f), f)
+
+    def test_nothing_says_the_documents_are_in_the_install_folder(self):
+        for f in ('TERMS.md', 'app.py', 'native/EllisNative/Views/SettingsExtras.cs', 'ui/index.html'):
+            t = read(*f.split('/'))
+            self.assertNotIn('in the install folder', t, f)
+        self.assertIn('OpenDoc("licence-texts")', read('native', 'EllisNative', 'Views', 'SettingsExtras.cs'))
+
+
+class OtherPeoplesTerms(unittest.TestCase):
+    def test_update_question_says_licence_terms_are_accepted(self):
+        self.assertIn('--accept-package-agreements', read('tools.py'))
+        for parts in (('native', 'EllisNative', 'Views', 'ToolsView.cs'), ('ui', 'app.js')):
+            t = read(*parts)
+            self.assertIn('Pressing Update accepts, for you, the licence terms of each app listed', t, parts)
+            self.assertIn('accepts the terms of its sources', t, parts)
+
+
+class MeasuredClaims(unittest.TestCase):
+    def test_aegis_figures_name_what_they_were_measured_on(self):
+        t = read('DETECTIONS.md')
+        m = re.search(r'\*\*Measured mistakes\.\*\*.*?\*\*Limits', t)
+        self.assertTrue(m)
+        self.assertIn("wasn't trained on", m.group(0))
+        self.assertIn('not a promise', m.group(0))
+
+    def test_aegis_figures_are_for_the_model_that_ships(self):
+        """A new model needs new figures: measure it, change DETECTIONS.md, then this date."""
+        with open(os.path.join(ROOT, 'aegis_model.json'), encoding='utf-8') as f:
+            head = f.read(4000)
+        self.assertEqual(re.search(r'"released":\s*("[^"]+")', head).group(1), json.dumps('2026-12-13T11:47:52Z'))
+
+    def test_it_is_not_described_as_a_lookup_of_known_programs(self):
+        for f in ('README.md', 'DETECTIONS.md'):
+            self.assertNotRegex(read(f), r'compares .{0,80}with millions of', f)
+
+
+if __name__ == '__main__':
+    unittest.main()

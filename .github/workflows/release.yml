@@ -186,7 +186,7 @@ jobs:
           export ELLIS_DATA_DIR="$RUNNER_TEMP/ellis-data"
           "$X" --version
           set +e
-          "$X" README.md < /dev/null; [ $? -eq 3 ] || { echo 'It checked files before the rules were agreed.'; exit 1; }
+          "$X" README.md < /dev/null; [ $? -eq 3 ] || { echo 'It checked files before the terms were confirmed.'; exit 1; }
           "${{ steps.py.outputs.python-path }}" -c "import os, selftest as T; T.D = os.path.join(os.environ['RUNNER_TEMP'], 'samples'); T.make_samples()"
           "$X" --accept-terms "$RUNNER_TEMP/samples"; rc=$?
           [ $rc -eq 1 ] || { echo "Expected the harmless test samples to be flagged (exit 1), got $rc."; exit 1; }
@@ -310,13 +310,13 @@ jobs:
 
           ### Linux and macOS: ellis-scan
 
-          A command-line file checker that rates files for Windows threats (downloads, USB sticks, shared folders) before they reach a Windows PC. Offline, and it never changes or deletes a file.
+          A command-line file checker that rates files for Windows threats (downloads, USB sticks, shared folders) before they reach a Windows PC. Offline unless you run ``--check-update``, and it never changes or deletes a file.
 
           - [Linux x86_64]($url/releases/download/$env:TAG/ellis-scan-$env:VERSION-linux-x86_64.tar.gz) and [macOS on Apple silicon]($url/releases/download/$env:TAG/ellis-scan-$env:VERSION-macos-arm64.tar.gz). Unpack, then run ``./ellis-scan ~/Downloads``.
           - macOS: it isn't signed by Apple, so the first run may be blocked. Open **System Settings > Privacy & Security** and choose **Allow Anyway**, then run it again. README.txt in the download explains more.
           - SHA-256 hashes are in SHA256.txt.
 
-          **By downloading, installing or using Ellis you agree to the rules and the [terms of use and disclaimer]($url/blob/$env:TAG/TERMS.md).** Ellis is free, comes with no warranty, and you use it at your own risk. It is a second opinion, not a replacement for your antivirus. Its ratings are automated opinions ([how they work]($url/blob/$env:TAG/DETECTIONS.md)). Only download Ellis from this project's releases page.
+          **Read the [terms of use]($url/blob/$env:TAG/TERMS.md) before you install Ellis.** In short: Ellis can miss threats and can be wrong about safe files. It does two things without asking each time, and you can switch both off: it moves files that are reported as malware to quarantine, and it pauses programs that start from outside Windows and Program Files while it checks them. It is free, made by a volunteer and given as it is, and its authors don't accept responsibility for loss from using it. None of this takes away rights the law gives you, such as those in the Australian Consumer Law. Keep your antivirus on and keep backups. Its ratings are automated opinions ([how they work]($url/blob/$env:TAG/DETECTIONS.md)). Third-party notices: [LICENSES.txt]($url/blob/$env:TAG/LICENSES.txt). Only download Ellis from this project's releases page.
           "@
           $file = Join-Path $env:RUNNER_TEMP 'notes.md'
           [IO.File]::WriteAllText($file, (($notes -split "`n" | ForEach-Object { $_ -replace '^          ', '' }) -join "`n").Trim() + "`n")

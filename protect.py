@@ -1893,7 +1893,7 @@ class Monitor(threading.Thread):
                              f'as a malware control server' + (f' ({fam})' if fam else ''),
                      p.get('path', ''), p.get('path', ''))
         if c['rport'] in S.BAD_PORTS:
-            self.say('high', f'{p.get("name", c["pid"])} connected to {c["remote"]}:{c["rport"]} ({S.BAD_PORTS[c["rport"]]})',
+            self.say('high', f'{p.get("name", c["pid"])} connected to {c["remote"]}:{c["rport"]} ({S.port_note(c["rport"])})',
                      p.get('path', ''), p.get('path', ''))
         path = (p.get('path') or '').lower()
         if c['pid'] == os.getpid() or own_program(path):        # Ellis itself (threat lists, update check): only the
@@ -2157,9 +2157,9 @@ def usb_quick_look(root, limit=300):
         text = blob.replace(b'\x00', b'')
         bad = next((t for t in USB_BAD_TARGETS if t.encode() in text), '')
         if stem in hidden_dirs:
-            found.append(('high', f'USB drive {root[:2]}: the shortcut "{os.path.basename(path)}" pretends to be a folder that was hidden',
-                          'This is the "USB shortcut worm" trick: your real folder was hidden and a shortcut with its name runs '
-                          'malware first. Do not open the shortcut. Your files are still in the hidden folder.', path))
+            found.append(('high', f'USB drive {root[:2]}: the shortcut "{os.path.basename(path)}" has the name of a folder that was hidden',
+                          'This looks like the "USB shortcut worm" trick: your real folder was hidden, and a shortcut with its name may '
+                          'run malware first. Do not open the shortcut. Your files are still in the hidden folder.', path))
         elif bad:
             found.append(('medium', f'USB drive {root[:2]}: the shortcut "{os.path.basename(path)}" runs {bad}',
                           'A shortcut on a USB drive that starts a command tool is a common way USB malware spreads.', path))

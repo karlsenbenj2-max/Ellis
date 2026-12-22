@@ -4,6 +4,16 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-23.1
+
+**Reasons say only what Ellis knows, and name their source.** What is rated stays the same, with one exception: a file name on its own.
+
+- **A file name that malware has also used** (four names come with Ellis) adds 20 points now, and a valid signature lowers that. It added 45, so any program with the same name was rated High, also one of an unrelated product. Names that you add to your own list still add 45.
+- **"Listed as known malware" is now "Reported as malware"**, and the reason says who reports it: abuse.ch, URLhaus, Microsoft Defender, VirusTotal, the short list that comes with Ellis, or the list you added. Entries that come with Ellis were called "your threat list" before.
+- **Connections to unusual ports** say which program often uses the port, and that others can use it too. Before, the warning named only the malware.
+- **Look-alike names, shortcuts named like a hidden folder, and unsigned programs that name a well-known maker** are described by what was seen, not as proven tricks.
+- **Aegis** says that a program looks like malware the model learned from, and calls the number a score.
+
 ## 2026-12-22.6
 
 **Ways around the checks, found in a review and closed.** Ordinary files and commands are rated as before.

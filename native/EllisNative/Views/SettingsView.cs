@@ -284,16 +284,16 @@ public sealed partial class SettingsView : ViewBase
             new[] { "New and changed files here are checked as they appear. Documents and OneDrive are watched at their top level. Start-up folders are always watched." },
             folders);
         Row(f, "Double-check with Microsoft Defender",
-            new[] { "Also asks Defender about files Ellis rates as risky or that came from the internet. Uses Defender's own engine, offline." },
+            new[] { "Also asks the Microsoft Defender on this PC about files that Ellis rates Medium or higher, that came from the internet or that are part of a small scan. Defender works under your own Windows settings, which may include Microsoft's cloud checks." },
             Chk("defender", "Double-check with Microsoft Defender"));
         Row(f, "Online reputation look-ups",
-            new[] { "Looks up the SHA-256 fingerprint of each program, script, document, shortcut or archive it scans with CIRCL, Team Cymru and, if you add keys, VirusTotal and MalwareBazaar. Only the fingerprint is sent: never the file, its name or its location. Team Cymru gets the shorter MD5 fingerprint over ordinary DNS, so your network can see that one." },
+            new[] { "Looks up the SHA-256 fingerprint of each program, script, document, shortcut or archive it scans with CIRCL, Team Cymru and, if you add keys, VirusTotal and MalwareBazaar. The fingerprint and, for services that need one, your own key are sent: never the file, its name or its location. Each service also sees your internet address. VirusTotal, abuse.ch and Team Cymru are for non-commercial use: check their terms before you turn this on at work. Team Cymru gets the shorter MD5 fingerprint over ordinary DNS, so your network can see that one." },
             Chk("online", "Online reputation look-ups"));
         Row(f, "Aegis learned check",
-            new[] { "A small model built into Ellis that rates how closely a program's structure matches known malware. It runs on this PC only and adds a warning, never a verdict on its own." },
+            new[] { "A small model built into Ellis that rates how much a program's structure looks like malware it learned from. It runs on this PC only and adds a warning, never a verdict on its own." },
             Chk("aegis", "Aegis learned check"));
         Row(f, "Spectre: new and rare programs",
-            new[] { "Remembers, on this PC only, when each program was first seen and how many copies there are. A program that is brand new here gets a few extra points, never enough to change a rating by itself." },
+            new[] { "Remembers, on this PC only, when each program was first seen and how many copies there are. A program that is brand new here gets a few extra points, too few to matter unless other reasons already come close." },
             Chk("prevalence", "Spectre: new and rare programs"));
     }
 

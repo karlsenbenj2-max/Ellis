@@ -76,11 +76,11 @@ public sealed class WelcomeView : UserControl
         _sww = Choice("Start with Windows", "Keeps the watch running after a restart. Starts in the notification area.", true);
         _trip = Choice("Ransomware tripwire", "Places hidden bait files in Documents, Desktop and Pictures, and alerts you if anything changes them.", false);
         AddPage("Welcome to Ellis",
-            "A file scanner, system check and real-time protection for this PC. This short setup picks the recommended settings with you. Nothing is saved until you press Finish on the last page.",
+            "A file scanner, system check and real-time protection for this PC. This short setup picks the recommended settings with you. None of these choices is saved until you press Finish on the last page.",
             Cols(Points(false,
                     ("It looks where trouble lands", "Quick scan checks Downloads, Desktop and start-up folders. Every result comes with its reasons, so you can judge for yourself."),
-                    ("It watches quietly", "Real-time protection checks new downloads, programs as they start, new start-up entries and commands pasted into Win+R. It runs at low priority."),
-                    ("Your files stay on this PC", "Files a threat list, Microsoft Defender, an online look-up or a documented malware family identifies as malware go to quarantine, where you can restore them. Everything else waits for you. Online look-ups are off until you turn them on, and then send only fingerprints.")),
+                    ("It watches quietly", "Real-time protection checks new downloads, programs as they start, new start-up entries and commands pasted into Win+R. It runs at low priority. Each new program that starts from outside Windows and Program Files is paused for up to 3 seconds while Ellis checks it, and a risky one stays paused until you decide."),
+                    ("Your files stay on this PC", "Files a threat list, Microsoft Defender, an online look-up or a documented malware family identifies as malware go to quarantine, where you can restore them. Other files stay where they are until you decide. Online look-ups are off until you turn them on. They send file fingerprints, and your own key where a service needs one, never your files.")),
                 Side(Fieldset("The basics", false, _rt, _sww, _trip))));
 
         // ---- 2: folders
@@ -113,10 +113,10 @@ public sealed class WelcomeView : UserControl
         _online = Choice("Turn on online look-ups", "Sends the fingerprint of each program, script, document, shortcut or archive Ellis scans to CIRCL and Team Cymru (no key needed) and, with your keys, VirusTotal and MalwareBazaar. Off unless you tick it.", J.Bool(s, "online"));
         var keys = new StackPanel { MaxWidth = 680, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 20) };
         keys.Children.Add(KeyBlock("abuse.ch Auth-Key",
-            "Downloads the newest malware fingerprints (MalwareBazaar) and malware links (URLhaus) and checks against them on this PC. Ellis keeps the lists up to date every 6 hours. Only the lists are downloaded. abuse.ch sees your key and internet address; nothing about your files is sent.",
+            "Downloads the newest malware fingerprints (MalwareBazaar), malware links (URLhaus) and malware sites and control servers (ThreatFox), and checks against them on this PC. For not-for-profit use, says abuse.ch: check its terms before you use it at work. Ellis keeps the lists up to date every 6 hours. Only the lists are downloaded. abuse.ch sees your key and internet address; nothing about your files is sent.",
             _mb, "abusech"));
         keys.Children.Add(KeyBlock("VirusTotal API key",
-            "Asks VirusTotal how many of about 70 antivirus engines flag a risky file. Only the file's fingerprint (its SHA-256) is sent, never the file or its name. Used only when online look-ups are on.",
+            "Asks VirusTotal how many antivirus engines flag each program, script, document, shortcut or archive Ellis scans. The file's fingerprint (its SHA-256) and your key are sent, never the file or its name. Used only when online look-ups are on. VirusTotal's free keys are for non-commercial use.",
             _vt, "virustotal"));
         keys.Children.Add(_online);
         AddPage("Add your free keys (optional)",
@@ -131,7 +131,7 @@ public sealed class WelcomeView : UserControl
             ("threat", "Threat scan", "Running programs and start-up items first, then your usual folders."),
             ("quick", "Quick scan", "Downloads, Desktop and start-up folders. Skipped when the threat scan is ticked, because it already covers them."),
             ("check", "System check", "Start-up entries, Windows protection settings, browser settings and connections."),
-            ("updates", "Check for app updates", "Only checks. Installing updates stays your choice."),
+            ("updates", "Check for app updates", "Only checks, using winget, and accepts the terms of winget's sources for you. Installing updates stays your choice."),
         };
         foreach (var (v, t, sub) in ddefs)
         {
@@ -157,7 +157,7 @@ public sealed class WelcomeView : UserControl
         var tzSet = Fieldset("Your time zone", true, why, _tzAuto, _tzPick, _tzSel);
         tzSet.Margin = new Thickness(0, 22, 0, 24);
         AddPage("The daily check",
-            "Scans never start by themselves. When you press Run daily check (on Home or in Settings), the ticked checks run one after the other and each run is recorded.",
+            "Threat, quick and full scans never start by themselves. When you press Run daily check (on Home or in Settings), the ticked checks run one after the other and each run is recorded.",
             Fieldset("Recommended: all of them", true, _daily.Select(f => (UIElement)f.cb).ToArray()),
             _dailyMsg, tzSet);
 
@@ -204,9 +204,9 @@ public sealed class WelcomeView : UserControl
                 ("Home", "Your security score, your daily-check streak (it glows orange at 10 days, red at 30, purple at 90 and ember after a year), anything that needs attention, and one-click scans, the daily check and the weekly check."),
                 ("Scan", "Threat scan (recommended), Quick, Full, or pick files and folders. Every result says why it was flagged. Scans ask before they start."),
                 ("System check", "Looks at start-up entries, services, drivers, browser extensions and settings, and Windows protection."),
-                ("Real-time protection", "What Ellis watches in the background, and a history of everything it found over the last 30 days, which you can export. Changes need Apply changes."),
+                ("Real-time protection", "What Ellis watches in the background, and a history of what it reported over the last 30 days, which you can export. Changes need Apply changes."),
                 ("Quarantine", "Risky files are scrambled here so they can't run. Restore anything that was a false alarm, or delete it for good."),
-                ("Harden Windows", "Turns on Windows' stronger security settings, and can undo them."),
+                ("Harden Windows", "Turns on Windows' stronger security settings, and can undo most of them."),
                 ("Settings", "Daily and weekly checks, reminders, folders, keys, allowed files, appearance. Nothing changes until you press Apply changes."),
                 ("Outside the window", "Right-click any file, folder or drive and choose Scan with Ellis. USB sticks are checked when plugged in. Ellis keeps running in the notification area.")));
 
@@ -680,7 +680,7 @@ public sealed class WelcomeView : UserControl
         Row("Watched folders", folders.Count > 0 ? ListWords(folders.Select(f => Pending.FolderNames[f]).ToList()) + ", plus start-up folders" : "Start-up folders only");
         if (mb.Length > 0) Row("abuse.ch key", "Added"); else if (J.Bool(ss, "has_mb_key")) Row("abuse.ch key", "Already added"); else Row("abuse.ch key", "Not added", true);
         if (vt.Length > 0) Row("VirusTotal key", "Added"); else if (J.Bool(ss, "has_vt_key")) Row("VirusTotal key", "Already added"); else Row("VirusTotal key", "Not added", true);
-        if (_online.IsChecked == true) Row("Online look-ups", "On: fingerprints only, never files"); else Row("Online look-ups", "Off", true);
+        if (_online.IsChecked == true) Row("Online look-ups", "On: sends fingerprints and your keys, never files"); else Row("Online look-ups", "Off", true);
         Row("Daily check runs", ListWords(daily.Select(t => Pending.DailyNames.TryGetValue(t, out var nm) ? nm : t).ToList()));
         Row("Time zone for the daily check", Pending.ZoneName(TzValue()));
         if (hd != null) Row("Harden Windows", Fmt.Plural(nHd, "change") + " now. Windows will ask for administrator permission, and a restart finishes it.");

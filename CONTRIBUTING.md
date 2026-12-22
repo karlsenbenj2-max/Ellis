@@ -9,7 +9,7 @@ Thanks for helping. Bug reports, wrong-detection reports, fixes and new detectio
 ## Your contribution and its licence
 
 Ellis is licensed under the GNU General Public License, version 3 or later (GPL-3.0-or-later). When you contribute:
-- **Same licence in and out.** Your contribution is licensed under GPL-3.0-or-later, the same as the rest of Ellis. You keep the copyright in your work. There is no separate contributor licence agreement, and nobody can later move your work to a closed licence.
+- **Same licence in and out.** Your contribution is licensed under GPL-3.0-or-later with the [additional permission](licenses/Ellis-additional-permission.txt) for the Microsoft files Ellis is built with, the same as the rest of Ellis. You keep the copyright in your work. There is no separate contributor licence agreement, and nobody can later move your work to a closed licence.
 - **Sign off every commit** to certify the [Developer Certificate of Origin 1.1](https://developercertificate.org/). In short, you certify that you wrote the change, or otherwise have the right to submit it under the project's licence. Add the line with `git commit -s`:
 
   ```
@@ -21,11 +21,12 @@ Ellis is licensed under the GNU General Public License, version 3 or later (GPL-
 
 ## What not to submit
 
+- **Anything that hides Ellis or watches people.** No hidden mode, no way to read a computer's log from somewhere else, and no recording of keys, screens or network contents. Ellis protects the person at the computer; it is not a tool to watch them, and laws on surveillance devices forbid that in many places.
 - **Code or rules you don't have the right to share.** Don't paste code, YARA rules, signatures or threat lists from other projects or vendors unless their licence is compatible with the GPL-3.0-or-later. If it is compatible, say where they came from in the pull request, and add their licence to `LICENSES.txt`. Rule sets with "non-commercial" or "no redistribution" terms are not compatible.
-- **Live malware.** Never add real malware, droppers, exploit code or "test" samples that can harm a computer, not even zipped or password-protected. Test files must be harmless text or stubs that only look like the real thing to the scanner. Refer to real samples by hash.
+- **Live malware.** Never add real malware, droppers, exploit code or "test" samples that can harm a computer, not even zipped or password-protected. Test files must be harmless text or stubs that only look like the real thing to the scanner. Rules, markers and test files are in this project for detection and testing only. Refer to real samples by hash.
 - **Secrets and personal data.** No API keys, Auth-Keys, tokens, passwords, or file paths and user names from your own computer.
 - **Accusations.** Detection reasons describe what a file does ("downloads and runs code from the internet"). They never call a named company, product or person malicious. See [DETECTIONS.md](DETECTIONS.md).
-- **New network connections or telemetry** without discussing them in an issue first. Ellis sends nothing unless the user turns it on, and only hashes. Anything that changes that needs [PRIVACY.md](PRIVACY.md) updated in the same pull request.
+- **New network connections or telemetry** without discussing them in an issue first. Ellis sends nothing about files unless the user turns it on, and then only hashes and the user's own keys. Anything that changes that needs [PRIVACY.md](PRIVACY.md) updated in the same pull request.
 
 ## AI-assisted contributions
 

@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Riza Karlsen
 """What may be published. The repository holds the app, its rules and the trained Aegis model, never the training
 tools or data, keys, or anything personal. Runs on every release build, so a slip fails the build before publishing."""
+import hashlib
 import os
 import re
 import subprocess
@@ -21,6 +22,19 @@ MAX_BYTES = 20 * 1024 * 1024
 # The only email addresses a published file may contain, and the reserved example domains used in tests.
 EMAIL_OK = {'karlsenbenj@gmail.com', 'noreply@github.com'}
 EMAIL_OK_DOMAINS = ('example.com', 'example.org', 'example', 'invalid', '127.0.0.1', 'users.noreply.github.com')
+# Notices of .NET, WPF, Windows Forms and Python, as their authors published them. Those authors put their own addresses
+# in, and the licences say the notices stay as they are. Only the exact text (SHA-256) is let through, so nothing can be
+# added to these files unseen. A new .NET or Python needs new pins: read what changed first.
+NOTICES = {
+    'licenses/dotnet-THIRD-PARTY-NOTICES.txt':
+        '97c1a7b3da6a4c6ad516448719f45114b41a4d4c5aa300a944476e2e4f5da438',
+    'licenses/python-incorporated-software.txt':
+        '952ac05720d7f1dcb63589b35eb0931b1442eb250230a4ad31198eddf0ad6abc',
+    'licenses/winforms-THIRD-PARTY-NOTICES.txt':
+        'e030b56ede0ab00da002d4181fef6afc07e3f6adad80aff33c68599b1d2a415c',
+    'licenses/wpf-THIRD-PARTY-NOTICES.txt':
+        '55fcac28c047e0d453d91d091501929349566262901566d222590b6986386f57',
+}
 # Made-up user names used in tests, demo data and docs.
 USER_OK = {'public', 'default', 'x', 'me', 'you', 'user', 'rowan', 'example', 'name', 'yourname', 'alex', 'sam'}
 SECRET = re.compile(r'gh[opsur]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-ant-[A-Za-z0-9\-_]{20,}'
@@ -46,6 +60,11 @@ def email_ok(e):
     e = e.lower()
     dom = e.rsplit('@', 1)[1]
     return e in EMAIL_OK or any(dom == d or dom.endswith('.' + d) for d in EMAIL_OK_DOMAINS)
+
+
+def notice_ok(path, text):
+    pin = NOTICES.get(path)
+    return bool(pin) and hashlib.sha256(text.replace('\r\n', '\n').encode('utf-8')).hexdigest() == pin
 
 
 def decode(b):
@@ -87,7 +106,7 @@ class Published(unittest.TestCase):
 
     def test_no_unexpected_email_addresses(self):
         found = {(p, e) for p, t in self.texts() for e in EMAIL.findall(t)
-                 if not email_ok(e) and not re.search(r'\.(png|svg|js|css)$', e, re.I)}
+                 if not email_ok(e) and not re.search(r'\.(png|svg|js|css)$', e, re.I) and not notice_ok(p, t)}
         self.assertEqual(sorted(found), [])
 
     def test_source_files_carry_licence_and_copyright_lines(self):
@@ -130,6 +149,14 @@ class Patterns(unittest.TestCase):
         self.assertTrue(email_ok('42001@example.invalid'))
         self.assertFalse(email_ok('x@' + 'notexample.com'))
         self.assertFalse(email_ok('someone@' + 'gmail.com'))
+
+    def test_notices(self):
+        for p in NOTICES:
+            with open(os.path.join(ROOT, p), encoding='utf-8') as f:
+                t = f.read()
+            self.assertTrue(notice_ok(p, t), p)
+            self.assertFalse(notice_ok(p, t + 'one more line'), p)
+            self.assertFalse(notice_ok('README.md', t))
 
     def test_user_folders(self):
         # Built in pieces so this file doesn't trip its own check.
