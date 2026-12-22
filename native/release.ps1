@@ -12,7 +12,7 @@
       Ellis-Setup-<version>.exe   the installer (and the program it installs)
       aegis_model.json            the Aegis model, for updating the model without a new version
       SHA256.txt                  SHA-256 of both: Ellis's updater refuses any download not listed here
-  Needs the .NET 8 SDK and Python 3.13 with yara-python and Pillow (the same as the engine build).
+  Needs the .NET 10 SDK and Python 3.13 with yara-python and Pillow (the same as the engine build).
 #>
 param([string]$Py = '')
 $ErrorActionPreference = 'Stop'
@@ -32,7 +32,7 @@ if (-not $Py) { try { $Py = (& py -3.13 -c 'import sys; print(sys.executable)' 2
 if (-not $Py -or -not (Test-Path -LiteralPath $Py)) { Fail 'Python 3.13 was not found. Pass -Py or set ELLIS_PYTHON.' }
 $Dotnet = (Get-Command dotnet -ErrorAction SilentlyContinue).Source
 if (-not $Dotnet) { $Dotnet = Join-Path $env:USERPROFILE '.dotnet\dotnet.exe' }
-if (-not (Test-Path -LiteralPath $Dotnet)) { Fail 'The .NET 8 SDK was not found (dotnet).' }
+if (-not (Test-Path -LiteralPath $Dotnet)) { Fail 'The .NET 10 SDK was not found (dotnet).' }
 
 Step "1/4  Checks: what may be published, version numbers, changelog"
 Push-Location $Root

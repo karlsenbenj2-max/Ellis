@@ -78,7 +78,7 @@ jobs:
           & '${{ steps.py.outputs.python-path }}' -m unittest discover -s tests -t .
           if ($LASTEXITCODE -ne 0) { throw 'The tests failed' }
 
-      # Since 1.7.0 Ellis is the native Windows app (C#, WPF on .NET 8) with the Python engine inside it. Ellis.exe is
+      # Since 1.7.0 Ellis is the native Windows app (C#, WPF on .NET 10) with the Python engine inside it. Ellis.exe is
       # also its own Setup, so the installer is that one file. native\release.ps1 builds it and installs, updates and
       # uninstalls it in a sandbox (its own registry key and folders).
       - name: Show the .NET SDK

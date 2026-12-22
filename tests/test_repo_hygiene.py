@@ -27,7 +27,7 @@ EMAIL_OK_DOMAINS = ('example.com', 'example.org', 'example', 'invalid', '127.0.0
 # added to these files unseen. A new .NET or Python needs new pins: read what changed first.
 NOTICES = {
     'licenses/dotnet-THIRD-PARTY-NOTICES.txt':
-        '97c1a7b3da6a4c6ad516448719f45114b41a4d4c5aa300a944476e2e4f5da438',
+        '5ed09a1ca2a44d77d205c5d0a07dced30ca4fb95bd1874760ba646e8c3c7daff',
     'licenses/python-incorporated-software.txt':
         '952ac05720d7f1dcb63589b35eb0931b1442eb250230a4ad31198eddf0ad6abc',
     'licenses/winforms-THIRD-PARTY-NOTICES.txt':

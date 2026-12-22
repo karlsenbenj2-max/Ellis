@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Riza Karlsen
 """What Ellis tells people about itself has to be true and complete: what it does without asking, whose terms it
 accepts for them, and how often it is wrong. A wrong statement here is a legal problem as well as an unkind one."""
+import datetime
 import json
 import os
 import re
@@ -172,8 +173,19 @@ class Licences(unittest.TestCase):
     def test_the_notices_are_for_the_net_version_that_ships(self):
         """Another .NET needs its own notices: copy LICENSE.TXT and THIRD-PARTY-NOTICES.TXT from its runtime pack, read
         dotnet/core's license-information-windows.md again, change LICENSES.txt (A1), then this."""
-        self.assertIn('<TargetFramework>net8.0-windows', read('native', 'EllisNative', 'Ellis.csproj'))
-        self.assertIn('A1. .NET 8 runtime', read('LICENSES.txt'))
+        for parts in (('native', 'EllisNative', 'Ellis.csproj'), ('native', 'tests', 'unit', 'UnitTests.csproj')):
+            self.assertIn('<TargetFramework>net10.0-windows', read(*parts), parts)
+        self.assertIn('A1. .NET 10 runtime', read('LICENSES.txt'))
+        self.assertIn('.NET 10 runtime', read('app.py'))
+        self.assertTrue(json.loads(read('global.json'))['sdk']['version'].startswith('10.0.'), 'the build must not pick a newer SDK by itself')
+
+    def test_the_net_inside_still_gets_security_fixes(self):
+        """Windows Update can't fix the .NET packed into Ellis.exe. 1.7.7 still carried .NET 8 a month after Microsoft had
+        stopped fixing it (10 November 2026). .NET 10 ends on 14 November 2028: move on before that, then change this."""
+        proj = read('native', 'EllisNative', 'Ellis.csproj')
+        self.assertRegex(proj, r"Condition=\"'\$\(SelfContained\)' == 'true'\"> <RuntimeFrameworkVersion>10\.0\.\d+</RuntimeFrameworkVersion>")
+        self.assertGreaterEqual(int(re.search(r'<RuntimeFrameworkVersion>10\.0\.(\d+)<', proj).group(1)), 16)
+        self.assertLess(datetime.date.today(), datetime.date(2028, 11, 14))
 
     def test_the_additional_permission_is_mentioned_where_the_licence_is(self):
         for f in ('README.md', 'CONTRIBUTING.md', 'LICENSES.txt'):

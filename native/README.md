@@ -1,6 +1,6 @@
 # Ellis — native Windows build (WPF)
 
-Ellis's window, rebuilt with native WPF controls in C# on .NET 8. No browser, no WebView, no embedded web server.
+Ellis's window, rebuilt with native WPF controls in C# on .NET 10. No browser, no WebView, no embedded web server.
 Since 1.7.0 this is the Ellis that is released: `Ellis-Setup-<version>.exe` is this program.
 The tested Python engine (the same `app.py` / `engine.py` code as the web build) runs as a hidden child process
 and the window talks to it over a pipe.
@@ -33,7 +33,7 @@ native\build-engine.ps1 -Py "C:\path\to\python3.13\python.exe"   # first, and wh
 dotnet build native\EllisNative\Ellis.csproj
 ```
 
-Needs the .NET 8 SDK and Python 3.13 with yara-python and Pillow. The exe runs on a clean Windows 10/11 x64 PC
+Needs the .NET 10 SDK and Python 3.13 with yara-python and Pillow. The exe runs on a clean Windows 10/11 x64 PC
 with nothing else installed. `Ellis.csproj`'s version must match `app.py`'s; `release.ps1` checks it.
 
 ## Setup and uninstall

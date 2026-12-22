@@ -11,7 +11,7 @@ SPDX-FileCopyrightText = "2026 Riza Karlsen"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
-path = ["assets/**", "ui/*.png", "ui/*.svg", "*.md", "requirements-build.txt", "LICENSES.txt", ".github/**", ".gitignore", ".gitattributes", "yara_rules/**"]
+path = ["assets/**", "ui/*.png", "ui/*.svg", "*.md", "requirements-build.txt", "global.json", "LICENSES.txt", ".github/**", ".gitignore", ".gitattributes", "yara_rules/**"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Riza Karlsen"
 SPDX-License-Identifier = "GPL-3.0-or-later"

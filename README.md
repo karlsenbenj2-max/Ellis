@@ -127,7 +127,7 @@ Known-good file data comes from [CIRCL hashlookup](https://www.circl.lu/services
 
 ## Building from source
 
-Since 1.7.0 Ellis is a native Windows program: the window is C# (WPF on .NET 8) and the scanning engine is Python, packed inside it. You need Windows 10 or 11, Python 3.13 and the .NET 8 SDK. Install the exact build tools, then build:
+Since 1.7.0 Ellis is a native Windows program: the window is C# (WPF on .NET 10) and the scanning engine is Python, packed inside it. You need Windows 10 or 11, Python 3.13 and the .NET 10 SDK. Install the exact build tools, then build:
 
 ```powershell
 py -3.13 -m pip install --require-hashes -r requirements-build.txt
@@ -181,7 +181,7 @@ It comes with **no warranty**: see sections 15 and 16 of the licence and section
 
 The licence has one **additional permission**: Ellis may be combined and passed on with the Microsoft .NET and WPF files it is built with. The text is in [licenses/Ellis-additional-permission.txt](licenses/Ellis-additional-permission.txt).
 
-Ellis includes third-party software under its own licences: Python, the .NET 8 runtime with WPF and Windows Forms, Pillow, YARA and others. They're listed in [LICENSES.txt](LICENSES.txt), with full texts in [licenses/](licenses/).
+Ellis includes third-party software under its own licences: Python, the .NET 10 runtime with WPF and Windows Forms, Pillow, YARA and others. They're listed in [LICENSES.txt](LICENSES.txt), with full texts in [licenses/](licenses/).
 
 - **Name, logo and mascot:** the Ellis name, the Ellis logo (a white tick on a rust tile) and the mascots, Akari and Pixel the gatekeeper before her, belong to this project. The licence covers the code and the picture files, but not the right to use the name, the logo or the characters as the name or brand of a modified version. See [TRADEMARKS.md](TRADEMARKS.md).
 - **Trademarks:** Microsoft, Microsoft Defender and Windows are trademarks of the Microsoft group of companies. Ellis is not affiliated with or endorsed by Microsoft. Other names belong to their owners and are used only to identify their products.

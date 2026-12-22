@@ -136,7 +136,7 @@ See https://www.gnu.org/licenses/gpl-3.0.html. It is a second opinion: keep Micr
 
 Ellis is built with these components:
 
-- .NET 8 runtime, WPF and Windows Forms - MIT License. Copyright (c) .NET Foundation and Contributors. Some files are
+- .NET 10 runtime, WPF and Windows Forms - MIT License. Copyright (c) .NET Foundation and Contributors. Some files are
   under the Microsoft .NET Library License or the Windows SDK License.
 - Python - Python Software Foundation License (PSF). https://docs.python.org/3/license.html
 - Pillow - MIT-CMU / HPND License. Copyright (c) Alex Clark and contributors; PIL (c) Secret Labs AB and Fredrik Lundh.

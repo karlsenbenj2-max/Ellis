@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
-"""The native window's own code, tested with a stand-in engine (native/tests/unit). Needs the .NET 8 SDK; without it
+"""The native window's own code, tested with a stand-in engine (native/tests/unit). Needs the .NET 10 SDK; without it
 (Linux, macOS, or a PC that only has Python) these are skipped. GitHub's Windows build machine has it."""
 import os
 import shutil
@@ -15,16 +15,18 @@ NATIVE = os.path.join(_env.ROOT, 'native', 'EllisNative')
 
 
 def dotnet():
-    """A dotnet that has an SDK (the one on PATH may only have the runtime), or None."""
+    """A dotnet that has the .NET 10 SDK (the one on PATH may only have the runtime, or an older SDK), or None."""
     if os.name != 'nt':
         return None
     for p in (shutil.which('dotnet'), os.path.join(os.environ.get('USERPROFILE', ''), '.dotnet', 'dotnet.exe')):
-        if p and os.path.isfile(p) and subprocess.run([p, '--list-sdks'], capture_output=True, text=True, timeout=60).stdout.strip():
-            return p
+        if p and os.path.isfile(p):
+            sdks = subprocess.run([p, '--list-sdks'], capture_output=True, text=True, timeout=60).stdout
+            if any(x.startswith('10.0.') for x in sdks.splitlines()):
+                return p
     return None
 
 
-@unittest.skipUnless(dotnet(), 'needs Windows and the .NET SDK')
+@unittest.skipUnless(dotnet(), 'needs Windows and the .NET 10 SDK')
 class NativeWindow(unittest.TestCase):
     def test_the_window(self):
         d = _env.work_dir('native-window')
@@ -33,7 +35,7 @@ class NativeWindow(unittest.TestCase):
         b = subprocess.run([dotnet(), 'build', os.path.join(UNIT, 'UnitTests.csproj'), '-c', 'Debug', '--nologo', '-v', 'q'],
                            capture_output=True, text=True, env=env, timeout=600)
         self.assertEqual(b.returncode, 0, b.stdout[-4000:] + b.stderr[-2000:])
-        dll = os.path.join(UNIT, 'bin', 'Debug', 'net8.0-windows', 'UnitTests.dll')
+        dll = os.path.join(UNIT, 'bin', 'Debug', 'net10.0-windows', 'UnitTests.dll')
         p = subprocess.run([dotnet(), dll, sys.executable, os.path.join(UNIT, 'fake_engine.py'), d],
                            capture_output=True, text=True, encoding='utf-8', errors='replace', env=env, timeout=300)
         bad = [x for x in p.stdout.splitlines() if x.startswith('FAIL')]

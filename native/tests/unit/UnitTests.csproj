@@ -5,7 +5,7 @@
        "UnitTest" configuration, without the packed engine, so a build made here can never be mistaken for a release. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <UseAppHost>false</UseAppHost>

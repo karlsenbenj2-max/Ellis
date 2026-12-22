@@ -2,7 +2,7 @@
   <!-- SPDX-License-Identifier: GPL-3.0-or-later. Copyright (C) 2026 Riza Karlsen -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>disable</ImplicitUsings>
@@ -28,6 +28,11 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <InvariantGlobalization>false</InvariantGlobalization>
     <TieredPGO>true</TieredPGO>
+  </PropertyGroup>
+  <!-- The .NET that is packed into Ellis.exe. Windows Update can't fix that copy, so take the newest 10.0.x for every
+       release: https://github.com/dotnet/core/blob/main/release-notes/10.0/README.md -->
+  <PropertyGroup Condition="'$(SelfContained)' == 'true'">
+    <RuntimeFrameworkVersion>10.0.16</RuntimeFrameworkVersion>
   </PropertyGroup>
   <!-- made by build-engine.ps1; only native\tests\unit builds without them -->
   <ItemGroup Condition="'$(Configuration)' != 'UnitTest'">

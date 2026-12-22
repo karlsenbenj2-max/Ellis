@@ -76,8 +76,8 @@ Each component keeps its own licence. The full texts are in the folder
 PART A - IN ELLIS FOR WINDOWS (Ellis.exe, which is also its Setup)
 ==================================================================
 
-A1. .NET 8 runtime, Windows Presentation Foundation (WPF) and Windows Forms
-   Ellis.exe is a .NET 8 program. It carries the parts of .NET it needs inside
+A1. .NET 10 runtime, Windows Presentation Foundation (WPF) and Windows Forms
+   Ellis.exe is a .NET 10 program. It carries the parts of .NET it needs inside
    the one file, so nothing has to be installed first. They are unmodified.
    Copyright (c) .NET Foundation and Contributors, and Microsoft Corporation.
 
