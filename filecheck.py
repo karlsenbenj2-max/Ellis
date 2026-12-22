@@ -114,6 +114,8 @@ def _zip(r):
     count, cd_size, cd_off = struct.unpack_from('<HII', tail, i + 10)
     if cd_off == 0xFFFFFFFF or cd_size > (4 << 20):
         return ''                                           # a huge one: not followed
+    if count and not cd_off:
+        return _zip_from_start(r)                           # not possible in a whole one: its last bytes are missing
     cd_at = tail_at + i - cd_size                           # where it is, also when something was put before the zip
     shift = cd_at - cd_off
     if tail_at + i >= 20 and tail[max(0, i - 20):i].startswith(b'PK\x06\x07'):
@@ -127,6 +129,10 @@ def _zip(r):
         crc, packed, full, n, x, c = struct.unpack_from('<IIIHHH', cd, pos + 16)
         parts.append((packed, struct.unpack_from('<I', cd, pos + 42)[0] + shift, flags, method, crc, full))
         pos += 46 + n + x + c
+    if shift and parts:                                     # the last bytes can be missing, and with them half of cd_off
+        first = min(p[1] for p in parts)
+        if r.at(first, 4) != b'PK\x03\x04' and r.at(first - shift, 4) == b'PK\x03\x04':
+            parts = [(p[0], p[1] - shift) + p[2:] for p in parts]
     out = 0
     for packed, at, flags, method, crc, full in sorted(parts, reverse=True)[:12] + parts[:12]:
         head = r.at(at, 30)
@@ -153,6 +159,8 @@ def _zip(r):
 
 
 def _png(r):
+    tail = r.at(r.size - 16, 16)
+    r.size -= len(tail) - len(tail.rstrip(b'\0'))           # a whole one never ends in zeros: its last bytes are missing
     pos, names = 8, 0
     while pos + 12 <= r.size and names < 4000 and r.left > 0:
         h = r.at(pos, 8)
@@ -293,7 +301,7 @@ _OBJ = re.compile(rb'\s*\d+\s+\d+\s+obj\b')
 def _pdf(r):
     tail = r.at(max(0, r.size - 4096), 4096)
     m = None
-    for m in re.finditer(rb'startxref\s+(\d+)', tail):
+    for m in re.finditer(rb'startxref\s+(\d+)\s', tail):
         pass
     at = int(m.group(1)) if m else 0
     x = r.at(at, 200000) if m else b''                          # without an end it may only be cut short

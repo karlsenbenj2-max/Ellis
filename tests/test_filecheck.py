@@ -105,6 +105,15 @@ class Whole(unittest.TestCase):
                     self.assertEqual(ask(kind, b[:n]), '')
                     self.assertEqual(ask(kind, b[:n] + bytes(len(b) - n)), '')
 
+    def test_only_the_last_bytes_missing(self):
+        """Seen with real pictures: with 5 to 15 zeros at its end nearly every PNG was called damaged."""
+        rnd = random.Random(5)
+        for name, make in MAKE.items():
+            b = make(rnd)
+            for k in range(1, 40):
+                for x in (b[:-k], b[:-k] + bytes(k)):
+                    self.assertEqual(F.broken(name, io.BytesIO(x)), '', (name, k, len(x) == len(b)))
+
     def test_text_in_other_writing_systems(self):
         rnd = random.Random(2)
         for enc, a, b in (('gb18030', 0x4e00, 0x9fa5), ('utf-16-le', 0x4e00, 0x9fa5), ('cp949', 0xac00, 0xd7a3), ('utf-8', 0x4e00, 0x9fa5)):
