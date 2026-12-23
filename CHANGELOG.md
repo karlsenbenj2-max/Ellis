@@ -2,6 +2,10 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **No more false crash reports from updates.** Setup closes Ellis's window during an update, and the engine then wrote a report to `crash.log` because it could not send its last answer. It had already finished its work, so nothing was lost.
+
 ## 1.7.8
 
 A review of the whole app and of everything it says about itself. Everything here has a test in `tests/`.

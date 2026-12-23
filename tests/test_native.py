@@ -10,6 +10,8 @@ import sys
 import tempfile
 import unittest
 
+from tests import _env
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NATIVE = os.path.join(ROOT, 'native')
 
@@ -79,6 +81,86 @@ class EngineHost(unittest.TestCase):
 
     def test_found_from_the_repository_checkout(self):
         self.assertIn("os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')", self.src)
+
+
+# The engine's own start with stand-ins for Core and Api: no protection, no single-instance lock, no real settings.
+STAND_IN = r"""
+import os, runpy, sys, threading, time
+from unittest import mock
+root, d = sys.argv[1:3]
+sys.path.insert(0, root)
+import app as A
+core = mock.MagicMock(settings={}, scan_cancel=None)
+api = mock.MagicMock()
+def slow():
+    while not os.path.exists(os.path.join(d, 'go')):
+        time.sleep(0.02)
+    return {'ok': True}
+def close():
+    for t in threading.enumerate():
+        if t.name == 'call-slow':
+            t.join(30)
+    open(os.path.join(d, 'protection-ended'), 'w').close()
+api.slow = slow
+core.monitor.close = close
+A.Core, A.Api = (lambda **k: core), (lambda c: api)
+A.acquire_single_instance = lambda: True
+A.bridge_names = lambda: {'slow'}
+A.start_checks = A.listen_for_second_instance = lambda c: None
+A.install_crash_logging()
+sys.argv = ['engine_host.py']
+runpy.run_path(os.path.join(root, 'native', 'engine', 'engine_host.py'), run_name='__main__')
+"""
+
+
+@unittest.skipUnless(os.name == 'nt', 'needs Windows')
+class WindowGone(unittest.TestCase):
+    """Setup ends the window during an update. Since 1.7.0 the engine then wrote a crash report each time, because it
+    could not send its last answer."""
+
+    def start(self):
+        d = _env.work_dir('window-gone')
+        p = subprocess.Popen([sys.executable, '-c', STAND_IN, _env.ROOT, d], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, creationflags=0x08000000,
+                             env=dict(os.environ, LOCALAPPDATA=d, ELLIS_DATA_DIR=os.path.join(d, 'Ellis')))
+        self.addCleanup(p.wait, 30)
+        self.addCleanup(p.kill)
+        self.assertEqual(json.loads(p.stdout.readline())['ui'], 'hello')
+        return p, d
+
+    def check_a_clean_end(self, p, d):
+        code = p.wait(60)
+        log = os.path.join(d, 'Ellis', 'crash.log')
+        self.assertEqual(read(log) if os.path.exists(log) else '', '')
+        self.assertTrue(os.path.exists(os.path.join(d, 'protection-ended')))
+        self.assertEqual(code, 0)
+
+    def test_the_engine_ends_without_a_crash_report(self):
+        p, d = self.start()
+        p.stdout.close()
+        p.stdin.close()
+        self.check_a_clean_end(p, d)
+
+    def test_an_answer_that_was_on_its_way_is_not_a_crash(self):
+        p, d = self.start()
+        p.stdin.write(b'{"id": 1, "m": "slow", "a": []}\n')
+        p.stdin.flush()
+        p.stdout.close()
+        open(os.path.join(d, 'go'), 'w').close()
+        p.stdin.close()
+        self.check_a_clean_end(p, d)
+
+    def test_only_a_window_that_is_gone_is_passed_over(self):
+        code = ("import sys, os\nsys.path[:0] = [os.path.join(sys.argv[1], 'native', 'engine'), sys.argv[1]]\n"
+                "from unittest import mock\nimport engine_host as H\n"
+                "def out(n): H._stdout = mock.Mock(); H._stdout.flush.side_effect = OSError(n, 'x')\n"
+                "out(28)\n"
+                "try: H.send({}); print('hidden', file=sys.stderr)\n"
+                "except OSError as e: print('raised', e.errno, file=sys.stderr)\n"
+                "out(32); print(H.send({}), H.NativeWindow().create_file_dialog(10), file=sys.stderr)\n")
+        r = subprocess.run([sys.executable, '-c', code, _env.ROOT], capture_output=True, text=True, timeout=60,
+                           env=dict(os.environ, ELLIS_DATA_DIR=_env.work_dir('window-gone')), creationflags=0x08000000)
+        self.assertEqual(r.stderr.split('\n')[-3:], ['raised 28', 'False None', ''])
 
 
 class SetupMatchesThePythonSetup(unittest.TestCase):

@@ -14,7 +14,7 @@ input and output as pipes and talks to it in JSON lines.
 Only Api's public methods can be called (the same list app.py lets the web page call), plus four host calls:
 host_ready, host_visible, host_scan_paths and host_quit. Events reach the window the same way as before: it calls
 poll() a few times a second."""
-import os, sys, json, threading, types, itertools, time
+import errno, os, sys, json, threading, types, itertools, time
 
 # pick() and the export/import dialogs only use pywebview for its FileDialog numbers; there is no pywebview here.
 _wv = types.ModuleType('webview')
@@ -40,6 +40,8 @@ sys.stdout = sys.stderr
 
 
 def send(obj):
+    """One message to the window. False when the window is gone (Setup ends it during an update): nobody is left to read
+    it, so that is no fault. main() sees the end of its input at the same moment and stops the engine properly."""
     line = json.dumps(obj, ensure_ascii=True, separators=(',', ':'), default=str)
     if '\\ud' in line:
         # NTFS allows a file name with half of a surrogate pair. .NET cannot read such text, so the window would lose
@@ -47,9 +49,15 @@ def send(obj):
         text = json.dumps(obj, ensure_ascii=False, separators=(',', ':'), default=str)
         text = text.encode('utf-16-le', 'surrogatepass').decode('utf-16-le', 'replace')
         line = json.dumps(json.loads(text), ensure_ascii=True, separators=(',', ':'))
-    with _out_lock:
-        _stdout.write(line + '\n')
-        _stdout.flush()
+    try:
+        with _out_lock:
+            _stdout.write(line + '\n')
+            _stdout.flush()
+    except OSError as e:
+        if e.errno not in (errno.EPIPE, errno.EINVAL):      # Windows says EINVAL for a pipe whose reader has closed
+            raise
+        return False
+    return True
 
 
 class _Events:
@@ -73,10 +81,10 @@ class NativeWindow:
         with self._lock:
             self._waiting[n] = [ev, None]
         kinds = {10: 'open', 20: 'folder', 30: 'save'}
-        send({'ask': n, 'dialog': {'kind': kinds.get(kind, 'open'), 'directory': directory or '',
-                                   'multiple': bool(allow_multiple), 'save_filename': save_filename or '',
-                                   'file_types': list(file_types or ())}})
-        ev.wait()
+        if send({'ask': n, 'dialog': {'kind': kinds.get(kind, 'open'), 'directory': directory or '',
+                                      'multiple': bool(allow_multiple), 'save_filename': save_filename or '',
+                                      'file_types': list(file_types or ())}}):
+            ev.wait()
         with self._lock:
             res = self._waiting.pop(n, [None, None])[1]
         if not res:
