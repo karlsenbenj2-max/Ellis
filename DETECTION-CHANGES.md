@@ -4,6 +4,17 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-23.2
+
+**Seven wrong entries are out of the short list that comes with Ellis.** The other nine stay, and `LICENSES.txt` says where each one comes from.
+
+- **Twake** is a real file storage program. The attackers who changed G.SKILL's download links in December 2026 used it to start their own code. Its file name (20 points) and a fingerprint (95 points) were on the list. The fingerprint covered only the first part of the file, so it almost certainly never matched.
+- **The fingerprint of `PiCoor.exe`** (95 points) belonged to a second signed program that the attackers misused. Its file name (20 points) and folder (45 points) still count, because that attack is where they were seen.
+- **Three random names** from one attacked PC: a folder (45 points) and two pieces of text, eight characters each (45 points). They mean nothing on another PC, and short text like that can turn up in a harmless file by chance.
+- **The site `files.skyrage.de`** (70 points for a download from it) no longer belongs to the people who spread malware from it. Files that contain the address still get 45 points.
+
+Older versions wrote the list to `iocs.json` in Ellis's data folder. Ellis passes over these seven there too and doesn't change the file.
+
 ## 2026-12-23.1
 
 **Reasons say only what Ellis knows, and name their source.** What is rated stays the same, with one exception: a file name on its own.

@@ -2,10 +2,10 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.7.9
 
 - **No more false crash reports from updates.** Setup closes Ellis's window during an update, and the engine then wrote a report to `crash.log` because it could not send its last answer. It had already finished its work, so nothing was lost.
-- **A genuine program is off the built-in malware list.** The short list held the name and a fingerprint of Twake, a real file storage program that the G.SKILL attackers of December 2026 misused. Its file name alone added up to 20 points. That was wrong, and both are gone. So are five more entries that were random, out of date or pointed at another misused program. Ellis also passes over them in the copy of the list that older versions wrote to `iocs.json`; your own entries stay. `LICENSES.txt` now says where every entry comes from.
+- **A genuine program is off the built-in malware list.** The short list held the name and a fingerprint of Twake, a real file storage program that the G.SKILL attackers of December 2026 misused. Its file name alone added up to 20 points. That was wrong, and both are gone. So are five more entries that were random, out of date or pointed at another misused program. Ellis also passes over them in the copy of the list that older versions wrote to `iocs.json`; your own entries stay. `LICENSES.txt` now says where every entry comes from. Rules version 2026-12-23.2. See DETECTION-CHANGES.md.
 
 ## 1.7.8
 

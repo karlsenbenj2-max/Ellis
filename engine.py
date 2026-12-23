@@ -1345,7 +1345,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-23.1'          # bump whenever detection rules change
+RULES_REV = '2026-12-23.2'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
