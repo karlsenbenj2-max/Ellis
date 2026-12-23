@@ -55,8 +55,22 @@ testing only.
 
 Data sources. Ellis bundles no third-party threat lists. It ships a short
 starter list of markers in its own code (DEFAULT_IOCS in engine.py: a few file
-names, folder names, site names, addresses and fingerprints that malware has
-used), which the user can edit in iocs.json. When the user turns them on, it
+names, folder names, site names and addresses that malware has used), which the
+user can edit in iocs.json. They are facts from public reports of two attacks,
+and from one PC that the first attack reached:
+- The changed download links on G.SKILL's website, December 2026: the site
+  gskill.cfd, the folder TechMaxliteTechSoft and the file PiCoor.exe in the
+  folder UARTCompiler. Reported by BleepingComputer
+  (https://www.bleepingcomputer.com/news/security/gskill-website-hacked-to-distribute-malware-in-software-downloads/)
+  and Gridinsoft (https://blog.gridinsoft.com/picoor-exe/). The file names
+  OmegaRegist.exe and TelixRegistry.lnk were seen on a PC that got this
+  malware; no public report names them.
+- Malware in Minecraft mods and plugins, 2022 and 2023: the addresses
+  85.217.144.130 and 107.189.3.101 (the fractureiser investigation,
+  https://github.com/trigram-mrp/fractureiser) and the site files.skyrage.de
+  (https://gist.github.com/pandaninjas/5a6d1489238ab3e8a361662cd4d62ebc).
+G.SKILL did not make this malware: its website was attacked. The names in this
+list say nothing about any company. When the user turns them on, Ellis
 looks up fingerprints with online services under their own terms. Known-good
 file data comes from CIRCL hashlookup
 (https://www.circl.lu/services/hashlookup/), shared under a Creative Commons

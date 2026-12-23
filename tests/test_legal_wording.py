@@ -84,15 +84,16 @@ class ReasonsNameTheirSource(unittest.TestCase):
         return r
 
     def test_a_file_name_alone_is_no_proof(self):
-        r = self.reasons(r'C:\Users\you\AppData\Local\Programs\Twake\twake.exe')
-        self.assertEqual([(p, t) for p, t, h in r['reasons']], [(20, 'has a file name that malware has also used (twake.exe)')])
+        r = self.reasons(r'C:\Users\you\AppData\Local\Programs\Some Tool\picoor.exe')
+        self.assertEqual([(p, t) for p, t, h in r['reasons']], [(20, 'has a file name that malware has also used (picoor.exe)')])
         self.assertFalse(r['reasons'][0][2], 'a valid signature must be able to lower it')
         self.assertFalse(r['known_malware'])
         r = self.reasons(r'C:\x\mine.exe', {'names': ['mine.exe']})           # the user's own list keeps its weight
         self.assertEqual([(p, t) for p, t, h in r['reasons']], [(45, 'has a file name on the list you added to Ellis (mine.exe)')])
 
     def test_a_listed_fingerprint_says_whose_list(self):
-        r = self.reasons(r'C:\x\a.exe', sha1=E.DEFAULT_IOCS['sha1'][0])
+        with mock.patch.dict(E.DEFAULT_IOCS, {'sha1': ['d' * 40]}):
+            r = self.reasons(r'C:\x\a.exe', sha1='d' * 40)
         self.assertIn("on Ellis's built-in list", r['reasons'][0][1])
         r = self.reasons(r'C:\x\a.exe', {'sha256': ['c' * 64]}, sha256='c' * 64)
         self.assertIn('on the list you added to Ellis', r['reasons'][0][1])
@@ -101,6 +102,56 @@ class ReasonsNameTheirSource(unittest.TestCase):
         r = {'reasons': [], 'known_malware': False}
         E.judge_url(r, 'https://' + E.DEFAULT_IOCS['domains'][0] + '/a')
         self.assertTrue(any("on Ellis's built-in list of malware sites" in t for p, t, h in r['reasons']), r['reasons'])
+
+    # What 1.7.8 and older wrote into every user's iocs.json the first time Ellis started.
+    OLD_COPY = {
+        '_note': 'Add your own known-bad hashes / names / domains here. Lower-case.',
+        'sha1': ['97c2d7409886ec46946dcea80a4777f44467d43d', '7a04822ba59d877320a7f9d8ac4619286b8d4423'],
+        'sha256': [], 'md5': [],
+        'names': ['picoor.exe', 'twake.exe', 'omegaregist.exe', 'telixregistry.lnk'],
+        'folders': ['uartcompiler', 'techmaxlitetechsoft', 'mtuedpsqngwomkzzsooewc'],
+        'domains': ['gskill.cfd', 'files.skyrage.de'],
+        'strings': ['cee79378', '035c4aa7', '85.217.144.130', '107.189.3.101', 'files.skyrage.de'],
+    }
+
+    def load(self, content):
+        """load_iocs() with this iocs.json, and what the file holds afterwards."""
+        d = _env.work_dir('iocs')
+        p = os.path.join(d, 'iocs.json')
+        with open(p, 'w', encoding='utf-8') as f:
+            json.dump(content, f)
+        with mock.patch.object(E, 'APP_DIR', d):
+            lists = E.load_iocs()
+        with open(p, encoding='utf-8') as f:
+            return lists, json.load(f)
+
+    def test_a_genuine_program_that_malware_misused_is_not_called_malware(self):
+        """The G.SKILL attackers carried their code in with the genuine, signed Twake.exe. Ellis had its name and its
+        fingerprint on the list, so it would have called Twake's own program reported malware."""
+        for lists in (None, self.load(self.OLD_COPY)[0]):               # a new install, and one with the old copy
+            for sha1 in self.OLD_COPY['sha1']:
+                r = self.reasons(r'C:\Users\you\AppData\Local\Programs\Twake\twake.exe', lists, sha1=sha1)
+                self.assertEqual((r['reasons'], r['known_malware']), ([], False))
+
+    def test_an_old_copy_of_the_list_loses_only_what_ellis_took_back(self):
+        lists, kept = self.load(self.OLD_COPY)
+        self.assertEqual(lists, {k: set(v) for k, v in E.DEFAULT_IOCS.items() if k != '_note'})
+        self.assertEqual(kept, self.OLD_COPY, "the user's file is theirs: read, never rewritten")
+        mine = dict(self.OLD_COPY, sha1=self.OLD_COPY['sha1'] + ['e' * 40], names=['Mine.exe'], strings=['cee79378', 'my own marker'])
+        lists, kept = self.load(mine)
+        self.assertEqual((lists['sha1'], lists['names'], lists['strings']), ({'e' * 40}, {'mine.exe'}, {'my own marker'}))
+
+    def test_no_built_in_marker_can_turn_up_by_chance(self):
+        """Eight hex digits (the start of a random folder name) turn up by chance in long lists of fingerprints."""
+        for s in E.DEFAULT_IOCS['strings']:
+            self.assertNotRegex(s, r'^[0-9a-f]{1,31}$', s)
+            self.assertGreaterEqual(len(s), 10, s)
+
+    def test_every_built_in_entry_has_a_source_in_the_notices(self):
+        notices = read('LICENSES.txt').lower()
+        for k, v in E.DEFAULT_IOCS.items():
+            for s in v if k != '_note' else ():
+                self.assertIn(s, notices, f'{k}: say in LICENSES.txt where this comes from')
 
     def test_the_label_passes_on_a_report(self):
         r = {'reasons': [], 'known_malware': True, 'bomb': False, 'signed_valid': False, 'kind': 'pe', 'error': ''}

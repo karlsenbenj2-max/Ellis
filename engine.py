@@ -129,14 +129,27 @@ TRUSTED_SIGNERS = frozenset((
 def trusted_signer(cn):
     return ' '.join((cn or '').lower().replace(',', ' ').replace('.', ' ').split()) in TRUSTED_SIGNERS
 
+# The starter list. An entry goes in only if LICENSES.txt says where it comes from, and if it points at the malware
+# itself: not at a genuine program that the malware misused, and not at something that is random on every PC.
 DEFAULT_IOCS = {
     '_note': 'Add your own known-bad hashes / names / domains here. Lower-case.',
+    'sha1': [], 'sha256': [], 'md5': [],
+    'names': ['picoor.exe', 'omegaregist.exe', 'telixregistry.lnk'],
+    'folders': ['uartcompiler', 'techmaxlitetechsoft'],
+    'domains': ['gskill.cfd'],
+    'strings': ['85.217.144.130', '107.189.3.101', 'files.skyrage.de'],
+}
+# Entries of older versions that were wrong. Ellis copies the starter list into iocs.json when it first starts, so they
+# are still in people's files, where they would now count as the user's own. load_iocs() passes over them.
+WITHDRAWN_IOCS = {
+    # Windows' own record of two signed programs that the G.SKILL attackers used to load their code. Twake.exe is the
+    # genuine program of a file storage service: https://www.bleepingcomputer.com/news/security/
+    # gskill-website-hacked-to-distribute-malware-in-software-downloads/
     'sha1': ['97c2d7409886ec46946dcea80a4777f44467d43d', '7a04822ba59d877320a7f9d8ac4619286b8d4423'],
-    'sha256': [], 'md5': [],
-    'names': ['picoor.exe', 'twake.exe', 'omegaregist.exe', 'telixregistry.lnk'],
-    'folders': ['uartcompiler', 'techmaxlitetechsoft', 'mtuedpsqngwomkzzsooewc'],
-    'domains': ['gskill.cfd', 'files.skyrage.de'],
-    'strings': ['cee79378', '035c4aa7', '85.217.144.130', '107.189.3.101', 'files.skyrage.de'],
+    'names': ['twake.exe'],
+    'folders': ['mtuedpsqngwomkzzsooewc'],          # a random name
+    'domains': ['files.skyrage.de'],                # lost by its owners in 2023, it seems, and now parked; still in 'strings'
+    'strings': ['cee79378', '035c4aa7'],            # the start of two random names Windows gave to temporary folders
 }
 
 
@@ -152,7 +165,8 @@ def load_iocs():
         d = DEFAULT_IOCS
     if not isinstance(d, dict):
         d = DEFAULT_IOCS
-    return {k: set(str(x).lower() for x in (d[k] if isinstance(d.get(k), list) else [])) for k in DEFAULT_IOCS if k != '_note'}
+    return {k: set(str(x).lower() for x in (d[k] if isinstance(d.get(k), list) else [])) - set(WITHDRAWN_IOCS.get(k, ()))
+            for k in DEFAULT_IOCS if k != '_note'}
 
 
 IOCS = load_iocs()
