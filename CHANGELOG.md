@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.8.0
 
 A search of the whole app for mistakes. About 350 were found and fixed, and nearly all have a test in `tests/`. The list below names what you would notice. What changed in how files are rated is in [DETECTION-CHANGES.md](DETECTION-CHANGES.md#2026-12-241).
 
