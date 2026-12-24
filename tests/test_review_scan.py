@@ -205,14 +205,15 @@ class Commands(unittest.TestCase):
                 c.wait(10)
 
     def test_a_second_command_of_the_same_tool(self):
-        m, shown, logs, toasts = P.Monitor.__new__(P.Monitor), [], [], []
+        m, shown, logs, toasts, births = P.Monitor.__new__(P.Monitor), [], [], [], []
         m.settings, m.dedup, m.emit = {'notify': True}, SG.Dedup(), lambda e: shown.append(e['detail'])
         m.commands = P.CommandWatch(lambda: True, threading.Event())
 
         def run(*files):
-            for i, x in enumerate(files):
-                m.commands.notes.append(({'pid': 90001 + i, 'ppid': 4, 'name': CU + '.exe', 'path': os.path.join(SYS32, CU + '.exe'),
-                                          'cmd': f'{CU} {UC} -f http://files.example.com/{x} a.txt' if x else '', 'born': 1}, {}))
+            for x in files:
+                births.append(1)
+                m.commands.notes.append(({'pid': 90001, 'ppid': 4, 'name': CU + '.exe', 'path': os.path.join(SYS32, CU + '.exe'),
+                                          'cmd': f'{CU} {UC} -f http://files.example.com/{x} a.txt' if x else '', 'born': len(births)}, {}))
                 m.judge_commands({})
         with mock.patch.object(P, 'log_event', lambda *a: logs.append(a)), mock.patch.object(P, 'history_add', lambda *a: None), \
                 mock.patch.object(P, 'toast', lambda *a, **k: toasts.append(a)):
@@ -220,7 +221,9 @@ class Commands(unittest.TestCase):
             self.assertEqual(len(shown), 2, shown)
             self.assertIn('/second', shown[1])
             run(*map(str, range(20)))
-            self.assertEqual((len(shown), len(toasts)), (22, P.Monitor.MANY), 'all are listed; notifications stop')
+            m.tell_waiting()
+            self.assertEqual((len(shown), len(toasts)), (22, 1), 'all are listed, and one notification is about them all')
+            self.assertIn('22 different commands', toasts[0][1])
             run('')
             self.assertIn('could not be read', logs[-1][1])
 

@@ -11,10 +11,14 @@ import urllib.parse
 from unittest import mock
 
 from tests import _env
+import coderules as C
 import engine as E
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RULES_PIN = ('2026-12-24.2', '387c20b95b83cdf4a3dc923bbb04f09bb1c162c57c68d5f0719eb951033d2f80')
+RULES_PIN = ('2026-12-25.1', '1ef798800e9013b6cc0754ef39d6908be4656bbc8cb26c7edd708e5b43ac62fb')
+
+
+LOCAL = C.group_names('S-1-5-32-544', 'S-1-5-32-555')
 
 
 def _plain(x):
@@ -23,8 +27,14 @@ def _plain(x):
         return 'set(' + ','.join(sorted(_plain(v) for v in x)) + ')'
     if isinstance(x, (list, tuple)):
         return '[' + ','.join(_plain(v) for v in x) + ']'
+    if isinstance(x, E.Near) and type(x) is not E.Near:             # a kind of its own in coderules.py
+        return type(x).__name__ + '(' + ','.join(k + '=' + _plain(getattr(v, 'pattern', v) if k != 'parts' else [p.pattern for p in v])
+                                                 for k, v in sorted(vars(x).items())) + ')'
     if isinstance(x, E.Near):
         return 'Near(' + _plain([s.pattern for s in x.steps]) + _plain(x.gaps) + ')'
+    if isinstance(x, str):
+        for name in LOCAL:                                          # what Windows calls some groups depends on its language
+            x = x.replace('|' + name, '')
     return repr(x)
 
 
@@ -38,7 +48,7 @@ def rules_fingerprint():
 
 def _fingerprint():
     h = hashlib.sha256()
-    for table in (E.API_RULES, E.STR_RULES, E.SCRIPT_RULES, E.JAR_RULES, E.COMMAND_RULES):
+    for table in (E.API_RULES, E.STR_RULES, E.SCRIPT_RULES, E.JAR_RULES, E.COMMAND_RULES, C.RULES):
         h.update(_plain(table).encode())
     with open(os.path.join(ROOT, 'yara_rules', 'ellis.yar'), 'rb') as f:
         h.update(f.read().replace(b'\r\n', b'\n'))
@@ -53,7 +63,7 @@ class DetectionLog(unittest.TestCase):
 
     def test_rules_do_not_change_without_a_new_rules_version(self):
         """The check above only sees a new RULES_REV. This one sees rules that changed under the same RULES_REV: the
-        YARA rules and the five rule tables are fingerprinted together with it. Rules written as code are not
+        YARA rules and the six rule tables are fingerprinted together with it. Rules written as code are not
         covered: for those, bumping RULES_REV is still up to whoever changes them."""
         self.assertEqual((E.RULES_REV, rules_fingerprint()), RULES_PIN,
                          'Detection rules changed. Bump RULES_REV in engine.py, add an entry to DETECTION-CHANGES.md, '

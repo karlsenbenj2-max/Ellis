@@ -21,6 +21,8 @@ flags is a string of letters, for a valid signature only:
 import ctypes
 from ctypes import wintypes
 
+import elevate
+
 WTD_UI_NONE, WTD_REVOKE_NONE, WTD_REVOKE_WHOLECHAIN = 2, 0, 1
 WTD_CHOICE_FILE, WTD_CHOICE_CATALOG = 1, 2
 WTD_STATEACTION_VERIFY, WTD_STATEACTION_CLOSE = 1, 2
@@ -126,9 +128,6 @@ def _load():
     c32.CertVerifyCertificateChainPolicy.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(_POLICY_PARA),
                                                      ctypes.POINTER(_POLICY_STATUS)]
     c32.CertVerifyCertificateChainPolicy.restype = wintypes.BOOL
-    k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
-                                wintypes.DWORD, wintypes.HANDLE]
-    k32.CreateFileW.restype = wintypes.HANDLE
     k32.CloseHandle.argtypes = [wintypes.HANDLE]
     _api = (wt, c32, k32)
     return _api
@@ -210,63 +209,72 @@ def _status(hr):
     return 'UnknownError'
 
 
-def _catalog(path):
-    """(status, signer, flags) from a Windows catalog that lists this file's hash, or None if no catalog does."""
+def _catalog(path, h):
+    """(status, signer, flags) from a Windows catalog that lists this file's hash, or None if no catalog does. h: the file, open."""
     wt, c32, k32 = _load()
-    h = k32.CreateFileW(path, 0x80000000, 0x7, None, 3, 0x80, None)      # GENERIC_READ, share all, OPEN_EXISTING
-    if not h or h == wintypes.HANDLE(-1).value:
-        return None
-    try:
-        for alg in ('SHA256', None):                                      # newer catalogs, then SHA-1 ones
-            adm = wintypes.HANDLE()
-            if not wt.CryptCATAdminAcquireContext2(ctypes.byref(adm), ctypes.byref(DRIVER_ACTION_VERIFY), alg, None, 0):
+    for alg in ('SHA256', None):                                      # newer catalogs, then SHA-1 ones
+        adm = wintypes.HANDLE()
+        if not wt.CryptCATAdminAcquireContext2(ctypes.byref(adm), ctypes.byref(DRIVER_ACTION_VERIFY), alg, None, 0):
+            continue
+        try:
+            n = wintypes.DWORD(0)
+            wt.CryptCATAdminCalcHashFromFileHandle2(adm, h, ctypes.byref(n), None, 0)
+            if not n.value or n.value > 64:
+                continue
+            buf = (ctypes.c_ubyte * n.value)()
+            if not wt.CryptCATAdminCalcHashFromFileHandle2(adm, h, ctypes.byref(n), buf, 0):
+                continue
+            cat = wt.CryptCATAdminEnumCatalogFromHash(adm, buf, n.value, 0, None)
+            if not cat:
                 continue
             try:
-                n = wintypes.DWORD(0)
-                wt.CryptCATAdminCalcHashFromFileHandle2(adm, h, ctypes.byref(n), None, 0)
-                if not n.value or n.value > 64:
+                ci = _CATALOG_INFO()
+                ci.cbStruct = ctypes.sizeof(_CATALOG_INFO)
+                if not wt.CryptCATCatalogInfoFromContext(cat, ctypes.byref(ci), 0):
                     continue
-                buf = (ctypes.c_ubyte * n.value)()
-                if not wt.CryptCATAdminCalcHashFromFileHandle2(adm, h, ctypes.byref(n), buf, 0):
-                    continue
-                cat = wt.CryptCATAdminEnumCatalogFromHash(adm, buf, n.value, 0, None)
-                if not cat:
-                    continue
-                try:
-                    ci = _CATALOG_INFO()
-                    ci.cbStruct = ctypes.sizeof(_CATALOG_INFO)
-                    if not wt.CryptCATCatalogInfoFromContext(cat, ctypes.byref(ci), 0):
-                        continue
-                    tag = ''.join('%02X' % b for b in buf)
-                    wc = _WTCATALOG()
-                    wc.cbStruct = ctypes.sizeof(_WTCATALOG)
-                    wc.pcwszCatalogFilePath, wc.pcwszMemberTag, wc.pcwszMemberFilePath = ci.wszCatalogFile, tag, path
-                    wc.hMemberFile = h
-                    wc.pbCalculatedFileHash, wc.cbCalculatedFileHash = ctypes.cast(buf, ctypes.c_void_p), n.value
-                    wc.hCatAdmin = adm
-                    hr, name, fl = _trust(WTD_CHOICE_CATALOG, ctypes.cast(ctypes.pointer(wc), ctypes.c_void_p))
-                    return _status(hr), name, fl
-                finally:
-                    wt.CryptCATAdminReleaseCatalogContext(adm, cat, 0)
+                tag = ''.join('%02X' % b for b in buf)
+                wc = _WTCATALOG()
+                wc.cbStruct = ctypes.sizeof(_WTCATALOG)
+                wc.pcwszCatalogFilePath, wc.pcwszMemberTag, wc.pcwszMemberFilePath = ci.wszCatalogFile, tag, path
+                wc.hMemberFile = h
+                wc.pbCalculatedFileHash, wc.cbCalculatedFileHash = ctypes.cast(buf, ctypes.c_void_p), n.value
+                wc.hCatAdmin = adm
+                hr, name, fl = _trust(WTD_CHOICE_CATALOG, ctypes.cast(ctypes.pointer(wc), ctypes.c_void_p))
+                return _status(hr), name, fl
             finally:
-                wt.CryptCATAdminReleaseContext(adm, 0)
-        return None
-    finally:
-        k32.CloseHandle(h)
+                wt.CryptCATAdminReleaseCatalogContext(adm, cat, 0)
+        finally:
+            wt.CryptCATAdminReleaseContext(adm, 0)
+    return None
+
+
+def _being_written(k32, path):
+    """Whether a program has this file open to write in it."""
+    try:
+        k32.CloseHandle(elevate.open_to_read(path, wait=0.1, share=5))
+    except OSError as e:
+        return getattr(e, 'winerror', None) == 32
+    return False
 
 
 def verify(path):
     """(status, signer, type, flags) for one file. Never raises; an unexpected failure gives
     ('UnknownError', '', '', '')."""
     try:
-        fi = _WTFILE(ctypes.sizeof(_WTFILE), path, None, None)
-        hr, name, fl = _trust(WTD_CHOICE_FILE, ctypes.cast(ctypes.pointer(fi), ctypes.c_void_p))
-        st = _status(hr)
-        if st != 'NotSigned':
-            return st, name, 'Authenticode', fl
-        cat = _catalog(path)
-        if cat:
-            return cat[0], cat[1], 'Catalog', cat[2]
-        return 'NotSigned', '', '', ''
+        k32, h = _load()[2], elevate.open_to_read(path)         # open from here on: nobody can hold the file meanwhile, so
+        try:                                                    # Windows does not have to wait for another program either
+            fi = _WTFILE(ctypes.sizeof(_WTFILE), path, h, None)
+            hr, name, fl = _trust(WTD_CHOICE_FILE, ctypes.cast(ctypes.pointer(fi), ctypes.c_void_p))
+            st = _status(hr)
+            if st == 'HashMismatch' and _being_written(k32, path):
+                return 'UnknownError', '', '', ''       # a download that is not complete: asked again later
+            if st != 'NotSigned':
+                return st, name, 'Authenticode', fl
+            cat = _catalog(path, h)
+            if cat:
+                return cat[0], cat[1], 'Catalog', cat[2]
+            return 'NotSigned', '', '', ''
+        finally:
+            k32.CloseHandle(h)
     except Exception:
         return 'UnknownError', '', '', ''

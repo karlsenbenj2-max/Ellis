@@ -406,7 +406,7 @@ public static class Pending
     public static readonly (string key, string label)[] RtOpts =
     {
         ("rt_files", "New downloads, and new files on the Desktop and in start-up folders"),
-        ("rt_processes", "Programs as they start (checks ones run from your user folders)"),
+        ("rt_processes", "Programs and scripts as they start (checks ones in your user folders and what PowerShell runs)"),
         ("rt_usb", "USB drives when you plug them in (autorun files, shortcut tricks)"),
         ("rt_persistence", "New start-up entries, scheduled tasks, services and forced browser extensions"),
         ("rt_clickfix", "Commands run from the Run box (the fake-CAPTCHA \"ClickFix\" trick)"),

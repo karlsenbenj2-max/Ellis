@@ -302,7 +302,7 @@ def is_program(path):
     """A Windows program file by its first two bytes. Only these are stopped by "deny execute": a script is read
     by another program, which that entry does not prevent."""
     try:
-        with open(path, 'rb') as f:
+        with E.open_shared(path) as f:
             return f.read(2) == b'MZ'
     except OSError:
         return False

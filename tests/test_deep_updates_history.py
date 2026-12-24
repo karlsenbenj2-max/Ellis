@@ -127,6 +127,23 @@ class History(Base):
                 if fmt == 'csv':
                     self.assertEqual(len(list(csv.reader(io.StringIO(text)))), 4)
 
+    def test_passwords_in_older_entries_are_not_exported(self):
+        old = {'time': '2026-12-01 10:00:00', 'level': 'high', 'source': 'x', 'path': '', 'title': 'tool.exe --password=Example-1234',
+               'detail': 'The command line: tool.exe --password=Example-1234 /quiet'}
+        c = self.core()
+        with mock.patch.object(P, 'history_read', return_value=[old, {'time': 'then', 'title': None}]), \
+                mock.patch.dict(sys.modules, webview=types.SimpleNamespace(FileDialog=types.SimpleNamespace(SAVE=1))):
+            for fmt in ('csv', 'html'):
+                out = os.path.join(_env.work_dir('export'), 'h.' + fmt)
+                c.window = mock.Mock()
+                c.window.create_file_dialog.return_value = [out]
+                self.assertEqual(c.history_export(fmt).get('rows'), 2)
+                with open(out, encoding='utf-8-sig', newline='') as f:
+                    text = f.read()
+                self.assertIn('tool.exe --password=', text)
+                self.assertNotIn('Example-1234', text, fmt)
+        self.assertIn('Example-1234', old['title'])         # what is kept on the PC is not changed
+
 
 class Report(unittest.TestCase):
     def sent(self, text):

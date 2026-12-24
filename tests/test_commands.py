@@ -241,7 +241,8 @@ class ShortLived(unittest.TestCase):
             m.poll_processes()
             self.assertEqual(len(m.said), 1, m.said)
             m.said.clear()
-            m.known_pids, w.notes = set(), type(w.notes)()  # and without a note the slow check still does it
+            # and without a note the slow check still does it
+            m.known_pids, w.notes, m.ran, m.said_why = set(), type(w.notes)(), None, None
             m.poll_processes()
         self.assertEqual(len(m.said), 1, m.said)
 
@@ -294,9 +295,19 @@ class ShortLived(unittest.TestCase):
             m.poll_processes()
         self.assertIn('no list', str(e.exception))
 
+    def test_it_looks_as_often_as_it_says(self):
+        stop, n = threading.Event(), [0]
+        w = P.CommandWatch(lambda: True, stop)
+        w.look = lambda: n.__setitem__(0, n[0] + 1)
+        w.start()
+        time.sleep(0.5)
+        stop.set()
+        w.join(5)
+        self.assertGreater(n[0], 25)                # 50 on a quiet PC; waiting for the clock of Windows it was 16
+
     def test_switched_off_it_does_not_look(self):
         stop = mock.Mock()
-        stop.wait.side_effect = [False, False, True]
+        stop.is_set.side_effect = [False, False, True]
         w = P.CommandWatch(lambda: False, stop)
         w.pids, w.known = mock.Mock(), {4}
         w.run()

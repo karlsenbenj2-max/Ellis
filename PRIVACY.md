@@ -11,6 +11,7 @@ Ellis works on your PC, not in a cloud. This page says what it looks at, what it
 To find signs of malware, Ellis reads some things that can be personal. It reads them on your PC, and apart from the fingerprints described below it sends none of this anywhere:
 - the files you scan, and new files in the folders you let it watch
 - programs that start, the command lines of Windows' own tools such as PowerShell, and which programs open connections to which addresses
+- the code that PowerShell runs, from Windows' event log, and the script files that programs are started with. To find such a file, Ellis reads which folder the program works in and the variables its command line names
 - start-up entries, scheduled tasks, services and drivers
 - commands typed into the Run box (Win+R) and the last 4,000 lines of PowerShell's history, to find traces of the "ClickFix" trick
 - browser extensions and browser policies. No check reads your browsing history or saved passwords
@@ -22,7 +23,7 @@ To find signs of malware, Ellis reads some things that can be personal. It reads
 
 Almost everything Ellis keeps is in `%LOCALAPPDATA%\Ellis`, inside your own Windows user profile:
 - your settings
-- the activity log (`events.log`) and the 30-day protection history. **They can hold file and folder names, web and network addresses, and the command lines of programs (encoded PowerShell commands also decoded), which sometimes contain a password.** The log has no time limit: a new one is started at about 2 MB, and one older copy is kept
+- the activity log (`events.log`) and the 30-day protection history. **They can hold file and folder names, web and network addresses, the command lines of programs (encoded PowerShell commands also decoded), and parts of the PowerShell code that Ellis warned about, which sometimes contain a password. Ellis hides the passwords and keys it recognises, but it can miss some.** The log has no time limit: a new one is started at about 2 MB, and one older copy is kept
 - error reports for when Ellis itself crashes. They stay on your PC
 - your allow list, the list of files you restored, and the threat lists
 - copies of a list or of the settings, when the file was damaged or changed by something else

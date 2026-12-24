@@ -97,6 +97,7 @@ import tzday as TZ          # noqa: E402  (time zones: when the daily check's da
 import streak as SK         # noqa: E402  (the signed daily-check record behind the streak)
 import elevate as V         # noqa: E402  (full paths of Windows programs, PowerShell from memory)
 import agreement            # noqa: E402  (the "Read this before you use Ellis" screen)
+import coderules as C       # noqa: E402  (hides passwords in shown commands)
 import seal                 # noqa: E402  (notices changes made to Ellis's own files by something else)
 
 UI_DIR = os.path.join(BUNDLE, 'ui')
@@ -268,7 +269,7 @@ def native_confirm(title, text):
 
 # Settings whose switching off lowers protection: the change is confirmed outside the page (Core.confirm).
 PROTECTIVE_SETTINGS = {'defender': 'the Microsoft Defender double-check', 'auto_quarantine': 'automatic quarantine of known malware',
-                       'rt_files': 'the watch on new files', 'rt_processes': 'the watch on programs that start',
+                       'rt_files': 'the watch on new files', 'rt_processes': 'the watch on programs and scripts that start',
                        'rt_network': 'the watch on network connections', 'rt_persistence': 'the watch on start-up entries',
                        'rt_clickfix': 'the watch for pasted commands', 'rt_defender': 'the watch on Microsoft Defender',
                        'rt_ransom': 'the ransomware watch', 'rt_usb': 'the watch on USB drives',
@@ -2668,7 +2669,8 @@ ConvertTo-Json -Compress -InputObject $o
     def history_export(self, fmt='csv'):
         if fmt not in ('csv', 'html'):
             return {'ok': False, 'error': 'unknown format'}
-        rows = P.history_read()
+        # An export is often sent to somebody, and older entries were written before passwords in commands were hidden.
+        rows = [dict(e, **{k: C.hide_secrets(e[k]) for k in ('title', 'detail') if isinstance(e.get(k), str)}) for e in P.history_read()]
         if not rows:
             return {'ok': False, 'error': 'There is nothing in the last 30 days to export.'}
         if not self.window:

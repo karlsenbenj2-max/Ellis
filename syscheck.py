@@ -2,10 +2,11 @@
 # Copyright (C) 2026 Riza Karlsen
 """Ellis system checks: what is running, what is talking to the internet, what starts automatically,
 browser extensions, drivers, ClickFix traces and Windows security settings. Read-only."""
-import os, re, json, glob, time, ctypes, hashlib, socket, struct, subprocess, winreg
+import os, re, json, glob, time, ctypes, fnmatch, hashlib, socket, struct, subprocess, winreg
 from ctypes import wintypes
 from itertools import islice
 import engine as E
+import coderules as C
 
 HKCU, HKLM = winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE
 W64, W32 = winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY
@@ -206,6 +207,582 @@ def named_files(cmd, most=8):
     return out
 
 
+# What runs a file it is given on its command line, and what it takes a file with another ending for
+_RUN_AS = {'cmd': 'bat', 'powershell': 'ps1', 'pwsh': 'ps1', 'wscript': 'vbs', 'cscript': 'vbs', 'mshta': 'hta', 'msbuild': 'ps1',
+           'regsvr32': 'sct', 'rundll32': 'js', 'installutil': 'ps1', 'cmstp': 'bat', 'forfiles': 'bat', 'pcalua': 'bat', 'msxsl': 'js'}
+_TRIES = {'cmd': ('.bat', '.cmd', '.vbs', '.js', '.wsf', '.py'), 'powershell': ('.ps1',), 'node': ('.js', '.cjs', '.mjs')}
+_TEXT_EXT = (E.SCRIPT | _CODE_EXT) - (E.EXEC - E.SCRIPT)        # endings that say what kind of script it is; a .dll can be any
+_RUN_EXT = _CODE_EXT | set('proj csproj vbproj targets props xml xsl inf rsp'.split())
+_ALIKE = {'cmd': 'bat', 'psm1': 'ps1', 'psd1': 'ps1'}           # endings that are rated with the same rules
+# %x%, a part of it (%x:~0,-3%), !x!, $env:x, $($env:x), and the folder PowerShell is in
+_VARS = re.compile(r'%([^%\s:"=!]{1,64})(?::([^%\r\n]{1,64}))?%|!([^%\s:"=!]{1,64})(?::([^!\r\n]{1,64}))?!'
+                   r'|\$(?:\(\$env:(\w{1,64})\)|\{?env:(\w{1,64}(?:\(x86\))?)\}?|\{?(pwd)\b\}?)', re.I)
+# The same for everybody on this PC, or for this user: for a program whose own values Windows does not show
+_USUAL = frozenset('temp tmp appdata localappdata userprofile public programdata systemdrive homedrive homepath systemroot windir comspec'.split())
+# The words of a line as cmd and as PowerShell split it (quotes belong to a word: "C:\a b"\c.bat is one), and the marks between them
+_CMD_WORDS = re.compile(r'((?:"[^"]*+"|[^\s"<>|&(),;=])++)|([<>|&()\n])')
+_PS_WORDS = re.compile(r'((?:"[^"]*+"|\'[^\']*+\'|[^\s"<>|&(),;{}])++)|([<>|&();{}\n])')
+_QUOTED = re.compile(r'"([^"]*)"|\'([^\']*)\'')
+_SPLITS = re.compile(r'[\s\'<>|&;(,]')
+_NAMED = re.compile(r'[^\s"\'<>|&;(){},=]+\.(?:' + '|'.join(sorted(_TEXT_EXT)) + r')(?![\w.])', re.I)
+_SWITCH = re.compile(r'[-/@][\w-]{0,30}[:=]|script(?:let)?:', re.I)
+_GLUED = re.compile(r'(.+?\.(?:bat|cmd|vbs|js|wsf|py|ps1))/', re.I)             # a.bat/x: cmd takes /x for a switch
+_LOOP_VAR = re.compile(r'\$\{?(\w+)|%(?:~[a-z$]*?)?([a-z])(?![\w%])')
+# The line takes text for code
+_TEXT_RUN = re.compile(r'\b(?:i' r'ex|invoke-expression|scriptblock)\b', re.I)
+_RUNS_TEXT = re.compile(r'\b(?:i' r'ex|invoke-expression|newscriptblock|invokescript)\b|\[[\w.]{0,40}scriptblock\](?!\s*[;,)])', re.I)
+
+# Commands that only read, write, list or send the files they name: of cmd, of PowerShell, and the usual tools. A list of what is
+# left out, not of what counts: a name that nobody knows may run its file.
+_BUILT_IN = frozenset('type copy move ren rename del erase rd rmdir md mkdir dir echo rem title mklink cls ver vol pause exit goto shift '
+                      'color date time path prompt verify break assoc ftype popd setlocal endlocal'.split())       # never a file beside cmd
+_ONLY_READ = _BUILT_IN | frozenset(
+    'more xcopy robocopy tree attrib icacls cacls takeown find findstr sort fc comp where certutil expand makecab print notepad '
+    'get-content gc cat set-content add-content ac out-file tee-object tee new-item ni remove-item ri rm copy-item cp cpi move-item mi mv '
+    'rename-item rni get-item gi get-childitem gci ls test-path get-filehash unblock-file select-string sls get-itemproperty gp '
+    'set-itemproperty sp get-acl set-acl clear-content clc compare-object compare diff format-hex fhx get-authenticodesignature '
+    'write-output write write-host write-verbose write-warning write-error resolve-path rvpa split-path convert-path cvpa get-command gcm '
+    'get-help compress-archive expand-archive start-bitstransfer invoke-webrequest iwr invoke-restmethod irm '
+    'git gh svn hg curl wget bitsadmin tar 7z zip unzip scp sftp rsync grep egrep fgrep rg sed awk head tail wc touch chmod stat file '
+    'sha256sum md5sum cmp patch jq code notepad++ vim nvim nano eslint prettier tsc black ruff flake8 mypy pylint npm npx pnpm yarn'.split())
+_READ_CALL = re.compile(r'[.:](?:(?:read|write|append|copy|move)\w*|open(?:read|text|write)|exists|delete|parsefile|getlastwrite\w*)\s*\(', re.I)
+_JOINS = re.compile(r'(?:\bjoin-path\s+(?:-path\s+)?|\[(?:system\.)?io\.path\]::combine\(\s*)("[^"]*"|\'[^\']*\'|[^\s"\'(),;]+)'
+                    r'(?:\s+(?:-childpath\s+)?|\s*,\s*)("[^"]*"|\'[^\']*\'|[^\s"\'(),;]+)', re.I)
+_GO_TO = frozenset('cd chdir pushd sl set-location push-location'.split())
+_GLUED_VERB = re.compile(r'(cd|chdir|pushd|type|copy|move|ren|del|erase|rd|rmdir|md|mkdir|dir|echo)(?=[.\\/:])', re.I)
+_IN_FRONT = frozenset(('call', 'do', 'else', 'try', 'finally', '.', 'start', 'if', ''))
+_PS_DASH = '[-/\u2013-\u2015]'
+_PS_VALUE = re.compile(_PS_DASH + r'(?:e[px]\w*|w\w*|v\w*|if|inp\w*|o\w*|conf\w*|cus\w*|set\w*|ps\w*)', re.I)
+_PS_CODED = re.compile(_PS_DASH + r'e(?:c|n\w*)?', re.I)
+_PS_FILE = re.compile(_PS_DASH + r'f(?:i(?:le?)?)?', re.I)
+_PS_CODE = re.compile(_PS_DASH + r'c(?:o(?:m\w*)?)?', re.I)
+
+# The options of a runtime: with a value that is no script; with a file of code that runs as well; with the code itself; and what in
+# such code runs text or a file (python -c "print(open('a.txt').read())" only reads one)
+_NEVER, _JS = '(?!)', r'(?<![\w.])eval\s*\(|new\s+Function\b|\brunIn\w*Context\b'
+_OPTIONS = {k: tuple(re.compile(x) for x in v) for k, v in {
+    'python': (r'-[WX]', _NEVER, r'-[bBdEhiIOPqRsSuvVx]*c',
+               r'(?<![\w.])(?:exec|eval|execfile)\s*\(|builtins\w*\.(?:exec|eval)\b|\brunpy\b|\bFunctionType\b'),
+    'node': (r'-C|--conditions|--config|--env-file(?:-if-exists)?|--experimental-config-file', r'-r|--require|--import|--(?:experimental-)?loader',
+             r'-p?e|-p|--eval|--print', _JS),
+    'bun': (r'-c|--config|--env-file|--cwd', r'-r|--preload|--require|--import', r'-p?e|-p|--eval|--print', _JS),
+    'deno': (r'-c|--config|--import-map|--env-file|--lock|--cert', r'--preload|--require|--import', r'eval(?![\w.])', _JS),
+    'php': (r'-[cdzt]|--php-ini|--define|--docroot', _NEVER, r'-r|--run', r'\b(?:eval|assert|(?:include|require)(?:_once)?)\b'),
+    'java': (r'-p|--module-path', r'-javaagent', _NEVER, _NEVER),
+    'perl': (_NEVER, _NEVER, r'-[aclnpsStTuUwWX\d]*[eE]', r'\b(?:eval|do|require)\b'),
+    'ruby': (_NEVER, r'-r', r'-[aclnpsSvwW\d]*e', r'\b(?:\w*eval|load|require\w*)\b'),
+    'lua': (_NEVER, _NEVER, r'-e', r'\b(?:dofile|load\w*|require)\b'),
+    'autohotkey': (_NEVER, r'/include', _NEVER, _NEVER)}.items()}
+_JS_FILE = re.compile(r'\b(?:require|import)\s*\(\s*["\'`]((?:\.{0,2}[\\/]|[a-z]:)[^"\'`]+)', re.I)
+_PY_MODULE = re.compile(r'-[bBdEhiIOPqRsSuvVx]*m')
+_PY_RUNNERS = frozenset('pdb profile cprofile trace coverage debugpy'.split())          # python -m pdb a.py runs a.py
+
+
+def runs_files(name):
+    """Whether a program of this name runs a script file it is given: a tool of Windows or a language runtime."""
+    return _stem(name) in _RUN_AS or bool(_RUNTIMES.match(_stem(name)))
+
+
+_really = {}
+
+
+def runtime_of(path):
+    """The name (without .exe) of the runtime or Windows tool that a program really is, whatever its file is called: malware brings
+    along its own python.exe as updater.exe. '' for any other program. Only files the user can change are opened, once for each
+    version. Not for a thread that has no time."""
+    if runs_files(path or ''):
+        return _stem(path)
+    path = local_path(path or '')
+    try:
+        st = os.stat(path) if E.user_writable(path) else None
+    except OSError:
+        st = None
+    if not st:
+        return ''
+    key = path.lower(), st.st_size, st.st_mtime_ns
+    if key not in _really:
+        name = _stem(_built_as(path).lower().removesuffix('.mui'))
+        while len(_really) >= 2000:
+            del _really[next(iter(_really))]
+        _really[key] = name if runs_files(name) else ''
+    return _really[key]
+
+
+def _built_as(path):
+    """The file name in the version details of a program, or ''."""
+    try:
+        with E.open_shared(path) as f:
+            head = f.read(4096)
+            pe = struct.unpack_from('<I', head, 0x3c)[0]
+            count, opt, size = struct.unpack_from('<H', head, pe + 6)[0], pe + 24, struct.unpack_from('<H', head, pe + 20)[0]
+            res = struct.unpack_from('<I', head, opt + (128 if head[opt:opt + 2] == b'\x0b\x02' else 112))[0]
+            for i in range(min(count, 96)):
+                start, raw, at = struct.unpack_from('<III', head, opt + size + 40 * i + 12)
+                if start <= res < start + raw:
+                    f.seek(at)
+                    m = f.read(min(raw, 16 << 20))
+                    lo, hi = E.version_block(m, res, lambda x: x - start if 0 <= x - start < len(m) else None) or (0, 0)
+                    return E.ver_string(m, 'OriginalFilename', lo, hi) or E.ver_string(m, 'InternalName', lo, hi)
+    except (OSError, ValueError, struct.error):
+        pass
+    return ''
+
+
+def _usual(names):
+    return {n: os.environ[n] for n in names if n in _USUAL and n in os.environ}
+
+
+def _part(value, how):
+    """%x:~2,-3% and %x:a=b%, as cmd reads them: a part of the value, and the value with each a changed into b."""
+    m = re.fullmatch(r'~(-?\d+)?(?:,(-?\d+))?', how)
+    if m:
+        value = value[int(m[1] or 0):]
+        return value[:int(m[2])] if m[2] else value
+    a, _, b = how.partition('=')
+    return re.sub(re.escape(a), lambda _: b, value, flags=re.I) if a else value
+
+
+class _Line:
+    """What the command line of a started program does with the files it names. names: the ones it may run, each as (word, the
+    folders it can be in, what the line runs a file of any name as, the endings to try, its group). Of a group only the first one
+    that is there counts: a runtime runs one script, and the names after it are only given to that. Opens nothing."""
+
+    def __init__(self, p):
+        cmd, cwd, env = p['cmd'][:32768].strip(), p.get('cwd') or '', p.get('vars')
+        self.stem, self.names, self.groups, self.room = p.get('runs') or _stem(p['path'] or p['name']), [], 0, 1 << 16
+        self.env = dict(_usual(_USUAL) if env is None else env, cd=cwd, pwd=cwd, __cd__=cwd + '\\')
+        self.where = (cwd,)                             # the folders the line is in and was in, the last one first
+        self.read, self.used, self.guesses, self.held, self.loop = set(), set(), set(), [], ''
+        self.first = set()                              # names that stand where a command does
+        self.steps = 0                                  # commands so far: one of them can make the folder that a later one runs from
+        shell = self.stem in ('cmd', 'powershell', 'pwsh')
+        self.fed = 'ps1' if shell and _RUNS_TEXT.search(cmd) else None      # what it reads can then be the code
+        cmd = re.sub(r'\bfile:/+', '', cmd, flags=re.I)
+        path = p['path'] or ''
+        rest = cmd[len(path) if path and cmd[:len(path)].lower() == path.lower() else re.match(r'(?:"[^"]*"?|[^\s"])*', cmd).end():]
+        if self.stem == 'cmd':
+            self.cmd(rest if re.search('/[ckr]', rest, re.I) else cmd)       # (its own name can be left out, or be glued to the /c)
+        else:
+            args = [re.sub(r'\\"|"', lambda m: m[0][1:], w) for w in E._LINE_WORDS.findall(rest)]
+            as_ = self.program(self.stem, args[:args.index('<')] if '<' in args else args, 0)
+            if as_ and '<' in args[:-1]:
+                self.note(args[args.index('<') + 1], as_)
+        if self.held:                                   # names put into a variable: what is done with that decides
+            read, used = (set(_LOOP_VAR.findall(' '.join(x).lower())) for x in (self.read, self.used))
+            for var, words, where in self.held:
+                if not {*_LOOP_VAR.findall(var.lower())} & (read - used):
+                    self.names += [(w, where, self.fed, (), 0) for w in words]
+        if self.stem in _RUN_AS and '"' not in rest:    # a path with blanks, where Windows' record of the line lost the quotes
+            for m in islice(_FILE_ARG.finditer(rest), 64):
+                first = m.group().split(None, 1)
+                if len(first) > 1 and (first[0] not in self.read or first[0] in self.used):
+                    self.note(m.group())
+
+    def note(self, word, as_=None, tries=(), group=0):
+        self.names.append((word, self.where, as_ or self.fed, tries, group))
+
+    def fill(self, word, early=False):
+        def value(m):
+            v = self.env.get((m[1] or not early and (m[3] or m[5] or m[6] or m[7]) or '').lower())
+            if v is None or len(v) > self.room:         # (a line can name a long variable ten thousand times)
+                return m[0]
+            self.room -= len(v)
+            v = _part(v, m[2] or m[4]) if m[2] or m[4] else v
+            return v.replace(' ', '\1') if early and m.string[m.end():m.end() + 1] == '\\' else v       # (a folder is one word)
+        return _VARS.sub(value, word) if '%' in word or '!' in word or '$' in word else word
+
+    def cmd(self, text):
+        """The own line of a cmd.exe."""
+        m = re.search('/[ckr]', text, re.I)             # (wherever it is: also /d/s/ca.bat)
+        if not m:
+            return
+        text = text[m.end():].strip()
+        if text[:1] == '"':
+            if text.count('"') != 2:                    # it drops the first and the last of more than two quotes
+                a, _, b = text[1:].rpartition('"')
+                text = a + b
+            elif text[-1] == '"':
+                text = text[1:-1]
+                self.note(text)
+        self.shell(text, False, 0)
+
+    def shell(self, text, ps, deep):
+        """The commands in a text of cmd or of PowerShell, one after the other."""
+        if ps:
+            text = re.sub(r'(["\'])\s*\+\s*\1', '', text)               # 'a' + 'b'
+            text = _JOINS.sub(lambda m: '"' + '\\'.join(x.strip('"\'') for x in m.groups()) + '"', text.replace('`', ''))
+            text = _READ_CALL.sub(' ;type ', text)
+        else:
+            text = self.fill(text, early=True)          # cmd fills in %x% before it looks at the line
+            if '^' in text:                             # (^ and a blank: the blank belongs to the name)
+                text = re.sub(r'("[^"]*")|\^(.?)', lambda m: m[1] or m[2].replace(' ', '\1'), text)
+        tokens = (_PS_WORDS if ps else _CMD_WORDS).findall(re.sub(r'\d?>&\d', ' ', text))
+        if len(tokens) > 1600:                          # nobody writes that. Of the middle only what looks like a script
+            for w in dict.fromkeys(_NAMED.findall(' '.join(w for w, _ in tokens[800:-800]))):
+                self.note(w)
+            del tokens[800:-800]
+        words, given, piped, to, last = [], [], [], '', ''
+        for w, mark in (*tokens, ('', '\n')):
+            if w:
+                if to == '>':
+                    self.read.add(self.plain(w, ps))
+                else:
+                    (given if to else words).append(w)
+                to = ''
+            elif mark in '<>':
+                to = mark
+            else:
+                to = ''
+                as_ = self.command(words, ps, deep) if words else None
+                if as_:                                 # type a.txt | cmd, and cmd < a.txt
+                    for x in piped + given:
+                        self.note(self.plain(x, ps), as_)
+                if as_ or mark not in '|()' or not words and last == '|':
+                    piped = []
+                piped += words
+                words, given = [], []
+            last = mark
+
+    def plain(self, word, ps):
+        if '"' in word or ps and "'" in word:
+            word = _QUOTED.sub(lambda m: m[1] or m[2] or '', word) if ps else word.replace('"', '')
+        return self.fill(word).replace('\1', ' ')
+
+    def command(self, raw, ps, deep):
+        """One command. Returns what it takes its input for when that is code (a cmd without /c), else None."""
+        if ps and raw[0][0] == '#':
+            return None
+        self.steps += 1
+        loop, self.loop = self.loop, ''
+        var = re.match(r'(\$[^=\s"\']+?)\+?=(.*)', raw[0], re.S) if ps else None
+        if ps and raw[0][0] == '$' and (var or raw[1:2] and raw[1][0] in '+='):         # $a = 'b.ps1'
+            loop, value = (var[1], var[2]) if var else (raw[0], raw[1].lstrip('+='))
+            raw = [value] * bool(value) + raw[1 if var else 2:]
+            if not raw or raw[0][0] not in '"\'':
+                loop = ''
+        elif ps and raw[0][0] == '$' and raw[1:2] == ['in']:                            # foreach ($a in 'b.ps1', 'c.ps1')
+            loop, raw = raw[0], raw[2:]
+        elif not ps and raw[0][0] == "'":                                               # for /f %a in ('a command')
+            loop, raw = '', [w.strip("'") or '.' for w in raw]
+        if not raw:
+            return None
+        if ps:
+            raw = _not_compared(raw)
+        words = [self.plain(w, ps) for w in raw]
+        if loop:
+            self.held.append((loop, words, self.where))
+        else:
+            words = self.start_of(words, raw)
+            if not words:
+                return None
+            first, args, verb = words[0], words[1:], _stem(words[0])
+            script = E.ext_of(first) in _TEXT_EXT       # type.bat, python.cmd: a file, not the command of that name
+            if script:
+                if not (ps and raw[0][0] in '"\''):      # (in quotes it is only a text for PowerShell)
+                    self.first.add(first)
+                self.note(first)
+                verb = verb if runs_files(verb) else first.lower()
+            elif not ps and (m := _GLUED_VERB.match(first)):                            # cd.. and del/q
+                args, verb = [first[m.end():]] + args, m[1].lower()
+            if verb in _GO_TO:
+                self.go(args)
+                return None
+            if verb == 'set' and not ps:
+                name, eq, value = args[0].partition('=') if args else ('', '', '')
+                self.env[name.lower()] = value if eq else ' '.join(args[1:])
+                return None
+            if verb == 'for' and args[1:] and args[-1].lower() == 'in':
+                self.loop = args[-2]
+                return None
+            if verb in _ONLY_READ:
+                self.read.update(args)
+                if not ps and verb not in _BUILT_IN:
+                    self.note(first, tries=_TRIES['cmd'])
+                for w in args if self.fed else ():
+                    self.note(w)
+                return None
+            if verb in _RUN_AS or _RUNTIMES.match(verb):
+                return self.program(verb, args, deep + 1)
+            self.used.update(words)
+            if not ps or re.search(r'[\\/]', first):    # (PowerShell runs nothing out of its folder without .\)
+                self.first.add(first)
+                self.note(first, tries=_TRIES['powershell' if ps else 'cmd'])
+            for w in args:
+                self.note(w)
+        for w in raw if deep < 3 else ():               # (not in a value: a blank there belongs to a folder)
+            w = _QUOTED.sub(lambda m: m[1] or m[2] or '', w) if ps else w.replace('"', '')
+            if _VARS.fullmatch(w):                      # set x=call a.bat& !x!
+                w = self.fill(w)
+            if _SPLITS.search(w):
+                self.shell(w, ps, deep + 1)
+        return None
+
+    def start_of(self, words, raw):
+        """The words of a command without what can stand in front of it."""
+        i, n = 0, len(words)
+        while i < n and (w := words[i].lstrip('@').lower()) in _IN_FRONT:
+            i += 1
+            if w == 'start':                            # start "title" /b a.bat
+                i += i < n and raw[i][0] == '"'
+                while i < n and words[i][:1] == '/':
+                    i += 1 + (words[i].lower() == '/d')
+            elif w == 'if':
+                while i < n and words[i].lower() in ('/i', 'not'):
+                    i += 1
+                if i < n and words[i].lower() == 'exist':
+                    self.read.update(words[i + 1:i + 2])
+                i += 3 if words[i + 1:i + 2] and words[i + 1].lower() in ('equ', 'neq', 'lss', 'leq', 'gtr', 'geq') else 2
+        return [words[i].lstrip('@')] + words[i + 1:] if i < n else []
+
+    def go(self, words):
+        to = ' '.join(w for w in words if w[:1] != '-' and w.lower() != '/d')
+        to = local_path(os.path.join(self.where[0], to.replace('/', '\\')))
+        if to:
+            self.env['pwd'] = to
+            self.where = (to, *[x for x in self.where if x != to][:7])
+
+    def program(self, stem, args, deep):
+        """A tool that runs what it is given, and its arguments. Returns the same as command()."""
+        if stem not in ('cmd', 'powershell', 'pwsh'):   # (their words are looked at one by one)
+            self.used.update(args)
+        if deep > 4:
+            for w in args:
+                self.note(w)
+        elif stem == 'cmd':
+            i, m = next(((i, m) for i, w in enumerate(args) if (m := re.search('/([ckr])', w, re.I))), (0, None))
+            if not m:
+                return 'bat'
+            rest = [w for w in (args[i][m.end():], *args[i + 1:]) if w]
+            if len(rest) == 1:
+                self.note(rest[0], tries=_TRIES['cmd'])
+                self.shell(rest[0], False, deep)
+            elif rest:
+                self.command(rest, False, deep)
+            return 'bat' if m[1] in 'kK' else None
+        elif stem in ('powershell', 'pwsh'):
+            return self.powershell(args, deep)
+        elif stem in ('wscript', 'cscript', 'mshta', 'msbuild'):                    # the first name is the script, whatever its ending
+            m = re.search(r'(?:^|\s)/{1,2}e:(\w)', ' '.join(args), re.I)
+            as_ = {'mshta': 'hta', 'msbuild': 'ps1'}.get(stem) or m and ('js' if m[1] in 'jJ' else 'vbs')
+            for w in args:
+                if w[:1] == '@':                        # (a file with more arguments)
+                    self.note(w)
+                elif re.match(r'\w*script:|about:', w, re.I):
+                    self.shell(' '.join(args), True, deep)
+                    break
+                elif w[:1] not in '/-':
+                    if not w.lower().endswith(('.sln', '.slnx', '.slnf')):
+                        self.note(w, as_)
+                    break
+        elif stem in _RUN_AS:
+            for w in args:
+                for x in dict.fromkeys((w, *w.split(','))):
+                    self.note(x, _RUN_AS[stem] if stem in ('rundll32', 'regsvr32') else None)
+                if deep < 3 and _SPLITS.search(w):
+                    self.shell(w, True, deep + 1)
+        else:
+            return self.runtime(stem, args)
+        return None
+
+    def powershell(self, args, deep):
+        i, coded = 0, False
+        while i < min(len(args), 200) and re.match(_PS_DASH + '.', args[i]):
+            w = args[i]
+            i += 1
+            if _PS_FILE.fullmatch(w):                   # what comes after the file is given to it
+                self.note(args[i] if i < len(args) else '', tries=_TRIES['powershell'])
+                return 'ps1' if args[i:i + 1] == ['-'] else None
+            if _PS_CODE.fullmatch(w):
+                break
+            coded = coded or bool(_PS_CODED.fullmatch(w))
+            i += bool(_PS_VALUE.fullmatch(w) or _PS_CODED.fullmatch(w))
+        code = ' '.join(args[i:])
+        if code in ('', '-'):
+            return None if coded else 'ps1'
+        held, names = len(self.held), len(self.names)
+        self.shell(code, True, deep)
+        if not _PS_RUNS.search(code):                   # only what stands where a command does
+            del self.held[held:]
+            self.names[names:] = [x for x in self.names[names:] if x[0] in self.first]
+        return None
+
+    def runtime(self, stem, args):
+        lang = _RUNTIMES.match(stem)
+        if not lang:                                    # a program that runs no script files
+            return None
+        lang = lang[1] or 'python'
+        lang = {'pypy': 'python', 'electron': 'node'}.get(lang, lang)
+        as_, tries = {'autoit': 'au3', 'autohotkey': 'ahk'}.get(lang, 'py'), _TRIES['node'] if lang in ('node', 'bun') else ()
+        value, code_file, code, runs = _OPTIONS.get(lang) or _OPTIONS['autohotkey']
+        self.groups += 1
+        i, group, script = 0, self.groups, False
+        while i < len(args):
+            w = args[i]
+            i += 1
+            following = args[i] if i < len(args) else ''
+            if w == '-':
+                return as_
+            if value.fullmatch(w):
+                i += 1
+            elif code_file.fullmatch(w):
+                self.note(following, as_, tries)
+                i += 1
+            elif lang == 'java' and w in ('-cp', '-classpath', '--class-path'):         # the program, unless there is a -jar
+                for x in following.split(';') if '-jar' not in args else ():
+                    self.note(x, as_)
+                i += 1
+            elif m := code.match(w):
+                text = (w[m.end():].lstrip('=') or following).replace('\\\\', '\\')
+                for x in _QUOTED.findall(text) + re.findall(r'[^\s"\'`|;(){},=]+', text) if runs.search(text) else ():
+                    self.note(x if isinstance(x, str) else x[0] or x[1], as_)
+                for x in _JS_FILE.findall(text) if lang in ('node', 'bun', 'deno') else ():
+                    self.note(x, as_, tries)
+                return None
+            elif lang == 'python' and (m := _PY_MODULE.match(w)):
+                name = w[m.end():] or following
+                i += not w[m.end():]
+                if name.lower() not in _PY_RUNNERS:
+                    for x in (name.replace('.', '\\') + end for end in ('.py', '\\__main__.py') if re.fullmatch(r'[\w.]+', name)):
+                        self.guesses.add(x)             # (most are not beside it, but Python's own)
+                        self.note(x, as_, group=group)
+                    return None
+            elif w[:1] == '-' or w[:1] == '/' and lang[:4] == 'auto':
+                m = re.match(r'([-/][\w-]+)[=:](.+)', w)
+                if m and code_file.fullmatch(m[1]):
+                    self.note(m[2].split('=')[0], as_, tries)
+            elif not (lang in ('bun', 'deno') and w in ('run', 'test')):
+                self.note(w, as_, tries, group)
+                if not script and lang in ('python', 'node'):                       # a folder is run by the file in it with this name
+                    x = w.rstrip('\\/') + ('\\__main__.py' if lang == 'python' else '\\index.js')
+                    self.guesses.add(x)
+                    self.note(x, as_, group=group)
+                script = True
+        return None if script else as_
+
+
+# What PowerShell code needs to run a file that it names (iex, & and . before a name, Start-Process, a runtime, ...). Without any of
+# it the names in it are only read, listed or compared. (Code that runs is in Windows' record, too, and a runtime is a program.)
+_PS_RUNS = re.compile(r"""(?:^|[\s;{}(|=,"'])(?:&(?!&)|\.[\s"'$({])|(?<![\w.$-])(?:i~~ex|in~~voke-\w+|start-\w+|saps|start|ii|icm|icim|iwmi|sajb|sal|nal|set-alias|new-alias|import-module|ipmo|using|scriptb~~lock|add-type|
+    register-\w+|new-object|cmd|powershell|pwsh|python\w*|pyw?|node|deno|bun|npm|npx|uvx?|ruby|perl|php|java\w*|lua\w*|wscript|cscript|mshta|bash|wsl|
+    rundll32|regsvr32|msiexec|msbuild|dotnet|pypy\w*|autoit\w*|autohotkey\w*|electron|forfiles|schtasks|wmic|conhost|explorer)(?:\.exe)?(?![\w-])|\.\s*(?:in~~voke\w*|start|run|shellex~~ecute|create|exec\w*|load\w*)\s*\(|
+    \]\s*::\s*(?:start|create|load\w*)""".replace('~~', '').replace('\n    ', ''), re.I)
+_COMPARES = re.compile(r'-(?:[ci]?(?:not)?(?:like|match|contains|in)|[ci]?(?:eq|ne|replace|split)|filter|include|exclude|pattern)', re.I)
+
+
+def _not_compared(words):
+    """The words without the names that something is only compared with: -like '*.ps1', -in 'a.ps1', 'b.ps1', -Filter *.bat."""
+    out, skip = [], False
+    for w in words:
+        if not skip:
+            out.append(w)
+        skip = _COMPARES.fullmatch(w) is not None or skip and w.endswith(',')
+    return out
+
+
+def _paths(word, where):
+    """The full paths on this PC that a word of a command line can mean, seen from these folders."""
+    w, out = word.strip(' \t"\''), []
+    m = _SWITCH.match(w)
+    w = (w[m.end():] if m else w).lstrip('@').rstrip(',')
+    for w in (w, *(_GLUED.findall(w[:1024]) if '/' in w else ())):
+        w = re.sub(r'^\\\\[?.]\\(?=[a-z]:)', '', w.replace('/', '\\'), flags=re.I)
+        if w and len(w) <= 1024 and not re.search(r'["<>|\0]|:\\\\', w) and not w.startswith('\\\\'):     # (never a network share)
+            out += [x for x in (local_path(os.path.join(f, w)) for f in where) if x]
+    return out
+
+
+def _is_command(word):
+    """Whether a quoted word is a command of its own ("cd sub & a.bat"), not the name of a file with a blank in it."""
+    first, _, rest = word.strip().lower().partition(' ')
+    return bool(rest) and (first[0] in '-/' or first.endswith('.exe') or bool(re.search('[&|;]', word))
+                           or first in _ONLY_READ | _GO_TO | _IN_FRONT or '\\' not in first and runs_files(first))
+
+
+def _matches(path):
+    """The files that a name with * or ? means, among the first few thousand in the folder."""
+    folder, name = os.path.split(path)
+    like = re.compile(fnmatch.translate(name.replace('[', '[[]')), re.I)
+    try:
+        with os.scandir(folder) as rows:
+            return [os.path.join(folder, x.name) for x in islice(rows, 4000) if like.match(x.name)][:64]
+    except OSError:
+        return []
+
+
+def _scripts_of(p, looks=200):
+    """({path in lower case: [path, the endings it is run as]} of the script files a started program was given, the paths of the ones
+    that are not there). looks: files asked for at most. A line can name thousands, so the likely ones come first."""
+    line, rows = _Line(p), ([], [], [], [], [])
+    for x in dict.fromkeys(line.names):
+        word, _, as_, tries, group = x
+        code = E.ext_of(word.rstrip('"\', ')) in _RUN_EXT or '/' in word and _GLUED.match(word) or word[-4:].count('*')
+        if code or as_ or tries:
+            rows[0 if group else 1 if code and tries else 2 if code else 3 if as_ else 4].append(x)
+    for row in rows[1:]:
+        if len(row) > 50:                               # from both ends, or enough harmless ones in front would hide one
+            row[:] = [x for two in zip(row, row[::-1]) for x in two][:len(row)]
+    there, found, missing, done, lists = {}, {}, {}, {0}, 2
+    for word, where, as_, tries, group in (x for row in rows for x in row):
+        if group and group in done:
+            continue
+        paths, many = _paths(word, where), '*' in word or '?' in word
+        if many:
+            paths, lists = [y for x in paths for y in _matches(x)] if lists > 0 and '.' in word else [], lists - 1
+        hit = False
+        for x in paths:
+            mine = E.user_writable(x)
+            for y in (x, *(() if E.ext_of(x) in _RUN_EXT else (x + end for end in tries))) if mine or group else ():
+                ext = E.ext_of(y)
+                if not as_ and ext not in _RUN_EXT:
+                    continue
+                if y.lower() not in there:
+                    looks -= 1
+                    if looks < 0:
+                        return found, list(missing)
+                    there[y.lower()] = os.path.isfile(y)
+                if there[y.lower()]:
+                    hit = True
+                    if mine:
+                        own, row = ext if ext in _TEXT_EXT else '', found.setdefault(y.lower(), [y])
+                        ends = [own or as_ or _RUN_AS.get(line.stem, 'py')]
+                        if own and as_ in ('bat', 'ps1', 'hta') and _ALIKE.get(own, own) != as_:        # type a.js | cmd
+                            ends.append(as_)
+                        row += [end for end in ends if end not in row]
+                    break
+            if hit and not many:
+                break
+        if hit:
+            done.add(group)
+        elif paths and not many and not re.search('[$%]', paths[0]) and E.user_writable(paths[0]) and (
+                E.ext_of(paths[0]) in _TEXT_EXT or as_ and E.ext_of(paths[0]) in ('txt', 'dat', 'tmp', 'log')):
+            folder = os.path.dirname(paths[0])          # of a name nobody knows, only one that the line itself can make there
+            if folder not in there:
+                there[folder] = os.path.isdir(folder)
+            if word in line.read or (there[folder] or line.steps > 1) and word not in line.guesses and not _is_command(word):
+                missing[paths[0]] = True
+    bare = {word.lower() for word, _, _, tries, _ in line.names if tries}
+    for w in line.read:                                 # copy a.txt b.bat & b
+        if E.ext_of(w) in _TEXT_EXT and w.lower().rpartition('.')[0] in bare:
+            missing.update((x, True) for x in _paths(w, line.where[:1]) if E.user_writable(x) and not os.path.isfile(x))
+    return found, list(missing)
+
+
+def started_files(p, most=8):
+    """[(path, the ending it is run as)] of the script files a started program was given, in places the user can write to.
+    p: facts of the program with 'cwd' (its folder), 'vars' (its values of the variables its line names) and, for one that goes by
+    another name, 'runs' (runtime_of). The ending is the file's own one, the one the line runs it as, or both ('js+bat')."""
+    found = list(_scripts_of(p)[0].values())
+    if len(found) > most:                               # many harmless ones in front, or behind, do not hide one
+        found = found[:most - most // 2] + found[len(found) - most // 2:]
+    return [(os.path.realpath(y) if '~' in y else y, '+'.join(ends)) for y, *ends in found]
+
+
+def missing_files(p, most=8):
+    """Full paths of the script files a started program's line names, in places the user can write to, that are not there (yet):
+    "copy a.txt b.bat & b.bat" makes the file first. p as for started_files."""
+    return _scripts_of(p)[1][:most]
+
+
 def startup_files(cmd, where=''):
     """What to look at for a start-up entry: its programs first, then the files they are told to run."""
     if where == 'Startup folder':
@@ -249,6 +826,7 @@ _k32q, _ntq = ctypes.PyDLL('kernel32'), ctypes.PyDLL('ntdll')
 _k32q.OpenProcess.restype = wintypes.HANDLE
 _k32q.QueryFullProcessImageNameW.argtypes = k32.QueryFullProcessImageNameW.argtypes
 _k32q.CloseHandle.argtypes = k32.CloseHandle.argtypes
+_k32q.ReadProcessMemory.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
 _ntq.NtQueryInformationProcess.argtypes = ntdll.NtQueryInformationProcess.argtypes
 _pids = (wintypes.DWORD * 8192)()
 
@@ -311,6 +889,55 @@ def proc_facts(pid, want_cmd=True):
                 'born': _born(h, _k32q)}
     finally:
         _k32q.CloseHandle(h)
+
+
+def _peek(h, at, n):
+    b, got = ctypes.create_string_buffer(n), ctypes.c_size_t()
+    return b.raw if at and _k32q.ReadProcessMemory(h, at, b, n, ctypes.byref(got)) and got.value == n else b''
+
+
+def proc_where(pid, names=()):
+    """(the folder a program works in, {name: value} of these of its environment variables), or ('', {}) when Windows does not
+    let Ellis look. Only what is asked for is kept: a variable can hold a password."""
+    h = _k32q.OpenProcess(0x1010, False, pid)           # query, read memory
+    if not h:
+        return '', {}
+    try:
+        wow, basic, n = ctypes.c_size_t(), _BASIC(), ctypes.c_ulong()
+        _ntq.NtQueryInformationProcess(h, 26, ctypes.byref(wow), 8, ctypes.byref(n))        # ProcessWow64Information
+        if _ntq.NtQueryInformationProcess(h, 0, ctypes.byref(basic), ctypes.sizeof(basic), ctypes.byref(n)):
+            return '', {}
+        # Where the block with the parameters is, and in it: the folder, the environment and its size. A 32-bit program has
+        # its own block, and the 64-bit one is not kept right.
+        for peb, fmt, at, size, folder, env, env_size in ([(wow.value, '<I', 0x10, 0x298, 0x24, 0x48, 0x290)] if wow.value else []) + [
+                (basic.peb, '<Q', 0x20, 0x400, 0x38, 0x80, 0x3f0)]:
+            wide = struct.calcsize(fmt)
+            ptr = _peek(h, peb + at, wide)
+            x = _peek(h, struct.unpack(fmt, ptr)[0], size) if ptr else b''
+            if not x:
+                continue
+            cwd = _peek(h, struct.unpack_from(fmt, x, folder + wide)[0], struct.unpack_from('<H', x, folder)[0]).decode('utf-16-le', 'replace')
+            if not cwd:
+                continue
+            got, want, n = {}, {v.lower() for v in names}, struct.unpack_from(fmt, x, env_size)[0]
+            if want and 0 < n <= 1 << 20:
+                for v in _peek(h, struct.unpack_from(fmt, x, env)[0], n).decode('utf-16-le', 'replace').split('\0'):
+                    name, _, value = v.partition('=')
+                    if name.lower() in want:
+                        got[name.lower()] = value
+            return cwd, got
+        return '', {}
+    finally:
+        _k32q.CloseHandle(h)
+
+
+def proc_script(p):
+    """Adds to the facts of a program that was just started where it looks for its script (started_files)."""
+    names = {n.lower() for m in _VARS.finditer(p['cmd'][:32768]) if (n := m[1] or m[3] or m[5] or m[6])}
+    p['cwd'], p['vars'] = proc_where(p['pid'], names)
+    if not p['cwd']:                                    # one with administrator rights: most values are the same for Ellis, and its
+        p['cwd'], p['vars'] = proc_where(p['ppid'])[0], _usual(names)       # folder is often that of the program that started it
+    return p
 
 
 def proc_parents(p, depth=8):
@@ -462,6 +1089,10 @@ def embedded_signer(path):
     key = (path.lower(), st.st_size, st.st_mtime_ns)
     if key in _sig_cache:
         return _sig_cache[key]
+    try:
+        h = E.V.open_to_read(path)                          # open meanwhile: no program can hold the file and Ellis with it
+    except (OSError, ValueError):
+        return ''
     name = ''
     try:
         wt, c32 = ctypes.WinDLL('wintrust'), ctypes.WinDLL('crypt32')
@@ -474,7 +1105,7 @@ def embedded_signer(path):
         wt.WTHelperGetProvCertFromChain.argtypes = [ctypes.c_void_p, wintypes.DWORD]
         wt.WTHelperGetProvCertFromChain.restype = ctypes.c_void_p
         c32.CertGetNameStringW.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.LPWSTR, wintypes.DWORD]
-        fi = _WTFILE(ctypes.sizeof(_WTFILE), path, None, None)
+        fi = _WTFILE(ctypes.sizeof(_WTFILE), path, h, None)
         wd = _WTDATA()
         wd.cbStruct = ctypes.sizeof(_WTDATA)
         wd.dwUIChoice, wd.fdwRevocationChecks, wd.dwUnionChoice = 2, 0, 1      # no UI, no revocation, file
@@ -497,6 +1128,8 @@ def embedded_signer(path):
             wt.WinVerifyTrust(None, ctypes.byref(_VERIFY_V2), ctypes.byref(wd))
     except Exception:
         name = ''
+    finally:
+        k32.CloseHandle(h)
     _sig_cache[key] = name
     return name
 
@@ -546,6 +1179,16 @@ _SHELL_START = re.compile(r'[\s"]*(?:"(?![^"]*\.\w+\s)[a-z]:\\[^"<>|&,;=]*\\(?:c
                           r'|(?:[^\s"<>|&,;=]*\\)?(?:cmd|powershell|pwsh)(?:\.exe)?(?=[\s"]|$)|/[a-z](?::\w+)?(?=[\s"]|$))', re.I)
 
 
+def trusted_launcher(who):
+    return bool(who and who['signer'] and who['signer'].casefold() in TRUSTED_LAUNCH_SIGNERS)
+
+
+def everyday(who, why):
+    """Whether something rated Medium for these reasons is only listed: a launcher the user trusts started it, and nothing in
+    it is what no launcher has a reason for."""
+    return trusted_launcher(who) and not any(x.startswith(NEVER_LOWERED) or x in C.SERIOUS for x in why)
+
+
 def command_kind(cmd, who, day=''):
     """What a command is remembered by: a fingerprint of the exact text PowerShell runs, of what else is on the line (or of the
     whole line as it stands, when Ellis could not read all of it) and of the program that started it. day: for one that is to be
@@ -578,40 +1221,54 @@ def check_process(p, procs):
     par = procs.get(p['ppid'], {})
     if name in SCRIPT_HOSTS and par.get('name', '').lower() in OFFICE_APPS:
         out.append(finding('Programs running', 'high', f'{par.get("name")} started {p["name"]}',
-                           'Office/PDF apps starting command tools is a classic sign of a malicious document.\n' + cmd[:500], p['path']))
+                           'Office/PDF apps starting command tools is a classic sign of a malicious document.\n'
+                           + C.excerpt(C.hide_secrets(cmd), 500), p['path']))
         out[-1]['what'] = cmd
     if name in SCRIPT_HOSTS and cmd:
-        t = E.new_result('process')
+        t, held = E.new_result('process'), []
         E.analyze_command(t, cmd)
+        read, says = E.read_in_full(cmd), E.said(cmd)[0]
+        if name in ('powershell.exe', 'pwsh.exe', 'cmd.exe'):
+            # (code can also be handed over in a variable. What is in it is not shown: it can be a password)
+            held = [v for v in (p.get('vars') or {}).values() if len(v) >= 15 and _TEXT_RUN.search(cmd)]
+            for v in held:
+                E.analyze_command(t, v)
+            C.add_signs(t, '\n'.join([cmd] + says), *held)
+        C.once(t)                                           # (the line and the text in it can show the same act)
         E.finalize(t)
         if t['score'] >= 20 and not (name == 'schtasks.exe' and E.plain_task_command(t, cmd)):
             if E.V.own_child(p['pid'], p.get('born')):
                 return out                                  # a helper Ellis started itself (its Windows notifications)
             who, chain = launcher(p, procs)
             level, title, kind = t['level'], f'{p["name"]} is running a suspicious command (PID {p["pid"]})', ''
-            read, says = E.read_in_full(cmd), E.said(cmd)[0]
-            serious = any(x[1].startswith(NEVER_LOWERED) and not (x[1] == E.ENCODED_BLOCK and read) for x in t['reasons'])
+            unread, today, signs = False, time.strftime('%Y-%m-%d'), [x for x in t['reasons'] if x[0] > 0]
+            serious = any(x[1].startswith(NEVER_LOWERED) and not (x[1] == E.ENCODED_BLOCK and read) or x[1] in C.SERIOUS for x in t['reasons'])
             harm = not E.only_form(t) or any(x[1].startswith(NEVER_LOWERED + (E.SCRIPT_RULES[14][1],)) and x[1] != E.ENCODED_BLOCK
                                              for x in t['reasons'])
             if not harm and any(len(x) >= 15 for x in says):
-                signs = [x for x in t['reasons'] if x[0] > 0 and x[1] not in E.FORM_ONLY]
-                if level == 'high' and read and all(x[0] < 12 for x in signs):      # hidden and long, but not hidden from Ellis
+                some = [x for x in signs if x[1] not in E.FORM_ONLY]
+                if level == 'high' and read and all(x[0] < 12 for x in some):       # hidden and long, but not hidden from Ellis
                     level = 'medium'
                 if level == 'medium':
-                    hidden = any(x[1] == E.HIDDEN_ENCODED for x in t['reasons'])
-                    kind = command_kind(cmd, who, time.strftime('%Y-%m-%d') if hidden else '')
+                    hidden, unread = any(x[1] == E.HIDDEN_ENCODED for x in signs), True
+                    kind = command_kind(cmd, who, today if hidden else '')
                     title = (f'{who["name"] if who else "A program"} started {p["name"]} with an encoded command. '
-                             + ('Ellis could not read all of it' if not read else f'Something to look at: it {signs[0][1]}' if signs
+                             + ('Ellis could not read all of it' if not read else f'Something to look at: it {some[0][1]}' if some
                                 else 'Ellis found no sign of harm in it, but cannot be sure'))
-            if who and who['signer'] and who['signer'].casefold() in TRUSTED_LAUNCH_SIGNERS and level == 'medium' and not serious:
+            if trusted_launcher(who) and level == 'medium' and not serious:
                 level, title, kind = 'info', f'{p["name"]} command from {who["name"]} (signed by {who["signer"]}, a launcher you trust)', ''
+            elif level == 'medium' and not unread:          # once a day for the same command of the same program
+                most = max([x for x in signs if x[1] not in C.FORM] or signs, key=lambda x: x[0])
+                title = f'{p["name"]} was started with a command that {C.phrase(most[1])}'
+                kind = command_kind(cmd, who, '\0'.join([today] + held))
             says = '\n\n'.join(x for x in says if re.search('[!-~]', x))     # (not a word after another tool's /e)
             out.append(finding('Programs running', level, title,
-                               f'Launch chain: {chain}\n\nCommand: {cmd[:300 if says else 800]}'
-                               + (f'\n\nWhat it says ({len(says)} letters): {says[:1500]}' if says else '')
-                               + '\n\nWhy it was flagged: ' + '; '.join(x[1] for x in t['reasons'] if x[0] > 0), p['path']))
-            # for the monitor: what makes this finding another one than the last
-            out[-1].update(what=f'{starter(who)}\0{cmd}', kind=kind)
+                               f'Launch chain: {chain}\n\nCommand: {C.excerpt(C.hide_secrets(cmd), 300 if says else 800)}'
+                               + (f'\n\nWhat it says ({len(says)} letters): {C.excerpt(C.hide_secrets(says), 1500)}' if says else '')
+                               + '\n\nWhy it was flagged: ' + '; '.join(x[1] for x in signs), p['path']))
+            # for the monitor: what makes this finding another one than the last, and whether it is told for what the command does
+            # or only because it is encoded and Ellis cannot judge it
+            out[-1].update(what=f'{starter(who)}\0{cmd}', kind=kind, why={x[1] for x in signs}, harm=not unread)
     return out
 
 

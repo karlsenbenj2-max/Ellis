@@ -44,6 +44,28 @@ The rules are in the source code (`engine.py`, `syscheck.py` and `yara_rules/`),
 - **Same rules for everyone.** A rating changes only when a rule changes, and that rule change applies to every file it matches. The one exception is Ellis's own program: the rules that read text skip the engine's own files, which contain those rules, as long as each file is exactly the one that came with this copy of Ellis (by its SHA-256), and Aegis skips Ellis's program files. All other checks still apply to them.
 - **A valid signature can only lower a score.** A broken, untrusted or false one raises it, and a program without any gets a few points more. A valid signature that Windows could check for withdrawal takes 15 points off, and the heuristic reasons then count for 60%. For a short list of large publishers it takes 25 points off and they count for 40%. That list is `TRUSTED_SIGNERS` in `engine.py`: the whole certificate name must match, and as with every rule, nobody can pay to be on it. If Windows accepts a signature but has no list to check whether the certificate was withdrawn, the signature takes 12 points off and the heuristic reasons count for 70%, or 22 points and 50% for those publishers, and the result says that this could not be checked. If Windows accepts it only with that check left out, it takes nothing off. What lies outside the signed part of a file, such as a program in an alternate data stream, counts in full. Hard evidence always counts for 100%, though the points for the signature still come off the total, and a file "Reported as malware" stays Critical whoever signed it. You can also choose your own trusted command launchers, as below.
 
+### Code that runs
+
+A command line does not always show what a command does. PowerShell can take its code from a file, a variable or the internet after it has started. So while "Programs and scripts as they start" is on, Ellis also looks at:
+
+- **The code PowerShell runs,** from Windows' own record of it (the event log "Microsoft-Windows-PowerShell/Operational"). Windows writes it there decoded. Ellis tells you only about code that does harm.
+- **Script files that a program is started with,** in folders you can write to. They are read at once, so a script that deletes itself is still checked.
+
+What this does not see:
+
+- **It warns after the code has started. It does not stop it.** Gatekeeper can pause programs, not scripts.
+- **Without the Windows setting "script block logging"** Windows records only code it finds suspicious itself. You can turn the setting on in Harden Windows ("Record PowerShell script activity in the event log"). It needs administrator rights. The record then holds all PowerShell code that runs on this PC, also from other people who use it, and any password written in that code.
+- PowerShell 7 has its own record, which is only there when it was set up for that.
+- Code inside other programs and languages (Python, Node.js, Office macros, `cmd` typed by hand) is not recorded by Windows. Of those Ellis sees the command line and the script file.
+- Script files on a network share are not opened, because opening them can give away your Windows login. Files that are only online (OneDrive) are not downloaded for the check. A script that another script starts is only seen when a program is started for it.
+- Ellis looks for new programs about a hundred times a second. One that is gone again within a hundredth of a second can be missed, and somewhat longer ones while Ellis is scanning something big. For PowerShell, Windows' record still shows it.
+- A program with administrator rights can switch the record off or empty it. Ellis says so when it can no longer read the record.
+- A script that is made, run and deleted within a few thousandths of a second is usually gone before Ellis can read it.
+- Of a script of many megabytes, only the start and the end are read. The Event log says so.
+- The rules know common ways to do harm. New wording can get past them.
+
+If you put a script on the Allow list, the code Windows records from that exact file is allowed too.
+
 ### Trusted command launchers (your choice)
 
 Programs such as coding assistants and build tools often run hidden or encoded PowerShell commands. Ellis decodes them and rates what they say. One it finds no harm in but cannot judge is Medium when it is long or hides its window, and you are told about it once (once a day if it hides its window), however often it is started. After three a day from one program, the rest come together in one notification, up to four hours later. One that is long, hides its window and could not be read in full is High, and you are told every time. If a program you know keeps starting new ones and you do not want to be told, you can list its signer name in **Settings > Allowed files and folders > Trusted command launchers**, exactly as Windows shows it (separate names with `;`). The list is empty unless you fill it in.

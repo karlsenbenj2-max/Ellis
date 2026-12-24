@@ -1468,38 +1468,22 @@ def _fcache():
     return _fc['data']
 
 
-_share_api = []
-
-
 def _open_sharing_all(path, flags):
-    """An opener for open(): the same file descriptor Python would make, but with delete sharing as well."""
+    """An opener for open(): the same file descriptor Python would make, from V.open_to_read."""
     import ctypes
     import msvcrt
-    from ctypes import wintypes
-    if not _share_api:
-        k32 = ctypes.WinDLL('kernel32', use_last_error=True)
-        k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
-                                    wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
-        k32.CreateFileW.restype = wintypes.HANDLE
-        k32.CloseHandle.argtypes = [wintypes.HANDLE]
-        _share_api.append(k32)
-    k32 = _share_api[0]
-    # GENERIC_READ, share read | write | delete, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL
-    h = k32.CreateFileW(os.fspath(path), 0x80000000, 0x7, None, 3, 0x80, None)
-    if not h or h == wintypes.HANDLE(-1).value:
-        raise ctypes.WinError(ctypes.get_last_error())
+    h = V.open_to_read(path)
     try:
         return msvcrt.open_osfhandle(h, os.O_RDONLY | os.O_BINARY)
     except Exception:
-        k32.CloseHandle(h)
+        ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(h))
         raise
 
 
 def open_shared(path):
-    """open(path, 'rb') for a file being scanned, without getting in anyone's way. Python's open() on Windows lets
-    other programs read and write the file but not rename, move or delete it, so a browser finishing a download or
-    an installer replacing a file could fail with "file in use" while Ellis looked at it. This shares deleting too;
-    Ellis keeps reading the same file to the end either way. (ransom.read_head does the same for the watch.)"""
+    """open(path, 'rb') for a file being scanned, without getting in anyone's way and without waiting for a program that
+    holds the file (V.open_to_read). Ellis keeps reading the same file to the end, whatever happens to its name.
+    (ransom.read_head does the same for the watch.)"""
     if os.name != 'nt':
         return open(path, 'rb')
     return open(path, 'rb', opener=_open_sharing_all)
@@ -1638,7 +1622,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-24.2'          # bump whenever detection rules change
+RULES_REV = '2026-12-25.1'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -1859,8 +1843,8 @@ def listed_hash(r, data):
 
 def zone_info(path):
     try:
-        with open(path + ':Zone.Identifier', encoding='utf-8', errors='replace') as f:
-            txt = f.read(4096)
+        with open_shared(path + ':Zone.Identifier') as f:       # (a program can hold a stream, too: open_shared does not wait)
+            txt = f.read(4096).decode('utf-8', 'replace')
     except OSError:
         return None
     return dict(re.findall(r'^(\w+)=(.*?)\s*$', txt, re.M))
@@ -2067,7 +2051,7 @@ def stream_checks(r, path, ctx):
             incomplete(r, f'{len(todo) - k:,} alternate data streams of this file were not checked (time/size limit)')
             break
         try:
-            with open(f'{path}:{name}', 'rb') as f:
+            with open_shared(f'{path}:{name}') as f:
                 data = f.read(min(size, 64 * MB))
         except OSError:
             incomplete(r, f'could not read the alternate data stream "{name[:60]}" of this file')
@@ -7294,9 +7278,9 @@ def passed_over(name, path, quick):
 def starts_like_program(path):
     """True when the file starts the way a Windows program or a shortcut does, whatever its name says. Reads 20 bytes."""
     try:
-        with open(path, 'rb', buffering=0) as f:
+        with open_shared(path) as f:
             h = f.read(20)
-    except OSError:
+    except (OSError, ValueError):
         return False
     return h[:2] == b'MZ' or h[:20] == LNK_MAGIC
 

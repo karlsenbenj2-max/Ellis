@@ -1,0 +1,686 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Riza Karlsen
+"""Rates code that is being run: the text PowerShell reports (pslog.py), a PowerShell command, and a script file a command
+was started with. A text gets here because it runs, so what it does counts more than in a file that merely lies on the disk.
+
+The rules of engine.py come first. RULES adds what second stages of an attack do and files are not searched for. They were
+tried on about 6,500 harmless blocks and script files; the only ones they hit really do download a program and run it.
+
+Python's re holds up every other thread of Ellis for as long as one search takes. So no search here gets more than WINDOW
+letters, and no pattern may take longer than a moment for them, whatever they are (tests/test_code_rules.py)."""
+import bisect
+import ctypes
+import hashlib
+import itertools
+import os
+import re
+import time
+
+import engine as E
+
+# '~~' splits telling words, so that no antivirus takes this file for what it describes. It is taken out when the rules are read.
+
+
+def _c(x): return x.replace('~~', '')
+def N(*p, first=0): return E.Near(*[_c(x) if isinstance(x, str) else x for x in p], first=first)      # first: the rarest (speed only)
+def R(x): return _c(x)
+def both(a, b): return E._both(_c(a), _c(b))
+def near(gap, *p):
+    """These in any order, each at most `gap` letters behind the last one. (The rarest is named first.)"""
+    return tuple(N(*sum(((x, (gap, 'any')) for x in q), ())[:-1], first=q.index(p[0])) for q in itertools.permutations(p))
+
+
+class Every(E.Near):
+    """All of these, anywhere in the text."""
+    def __init__(self, *parts):
+        self.parts = [re.compile(_c(x)) for x in parts]
+
+    def search(self, t, seen=None):
+        return all(E.present(x, t, seen) for x in self.parts)
+
+
+class Line(Every):
+    """These one after the other in one line, and nothing of `but` in that line."""
+    def __init__(self, *parts, but='(?!)', end=r'\n'):
+        super().__init__(*parts)
+        self.but, self.end = re.compile(_c(but)), re.compile(end)
+
+    def search(self, t, seen=None):
+        def follow(line):
+            at = 0
+            for rx in self.parts:
+                m = rx.search(line, at)
+                if not m:
+                    return False
+                at = m.end()
+            return not self.but.search(line)
+        return super().search(t, seen) and any(follow(x) for x in self.end.split(t))
+
+
+class Same(Every):
+    """A name (group 1) in one place, and the same name at most `gap` letters behind it in the other; all of `also` anywhere.
+    Every place is looked for once and the two lists are joined by the name. As one pattern with the name repeated at its end
+    this took a second for a text full of the first part, which harms nobody but blinded Ellis for that long."""
+    def __init__(self, a, gap, b, *also):
+        super().__init__(a, b, *also)
+        self.gap = gap
+
+    def search(self, t, seen=None):
+        if not super().search(t, seen):
+            return False
+        ends = {}
+        for m in self.parts[0].finditer(t):
+            ends.setdefault(m[1], []).append(m.end())
+        for m in self.parts[1].finditer(t):
+            at = ends.get(m[1], ())
+            i = bisect.bisect_right(at, m.start())
+            if i and m.start() - at[i - 1] <= self.gap:
+                return True
+        return False
+
+
+def group_names(*sids):
+    """What Windows calls these groups on this PC (it translates the names), ready for a pattern."""
+    out = []
+    try:
+        adv, k32 = ctypes.WinDLL('advapi32'), ctypes.WinDLL('kernel32')
+        for text in sids:
+            sid, name, domain = ctypes.c_void_p(), ctypes.create_unicode_buffer(300), ctypes.create_unicode_buffer(300)
+            n, m, kind = ctypes.c_ulong(300), ctypes.c_ulong(300), ctypes.c_ulong()
+            if adv.ConvertStringSidToSidW(ctypes.c_wchar_p(text), ctypes.byref(sid)):
+                if adv.LookupAccountSidW(None, sid, name, ctypes.byref(n), domain, ctypes.byref(m), ctypes.byref(kind)) and name.value:
+                    out.append(re.escape(name.value.lower()))
+                k32.LocalFree(sid)
+    except (AttributeError, OSError):                                   # not on Windows
+        pass
+    return out
+
+
+L, A, ALL = (300, 'line'), (600, 'any'), E._ALL
+LINE = (200, 'line')
+AMP = r'(?:^|[\n;{(])' + E._INDENT + '&'                                # & where a command starts
+IEX = r'\bi~~ex\b|invoke-exp~~ression|\[script~~block\]::create|newscript~~block\(|\.invoke~~script\('
+WRITE = (r'(?:set|new)-item(?:pro~~perty)?\b|\breg(?:\.exe)?["\']?\s+(?:add|import)\b|\.set~~value\(|::set~~value\(|'
+         r'\.set(?:string|dword|expandedstring)~~value\(|\.reg~~write\b')
+# ("sense" is a word of its own as well, and part of the names of other products: only where the name of a service stands)
+AV = (r'(?:\b(?:win~~defend|wdnis~~svc|wdfil~~ter|wdbo~~ot|securityhealth~~service|wsc~~svc|mps~~svc)|(?:(?<=["\',=(:])|(?<=, )|(?<=(?:stop|name|vice) )|'
+      r'(?<=delete )|(?<=config )|(?<=-force ))sen~~se(?=["\'),;\s|]|$))\b')
+AVP = r'\b(?:msmp~~eng|msse~~nse|nis~~srv|securityhealth~~service|sentinel~~agent|cs~~falcon\w*|mbam~~service|avp|ek~~rn|bdser~~vicehost)\b'
+SPARED = r'-not(?:in|match|like|contains)\b|-(?:ne|cne|ine)\b'          # ...is what a list of names to leave alone comes after
+SECRET = r'["\'\\/]\.ss~~h\b(?![^\s"\']{0,80}\.pub\b)|["\'\\/]\.a~~ws\b|\bid_~~rsa\b(?!\.pub\b)'
+TOKENS = r'(?:\.npm~~rc|\.git-creden~~tials|\.pypi~~rc|\.kube[\\/]con~~fig|\.docker[\\/]con~~fig)\b'
+# (?=\s): the option may be the first one. curl -f alone only means "fail". (Not past the next curl, which is looked at itself: a text
+# full of that word would be read 200 times over. SCRIPTED does the same.)
+CURL_SEND = r'\bcurl(?:\.exe)?["\']?(?=\s)(?:[^\nc]|c(?!url\b)){0,200}?\s-(?:(?:t|d|-form|-upload-file|-data\S{0,10})\s|f\s{1,5}["\']?\w{1,40}=)'
+SEND = (r'upload~~(?:file|data|string|values)|\.post~~async\(|\.send~~async\(|\.sendmail~~message|send-mail~~message|-method[\s:]{1,6}["\']?p(?:o~~s|u~~)t\b|'
+        r'-in~~file\b|') + CURL_SEND
+WALLET = (r'\\exo~~dus\\|exodus\.wal~~let|\\elec~~trum\\wal~~lets|\\ether~~eum\\keystore|\\ato~~mic\\|\\led~~ger live|\\coin~~omi\\|'
+          r'nkbihfbeogaeaoehlefnkodbefgpgknn')
+WINAPI = r'virtual~~alloc(?:ex)?\b|write~~processmemory|create~~remotethread|ntunmapview~~ofsection|queueuser~~apc|rtlmove~~memory'
+WINAPI2 = r'create~~thread\b|create~~remotethread|ntunmapview~~ofsection|queueuser~~apc|resume~~thread|getdelegatefor~~functionpointer|virtual~~protect'
+RUNKEY = r'current~~version\\{1,2}ru~~n(?:once)?\b'
+SCRIPTED = (r'(?:\b(?:power~~shell|pwsh)(?:\.exe)?["\']?\s(?:[^\np]|p(?!wsh\b|ower~~shell\b)){0,200}?(?:-w[a-z]*\s{1,5}["\']?h|-e[nc][a-z]*\s{1,5}[a-z0-9+/=$]{8}|\bby~~pass\b)|\bms~~hta\b|\bw~~script\b)')
+LOOSE = E._LOOSE + r'\.(?:exe|dll|scr|bat|cmd|ps1|vbs|js|hta|lnk)\b'
+POOR = SCRIPTED + '|' + LOOSE                                           # a hidden script, or a program where any program can write
+COPIES = r'copy-item|compress-arc~~hive|\bcopy\b|\bcp\b|readallbytes'
+FILES = r'get-child~~item|\bgci\b|enumerate~~files|getfiles'
+PAUSE = r'start-sl~~eep|thread\]::sl~~eep'
+VARIABLE = r'\s*["\']?(\$\w{1,40})\b'
+ADMINS = '|'.join(['administrators', 's-1-5-32-544'] + group_names('S-1-5-32-544'))
+REMOTE = '|'.join(['administrators', 'remote desktop users'] + group_names('S-1-5-32-544', 'S-1-5-32-555'))
+BACKUPS = r'\b(?:v~~ss|vee~~am\w*|acro~~nis\w*|sqlwri~~ter|backup~~exec\w*'
+STOPS = r'stop-ser~~vice|\bnet1?(?:\.exe)?\s+stop\b'
+# Many keys asked for one after the other: a hot key is only one
+KEYS = r'(?:\.\.\s{0,3}|-l[et]\s{1,3}|<=?\s{0,3})(?:90|127|1[6-9]\d|2[0-5]\d|0x[5-9a-f][0-9a-f])\b'
+SECURITY_SITES = (r'\b(?:virus~~total|malware~~bytes|kasper~~sky|bit~~defender|avast|avg|eset|sophos|mcafee|norton|symantec|hybrid-analysis|bleepingcomputer)'
+                  r'\.(?:com|org|net|ru)\b|\bdefinition~~updates\.microsoft|\bwdcp\.microsoft')
+# CopyFromScreen between the brackets of a loop, not behind a loop that only waits for a window
+SHOTS = (r'(?:\b(?:while|for)\s{0,5}\((?:[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\)){0,200}\)|\bdo|\.\.\s{0,3}\d{2,9}\s{0,3}\|\s{0,3}(?:%|foreach-object))'
+         r'\s{0,5}\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\}){0,1500}?copyfrom~~screen')
+
+# (points, reason, pattern as in engine.SCRIPT_RULES). A reason can stand here twice, the one with more points first.
+RULES = [
+    (45, 'switches off parts of Microsoft Defender, or tells it to skip files', (
+        N(r'\bdisable(?:realtime~~monitoring|ioav~~protection|behavior~~monitoring|blockat~~firstseen|script~~scanning|archive~~scanning|intrusionprevention~~system)["\']?\s*=\s*["\']?(?:\$true|1)\b', ALL, r'set-mp~~preference|msft_mp~~preference'),
+    ) + both(r'\bexclusion~~(?:path|process|extension|ipaddress)["\']?\s*=', r'(?:add|set)-mp~~preference|msft_mp~~preference')),
+    (45, 'stops or disables a security service of Windows', (
+        N(r'stop-ser~~vice|\bsc(?:\.exe)?["\']?\s+(?:stop|delete)\s|\bnet1?(?:\.exe)?\s+stop\s|remove-ser~~vice', LINE, AV, first=1),
+        N(r'set-ser~~vice', LINE, AV, LINE, r'dis~~abled'), N(r'set-ser~~vice', LINE, r'dis~~abled', LINE, AV),
+        N(r'\bsc(?:\.exe)?["\']?\s+config\s', LINE, AV, LINE, r'dis~~abled', first=1),
+        # the service first and the act behind a bar (not in the next command, which is about another service)
+        Line(AV, r'\|\s*(?:%\s*\{\s*)?(?:(?:stop|remove)-ser~~vice|set-ser~~vice[^\n|;]{0,80}dis~~abled|invoke-(?:cim|wmi)~~method[^\n|;]{0,60}(?:stopser~~vice|changestart~~mode))', end='[\\n;]'),
+        N(r'\\services\\{1,2}(?:win~~defend|wdnis~~svc|wdfil~~ter|sen~~se|mps~~svc)', LINE, r'\bstart\b', LINE, r'\b4\b'),
+        N(r'["\'](?:win~~defend|wdnis~~svc|sen~~se)["\']', (400, 'any'), r'stop-ser~~vice\s+[^\n;|]{0,20}\$|set-ser~~vice\s+[^\n;|]{0,60}dis~~abled'))),
+    (45, 'unloads the driver a security program watches files with', R(r'\bflt~~mc(?:\.exe)?["\']?\s+unload\s')),
+    (45, 'tells Microsoft Defender to allow threats', N(r'set-mp~~preference', L, r'threatdefault~~action[\s:]{1,20}["\']?(?:al~~low|6|noaction|9)\b')),
+    (45, 'stops Windows from recording what PowerShell runs', R(r'psetwlog~~provider|etwevent~~write\b')),
+    (45, 'removes the virus definitions of Microsoft Defender', N(r'mpcmd~~run', (400, 'any'), r'-remove~~definitions')),
+    (45, 'takes Microsoft Defender or its lists out of Windows', (
+        N(WRITE, L, r'windows def~~ender\\{1,2}excl~~usions', first=1),
+        N(r'disable-(?:feature|windowsoptionalfeature)|uninstall-windowsfeature', LINE, r'windows-def~~ender'),
+        N(r'sechealth~~ui', L, r'remove-appx'), N(r'remove-appx', L, r'sechealth~~ui'),
+        N(WRITE, L, r'vulnerabledriverblock~~listenable\b[^\n]{0,30}?\b0\b', first=1))),
+    (45, 'switches off the firewall, the administrator prompt or the script log', (
+        N(WRITE, L, r'enable~~lua\b[^\n]{0,30}?\b0(?:x0+)?\b', first=1), N(WRITE, L, r'consentprompt~~behavioradmin\b[^\n]{0,30}?\b0(?:x0+)?\b', first=1),
+        N(WRITE, L, r'smartscreen~~enabled\b[^\n]{0,30}?["\']?\b(?:off|0)\b', first=1),
+        N(r'netsh\s+(?:adv)?fire~~wall\s+set', LINE, r'\b(?:off|disable)\b'),
+        N(r'set-netfirewall~~profile', L, r'-enabled[\s:]{1,20}["\']?(?:\$?false|0)\b'),
+        N(WRITE, L, r'enablescriptblock~~logging\b[^\n]{0,30}?\b0(?:x0+)?\b', first=1))),
+    (45, 'ends the processes of a security program', (
+        N(r'stop-pro~~cess|task~~kill|\.kill\(', LINE, AVP),
+        # (a game booster names it among the programs it leaves alone)
+        N(r'(?:^|[\n|;{(])(?:(?!' + SPARED + r')[^\n|;{(]){0,400}?' + AVP, LINE, r'stop-pro~~cess|task~~kill|\.kill\(', first=1))),
+    (45, 'blocks a security program in the firewall', (
+        N(r'new-netfirewall~~rule|advfire~~wall\s+firewall\s+add', L, AVP, L, r'block'), N(r'new-netfirewall~~rule|advfire~~wall\s+firewall\s+add', L, r'block', L, AVP))),
+    (45, 'keeps security sites from being reached', near(600, r'drivers\\{1,2}etc\\{1,2}ho~~sts\b', r'\b(?:0\.0\.0\.0|127\.0\.0\.1)\b', SECURITY_SITES)),
+    # Not the backup jobs that delete their own old copies: those say how many or how old
+    (45, 'deletes backups or switches off System Restore', (
+        Line(r'wb~~admin', r'delete\s+(?:systemstate~~backup|back~~up|cata~~log)', but=r'-keepversions:\s?[1-9]'), R(r'\bdisable-computer~~restore\b(?!["\'])'),
+        N(r'vss~~admin', LINE, r'resize\s+shadow~~storage', LINE, r'maxsize=\s?(?:\d{1,3}mb|[1-4]%|[12]gb)'), R(r'srremoverestore~~point'), N(WRITE, L, r'\bdisable~~sr\b[^\n]{0,30}?\b1\b', first=1),
+        Line(r'\*\.(?:v~~bk|v~~ib|vh~~dx?)\b', r'[|{]', r'remove-item|\bdel\b|\.delete\(', but=r'adddays\(\s*-[1-9]|-skip(?:last)?\s+[1-9]'),
+        both(r'disk~~shadow', r'delete\s+shad~~ows\s+(?:all|oldest)'),
+        both(r'win32_shadow~~copy(?![\s\S]{0,200}?\bid\b["\']?\s{0,5}-eq\b)', r'\bremove-cim~~instance\b'), R(r'\brea~~gentc(?:\.exe)?["\']?\s+/dis~~able'),
+        N(STOPS, L, BACKUPS + r')\b', L, BACKUPS + r'|back~~up)\b', first=1), N(BACKUPS + r')\b', L, BACKUPS + r'|back~~up)\b', L, STOPS))),
+    (45, 'reads saved Windows passwords', (
+        R(r'\.retrieve~~password\(|vault~~cmd(?:\.exe)?["\']?\s+/list~~creds'), both(r'credentials\.password~~vault', r'\.retrieve~~all\('),
+        R(r'\bmimi~~katz\b|\bsekur~~lsa\b|\blsa~~dump\b|\bntds~~\.dit\b|globalroot[^\n]{0,80}\\config\\(?:s~~am|sec~~urity)\b'),
+        R(r'\bproc~~dump(?:64)?(?:\.exe)?["\']?\s[^\n]{0,80}\bls~~ass\b'), N(r'\bntds~~util\b', LINE, r'\bifm\b'),
+        N(r'\breg(?:\.exe)?["\']?\s+save\s', LINE, r'(?:hklm|hkey_local_machine)\\(?:s~~am|sec~~urity)\b', first=1),
+        N(r'com~~svcs(?:\.dll)?', LINE, r'mini~~dump|#24\b|#\+?0*24\b'), R(r'minidumpwrite~~dump'),
+        N(r'netsh', L, r'wlan\s+show\s+pro~~file', L, r'key\s*=\s*cl~~ear'),
+        N(COPIES, L, r'\\microsoft\\(?:prot~~ect|creden~~tials|va~~ult)\b', first=1))),
+    (25, 'copies browser cookies or game logins', (
+        N(COPIES + r'|robocopy|\bfile\]::open', L, r'network\\cook~~ies|\\config\\login~~users\.vdf|tele~~gram desktop\\tda~~ta|cook~~ies\.sqlite', first=1),)),
+    (25, 'opens your own browser profile to other programs (debugging port)', near(300, r'--remote-debugging-~~p(?:ort|ipe)\b', r'\\user data\b')),
+    (45, 'puts an extension into the shortcuts of the browser', N(r'\.arg~~uments\s*=', LINE, r'--load-exten~~sion\b')),
+    (25, 'reads crypto wallets', (R(WALLET),)),
+    (25, 'collects keys and sends them away', both(SECRET, SEND) + (
+        # tokens of developer tools are in files that every release script writes: only when that file itself is sent
+        Line(r'-in~~file\s|upload~~file\(|-body\s{1,5}\(?(?:get-content|gc|cat|type)\s', TOKENS, end=r'[\n;|]'), N(r'\bcurl\b', L, r'@["\']?', (200, 'url'), TOKENS),
+        N(TOKENS, (400, 'any'), r'(?:-in~~file\s{1,5}|upload~~file\([^\n;]{0,100}?,\s{0,5})["\']?\$_'))),
+    (25, 'asks for a password and sends it away', (
+        N(r'promptfor~~credential|get-cred~~ential', ALL, r'networkcred~~ential[^\n]{0,80}?\)\.pass~~word', ALL, SEND),
+        N(r'promptfor~~credential|get-cred~~ential', ALL, SEND, (400, 'any'), r'networkcred~~ential[^\n]{0,80}?\)\.pass~~word'))),
+    (25, 'watches the clipboard for wallet addresses', N(r'get-clip~~board|clipboard\]::gettext', ALL, r'bc1|\[13\]\[|0x\)?\[a-f', ALL, r'set-clip~~board|clipboard\]::settext')),
+    (45, 'loads a program into memory', (
+        R(r'current~~domain\.load\s*\(\s*[$(\[]|\.load\s*\(\s*\[byte\[\]\]'),
+        Same(r'(\$\w{1,40})\s*=\s*\[(?:system\.)?reflection\.assem~~bly\]\s*[;\n]', 2000, r'(\$\w{1,40})::(?:lo~~ad|["\']lo~~ad["\'])\s*\('),
+        Same(r'(\$\w{1,40})\s*=\s*\[(?:system\.)?appdomain\]::current~~domain\s*[;\n]', 2000, r'(\$\w{1,40})\.lo~~ad\s*\(\s*[$(\[]'),
+        R(r'\.getmethods?\(\s*+["\']lo~~ad["\']\s*+,\s*+\[type\[\]\]\s*+@?\(?\s*+@?\(?\s*+\[byte\[\]\]'),
+        both(WINAPI, WINAPI2),
+        N(r'getdelegatefor~~functionpointer', ALL, r'marshal\]::co~~py'))),
+    (25, 'adds an administrator', (
+        N(r'add-localgroup~~member', LINE, ADMINS), N(ADMINS, LINE, r'add-localgroup~~member'),
+        N(r'get-localgroup\b[^\n]{0,40}?\bs-1-5-32-544\b', (300, 'any'), r'add-localgroup~~member\b'),
+        N(r'winnt://[^"\'\n]{0,60}(?:' + ADMINS + '),group', (400, 'any'), r'\.ad~~d\('),
+        N(r'\bnet1?(?:\.exe)?\s+local~~group\s+["\']?(?:' + REMOTE + ')', LINE, r'/ad~~d'),
+        R(r'enable-local~~user\s+(?:-name\s+)?["\']?gu~~est\b'))),
+    # (something has to be written: a list of the start-up entries and an uninstaller have the same words)
+    (25, 'makes a hidden script, or a program in a folder that any program can write to, start with Windows', near(300, RUNKEY, WRITE, POOR) + (
+        N(r'copy-item|\bcopy\b|\bcp\b|out-file|set-content|writeall|createshort~~cut\(', L, r'start menu\\programs\\start~~up\\[^"\'\n]{1,100}\.(?:vbs|vbe|js|jse|bat|cmd|ps1|hta|exe|lnk|scr)\b|'
+          r'getfolderpath\(["\']start~~up["\']\)[^\n;]{0,60}?\.(?:vbs|vbe|js|jse|bat|cmd|ps1|hta|exe|scr)\b', first=1),
+        N(r'getfolderpath\(["\']start~~up["\']\)', (400, 'any'), POOR),
+        N(r'schedule\.ser~~vice', ALL, r'\.newtask~~\(', ALL, r'-w[a-z]*\s{1,5}["\']?h[i\b]|' + LOOSE),
+        N(r'new-ser~~vice|\bsc(?:\.exe)?\s+cre~~ate\s', L, POOR + r'|\$env:programdata\\[^\s"\']{1,200}\.exe'),
+        N(r'register-scheduled~~task|new-scheduledtask~~action|sch~~tasks(?:\.exe)?\s+/cre~~ate', L, POOR))),
+    (45, 'hides a start-up in WMI', (
+        Every(r'__event~~filter', r'commandline~~eventconsumer|activescript~~eventconsumer', r'set-wmi~~instance|new-cim~~instance|\.put\(|\.createinstance|invoke-(?:wmi|cim)~~method|register-(?:wmi|cim)'),
+        R(r'(?:set-wmi~~instance|new-cim~~instance)\b[^\n;]{0,200}?(?:commandline|activescript)~~eventconsumer'))),
+    (25, 'changes what Windows runs at sign-in', (
+        N(r'(?:set|new)-item~~property|\breg(?:\.exe)?\s+add', L, r'currentversion\\{1,2}win~~logon', L, r'\b(?:user~~init|sh~~ell)\b', first=1),
+        N(r'(?:set|new)-item~~property|\breg(?:\.exe)?\s+add', L, r'image file exec~~ution options', L, r'debug~~ger|monitor~~process', first=1))),
+    (45, 'gets around the administrator prompt', (
+        R(r'(?:ms-set~~tings|mscfile|exefile)\\{1,2}sh~~ell\\{1,2}open\\{1,2}command|ms-set~~tings\\{1,2}curver\b'),
+        # Windows' own clean-up task runs with full rights and takes its folder from this value of the user
+        N(WRITE, L, r'\\env~~ironment["\']?\s[^\n]{0,60}?(?<![:$%])\bwin~~dir\b', first=1), R(r'3e5fc7f9-9a51-4367-9063-a120244f~~bec7|\belevation:admin~~istrator!new:'))),
+    (25, 'opens Remote Desktop or installs remote control silently', (R(r'fdenyts~~connections\b[^\n]{0,30}?\b0\b|setallowts~~connections\s*\(\s*1'),)),
+    (45, 'stops or deletes the Windows event logs', (
+        N(STOPS + r'|\bsc(?:\.exe)?\s+stop\b', LINE, r'\bevent~~log\b', first=1), N(r'remove-item|\bdel\b|\berase\b', LINE, r'\\(?:system32|sysnative)\\{1,2}winevt\\{1,2}logs', first=1))),
+    (25, 'switches off or wipes the record of what happened', (
+        N(r'\baudit~~pol(?:\.exe)?["\']?\s', LINE, r'/clear\b|/success:disable|/failure:disable'), N(r'\bfsutil(?:\.exe)?\s', LINE, r'dele~~tejournal'))),
+    (25, 'wipes the PowerShell history', (
+        N(r'remove-item|\bdel\b|\brm\b|clear-content', LINE, r'historysave~~path|consolehost_his~~tory', first=1), R(r'historysave~~style\s+["\']?savenothing'))),
+    (25, 'sets Windows to start in safe mode', N(r'\bbcd~~edit(?:\.exe)?["\']?\s+/set\b', LINE, r'\bsafe~~boot\b')),
+    (45, 'encrypts files one after another', (
+        N(FILES, ALL, r'createenc~~ryptor|protected~~data\]::protect', ALL, r'remove-item|\.delete\(|move-item|rename-item', first=1),
+        # written back to the file it was read from (a backup writes to another one)
+        Same(r'readallbytes\(\s*(\$[\w.]{1,60})\s*\)', 1500, r'writeallbytes\(\s*(\$[\w.]{1,60})\s*,', FILES, r'createenc~~ryptor|protected~~data\]::protect'),
+        N(FILES, ALL, r'rename-item|move-item|\.moveto\(|::move\(', LINE, r'["\'.](?:loc~~ked|enc~~rypted|cry~~pt|cry~~pted|en~~c)["\']', first=2))),
+    (45, 'leaves a ransom note', near(2000, r'(?:files?|network|data|documents|systems?|computers?|servers?)\s(?:have\sbeen|has\sbeen|are|is|were)\s(?:\w+\s){0,2}enc~~rypted',
+        r'bit~~coin|mon~~ero|\.on~~ion\b|dec~~ryptor|tor bro~~wser|\bpay(?:ment)?\b|contact\sus\b|\bran~~som|\bbuy\s(?:the|your|our)\s(?:\w+\s)?key\b')),
+    (25, 'overwrites free space, wipes or locks a disk', (
+        R(r'\bcip~~her(?:\.exe)?\s+/w:'), R(r'manage-b~~de(?:\.exe)?["\']?\s+-force~~recovery'), R(r'\bclear-di~~sk\b[^\n]{0,120}?-removed~~ata'),
+        Line(r'get-(?:partition|disk|volume)\s*\|', r'format-vol~~ume|clear-di~~sk', but=r'partitionstyle\s+-eq\s+["\']?raw\b'))),
+    (45, 'records the keyboard', near(600, r'getasynckey~~state', KEYS + r'|add-content|appendall') + (
+        N(r'getasynckey~~state\(\s*\$', (200, 'any'), r'-32767|0x8001'),
+        N(r'setwindows~~hookex', ALL, r'key~~board_ll|\b13\b'), N(r'key~~board_ll', ALL, r'setwindows~~hookex'))),
+    (25, 'records the keyboard', R(r'getasynckey~~state')),
+    (25, 'takes pictures of the screen and sends them', both(r'copyfrom~~screen', SEND)),
+    (25, 'takes pictures of the screen in a loop', Every(SHOTS, PAUSE)),
+    (25, 'opens the camera or the microphone', (R(r'capcreatecapture~~window'), N(r'mcisend~~string', ALL, r'\brecord\b'))),
+    (45, 'takes commands over the network (remote shell)', (
+        # (cmd /c with what came over the network, not with a command of the script itself)
+        N(r'sockets\.tcp~~(?:client|listener)|sockets\.sock~~et|sockets\.udp~~client|clientweb~~socket|named~~pipe(?:client|server)stream', ALL, r'getstream|accept~~tcpclient|\.receive\(|streamreader', ALL,
+          IEX + r'|\bcmd(?:\.exe)?["\']?\s{0,20}/c\s{0,20}["\']?\s{0,5}[$(]|redirectstandard~~input'),
+        N(r'clientweb~~socket', ALL, IEX), both(r'redirectstandard~~input\s*=\s*\$true', r'sockets\.tcp~~client|sockets\.sock~~et'),
+        N(r'\bngr~~ok(?:\.exe)?\b', LINE, r'\btcp\s+(?:3389|5985|445|22)\b'),
+        N(r'\bssh(?:\.exe)?["\']?(?=\s)', L, r'\s-r\s?(?:\S{1,60}:)?\d{1,5}:[\w.]{1,60}:(?:3389|5985|445|22)\b', first=1),
+        N(r'\b(?:nc~~at|nc|nc64|power~~cat)(?:\.exe)?["\']?(?=\s)', LINE, r'\s-(?:e|-exec|ep)\s+["\']?(?:cmd|power~~shell|pwsh)', first=1))),
+    (45, 'asks a server for commands again and again', (
+        N(r'while\s*\(\s*(?:\$true|1|\$\w+)\s*\)|for\s*\(\s*;\s*;', (1500, 'any'), E._DL, (400, 'any'), IEX + r'|\bcmd(?:\.exe)?\s*/c\s+["\']?\$', (1500, 'any'), PAUSE),)),
+    (25, 'mines crypto money', R(r'stra~~tum\+(?:tcp|ssl)://|\bxm~~rig\b|--donate-~~level\b|--algo[\s=]{1,3}["\']?(?:rx/|cn/|random~~x)')),
+    (25, 'runs text it fetched from the internet', (
+        N(E._DL + r'|getstring~~async|getresponse~~stream|resolve-dns~~name[^\n]{0,80}?\btxt\b', (300, 'any'), IEX, first=1),
+        N(IEX, (120, 'line'), r'(?:' + E._DL + r'|getstring~~async|getresponse~~stream)[^|\n]{0,300}'))),
+    (25, 'downloads a file and opens it', Same(
+        r'(?:-outfile|-destination|\s-o|start-bits~~transfer\s+[^\s-]\S{0,300}\s|download~~file\([^\n,]{1,200},|writeall~~bytes\()' + VARIABLE, 400,
+        r'(?:(?:invoke-item|\bii\b|start-pro~~cess["\']?|\bsaps\b|process\]::start\(|' + AMP + r'|\bcmd(?:\.exe)?\s+/c|\brundll32(?:\.exe)?|msi~~exec(?:\.exe)?\s+/\w+)\s*(?:-filepath\s+)?["\']?|commandline["\']?\s*=\s*["\']?)(\$\w{1,40})\b')),
+    (25, 'downloads an archive, unpacks it and runs a program out of it', (
+        N(E._DL_ANY, A, r'expand-arc~~hive|extractto~~directory|\btar(?:\.exe)?\s+-x', A, r'(?:start-pro~~cess["\']?|' + AMP + r')\s*(?:-filepath\s+)?["\']?' + E._LOOSE + r'\.exe\b', first=1),)),
+    (25, 'hides which command it runs', (
+        R(r'[&.]\s*+(?:\(\s*+){0,2}(?:(?:gc~~m|get-com~~mand|gal|get-al~~ias)\s++["\']?[\w-]*|(?:gi|gci|get-item|get-childitem)\s++["\']?(?:alias|function):[\w-]*)[*?]'),)),
+    (25, 'runs text it decoded', (
+        N(r'-bx~~or\b', (400, 'any'), IEX),)),
+]
+
+# One sign of these rules of engine.py is enough in code that runs
+SINGLE = tuple(E.SCRIPT_RULES[i][1] for i in (2, 4, 6, 7, 8, 12, 13, 14, 15)) + ('the disguise hides commands',)
+# How the code was handed over or written, not what it does
+FORM = E.FORM_ONLY | {E.SCRIPT_RULES[10][1]}
+# Whoever set a trusted launcher does not hear about these from it when they are Medium; everything else is always told
+DOWNLOADS = {why for pts, why, _ in RULES if 'download' in why or 'fetched' in why}
+STARTS = next(why for pts, why, _ in RULES if 'start with Windows' in why)
+EVERYDAY = DOWNLOADS | {STARTS} | {E.SCRIPT_RULES[i][1] for i in (0, 1, 3, 10)}
+SERIOUS = {why for pts, why, _ in RULES} - EVERYDAY
+WINDOW, LAP, MOST = 100_000, 4_000, 4_000_000           # letters rated at a time; shared by two; of one text
+SHELL_ENDINGS = ('ps1', 'psm1', 'bat', 'cmd')
+
+# The short names PowerShell has built in, for the commands that RULES look for
+SHORT = {short: name for name, names in {
+    'add-localgroupmember': 'algm', 'clear-content': 'clc', 'copy-item': 'cpi cp', 'get-childitem': 'ls dir', 'get-clipboard': 'gcb', 'invoke-cimmethod': 'icim',
+    'invoke-wmimethod': 'iwmi', 'move-item': 'mi mv move', 'new-ciminstance': 'ncim', 'new-item': 'ni', 'remove-ciminstance': 'rcim', 'remove-item': 'ri rm del erase',
+    'rename-item': 'rni ren', 'set-clipboard': 'scb', 'set-item': 'si', 'set-itemproperty': 'sp', 'set-wmiinstance': 'swmi', 'start-process': 'saps start',
+    'start-sleep': 'sleep', 'stop-process': 'spps kill', 'stop-service': 'spsv'}.items() for short in names.split()}
+_SHORT = re.compile(r'((?:^|[;|{(&=]|\bdo\b) ?)(' + '|'.join(sorted(SHORT, key=len, reverse=True)) + r')(?= [^\s=]|[;|)}\n]|\Z)', re.M)
+_NOTHING = re.compile(r'^[ \t]*(?:(?:#|@?rem\b|::)[^\n]*)?(?:\n|\Z)', re.M | re.I)          # a line with only a comment, or with nothing
+_GOES_ON = re.compile(r'[`^][ \t]*\n[ \t]*|(?<=\|)[ \t]*\n[ \t]*|[ \t]{2,}')                  # a line that the next one belongs to; blanks
+_UNTIDY = re.compile(r'<#|^[ \t]*(?:#|@?rem\b|::)|[`^][ \t]*\n', re.M | re.I)
+_SET = re.compile(r'(?:^|[\n;{(]) ?(\$\w{1,40}) ?= ?(?:"([^"\n]{3,250})"|\'([^\'\n]{3,250})\')(?= ?(?:[\n;})]|$))')
+_GLUED = re.compile(r'(?=(?:https?|ftp)://)(?<=[^\s"\']{200})')
+
+
+def _end(steps):
+    """What a generator returns when it is run in one go."""
+    while True:
+        try:
+            next(steps)
+        except StopIteration as e:
+            return e.value
+
+
+def tidy(text):
+    """A copy of a text without comments and with the lines joined that the shell reads as one, so that neither can keep apart
+    what the rules look for close together. In steps: of a long text, comments before it is cut into pieces."""
+    first, *rest = text.split('<#')
+    text, out, i = first + ''.join([' ' + x.partition('#>')[2] for x in rest]), [], 0
+    yield
+    while i < len(text):
+        end = text.rfind('\n', i, i + 2 * WINDOW) + 1 or i + 2 * WINDOW
+        out.append(_GOES_ON.sub(' ', _NOTHING.sub('', text[i:end])))
+        i = end
+        yield
+    return ''.join(out)
+
+
+def _filled(t):
+    """The text with $name written out where the text gives it one value, a string. Not without end: a short text can ask for
+    a very long one."""
+    values, room = {}, [20_000]
+    for name, a, b in _SET.findall(t):
+        values.setdefault(name, set()).add(a or b)
+    values = {name: v.pop() for name, v in values.items() if len(v) == 1}
+
+    def put(m):
+        v = values.get(m[0], m[0])
+        room[0] -= len(v)
+        return v if room[0] > 0 else m[0]
+    return re.sub(r'\$\w{1,40}\b(?! ?=(?!=))', put, t) if values else t
+
+
+def pieces(text):
+    """The text in pieces that overlap and start with a line where they can (some rules ask what a line starts with). Of a very
+    long one the first and the last part: whoever pads code to get it past a limit puts the code at one of the ends."""
+    if len(text) > MOST:
+        text = text[:MOST // 2] + '\n' + text[-MOST // 2:]
+    i = 0
+    while True:
+        yield text[i:i + WINDOW]
+        if i + WINDOW >= len(text):
+            return
+        i += WINDOW - LAP
+        i = text.rfind('\n', i - LAP // 2, i) + 1 or i
+
+
+def _signing(text):
+    """signs(), as a generator that stops after each way to read the text."""
+    t = text.lower()
+    texts = [t]
+    for x in dict.fromkeys([_GOES_ON.sub(' ', t)] + ([_end(tidy(t))] if '<#' in t else [])):       # (a string can hold a '<#', too)
+        x = _SHORT.sub(lambda m: m[1] + SHORT[m[2]], x)
+        plain = x.replace('^', '').replace('""', '').replace('`', '')
+        texts += [plain, E.unbuild_strings(x), _filled(plain)]
+    hits = set()
+    for x in dict.fromkeys(texts):
+        yield
+        seen = {}
+        hits |= {i for i, rule in enumerate(RULES) if i not in hits and E.rule_hit(rule[2], x, seen)}
+    return [RULES[i][:2] for i in sorted(hits)]
+
+
+def signs(text):
+    """[(points, reason)] of RULES in a text: as it is written, and as the shell reads it."""
+    return _end(_signing(text))
+
+
+def add_signs(r, *texts):
+    """Adds the signs in the texts to a result that the rules of engine.py have rated already."""
+    for text in texts:
+        for part in pieces(text):
+            for pts, why in signs(part):
+                E.add(r, pts, why)
+    once(r)
+
+
+def once(r):
+    """Counts one act once in a result, however many rules saw it: a download that is run, a hidden script that is set to start
+    with Windows, and the disguise of a text that was read in several ways."""
+    why = [x[1] for x in r['reasons']]
+    drop = set()
+    fetched = [x for x in (E.SCRIPT_RULES[0][1], *(x[1] for x in RULES if x[1] in DOWNLOADS)) if x in why]
+    if fetched:
+        drop |= {*fetched[1:], E.DOWNLOAD_AND_STARTS[1]}
+    if STARTS in why:
+        drop |= {E.SCRIPT_RULES[3][1], E.SCRIPT_RULES[1][1]}
+    for start in ('heavily disguised code', 'the disguise hides commands'):
+        same = sorted((x[0], len(x[1]), x[1]) for x in r['reasons'] if x[1].startswith(start))
+        drop |= {x[2] for x in same[:-1]}
+    r['reasons'][:] = [x for x in r['reasons'] if x[1] not in drop]
+
+
+def is_form(reason):
+    """Whether a reason only says how code was written or started, and not what it does."""
+    return reason in FORM or reason.startswith('heavily disguised code')
+
+
+def _told(r):
+    """(level, [(points, reason)]) of a result that is worth telling, the strongest reason first, or None."""
+    once(r)
+    why = sorted(((p, t) for p, t, _ in r['reasons'] if p > 0 and not is_form(t)), key=lambda x: -x[0])
+    points = sum(p for p, _ in why)
+    if points < 20 and not any(t.startswith(SINGLE) for _, t in why):
+        return None
+    return ('high' if points >= 45 else 'medium'), why
+
+
+def _analyze(r, part):
+    """E.analyze_command. One of its patterns looks at the rest of a word again for each address in it, so a word made of
+    addresses only is cut."""
+    E.analyze_command(r, _GLUED.sub(' ', part) if part.count('://') > 200 else part)
+
+
+def rating(text):
+    """rate(), as a generator that stops after each piece of a long text, so that its caller can do something else in between."""
+    text = (E.V.unpacked(text) or text).replace('\r', '\n')
+    while '\n\n' in text:                                               # (many times faster than a pattern)
+        text = text.replace('\n\n', '\n')
+    r = E.new_result('process')
+    yield
+    clean = (yield from tidy(text)) if _UNTIDY.search(text) or ' ' * 200 in text else text
+    for whole in dict.fromkeys((text, clean)):
+        for part in pieces(whole):
+            _analyze(r, part)
+            for pts, why in (yield from _signing(part)):
+                E.add(r, pts, why)
+            yield
+    if any(x[1] == E.SCRIPT_RULES[14][1] for x in r['reasons']):
+        # A program loaded from a file that the text names: that one is checked as a file (loaded_files)
+        named = sum(bool(path) and shut and path.lower().endswith(('.dll', '.exe')) for path, shut in _named(text, 'c:\\', {}))
+        if named and named == text.lower().count('assembly]::load'):
+            r['reasons'] = [x for x in r['reasons'] if x[1] != E.SCRIPT_RULES[14][1]]
+    return _told(r)
+
+
+def rate(text):
+    """(level, [(points, reason)]) of code that does harm, the strongest reason first, or None for all other code."""
+    return _end(rating(text))
+
+
+def rate_file(path, ending, data, sha=''):
+    """The result for a script file that was started. ending: what it is run as, whatever its name says; several joined by '+'
+    when it is read as more than one kind. sha: the SHA-256 of the whole file when data is only a part of it."""
+    r, ctx = E.file_result(path, len(data)), E.new_ctx(seconds=20)
+    r['kind'], r['sha256'], name = 'script', sha or hashlib.sha256(data).hexdigest(), r['name']
+    full, endings = E.get_text(data, len(data)), ending.split('+')
+    texts = [full, E.narrow_text(data, full, len(data))]
+    if data[:2] in (b'\xff\xfe', b'\xfe\xff') and {'bat', 'cmd'} & set(endings):                # (cmd.exe does not know this mark)
+        texts.append(data[2:].replace(b'\0', b'').decode('latin1').lower())
+    shell = bool({*SHELL_ENDINGS} & set(endings))
+    if shell:
+        texts += [_end(tidy(x)) for x in texts if _UNTIDY.search(x) or ' ' * 200 in x]
+    for text in dict.fromkeys(x for x in texts if x):
+        parts = [text[i:i + WINDOW] for i in range(0, max(len(text) - LAP, 1), WINDOW - LAP)]
+        for part in parts[:1] + parts[:0:-1]:                           # the last ones next: padding is put in front of the code
+            if E.out_of_time(ctx):
+                E.incomplete(r, 'not all of the script code in this file was checked (time limit)')
+                break
+            for x in endings:
+                r['name'] = 'x.' + x                                    # (the rules ask what kind of script it is)
+                E.analyze_script(r, part.encode('utf-8', 'surrogatepass'), r['name'], ctx)
+            if shell:
+                add_signs(r, part)
+    r['name'] = name
+    once(r)
+    E.ioc_checks(r, path)
+    E.finalize(r)
+    E.apply_allow(r)
+    return r
+
+
+# A program that is loaded into memory from a file with a name: Load([IO.File]::ReadAllBytes("...")), LoadFile("..."), LoadFrom("...")
+_LOADED = re.compile(r'''assembly\]::(?:load\s*+\(\s*+\[(?:system\.)?io\.file\]::readallbytes|(?:unsafe)?load(?:file|from))\s*+\(\s*+'''
+                     r'''(?:\(?+\s*+(?:join-path\s++)?["']?(\$\w+(?::\w+)?|\$\{env:[\w()]+\})["']?(?:\s*+[+,]\s*+|\s++))?["']([^"'\n]{1,300})["']((?:\s*+\)){2})?''', re.I)
+_FOLDERS = {'temp', 'tmp', 'appdata', 'localappdata', 'programdata', 'public', 'userprofile', 'programfiles', 'programfiles(x86)', 'windir', 'systemroot', 'systemdrive'}
+
+
+def _named(text, folder, env):
+    """(the full path or '', whether the call ends right behind the name) for each program that a text loads into memory by the name
+    of its file. Without env only what stands where: the folders that Windows names are taken as known."""
+    known = {k.lower(): v for k, v in env.items()} if env else dict.fromkeys(_FOLDERS, 'c:\\x')
+
+    def folder_of(m):
+        name = m[1].strip('{}').lower()
+        return (folder if name == 'psscriptroot' else known.get(name[4:], '') if name[:4] == 'env:' and name[4:] in _FOLDERS else '') or '?'
+    for m in _LOADED.finditer(text):
+        path = (m[1] + '\\' if m[1] else '') + m[2]
+        path = re.sub(r'\$(\{env:[\w()]+\}|\w+(?::\w+)?)', folder_of, path, flags=re.I).replace('/', '\\')
+        if path[:1] == '.' and env and folder:
+            path = folder + '\\' + path
+        yield os.path.normpath(path) if re.fullmatch(r'[a-z]:\\[^:*?"<>|]{1,400}', path, re.I) else '', bool(m[3])
+
+
+def loaded_files(text, folder='', env=None):
+    """The full paths of the files on this PC that a text loads into memory as programs, as far as their names can be worked out:
+    written out, next to the script (folder), or in one of the usual folders (env, else those of Ellis). Opens nothing."""
+    paths = [path for path, _ in _named(text, folder, env or os.environ) if path]
+    return list({x.lower(): x for x in paths}.values())[:20]
+
+
+# Words that name a password or a key. (Each begins with plain letters: so the search for them is quick.)
+_KEY = (r'(?:pass(?:word|wd|wort|phrase|code|(?<![a-z0-9]pass)(?![a-z]))|pw(?<![a-z0-9]pw)d?(?![a-z])|secret|token(?<!publickeytoken)|'
+        + '|'.join(x + '[_-]?key' for x in 'api access account private auth master encryption subscription signing shared'.split()) + ')')
+# What is no secret: a variable, a path, an address, a word of the language
+_PLAIN = (r'''(?!\$(?:[\w:{}.]{1,80}|\([^"'\s]{1,80}\))["']|%(?:\w{1,40}%|~?\d)|[a-z]:[\\/]|\.{1,2}[\\/]|~[\\/]|\w{2,12}://|'''
+          r'''(?:true|false|null|none|nil|undefined|str|string|securestring)(?![^\s"',;)}\]]))''')
+
+
+def _quoted(q, group):
+    """In quotes: one word, or a short phrase without signs of code; when the quote does not end, its first word."""
+    return (rf'''[\\`]{{0,2}}{q}{_PLAIN}(?P<{group}>[^\s{q}]{{1,300}}+(?={q}|\Z)|[^{q}\n$(){{}}|;&<>]{{1,100}}+(?={q}|\Z)|'''
+            rf'''[^\s"'`;,|&<>(){{}}\]+][^\s{q}]{{0,299}}+)''')
+
+
+_QUOTED = '(?:' + _quoted('"', 'a') + '|' + _quoted("'", 'b') + r'|""(?P<c>[^\s"]{1,300}+)(?=""))'
+# Without quotes: a single word that is no option and no call (or a key in base64, which can start like a path)
+_BARE = _PLAIN + r'''(?P<x>[^\s"'`;,|&<>(){}$%@\[\]/\\-][^\s"'`;,|&<>(){}]{0,300}+|/[\w+/]{15,300}+={0,2})'''
+_VALUE = '(?:' + _QUOTED + '|' + _BARE + ')'
+# password = x, "password": "x", DB_PASSWORD=x, ?token=x, <password>x, key="password" value="x"
+_KEYED = re.compile(_KEY + r'''\w{0,12}+(?P<shut>[\\`]{0,2}["']{1,2})?\]?(?:\s{0,3}(?::?={1,3}>?|:(?!:)|-[ci]?eq\b)|(?P<tag>>)|\s{1,5}value\s{0,3}=)(?P<gap>\s{0,3})''' + _VALUE)
+_VARIABLE, _CALL = re.compile(r'\$(?:\{(?:\w{1,20}:)?|\w{1,20}:)\Z'), re.compile(r'[\w.]{1,60}+\(')
+# Only the last group is the secret. These read a copy in small letters
+_SECRETS = [re.compile(x) for x in (
+    # -Password x, --token x, -pw x, setx API_KEY x, .Add("X-Api-Key", "x"), sshpass -p x, schtasks ... /rp x
+    r'-(?<![\w-]-)-?[\w-]{0,30}?' + _KEY + r'''\w{0,3}+["']?\s{1,5}''' + _VALUE,
+    r'''setx\s{1,5}["']?[\w-]{0,30}?''' + _KEY + r'''\w{0,12}+["']?\s{1,5}''' + _VALUE,
+    r'''(?:\.add|header)\(\s{0,3}["'][\w-]{0,40}?''' + _KEY + r'''\w{0,12}+["']\s{0,3},\s{0,3}''' + _QUOTED,
+    r'(?:sshpass\s{1,5}-p|/rp(?<=\s/rp))\s{1,5}' + _VALUE,
+    r'''convertto-securestring["']?[ \t]{1,5}(?:-(?:string|asplaintext|force)[ \t]{1,5}){0,3}''' + _VALUE,
+    r'''networkcredential\]?(?:::new)?\(\s{0,5}["'][^"'\n]{0,100}["']\s{0,5},\s{0,5}''' + _QUOTED,
+    r'''net1?(?:\.exe)?["']?\s{1,5}user\s{1,5}["']?[^\s"'/|&;<>]{1,64}["']?\s{1,5}(?![/*|&;<>])''' + _VALUE,
+    r'''-(?<=\s-)(?:u|-user|-proxy-user)(?![\w-])[\s=]{0,3}["']?[^\s:"'$/\\]{1,64}:(?!\d{1,6}\b)(?P<x>[^\s"'$/\\][^\s"']{0,200}+)''',
+    r'''authorization[\\`]{0,2}["']?\]?\s{0,3}[:=,]\s{0,3}[\\`]{0,2}["']?(?:(?:basic|bearer|token|digest|negotiate|apikey)\s{1,3})?+''' + _BARE,
+    r'''(?:bearer|basic)\s{1,3}(?=[^\s"']{0,200}?(?:\d|=|[._]\w))(?P<x>[\w.~+/=-]{12,3000}+)''',
+    r'''[?&](?:key|sig|signature|code|auth|credential|x-(?:amz|goog)-\w{1,30})=(?P<x>[^\s&"'#$]{6,1000}+)''',
+    # user:password@ in an address, and the addresses that are a password themselves. Who gets the data stays to be seen
+    r'''://[^\s/:@"'$]{1,100}+:(?P<x>[^\s/@"'$]{1,200}+)(?=@)''', r'''://(?P<x>[^\s/:@"'$.]{20,200}+)(?=@)''',
+    r'disc~~ord(?:app)?\.com/api/(?:v\d{1,3}/)?webhooks/\d{1,25}/(?P<x>[\w-]{8,200}+)'.replace('~~', ''),
+    r'api\.tele~~gram\.org/(?:file/)?bot\d{1,20}:(?P<x>[\w-]{8,100}+)'.replace('~~', ''),
+    r'hooks\.slack\.com/\w{1,20}/\w{1,20}/\w{1,20}/(?P<x>[\w-]{8,100}+)',
+    r'-----begin [a-z ]{0,30}private key-----(?P<x>[\w+/=\s\\:,]{1,8000}+)')]
+_PIPED = re.compile(r'''["'](?P<x>[^"'\n]{1,300}+)["']\s{0,5}\|\s{0,5}\Z''')                      # 'x' | ConvertTo-SecureString
+# Tokens that show what they are (as written: capitals count)
+_SHAPES = re.compile(r'(?<![\w-])(?:gh[pousr]_|github_pat_|glpat-|xox[a-z]-|xapp-|AIza|AKIA|ASIA|eyJ|(?:npm_|pypi-|hf_|sk-|[rs]k_live_)(?=[\w-]{0,60}?[0-9A-Z]))'
+                     r'(?P<x>[\w-]{14,4000}+(?:\.[\w-]{1,4000}+){0,3})')
+
+
+def _key_values(t):
+    """Where the values of passwords and keys stand in a text in small letters."""
+    found, at, find = [], 0, _KEYED.search
+    while m := find(t, at):
+        kind, i = m.lastgroup, m.start()
+        at, start = m.end(), i
+        if kind == 'x' or m['tag']:
+            while i and i > start - 40 and (t[i - 1].isalnum() or t[i - 1] in '_.-'):                  # the start of the name
+                i -= 1
+            before = t[i - 1:i]
+            if m['tag'] and before != '<':
+                hide = False
+            else:                               # $token = Get-Token: without quotes that is a command. password = ask(): a call
+                hide = before != '$' and not (before in (':', '{') and _VARIABLE.search(t, max(i - 25, 0), i)) and not (
+                    m['gap'] and _CALL.match(t, m.start('x')))
+        elif m['shut']:
+            hide = True
+        else:                                   # 'password:' + $x + '...': that quote ends a text and starts none
+            line = t.rfind('\n', max(start - 300, 0), start) + 1
+            hide = not (line or start < 300) or not t.count("'" if kind == 'b' else '"', line, start) % 2
+        if hide:
+            found.append(m.span(kind))
+        else:
+            at = m.start(kind)
+    return found
+
+
+def hide_secrets(text):
+    """The text as it may be shown and written down: with "(hidden)" in place of passwords and tokens. Only ever one word (or a short
+    phrase in quotes) goes, so that nobody can hide code behind "password="."""
+    t = text.replace('\u0130', 'i').lower()                             # (the one letter that gets longer when it is made small)
+    found = _key_values(t) + [m.span('x') for m in _SHAPES.finditer(text)]
+    for rx in _SECRETS:
+        found += [m.span(m.lastgroup) for m in rx.finditer(t)]
+    for m in re.finditer('convertto-securestring', t):
+        if value := _PIPED.search(t, max(m.start() - 320, 0), m.start()):
+            found.append(value.span('x'))
+    out, at = [], 0
+    for a, b in sorted(found):
+        if a >= at:
+            out += [text[at:a], '(hidden)']
+        at = max(at, b)
+    return ''.join(out) + text[at:]
+
+
+def _place(text, rules, end):
+    """(start, end) of the harm that one of these rules finds in a text, the ends of a long one first, or None."""
+    parts = range(0, max(len(text) - LAP, 1), WINDOW - LAP)
+    for part in dict.fromkeys(x for pair in zip(parts, reversed(parts)) for x in pair):
+        t, seen = text[part:part + WINDOW].lower(), {}
+        for rx in rules:
+            if time.monotonic() > end:
+                return None
+            if E.rule_hit(rx, t, seen):
+                def border(low, high, there):                           # (halving: where it begins to be there)
+                    while high - low > 20 and time.monotonic() < end + 0.1:
+                        mid = (low + high) // 2
+                        low, high = (low, mid) if there(mid) else (mid, high)
+                    return high
+                stop = border(0, len(t), lambda i: E.rule_hit(rx, t[:i]))
+                start = stop - border(0, stop, lambda i: E.rule_hit(rx, t[stop - i:stop]))
+                return part + start, part + stop
+    return None
+
+
+def excerpt(text, most=1500, why=()):
+    """What the user is shown of a text: its beginning, or, when the harm is only further in, the part around it. why: the reasons that
+    rate() gave for the text, as they are or as (points, reason); with them it is found in a long text, too. Takes half a second at most
+    (many short searches: no other thread has to wait that long)."""
+    why = [x if isinstance(x, str) else x[1] for x in why]
+
+    def points(part):
+        r = E.new_result('process')
+        _analyze(r, part)
+        add_signs(r, part)
+        told = _told(r)
+        return sum(p for p, t in told[1] if not why or t in why[:1]) if told else 0
+    if len(text) <= most or points(text[:most]):
+        return text[:most]
+    end = time.monotonic() + 0.4
+    rules = [x for x in (*RULES, *E.SCRIPT_RULES, *E.COMMAND_RULES) if (x[1] in why if why else x[0] >= 20)]
+    place = _place(text, [x[2] for x in sorted(rules, key=lambda x: (why.index(x[1]) if why else 0, -x[0]))], end)
+    if not place:                               # only there once the disguise is undone
+        size = 10 * most
+        for i in range(0, len(text), size - most):
+            if time.monotonic() > end:
+                return text[:most]
+            if points(text[i:i + size]):
+                best = max((points(text[j:j + most // 2]) if time.monotonic() < end + 0.1 else 0, -j) for j in range(i, i + size, most // 4))
+                place = -best[1], most // 2 - best[1]
+                break
+        else:
+            return text[:most]
+    start, stop = place
+    line = text.find('\n', stop, stop + 60)                               # (to the end of that line, or a little more)
+    stop = line if line >= 0 else min(stop + 60, len(text))
+    front = max(start - most // 6, 0)                                   # some of what stands before it, from the start of a line
+    at = text.find('\n', front, start) + 1 or text.find(' ', front, start) + 1 or front
+    if stop - at <= most - 3:
+        return '...' * (at > 0) + text[at:at + most - 3]
+    half = most // 2 - 5                                                # far apart: how it begins and how it ends
+    return '...' * (at > 0) + text[at:at + half] + '\n...\n' + text[stop - half:stop]
+
+
+def shown(text, why=(), most=1500):
+    """excerpt() with passwords and tokens hidden: before the text is cut, or a cut could part "password=" from what comes after it."""
+    return excerpt(hide_secrets(text), most, why) if len(text) <= 5 * WINDOW else hide_secrets(excerpt(text, most, why))
+
+
+_PHRASES = (('ClickFix trick: ', ''), ('the disguise hides', 'is disguised, and the disguise hides'), ('heavily disguised code', 'is heavily disguised'),
+            ('HTML application', 'is an HTML application'), ('Windows script file', 'is a Windows script file'), ('encoded script', 'is an encoded script'),
+            ('registry file that', 'is a registry file that'), ('settings shortcut that', 'is a settings shortcut that'),
+            ('potentially unwanted', 'is potentially unwanted'), ('double extension', 'has a double extension'), ('long run of spaces', 'has a long run of spaces'),
+            ('name hides', 'has a name that hides'), ('not all of', 'could not be checked in full: not all of'), ('only the first', 'could not be checked in full: only the first'))
+
+
+def phrase(reason):
+    """A reason in words that fit behind "code that ..." and "a command that ..."."""
+    for start, words in _PHRASES:
+        if reason.startswith(start):
+            return words + reason[len(start):]
+    return reason if re.match(r'[a-z]+s\b', reason) else 'shows this sign: ' + reason

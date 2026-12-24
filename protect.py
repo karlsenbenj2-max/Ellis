@@ -4,6 +4,9 @@
 import os, re, sys, json, time, ctypes, struct, shutil, hashlib, threading, subprocess, datetime, collections
 from ctypes import wintypes
 import engine as E
+import coderules as C
+import pslog as PL
+import ransom
 import seal
 import syscheck as S
 import elevate as V
@@ -804,6 +807,48 @@ def _not_movable(path):
     return ''
 
 
+HELD_MSG = ('another program holds this file and does not let go. Ellis removes it as soon as it does. Until then, do not open the '
+            'file, and end the program that holds it (or restart the PC).')
+REMOVE_WAIT = 10.0              # seconds
+
+
+_held = set()                   # files that wait for such a program: each is only tried once at a time
+
+
+def _remove(path, folder, sha):
+    """Deletes a file that is safe in quarantine. False when Windows still waits for a program that holds the file: that can take as
+    long as the program likes, and neither the alarm nor the next scan must wait for it. It is then finished in the background."""
+    failed, lock, over, late = [], threading.Lock(), threading.Event(), []
+
+    def work():
+        try:
+            os.chmod(path, 0o666)
+            os.remove(path)
+        except BaseException as e:                      # (whatever it is, the caller hears of it)
+            failed.append(e)
+        with lock:
+            over.set()
+            if not late:
+                return
+        if failed:                                      # the file stays, so its copy goes, as when it fails at once
+            shutil.rmtree(folder, ignore_errors=True)
+            log_event('error', f'could not quarantine {path}: {failed[0]}')
+        else:
+            log_event('action', f'quarantined {path} -> {os.path.basename(folder)}')
+            restored_discard(sha)
+        _held.discard(path.lower())
+    threading.Thread(target=work, name='quarantine-remove', daemon=True).start()
+    over.wait(REMOVE_WAIT)
+    with lock:
+        if not over.is_set():
+            late.append(True)
+            _held.add(path.lower())
+            return False
+    if failed:
+        raise failed[0]
+    return True
+
+
 def quarantine(path, r=None):
     """Moves a file into quarantine. Returns (ok, message).
 
@@ -825,6 +870,8 @@ def quarantine(path, r=None):
         st = os.stat(path)
     except OSError as e:
         return False, f'could not quarantine: {e}'
+    if path.lower() in _held:
+        return False, HELD_MSG
     want = str((r or {}).get('sha256') or '').lower()
     h = hashlib.sha256()
     qid = datetime.datetime.now().strftime('%Y%m%d-%H%M%S-') + os.urandom(3).hex()
@@ -833,7 +880,7 @@ def quarantine(path, r=None):
     try:
         os.makedirs(d, exist_ok=True)
         part = os.path.join(d, UNFINISHED)
-        with open(path, 'rb') as fi, open(part, 'wb') as fo:
+        with E.open_shared(path) as fi, open(part, 'wb') as fo:
             while True:
                 c = fi.read(4 * E.MB)
                 if not c:
@@ -847,8 +894,8 @@ def quarantine(path, r=None):
         _patiently(lambda: os.rename(part, payload))
         zone = ''
         try:
-            with open(path + ':Zone.Identifier', encoding='utf-8', errors='replace') as f:
-                zone = f.read(4096)
+            with E.open_shared(path + ':Zone.Identifier') as f:
+                zone = f.read(4096).decode('utf-8', 'replace').replace('\r\n', '\n')
         except OSError:
             pass
         meta = {'id': qid, 'original_path': path, 'name': os.path.basename(path), 'size': st.st_size,
@@ -859,8 +906,9 @@ def quarantine(path, r=None):
         now = os.stat(path)
         if os.path.getsize(payload) != st.st_size or (now.st_size, now.st_mtime_ns) != (st.st_size, st.st_mtime_ns):
             raise _Changed()                    # written to while it was being copied: the copy may be incomplete
-        os.chmod(path, 0o666)
-        os.remove(path)
+        if not _remove(path, d, h.hexdigest()):
+            log_event('info', f'{path} is copied to quarantine -> {qid}; another program holds it, so it is removed when that lets go')
+            return False, HELD_MSG
     except _Changed:
         shutil.rmtree(d, ignore_errors=True)
         log_event('info', f'did not quarantine {path}: it changed after the scan')
@@ -1465,34 +1513,60 @@ def parse_notify(raw, root):
     return out
 
 
+CLOUD_ONLY = 0x440000                       # file attributes: reading it would download it
+
+
 class PartlyWorking(OSError):
     """A check did its work, but not for everything it should watch: shown in the status, never a reason to rest it."""
 
 
+def may_run_a_script(p):
+    """Whether this program may have been given a script file. A runtime can have any name: one in a place that any program can
+    write to, started with something behind it, is looked at more closely (S.runtime_of)."""
+    name = p['name'].lower()
+    return bool(p['cmd']) and (S.runs_files(name) or name not in S.SCRIPT_HOSTS and E.user_writable(p['path'])
+                               and re.search(r'[^\s"]"?\s+\S', p['cmd']) is not None)
+
+
+def bare(cmd):
+    """A command line for comparing. In its log PowerShell writes its own without the quotes and with single blanks."""
+    return re.sub(r'["\'\\\s]+', '', cmd[:20000]).lower()[:3000]
+
+
+# A script file a program was started with, as it was then. sha: of the whole file; p: the program; who: S.launcher of it; seen: what
+# this version is remembered by
+Script = collections.namedtuple('Script', 'path ending data sha p who seen')
+
+
 class CommandWatch(threading.Thread):
     """Notes how Windows' own tools are started (S.SCRIPT_HOSTS, and the programs whose name is often imitated). Many of
-    them are gone after 20 to 60 ms, long before the check of programs every 2 s, so this looks every 20 ms. A look
-    asks Windows only for the list of process numbers; just what is new is opened. Nothing is judged here: the monitor
+    them are gone after 10 to 60 ms, long before the check of programs every 2 s, so this looks every 10 ms. A look
+    asks Windows only for the list of process numbers (0.05 ms); just what is new is opened. Nothing is judged here: the monitor
     takes the notes with take()."""
 
-    LOOK = 0.02
+    LOOK = 0.01
     TRIES = 3                               # looks for a program that Windows is still setting up
     MAX = 2000                              # notes waiting to be taken
+    SEEN = 5000                             # process numbers whose last programs are remembered
 
-    def __init__(self, enabled, stop_ev):
+    def __init__(self, enabled, stop_ev, on_script=None):
+        """on_script: called at once with the facts of each program that may have been given a script file to run."""
         super().__init__(daemon=True, name='monitor-commands')
-        self.enabled, self.stop_ev = enabled, stop_ev
+        self.enabled, self.stop_ev, self.on_script = enabled, stop_ev, on_script
         self.pids = S.pid_list
         self.last, self.known, self.again = None, None, {}
         self.notes, self.lost, self.error = collections.deque(), 0, ''
+        self.seen = collections.OrderedDict()   # process number -> ((when it was born, its name), ...), of every program
 
     def run(self):
-        while not self.stop_ev.wait(self.LOOK if self.enabled() else 1.0):
+        while not self.stop_ev.is_set():
             try:
                 if self.enabled():
+                    time.sleep(self.LOOK)       # (exact; stop_ev.wait goes on at a tick of Windows' clock: 31 ms for 20)
                     self.look()
                 else:
                     self.known, self.again = None, {}
+                    self.stop_ev.wait(1.0)
                 self.error = ''
             except Exception as e:
                 self.error = f'{e.__class__.__name__}: {e}'[:200]
@@ -1512,10 +1586,17 @@ class CommandWatch(threading.Thread):
             if p is None:                       # already gone, or not Ellis's to look at
                 continue
             name = p['name'].lower()
-            host = name in S.SCRIPT_HOSTS
-            if (not name or (host and not p['cmd'])) and again.get(pid, 0) < self.TRIES:
+            host, runs = name in S.SCRIPT_HOSTS, S.runs_files(name)
+            if (not name or ((host or runs) and not p['cmd'])) and again.get(pid, 0) < self.TRIES:
                 self.again[pid] = again.get(pid, 0) + 1
-            elif not host and name not in S.SYS_HOME:
+                continue
+            self.seen[pid] = (*self.seen.pop(pid, ())[-3:], (p['born'] or 0, p['name']))
+            if len(self.seen) > self.SEEN:
+                self.seen.popitem(last=False)
+            # now: in a moment it may be gone, and its script with it. (A runtime can have any name: that is looked up later)
+            if self.on_script and may_run_a_script(p):
+                self.on_script(dict(S.proc_script(p), other=not runs))
+            if not host and name not in S.SYS_HOME:
                 continue
             elif len(self.notes) >= self.MAX:
                 self.lost += 1
@@ -1528,6 +1609,173 @@ class CommandWatch(threading.Thread):
         while self.notes:
             out.append(self.notes.popleft())
         return out
+
+
+class CodeWatch(threading.Thread):
+    """Reads the code PowerShell really runs from Windows' own record (pslog.py), wherever it came from: a file, a variable, the
+    internet. It is rated by its text alone, as a program can make up the rest of such an entry. Also reads how each PowerShell
+    was started, for the ones CommandWatch missed. Nothing is said here: the monitor takes what was found."""
+
+    WAIT, WORK, REST = 1.0, 0.2, 0.3        # seconds: at most for the next entry; of rating in one go; between two goes
+    KNOWN = 5000                            # texts whose rating is remembered: most come again and again
+    MAX = 1000                              # of each kind waiting to be taken
+    READ = 4096                             # entries read in one go: a program that writes thousands must not overwrite its own
+    SILENT = 60.0                           # seconds until a log that cannot be read is reported
+
+    def __init__(self, enabled, stop_ev):
+        super().__init__(daemon=True, name='monitor-code')
+        self.enabled, self.stop_ev = enabled, stop_ev
+        self.logs, self.joiner, self.backlog = [], PL.Joiner(), PL.Backlog()
+        self.known, self.forget = collections.OrderedDict(), False      # forget: set by the monitor when the rules changed
+        self.job = None                     # the text being rated: (block, text, key, C.rating)
+        self.lock = threading.Lock()        # for the four below: the monitor empties them
+        self.found, self.started, self.files, self.loaded = {}, {}, {}, {}
+        self.missed, self.lost, self.error, self.after, self.bad = 0, 0, '', {}, {}
+
+    def run(self):
+        background_thread(True)
+        while not self.stop_ev.is_set():
+            try:
+                if self.enabled():
+                    self.step()
+                else:
+                    self.close()
+                    self.after, self.bad = {}, {}           # switched off by the user: from then on, not from before
+                    self.stop_ev.wait(1.0)
+                self.error = ''
+            except Exception as e:
+                self.error = f'{e.__class__.__name__}: {e}'[:200]
+                self.close()
+                self.stop_ev.wait(5.0)
+        self.close()
+
+    def close(self):
+        logs, self.logs = self.logs, []
+        for i, x in enumerate(logs):
+            self.after[i] = getattr(x, 'last', None)        # the next one goes on there
+            x.close()
+
+    def step(self):
+        if not self.logs:
+            for i, make in enumerate((lambda **k: PL.ScriptLog(**k), lambda **k: PL.ScriptLog(PL.PS7, **k), lambda **k: PL.StartLog(**k))):
+                self.logs.append(make(after=self.after.get(i)))
+            self.lost = 0
+        if self.forget:
+            self.forget = False
+            self.known.clear()
+        windows, seven, starts = self.logs
+        waiting = self.job or len(self.backlog)
+        blocks = windows.read(0 if waiting else int(self.WAIT * 1000), self.READ) + seven.read(0, self.READ)
+        for b in blocks:
+            for done in self.joiner.feed(b):
+                self.backlog.add(*done)
+        for done in self.joiner.late():
+            self.backlog.add(*done)
+        for s in starts.read(0, self.READ):
+            self.keep(self.started, (s.pid, s.command), s)
+        lost = sum(x.lost + x.unread for x in self.logs)
+        self.missed, self.lost = self.missed + max(0, lost - self.lost), lost
+        self.look_at_logs()
+        end = time.monotonic() + self.WORK
+        while (self.job or len(self.backlog)) and time.monotonic() < end:
+            self.rate_on()
+        if blocks or self.job or len(self.backlog):
+            self.stop_ev.wait(self.REST)
+
+    def look_at_logs(self):
+        """Notes since when a log cannot be read. PowerShell 7 has none until its installer was told to make one."""
+        now = time.monotonic()
+        for x in self.logs:
+            name, state = getattr(x, 'channel', ''), getattr(x, 'state', '')
+            if state and not (name == PL.PS7 and state == f'error {PL.NO_CHANNEL}'):
+                self.bad[name] = self.bad.get(name, (now,))[0], state
+            else:
+                self.bad.pop(name, None)
+
+    def unreadable(self):
+        """What to say about a log that has not been readable for a while, or ''."""
+        return '; '.join(f'the log "{name}" of Windows ' + ('is switched off' if state == 'disabled' else f'cannot be read ({state})')
+                         for name, (since, state) in list(self.bad.items()) if time.monotonic() - since > self.SILENT)
+
+    def rate_on(self):
+        """One piece of rating: a long text takes many, and the log is read between them."""
+        job, self.job = self.job, None                      # (gone if it fails: not tried again and again)
+        if job is None:
+            b, text, _ = self.backlog.next()
+            text = re.sub(r'[\r\n]+', '\n', text)          # (a line end cut in two parts comes back as two)
+            key = hashlib.sha256(text.encode('utf-8', 'surrogatepass')).hexdigest()[:32]
+            job = b, text, key, None if key in self.known else C.rating(text)
+        b, text, key, rating = job
+        if key not in self.known:
+            try:
+                next(rating)
+                self.job = job
+                return
+            except StopIteration as e:
+                self.known[key] = e.value
+            except Exception:
+                self.missed += 1
+                raise
+        self.known.move_to_end(key)
+        while len(self.known) > self.KNOWN:
+            self.known.popitem(last=False)
+        if self.known[key] and not (b.path and allowed_code(b.path, text)):
+            self.keep(self.found, (b.pid, key), (b, text, key, *self.known[key]))
+        if b.path:
+            self.keep(self.files, (b.pid, b.path.lower()), (b.path, b.pid, b.time))
+        for path in C.loaded_files(text, os.path.dirname(b.path)) if 'readallbytes' in text.lower() else ():
+            self.keep(self.loaded, path.lower(), path)
+
+    def rate(self, b, text, whole=True):
+        """All of it at once (for tests)."""
+        self.backlog.add(b, text, whole)
+        while self.job or len(self.backlog):
+            self.rate_on()
+
+    def keep(self, row, key, item):
+        """Puts it on a list for the monitor. What is on it already is not put there again: a program that runs the same code a
+        thousand times pushes nothing out. A full list lets go of something Medium first."""
+        with self.lock:
+            if key in row:
+                return
+            if len(row) >= self.MAX:
+                self.missed += 1
+                mild = [k for k, x in row.items() if row is self.found and x[3] != 'high']
+                if row is self.found and not mild and item[3] != 'high':
+                    return
+                del row[mild[0] if mild else next(iter(row))]
+            row[key] = item
+
+    def take(self, row, most=None):
+        """What is in one of the lists (found, started, files, loaded) since the last call."""
+        with self.lock:
+            return [row.pop(k) for k in list(row)[:most]]
+
+
+def plain_lines(text):
+    """A text without what differs between a file and Windows' record of it: the marks at its start, and how its lines end."""
+    return re.sub(r'[\r\n]+', '\n', text.lstrip('\ufeff')).strip()
+
+
+def allowed_code(path, text):
+    """Whether this code is (a part of) a script that the user has put on the Allow list. Windows records a script as a whole, and
+    then each function in it once more. The name alone proves nothing: the text must really be in that file."""
+    path = S.local_path(path)
+    if not path or not E.allow_items():
+        return False
+    try:
+        f = None if os.stat(path).st_file_attributes & CLOUD_ONLY else ransom.open_shared(path)
+        if f is None:
+            return False
+        with f:
+            data = f.read(C.MOST * 4)
+    except (OSError, ValueError):
+        return False
+    if not E.allowed_entry(path, hashlib.sha256(data).hexdigest()):
+        return False
+    text = plain_lines(text)
+    wide = data[:2] in (b'\xff\xfe', b'\xfe\xff')
+    return bool(text) and any(text in plain_lines(data.decode(enc, 'replace')) for enc in (('utf-16',) if wide else ('utf-8', 'mbcs')))
 
 
 class RansomWatch:
@@ -1701,6 +1949,13 @@ class Monitor(threading.Thread):
     TRIP_RETRY = 3600                       # seconds until a refused bait file is tried again; Windows shows a notice each time
     commands = None                         # CommandWatch, once started
     judged = frozenset()                    # process numbers it handed over in the last round
+    code = None                             # CodeWatch, once started
+    scripts = None                          # the thread that reads the script files programs are started with
+    ran = None                              # process number -> [(its facts, the programs that started it)], the last ones
+    said_why = None                         # process or file -> {reason: when it was said}
+    missed_said = -3600.0                   # when it was last written down that not all code could be checked
+    MORE_CODE, code_told = 20, None         # further code of one program that is listed; {program: the code told or listed}
+    SAID_AGAIN = 600                        # seconds until the same reason about the same program or file is said again
 
     def __init__(self, settings, emit):
         super().__init__(daemon=True, name='monitor')
@@ -1719,6 +1974,15 @@ class Monitor(threading.Thread):
         self.scan_cv = threading.Condition()
         self.retries, self.retry_due = {}, {}       # path key -> tries so far; path key -> (when, path, why)
         self.scan_thread = None
+        self.script_starts, self.script_ready = collections.deque(), threading.Event()     # programs given a script file
+        self.script_text, self.script_q = {}, collections.deque()      # key -> Script: it can change or delete itself; keys to be rated
+        self.script_seen = collections.OrderedDict()                    # versions of scripts that were taken already
+        self.script_again, self.awaited = {}, []    # Scripts that could not be read; [since, next look, program] without its script yet
+        self.told_text = {}                 # path -> text of a script that was told
+        self.busy = {}                      # thread -> (what it works on, since when)
+        self.logged = SG.Dedup(window=3600)
+        self.starts, self.lines = collections.deque(), {}       # PowerShell starts out of the log; process number -> (when, bare line)
+        self.unseen, self.unseen_n = SG.Dedup(window=3600), 0
         self.seen_files, self.pending = {}, {}
         self.file_roots, self.not_new = None, set()     # folders of the last listing; pending files that came with a new one
         self.known_pids, self.checked_exes, self.net_seen = set(), {}, set()
@@ -1739,6 +2003,7 @@ class Monitor(threading.Thread):
         self.stop_ev.set()
         with self.scan_cv:
             self.scan_cv.notify_all()
+        self.script_ready.set()
 
     def close(self):
         """For when Ellis is about to exit: stops, and returns once every program Gatekeeper paused was let go. stop()
@@ -1761,13 +2026,23 @@ class Monitor(threading.Thread):
         self.scan_thread.start()
 
     def keep_watching_commands(self):
-        """Starts the thread that notes short-lived commands, and starts it again if it ever ended by itself."""
-        if self.stop_ev.is_set() or (self.commands is not None and self.commands.is_alive()):
-            return
-        if self.commands is not None:
-            log_event('error', 'the thread that notes started commands had stopped and was started again')
-        self.commands = CommandWatch(lambda: self.settings.get('rt_processes', True), self.stop_ev)
-        self.commands.start()
+        """Starts the threads that note short-lived commands, read what PowerShell runs and read started script files, and
+        starts them again if they ever ended by themselves."""
+        def on():
+            return self.settings.get('rt_processes', True)
+        sys.setswitchinterval(0.0005)           # CommandWatch has some milliseconds: it must not wait long for the other threads
+        for name, does, make in (
+                ('commands', 'notes started commands', lambda: CommandWatch(on, self.stop_ev, self.start_script)),
+                ('code', 'reads what PowerShell runs', lambda: CodeWatch(on, self.stop_ev)),
+                ('scripts', 'reads started scripts', lambda: threading.Thread(target=self._script_loop, name='monitor-scripts', daemon=True))):
+            t = getattr(self, name)
+            if self.stop_ev.is_set() or (t is not None and t.is_alive()):
+                continue
+            if t is not None:
+                log_event('error', f'the thread that {does} had stopped and was started again')
+            t = make()
+            setattr(self, name, t)
+            t.start()
 
     def status(self):
         """What is working right now: {'alive', 'beat_age' (seconds since the loop last went round), 'start_error',
@@ -1788,14 +2063,18 @@ class Monitor(threading.Thread):
         if self.scan_thread is not None and not self.scan_thread.is_alive() and not self.stop_ev.is_set():
             for name in ('files', 'processes'):         # both hand their files to that thread
                 checks[name].update(ok=False, error='the scan thread stopped')
+        for thread, name, most in (('scripts', 'processes', 60), ('scan', 'files', 900)):
+            what, since = self.busy.get(thread) or ('', now)
+            if now - max(since, self.awake_from) > most:
+                checks[name].update(ok=False, error=f'still busy with one file: {what}')
         return {'alive': self.is_alive() and not self.stop_ev.is_set(), 'beat_age': now - max(self.beat, self.awake_from),
-                'start_error': self.start_error, 'queued': len(self.scan_q), 'checks': checks, 'paused': paused}
+                'start_error': self.start_error, 'queued': len(self.scan_q) + len(self.script_q), 'checks': checks, 'paused': paused}
 
     # --- the file-scan queue
     def queue_scan(self, path, why, urgent=False):
         """Hands a file to the scan thread. False if the queue is full (the caller keeps the file as pending, so it
         is offered again at the next folder listing: nothing is dropped). urgent: a program that just started."""
-        key = path.lower()
+        key = self._scan_key(path, why)
         with self.scan_cv:
             if key in self.scan_keys:
                 if why != self.BESIDE:                  # a new file that is also a library beside a program: a new file
@@ -1814,29 +2093,45 @@ class Monitor(threading.Thread):
             self.scan_cv.notify()
         return True
 
+    def _scan_key(self, path, why):
+        return path.lower() + ('|script' if why == self.SCRIPT else '')         # as a script it is rated in its own way
+
     def _scan_loop(self):
         background_thread(True)
+        script = False
         while not self.stop_ev.is_set():
             with self.scan_cv:
-                while not self.scan_q and not self.stop_ev.is_set():
+                while not self.scan_q and not self.script_q and not self.stop_ev.is_set():
                     self.scan_cv.wait(1.0)
                 if self.stop_ev.is_set():
                     return
-                path, why = self.scan_q.popleft()
-                self.scan_keys.discard(path.lower())
+                x, script = None, bool(self.script_q) and not (script and self.scan_q)      # in turns
+                if script:
+                    x = self.script_text.pop(self.script_q.popleft(), None)
+                    if x is None:                       # pushed out: that was logged
+                        continue
+                    path, why = x.path, self.SCRIPT
+                else:
+                    path, why = self.scan_q.popleft()
+                    self.scan_keys.discard(self._scan_key(path, why))
+            self.busy['scan'] = path, time.monotonic()
             try:
-                self.scan_beside(path) if why == self.DLL_FOLDER else self.scan_one(path, why)
+                self.scan_script(x) if x else self.scan_beside(path) if why == self.DLL_FOLDER else self.scan_one(path, why)
             except Exception as e:
                 try:                                    # whatever is wrong with this file, the next one is scanned
                     log_event('error', f'file scan: {e.__class__.__name__}: {e} [{path}]')
                     self._unreadable(path, why, f'scanner error: {e.__class__.__name__}')
+                    if x and self._scan_key(path, why) in self.retry_due:
+                        self.script_again[self._scan_key(path, why)] = x
                 except Exception:
                     pass
+            finally:
+                self.busy.pop('scan', None)
 
     def _unreadable(self, path, why, error):
         """A new file could not be read (usually still locked by the program writing it). It is tried again a few
         times; if it still cannot be read, that is said in the log instead of passing as checked."""
-        key = path.lower()
+        key = self._scan_key(path, why)
         n = self.retries.get(key, 0)
         if n < len(self.RETRY_DELAYS):
             self.retries[key] = n + 1
@@ -1855,9 +2150,20 @@ class Monitor(threading.Thread):
         for key, (due, path, why) in list(self.retry_due.items()):
             if due <= now:
                 del self.retry_due[key]
+                x = self.script_again.pop(key, None)
                 if os.path.exists(path):
-                    self.queue_scan(path, why)
+                    if x and x.data is None:
+                        self.start_script(dict(x.p, **{'files' if 'files' in x.p else 'again': [(path, x.ending)]}))
+                    elif x:
+                        with self.scan_cv:
+                            self.script_text[key] = x
+                            self.script_q.append(key)
+                            self.scan_cv.notify()
+                    else:
+                        self.queue_scan(path, why)
                 else:
+                    if x and x.data is None:
+                        log_event('info', f'a started script is gone and could not be read before: not checked [{path}]')
                     self.retries.pop(key, None)
 
     def sync_watchers(self, roots):
@@ -1877,6 +2183,7 @@ class Monitor(threading.Thread):
         self.watchers = {}
 
     MANY = 5                                # notifications about different commands of one tool in DEDUP_WINDOW
+    SAME = 3                                # and about the very same command, code or script of the same starter in a day
 
     listed = waiting = None                 # made on first use, by the first of several threads
     _first = threading.Lock()
@@ -1894,7 +2201,8 @@ class Monitor(threading.Thread):
                 if kind and self.settings.get('notify') and not was_told(kind):     # listed while notifications were off
                     self.waiting.add(what.split('\0')[0].lower(), kind, level, title)
                 return
-            many = bool(what) and not kind and all(self.dedup.seen((*key, 'shown', i)) for i in range(self.MANY))
+            many = bool(what) and not kind and (all(self.dedup.seen((*key, 'shown', i)) for i in range(self.MANY)) or level != 'critical'
+                                                and all(self.listed.seen((*key, hash(what), i)) for i in range(self.SAME)))
         self.emit({'time': datetime.datetime.now().strftime('%H:%M:%S'), 'level': level, 'title': title,
                    'detail': detail, 'path': path, 'result': result})
         log_event(level, title + (f' [{path}]' if path else ''))
@@ -1912,6 +2220,254 @@ class Monitor(threading.Thread):
 
     def tell_waiting(self):
         tell_waiting(self.waiting, self.settings)
+
+    SCRIPT = 'Script a program was started with'
+    SCRIPTS_MAX = 2000                      # programs waiting for their script to be read
+    TEXT_MAX = (2000, 64 << 20, 4 << 20, 64 << 20)      # scripts kept until they are rated; bytes of them all; kept of the start and of
+    #                                                     the end of one; how big one may be to be read as a whole for its fingerprint
+    LOOK_AGAIN, LOOK_FOR, AWAITED = 0.4, 600, 200       # seconds between two looks for a script that is not there yet; how long; programs
+    LOOK_SOON = 0.05                                    # seconds between two looks in the first second
+    TOLD_TEXTS = (20, 8_000_000)            # texts of scripts that were told: how many, letters of them all
+
+    def start_script(self, p):
+        """From CommandWatch: a program that may have been given a script file. Only noted here, that thread has no time.
+        With 'files' in it, those are the files: [(path, what they are run as)]."""
+        if len(self.script_starts) < self.SCRIPTS_MAX:
+            self.script_starts.append(p)
+            self.script_ready.set()
+        else:
+            self.log_once('starts', 'some started scripts were not checked: too many programs at once')
+
+    def log_once(self, key, text):
+        """Into the log, at most once an hour: any program can make this happen, as often as it likes."""
+        if not self.logged.seen(key):
+            log_event('info', text)
+
+    def _script_loop(self):
+        while not self.stop_ev.is_set():
+            self.script_ready.wait(max(0.01, min(x[1] for x in self.awaited) - time.monotonic()) if self.awaited else 1.0)
+            self.script_ready.clear()
+            while not self.stop_ev.is_set():
+                p = self.script_starts.popleft() if self.script_starts else None
+                try:
+                    if p:
+                        self.busy['scripts'] = 'a script of ' + p.get('name', ''), time.monotonic()
+                        self.take_started(p)
+                    self.look_again()
+                except Exception as e:
+                    log_event('error', f'started scripts: {e.__class__.__name__}: {e}')
+                finally:
+                    self.busy.pop('scripts', None)
+                if not p:
+                    break
+
+    def take_started(self, p):
+        """Has the scripts checked that a program was started with. A command can also write its script first, or change it."""
+        if p.get('other') and not p.get('runs'):            # no runtime by its name: one under another name?
+            p['runs'] = S.runtime_of(p['path'])
+            if not p['runs']:
+                return
+        if 'again' in p:
+            for path, ending in p.pop('again'):
+                self.take_script(path, ending, p['name'], p['cmd'], p)
+            return
+        if 'files' in p:
+            for path, ending in p['files']:
+                path = S.local_path(path)
+                if path and E.ext_of(path) in C.SHELL_ENDINGS and E.user_writable(path) and os.path.isfile(path):
+                    self.take_script(path, ending, p['name'], p['cmd'], p)
+            return
+        found = S.started_files(p)
+        absent = [1 for path, ending in found if self.take_script(path, ending, p['name'], p['cmd'], p) == 'not here']
+        if absent or S.missing_files(p) or found and p['name'].lower() in S.PASS_THROUGH:
+            now = time.monotonic()
+            self.awaited.append([now, now + self.LOOK_SOON, p])
+            if len(self.awaited) > self.AWAITED:
+                self.awaited.pop(0)
+                self.log_once('awaited', 'some scripts that did not exist yet when they were named were not waited for: too many at once')
+
+    def look_again(self):
+        """Looks for the scripts that were not there yet: every moment at first, and once more when the program has ended."""
+        for row in [x for x in self.awaited if x[1] <= time.monotonic()]:
+            since, _, p = row
+            now = time.monotonic()
+            over = now - since > self.LOOK_FOR or S.proc_created(p['pid']) != p['born']
+            row[1] = now + (self.LOOK_SOON if now - since < 1 else self.LOOK_AGAIN if now - since < 10 else 10 * self.LOOK_AGAIN)
+            self.busy['scripts'] = 'a script of ' + p['name'], now
+            if over:
+                self.awaited.remove(row)
+            for path, ending in S.started_files(p):
+                self.take_script(path, ending, p['name'], p['cmd'], p)
+
+    def read_script(self, path):
+        """(what is kept of it: all, or its start and its end; the fingerprint of the whole file or ''; its size)."""
+        _, _, most, whole = self.TEXT_MAX
+        sha, start, end, size = hashlib.sha256(), [], b'', 0
+        with E.open_shared(path) as f:
+            total = os.fstat(f.fileno()).st_size
+            if total > whole:                               # (from an even place: two bytes can be one letter)
+                start, size = f.read(most), total
+                f.seek((total - most) & ~1)
+                return start + f.read(most + 1), '', total
+            while size <= whole and (x := f.read(min(1 << 20, most))):      # (it can grow meanwhile)
+                sha.update(x)
+                size += len(x)
+                if size <= 2 * most:
+                    start.append(x)
+                else:
+                    end = (end + x)[-most:]
+        start = b''.join(start)
+        return start[:most] + (start[most:] + end)[-most + (size & 1):], sha.hexdigest() if size <= whole else '', size
+
+    BIG, big, big_reader = 1 << 20, (), None               # bytes; [scripts that wait for it]; the thread that reads them
+
+    def read_later(self, *script):
+        """Big scripts are read by a thread of their own: a small one may be gone before a few of them are read."""
+        def work():
+            while True:
+                with self._first:
+                    if not self.big or self.stop_ev.is_set():
+                        self.big_reader = None
+                        return
+                    x = self.big.pop(0)
+                try:
+                    self.take_script(*x)
+                except Exception as e:
+                    log_event('error', f'started scripts: {e.__class__.__name__}: {e}')
+        with self._first:
+            self.big = self.big or []
+            if script[:2] in [x[:2] for x in self.big]:
+                return
+            if len(self.big) >= 200:
+                return self.log_once('big', f'some started scripts were not checked: too many at once [{script[0]}]')
+            self.big.append(script)
+            if self.big_reader is None:
+                self.big_reader = threading.Thread(target=work, name='monitor-big-scripts', daemon=True)
+                self.big_reader.start()
+
+    def take_script(self, path, ending, host, cmd='', p=None):
+        """Reads a script file that was started, before it can change or delete itself, and has it checked. Once for each
+        version of the file, and for each program that starts it."""
+        p = p or {'pid': 0, 'ppid': 0, 'name': host, 'path': '', 'cmd': cmd, 'born': None}
+        try:
+            st = os.stat(path)
+        except OSError:
+            return
+        if getattr(st, 'st_file_attributes', 0) & CLOUD_ONLY:
+            return 'not here'                               # still only in the cloud: Ellis does not download it
+        if st.st_size > self.BIG and threading.current_thread().name == 'monitor-scripts':
+            return self.read_later(path, ending, host, cmd, p)
+        who = S.launcher(p, p.get('parents') or S.proc_parents(p))[0] if p.get('ppid') else None
+        seen, name = self.script_seen, (path.lower(), ending, S.starter(who))
+        mark = (*name, st.st_size, st.st_mtime_ns, E.file_usn(path))        # the change number, before reading: it cannot be set back
+        if mark[-1] and mark in seen:
+            return
+        try:
+            data, sha, size = self.read_script(path)
+        except (OSError, ValueError):
+            data, sha, size = None, '', st.st_size
+        if data is not None:
+            again, seen[mark] = sha and (*name, sha) in seen, True
+            seen[(*name, sha)] = True
+            while len(seen) > 5000:
+                seen.popitem(last=False)
+            if again:
+                return
+            if size > len(data):
+                self.log_once(('cut', path.lower()), f'only the start and the end of a big script were checked [{path}]')
+        x = Script(path, ending, data, sha, p, who, (mark, (*name, sha)))
+        with self.scan_cv:
+            kept, key = self.script_text, (*name, sha or time.monotonic())
+            kept[key] = x
+            self.script_q.append(key)
+            while len(kept) > self.TEXT_MAX[0] or sum(len(x.data or b'') for x in kept.values()) > self.TEXT_MAX[1]:
+                x = kept.pop(max(kept, key=lambda k: len(kept[k].data or b'')))
+                for k in x.seen:                            # it is checked the next time it starts
+                    seen.pop(k, None)
+                self.log_once('kept', f'some started scripts were not checked: too many at once [{x.path}]')
+            self.scan_cv.notify()
+
+    def scan_script(self, x):
+        """The check of a script file a program was started with. Nothing is said about one rated Low: scripts start all day."""
+        path, data, p, who = x.path, x.data, x.p, x.who
+        r = next(iter(E.scan_files([path], self.settings, total=E.SMALL_SCAN + 1)), None)
+        same = bool(r) and (data is None or r['sha256'] == x.sha)       # as it was when it started
+        if r and r.get('allowed'):
+            if same:
+                return r
+            r = None
+        program = (data or b'').startswith(b'MZ')
+        if data and not data.startswith((b'MZ', b'PK\3\4')) and not (same and r['signed_valid']):       # (a .jar or a zipped Python
+            t = C.rate_file(path, x.ending, data, x.sha)                                                 # program: looked into above)
+            if t.get('allowed'):
+                return t
+            if x.ending in ('ps1', 'psm1') and all(C.is_form(y) for pts, y, _ in t['reasons'] if pts > 0):
+                pass                                                # what it does is in Windows' record of the code
+            elif r is None or r['level'] not in E.LEVELS or E.LEVELS.index(t['level']) > E.LEVELS.index(r['level']):
+                r = t
+        if r is None or r['level'] not in E.LEVELS[1:]:
+            if data is None:
+                key = self._scan_key(path, self.SCRIPT)
+                self._unreadable(path, self.SCRIPT, (r or {}).get('error') or 'it could not be read')
+                if key in self.retry_due:
+                    self.script_again[key] = x
+            return r
+        self.retries.pop(self._scan_key(path, self.SCRIPT), None)
+        why = {y[1] for y in r['reasons'] if y[0] > 0}
+        level = 'info' if r['level'] == 'medium' and (program or S.everyday(who, why)) else r['level']
+        rank, file, about = level, ('file', path.lower()), ('pid', p['pid'], p.get('born'))
+        take = should_auto_quarantine(r, self.settings)
+        if not take and not r['known_malware']:
+            acts = {y for y in why if not C.is_form(y)} or why      # (the code that ran is told without how it is written)
+            if self.said_lately((*file, r['sha256']), acts, level):
+                return r
+            if p['pid'] and self.said_lately(about, acts, level):   # told as a command or as code: listed, so that it can be quarantined
+                level = 'info'
+        msg = f'{p["name"]} {"loaded" if p.get("files") else "was started with"} {r["name"]} - {r["verdict"]} ({r["score"]}/100)'
+        gone = not os.path.exists(path)
+        if not gone and take:
+            ok, info = quarantine(path, r)
+            r['_quarantined'] = bool(ok)
+            msg += ' - QUARANTINED automatically' if ok else f' - could not quarantine: {info}'
+        detail = E.report(r) + (f'\n\nCommand: {C.hide_secrets(p["cmd"][:2000])[:300]}' if p['cmd'] else '')
+        if gone:
+            detail += '\n\nThe file was deleted after it started, so it cannot be quarantined.'
+        elif data is not None and x.sha and r['sha256'] == x.sha and not same:
+            detail += '\n\nThe file has changed since then: this is about what it held when it was started.'
+        self.say(level, msg, detail, path, r, what=f'{S.starter(who)}\0{r["sha256"]}',
+                 kind=hashlib.sha256(f'script\0{r["sha256"]}'.encode()).hexdigest()[:32] if level == 'medium' else '')
+        self.note_said(file, why, rank)
+        self.note_said((*file, r['sha256']), why, rank)
+        self.note_said(about, why, rank)
+        if data and not program:
+            self.told_text.pop(path.lower(), None)
+            self.told_text[path.lower()] = plain_lines(E.get_text(data, len(data)))
+            while len(self.told_text) > self.TOLD_TEXTS[0] or sum(map(len, list(self.told_text.values()))) > self.TOLD_TEXTS[1]:
+                self.told_text.pop(next(iter(self.told_text)), None)
+        return r
+
+    RANK = {'high': 2, 'critical': 3, 'medium': 1}
+
+    def said_lately(self, about, why, level):
+        """True when all these reasons were said about this program or file a moment ago, as this level or a higher one: a command,
+        the code it runs and the file that code is in are seen one after the other. (What was only listed silences no alarm.)"""
+        said, now = (self.said_why or {}).get(about) or {}, time.monotonic()
+        return bool(why) and all(x in said and now - said[x][0] < self.SAID_AGAIN and said[x][1] >= self.RANK.get(level, 0) for x in why)
+
+    def note_said(self, about, why, level):
+        """level: as it was said, also when say() kept quiet because it was said before."""
+        rank, now = self.RANK.get(level, 0), time.monotonic()
+        with self._first:                   # the scan thread says something too
+            d = self.said_why = self.said_why or {}
+            old = d.pop(about, {})
+            d[about] = {**old, **{x: (now, rank) for x in why if x not in old or old[x][1] <= rank or now - old[x][0] >= self.SAID_AGAIN}}
+            while len(d) > 2000:
+                del d[next(iter(d))]
+
+    def told_in(self, path, text, why, level):
+        """Whether this code is a part of a script that was told a moment ago. Its name can be made up, so its text must be in there."""
+        path = os.path.normpath(path).lower()
+        return self.said_lately(('file', path), why, level) and plain_lines(text) in self.told_text.get(path, '')
 
     def scan_one(self, path, why):
         rs = list(E.scan_files([path], self.settings, total=1))
@@ -1937,6 +2493,8 @@ class Monitor(threading.Thread):
             r['_quarantined'] = bool(ok)
             msg += ' - QUARANTINED automatically' if ok else f' - could not quarantine: {info}'
         self.say(r['level'], msg, E.report(r), path, r)
+        for about in (('file', path.lower()), ('file', path.lower(), r.get('sha256'))):
+            self.note_said(about, {x[1] for x in r.get('reasons', ()) if x[0] > 0}, r['level'])
         return r
 
     BESIDE = 'Library beside a program that started'
@@ -1993,6 +2551,9 @@ class Monitor(threading.Thread):
         for k in list(self.checked_exes):
             if not k.startswith('net:'):
                 self.checked_exes.pop(k, None)
+        self.script_seen = collections.OrderedDict()
+        if self.code:
+            self.code.forget = True
         if self.gate:
             self.gate.forget_checked()
 
@@ -2322,24 +2883,33 @@ class Monitor(threading.Thread):
         new = [p for pid, p in procs.items() if pid not in self.known_pids]
         self.known_pids = set(procs)
         full = {}
-        E.each([lambda: self.judge_commands(procs)] + [lambda p=p: self.judge_started(p, full) for p in new], lambda f: f())
+        E.each([lambda: self.judge_commands(procs)] + [lambda p=p: self.judge_started(p, full) for p in new] + [self.judge_code],
+               lambda f: f())
         if self.commands is not None and self.commands.error:
             raise PartlyWorking('commands that end within 2 seconds may be missed: ' + self.commands.error)
+        if self.code is not None and (why := self.code.error or self.code.unreadable()):
+            raise PartlyWorking('what PowerShell runs could not be read: ' + why)
 
     def judge_started(self, p, full):
         """One program that started since the last round. full: the process list with paths, read once when needed."""
         name = p['name'].lower()
         p['path'] = S.proc_path_cmd(p['pid'], want_cmd=False)[0]        # open only the new ones
         path = p['path']
+        born = S.proc_created(p['pid'])         # (a number alone says little: Windows gives it to another program later)
+        noted = {b for b, _ in self.commands.seen.get(p['pid']) or ()} if self.commands is not None else ()
+        judged = any(q.get('born') == born for q, _ in (self.ran or {}).get(p['pid'], ())) if born else p['pid'] in self.judged
         try:
-            if (name in S.SCRIPT_HOSTS or name in S.SYS_HOME) and p['pid'] not in self.judged:
+            if (name in S.SCRIPT_HOSTS or name in S.SYS_HOME) and not judged:
                 if not full:
                     full.update(S.list_processes(want_cmd=False))       # parent chain with paths, for these checks only
                 path, cmd = S.proc_path_cmd(p['pid'])
                 p['path'] = path = path or p['path']
                 p['cmd'] = cmd
-                for f in S.check_process(p, full):
-                    self.say(f['level'], f['title'], f['detail'], f['path'], what=f.get('what', ''), kind=f.get('kind', ''))
+                p['born'] = S.proc_created(p['pid'])
+                self.note_ran(p, full)
+                self.judge_command(p, full)
+            if self.scripts is not None and born not in noted and (late := S.proc_facts(p['pid'])) and may_run_a_script(late):
+                self.start_script(dict(S.proc_script(late), other=not S.runs_files(name)))
         finally:
             if path and E.user_writable(path):
                 self.chains.ran(p['pid'], p.get('ppid'), path)
@@ -2356,6 +2926,163 @@ class Monitor(threading.Thread):
                     if self.queue_scan(folder, self.DLL_FOLDER):
                         self.checked_exes['dlls:' + folder.lower()] = stamp
 
+    def judge_command(self, p, procs):
+        """The rules for one started program and its command."""
+        for f in S.check_process(p, procs):
+            why, about = f.get('why') or (), ('pid', p['pid'], p.get('born'))
+            # (the code it ran, or its script, can have been found before its command was judged)
+            if not (self.said_lately(about, why, f['level']) or self.told_above(p, procs, why, f['level'])):
+                self.say(f['level'], f['title'], f['detail'], f['path'], what=f.get('what', ''), kind=f.get('kind', ''))
+            self.note_said(about, why, f['level'])
+
+    def told_above(self, p, procs, why, level):
+        """Whether the same was said about the shell that started this program, for the same words: cmd /c powershell X is one act."""
+        words, q, seen = bare(S._split_cmd(p['cmd'])[1]), procs.get(p.get('ppid')), set()
+        while words and why and q and q['pid'] not in seen and q['name'].lower() in S.PASS_THROUGH:
+            seen.add(q['pid'])
+            line = next((x['cmd'] for x, _ in reversed((self.ran or {}).get(q['pid'], [])) if x.get('born') == q.get('born')), '')
+            if self.said_lately(('pid', q['pid'], q.get('born')), why, level) and words in bare(line):
+                return True
+            q = procs.get(q.get('ppid'))
+        return False
+
+    def note_ran(self, p, procs):
+        """Remembers a program and the ones that started it (out of procs), for what is found out about it after it ended."""
+        parents, q = {}, p
+        while (q := procs.get(q.get('ppid'))) and q['pid'] not in parents and len(parents) < 8:
+            parents[q['pid']] = q
+        self.ran = self.ran or {}
+        self.ran[p['pid']] = self.ran.pop(p['pid'], [])[-2:] + [(p, parents)]
+        while len(self.ran) > 2000:
+            self.ran.pop(next(iter(self.ran)))
+
+    def who_ran(self, pid, when):
+        """(facts, the programs that started it) of the program that had this number at that time (Unix seconds), or (None, {}).
+        Windows gives a number to another program later, so of one that ended before anyone asked, only the name may be known."""
+        then = int((when + 0.1) * 1e7) + PL.EPOCH
+        p = S.proc_facts(pid)
+        if p and p['name'] and p['born'] and p['born'] <= then:
+            return p, S.proc_parents(p)
+        born, name = max((x for x in (self.commands.seen.get(pid) or () if self.commands else ()) if x[0] <= then), default=(0, ''))
+        started, line = self.lines.get(pid) or (0, '')      # by the PowerShell log: another line is another program
+        for p, parents in reversed((self.ran or {}).get(pid, [])):
+            if born <= (p.get('born') or 0) <= then:
+                if (p.get('born') or 0) < started <= then and bare(p['cmd']) != line:
+                    break
+                return p, parents
+        return ({'pid': pid, 'ppid': 0, 'name': name, 'path': '', 'cmd': '', 'born': born}, {}) if name else (None, {})
+
+    STARTS = 50                             # PowerShell starts out of the log judged in one round: any program can write there
+    UNSEEN = 10                             # told in an hour of programs that nobody saw
+
+    def judge_code(self):
+        """What CodeWatch found since the last round. No file is opened here: another program could hold it."""
+        c = self.code
+        if c is None:
+            return
+        due = [self.starts.popleft() for _ in range(min(self.STARTS, len(self.starts)))]
+        for s in c.take(c.started):
+            self.starts.append(s)                           # judged in the next round, when CommandWatch had its say
+            self.lines.pop(s.pid, None)
+            self.lines[s.pid] = int(s.time * 1e7) + PL.EPOCH, bare(s.command)
+            if len(self.lines) > 1000:
+                self.lines.pop(next(iter(self.lines)))
+        while len(self.starts) > 1000:
+            self.starts.popleft()
+            c.missed += 1
+        E.each([lambda s=s: self.judge_engine(s) for s in due] + [lambda x=x: self.judge_block(*x) for x in c.take(c.found)]
+               + [lambda x=x: self.judge_file(*x) for x in c.take(c.files, 200)]
+               + [lambda x=x: self.judge_loaded(x) for x in c.take(c.loaded, 50)], lambda f: f())
+        dropped = c.backlog.dropped
+        if (c.missed or dropped) and self.dedup.clock() - self.missed_said >= 3600:
+            self.missed_said = self.dedup.clock()
+            c.backlog.dropped = collections.Counter()
+            missed, c.missed = c.missed, 0
+            pid = max(dropped, key=dropped.get, default=0)
+            most = (self.who_ran(pid, time.time())[0] or {}).get('name') or 'a program that has ended'
+            self.say('info', f'{missed + sum(dropped.values())} pieces of code that PowerShell ran were not checked, or not all of them: too '
+                             f'much at once', (f'Most of them were run by {most} (PID {pid}). ' if pid else '')
+                     + 'Ordinary programs hardly ever run that much code at once. If you do not know what did, run a scan.')
+
+    def judge_file(self, path, pid, when):
+        """A script file that PowerShell says it runs. The name can be made up: the file decides about itself."""
+        p, parents = self.who_ran(pid, when)
+        p = p or {'pid': pid, 'ppid': 0, 'name': '', 'path': '', 'cmd': '', 'born': None}
+        self.start_script(dict(p, name=p['name'] or 'PowerShell', parents=parents, files=[(path, 'ps1')]))
+
+    def judge_loaded(self, path):
+        """A program file that code loads into memory: it does not start, so nothing else would look at it."""
+        path = S.local_path(path)
+        if path and E.user_writable(path) and (key := program_key(path)) not in self.checked_exes:
+            if self.queue_scan(path, 'Program that PowerShell loads into memory'):
+                self.checked_exes[key] = True
+
+    def judge_engine(self, s):
+        """A PowerShell that started, from Windows' record. Only for the ones that were not seen as they started: seen is one with
+        this very line, as Windows gives the number of a program that ended to another one."""
+        line = bare(s.command)
+        if any(bare(p['cmd']) == line for p, _ in (self.ran or {}).get(s.pid, ())):
+            return
+        (self.ran or {}).pop(s.pid, None)
+        p, parents = self.who_ran(s.pid, s.time)
+        if p and p['born'] < int(self.started_at * 1e7) + PL.EPOCH:
+            return
+        path, _ = S._split_cmd(s.command)
+        name = real = os.path.basename(path).lower().removesuffix('.exe') + '.exe'
+        if name not in ('powershell.exe', 'pwsh.exe'):
+            if s.host != 'ConsoleHost':                     # another program with PowerShell in it
+                return
+            name = 'powershell.exe'                         # PowerShell itself, under another name
+        there = bool(p and p['cmd'])
+        p = S.proc_script(p) if there else {'pid': s.pid, 'ppid': 0, 'name': name, 'path': '', 'cmd': s.command, 'born': None}
+        if there:
+            self.note_ran(p, parents)
+        self.start_script(p if name == real else dict(p, runs='powershell'))
+        about = 'pid', p['pid'], p['born']
+        for f in S.check_process(dict(p, name=name, path=p['path'] if name == real else ''), parents):
+            why = f.get('why') or ()
+            if self.said_lately(about, why, f['level']) or not parents and f.get('kind') and not f.get('harm'):
+                continue                                    # (one that nobody can judge, from nobody knows where: every time new)
+            title = f['title'].replace(name, f'{real} (PowerShell under another name)') if name != real else f['title']
+            if not there:
+                if self.unseen.seen(self.unseen_n % self.UNSEEN):       # (the oldest of the last ones is less than an hour ago)
+                    self.log_once('unseen', 'the PowerShell log names more harmful commands of programs that nobody saw: not listed')
+                    continue
+                self.unseen_n += 1
+                title = 'The PowerShell log says: ' + title
+            self.say(f['level'], title, f['detail'], f['path'] or p['path'], what=f.get('what', ''), kind=f.get('kind', ''))
+            self.note_said(about, why, f['level'])
+
+    def judge_block(self, b, text, key, level, why):
+        """Code that does harm, and that PowerShell has just run."""
+        p, parents = self.who_ran(b.pid, b.time)
+        about = ('pid', b.pid, p and p.get('born'))
+        reasons = {t for _, t in why}
+        who, chain = S.launcher(p, parents) if p and (p['cmd'] or parents) else (None, 'the program has already ended')
+        by = ''
+        if level == 'medium' and S.everyday(who, reasons):
+            level, by = 'info', f' (started by {who["name"]}, signed by {who["signer"]}, a launcher you trust)'
+        if b.path and self.told_in(b.path, text, reasons, level):
+            return
+        with self._first:
+            self.code_told = self.code_told or collections.OrderedDict()
+            had = self.code_told.setdefault(about, set())
+            while len(self.code_told) > 2000:
+                self.code_told.popitem(last=False)
+        first, new = not had, key not in had
+        if len(had) <= self.MORE_CODE + 1:
+            had.add(key)
+        if self.said_lately(about, reasons, level):
+            if first or not new or len(had) > self.MORE_CODE + 1:       # (the first one is the code of the command that was told)
+                return
+            level, by = 'info', ' (more code of a program you were told about)'
+        kind = hashlib.sha256('\0'.join((time.strftime('%Y-%m-%d'), S.starter(who), key)).encode('utf-8', 'surrogatepass')).hexdigest()[:32]
+        self.say(level, f'{p and p["name"] or "PowerShell"} ran code that {C.phrase(why[0][1])}{by}', f'Launch chain: {chain}'
+                 + (f'\n\nThe code says it comes from this file (a program can make that up): {b.path}' if b.path else '')
+                 + f'\n\nWhat ran ({len(text)} letters): {C.shown(text, why)}\n\nWhy it was flagged: ' + '; '.join(t for _, t in why),
+                 p['path'] if p else '', what=f'{S.starter(who)}\0{key}', kind=kind if level == 'medium' else '')
+        self.note_said(about, reasons, level)
+
     def judge_commands(self, procs):
         """Checks what CommandWatch noted since the last round, most of it already ended."""
         if self.commands is None:
@@ -2365,18 +3092,18 @@ class Monitor(threading.Thread):
         def one(row):
             p, parents = row
             judged.add(p['pid'])
+            self.note_ran(p, parents)
             if p['ppid'] == os.getpid() and not p.get('waited'):
                 # maybe one of Ellis's own helpers that is only just starting: judged next time, when that is known
                 self.commands.notes.append((dict(p, waited=True), parents))
                 return
-            key = (p['path'].lower(), p['cmd'], parents.get(p['ppid'], {}).get('path', ''))
+            key = (p['path'].lower(), p['cmd'], parents.get(p['ppid'], {}).get('path', ''), *sorted((p.get('vars') or {}).items()))
             if key in done:                             # a build can run the same command hundreds of times
                 return
             done.add(key)
             if not p['cmd'] and p['name'].lower() in S.SCRIPT_HOSTS:
                 log_event('info', f'the command of {p["name"]} (PID {p["pid"]}) could not be read, so it was not checked')
-            for f in S.check_process(p, {**procs, **parents}):
-                self.say(f['level'], f['title'], f['detail'], f['path'], what=f.get('what', ''), kind=f.get('kind', ''))
+            self.judge_command(p, {**procs, **parents})
         try:
             E.each(self.commands.take(), one)
         finally:

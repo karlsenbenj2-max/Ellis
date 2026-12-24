@@ -79,7 +79,7 @@ public sealed class WelcomeView : UserControl
             "A file scanner, system check and real-time protection for this PC. This short setup picks the recommended settings with you. Nothing is saved until you press Finish on the last page, or Skip setup, which saves only what is ticked under The basics on this page.",
             Cols(Points(false,
                     ("It looks where trouble lands", "Quick scan checks Downloads, Desktop and start-up folders. Every result comes with its reasons, so you can judge for yourself."),
-                    ("It watches quietly", "Real-time protection checks new downloads, programs as they start, new start-up entries and commands pasted into Win+R. It runs at low priority. Each new program that starts from outside Windows and Program Files is paused for up to 3 seconds while Ellis checks it, and a risky one stays paused until you decide."),
+                    ("It watches quietly", "Real-time protection checks new downloads, programs and scripts as they start, new start-up entries and commands pasted into Win+R. It runs at low priority. Each new program that starts from outside Windows and Program Files is paused for up to 3 seconds while Ellis checks it, and a risky one stays paused until you decide."),
                     ("Your files stay on this PC", "Files a threat list, Microsoft Defender, an online look-up or a documented malware family identifies as malware go to quarantine, where you can restore them. Other files stay where they are until you decide. Online look-ups are off until you turn them on. They send file fingerprints, and your own key where a service needs one, never your files.")),
                 Side(Fieldset("The basics", false, _rt, _sww, _trip))));
 

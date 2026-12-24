@@ -4,6 +4,8 @@
 Ellis that "Stop and quarantine" must leave running. Harmless text fixtures only; no program is started or stopped."""
 import json
 import os
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -16,6 +18,51 @@ from tests.test_quarantine import get, items, put, sha
 
 WIN = os.name == 'nt'
 BODY = b'harmless test fixture'
+
+
+class Held(test_quarantine.Base):
+    """A program can hold a file so that deleting it waits. The alarm about the file must not wait with it."""
+
+    def setUp(self):
+        super().setUp()
+        self.path, self.go, self.fails, real = put(os.path.join(_env.work_dir('held'), 'a.txt'), BODY), threading.Event(), [], os.remove
+
+        def remove(p, *a, **k):
+            if p == self.path:
+                self.go.wait(20)
+                if self.fails:
+                    raise self.fails[0]
+            return real(p, *a, **k)
+        self.logged = []
+        for x in (mock.patch.object(P, 'REMOVE_WAIT', 0.2), mock.patch.object(P.os, 'remove', remove), mock.patch.object(P, 'log_event', lambda *a: self.logged.append(a))):
+            x.start()
+            self.addCleanup(x.stop)
+        self.addCleanup(self.finish)
+
+    def finish(self):
+        self.go.set()
+        for t in threading.enumerate():
+            if t.name == 'quarantine-remove':
+                t.join(20)
+
+    def test_it_is_said_at_once_and_done_later(self):
+        began = time.monotonic()
+        self.assertEqual(P.quarantine(self.path), (False, P.HELD_MSG))
+        self.assertLess(time.monotonic() - began, 5)
+        self.assertEqual(P.quarantine(self.path), (False, P.HELD_MSG))      # asked again: no second copy
+        self.assertEqual(len(os.listdir(E.QDIR)), 1)
+        self.finish()
+        self.assertFalse(os.path.exists(self.path))
+        self.assertEqual((len(items()), self.logged[-1][0]), (1, 'action'))
+        put(self.path, BODY)
+        self.assertTrue(P.quarantine(self.path)[0])                         # (nobody holds this one)
+
+    def test_when_the_file_cannot_be_removed_after_all_its_copy_goes(self):
+        self.fails.append(PermissionError(13, 'in use'))
+        self.assertEqual(P.quarantine(self.path), (False, P.HELD_MSG))
+        self.finish()
+        self.assertEqual((get(self.path), os.listdir(E.QDIR)), (BODY, []))
+        self.assertEqual(self.logged[-1][0], 'error')
 
 
 @unittest.skipUnless(WIN, 'Windows paths')

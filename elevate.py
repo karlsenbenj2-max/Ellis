@@ -42,9 +42,68 @@ if os.name == 'nt':
     _k32.CloseHandle.argtypes = [wintypes.HANDLE]
     _k32.GetSystemDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
     _k32.GetSystemWindowsDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
-    _ole32 = ctypes.WinDLL('ole32')
+    _ole32, _ntdll = ctypes.WinDLL('ole32'), ctypes.WinDLL('ntdll')
 else:                                       # ellis-scan on Linux and macOS: the file checks need none of this
-    _shell32 = _k32 = _ole32 = None
+    _shell32 = _k32 = _ole32 = _ntdll = None
+
+
+class _UNICODE_STRING(ctypes.Structure):
+    _fields_ = [('length', wintypes.USHORT), ('size', wintypes.USHORT), ('text', ctypes.c_void_p)]
+
+
+class _OBJECT_ATTRIBUTES(ctypes.Structure):
+    _fields_ = [('size', wintypes.ULONG), ('root', wintypes.HANDLE), ('name', ctypes.POINTER(_UNICODE_STRING)),
+                ('attributes', wintypes.ULONG), ('security', ctypes.c_void_p), ('quality', ctypes.c_void_p)]
+
+
+class _IO_STATUS(ctypes.Structure):
+    _fields_ = [('status', ctypes.c_size_t), ('information', ctypes.c_size_t)]
+
+
+def open_to_read(path, wait=1.0, share=7):
+    """A Windows handle to read a file with (close it with CloseHandle, or hand it to msvcrt), or an OSError.
+
+    It gets in nobody's way: others may read, write, rename, move and delete the file meanwhile. Python's open() does not
+    allow the last three, so a browser finishing a download or Word saving a file could fail with "file in use".
+
+    And nobody can hold Ellis up with it. A program can hold a file (an "oplock") in such a way that whoever opens it waits
+    until that program answers, for as long as it likes, and CreateFile offers no way not to wait. So this asks Windows for an
+    answer at once. A program with nothing to hide lets go immediately, so it is tried again for `wait` seconds.
+
+    share: 5 is without "others may write", which fails (error 32) while a program has the file open to write in it."""
+    if not hasattr(_ntdll, 'ready'):
+        _ntdll.RtlDosPathNameToNtPathName_U.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(_UNICODE_STRING), ctypes.c_void_p, ctypes.c_void_p]
+        _ntdll.RtlDosPathNameToNtPathName_U.restype = ctypes.c_ubyte
+        _ntdll.RtlFreeUnicodeString.argtypes = [ctypes.POINTER(_UNICODE_STRING)]
+        _ntdll.RtlNtStatusToDosError.argtypes, _ntdll.RtlNtStatusToDosError.restype = [ctypes.c_ulong], ctypes.c_ulong
+        _ntdll.NtCreateFile.argtypes = [ctypes.POINTER(wintypes.HANDLE), wintypes.DWORD, ctypes.POINTER(_OBJECT_ATTRIBUTES),
+                                        ctypes.POINTER(_IO_STATUS), ctypes.c_void_p] + [wintypes.ULONG] * 4 + [ctypes.c_void_p, wintypes.ULONG]
+        _ntdll.NtCreateFile.restype = ctypes.c_ulong
+        _ntdll.ready = True
+    name, path = _UNICODE_STRING(), os.fspath(path)
+    if '\0' in path:
+        raise ValueError('embedded null character')
+    if not _ntdll.RtlDosPathNameToNtPathName_U(path, ctypes.byref(name), None, None):
+        raise ctypes.WinError(3, f'no such path: {path}')
+    try:
+        about = _OBJECT_ATTRIBUTES(ctypes.sizeof(_OBJECT_ATTRIBUTES), None, ctypes.pointer(name), 0x40, None, None)     # any case
+        end = time.monotonic() + wait
+        while True:
+            h, done = wintypes.HANDLE(), _IO_STATUS()
+            # GENERIC_READ | SYNCHRONIZE | read attributes; share (7: read, write, delete); the file must exist, and be no folder;
+            # FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | FILE_COMPLETE_IF_OPLOCKED
+            status = _ntdll.NtCreateFile(ctypes.byref(h), 0x80100080, ctypes.byref(about), ctypes.byref(done), None, 0x80, share, 1,
+                                         0x160, None, 0)
+            if status >= 0x80000000:
+                raise ctypes.WinError(_ntdll.RtlNtStatusToDosError(status))
+            if status != 0x108:                         # STATUS_OPLOCK_BREAK_IN_PROGRESS: reading would wait for the holder
+                return h.value
+            _k32.CloseHandle(h)
+            if time.monotonic() >= end:
+                raise PermissionError(13, 'another program holds this file and does not let go', path)
+            time.sleep(0.02)
+    finally:
+        _ntdll.RtlFreeUnicodeString(ctypes.byref(name))
 
 
 def ps_quote(text):

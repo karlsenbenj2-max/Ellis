@@ -123,7 +123,10 @@ def _why(ex):
 def _zone(path):
     """The "downloaded from the internet" mark Windows keeps beside the file, or None."""
     try:
-        with open(path + ':Zone.Identifier', 'rb') as f:
+        f = ransom.open_shared(path + ':Zone.Identifier')
+        if f is None:
+            return None
+        with f:
             return f.read(65536)
     except (OSError, ValueError):
         return None

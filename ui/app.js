@@ -1466,7 +1466,7 @@ function checkDetail(sel) {
 
 const RT_OPTS = [
   ['rt_files', 'New downloads, and new files on the Desktop and in start-up folders'],
-  ['rt_processes', 'Programs as they start (checks ones run from your user folders)'],
+  ['rt_processes', 'Programs and scripts as they start (checks ones in your user folders and what PowerShell runs)'],
   ['rt_usb', 'USB drives when you plug them in (autorun files, shortcut tricks)'],
   ['rt_persistence', 'New start-up entries, scheduled tasks, services and forced browser extensions'],
   ['rt_clickfix', 'Commands run from the Run box (the fake-CAPTCHA "ClickFix" trick)'],
@@ -3711,7 +3711,7 @@ function makeDemoApi(mode) {
     version: '1.8.0', first_run: first, rules_agreed: !first && dp.get('agree') !== '1', settings, realtime_on: !first,
     layers: [
       { name: 'Aegis', role: 'File scanner', can: 'detects', state: 'on', what: 'Scans new files, USB drives and programs you run, with the rules and the learned check.' },
-      { name: 'Sentinel', role: 'Behaviour monitoring', can: 'detects', state: 'on', what: 'Watches programs as they start, start-up entries, connections and mass file changes. It warns after something has started; it does not stop it.' },
+      { name: 'Sentinel', role: 'Behaviour monitoring', can: 'detects', state: 'on', what: 'Watches programs and scripts as they start, the code PowerShell runs, start-up entries, connections and mass file changes. It warns after something has started; it does not stop it.' },
       { name: 'Gatekeeper', role: 'Pauses risky programs (trial)', can: 'pauses', state: 'watching', what: 'Pauses a program that starts from outside Windows and Program Files while it is scanned. One rated High risk stays paused and Ellis asks you, with the reasons: Allow or Block. A blocked program is on the Blocked programs list and can be unblocked there. Watching only until you choose Pause and ask in Settings.' },
       { name: 'Rewind', role: 'Ransomware recovery', can: 'planned', state: 'planned', what: 'Not built into the app yet. Keep backups or OneDrive version history.' },
       { name: 'Spectre', role: 'New and rare software', can: 'planned', state: 'planned', what: 'Not built yet.' },

@@ -26,6 +26,7 @@ import re
 import threading
 import time
 
+import elevate
 import filecheck
 
 WINDOW = 30.0                 # seconds of history the detector looks at
@@ -193,57 +194,31 @@ def read_head(path, n=SAMPLE):
     failed part way through a larger read). Python's open() on Windows does not let other
     programs rename or delete a file while it is open, and Word, Excel and many others save by renaming; so on Windows
     the file is opened with read, write and delete sharing."""
-    if os.name != 'nt':
-        try:
-            with open(path, 'rb') as f:
-                return f.read(n)
-        except OSError:
-            return b''
-    import ctypes
-    from ctypes import wintypes
-    k = ctypes.WinDLL('kernel32', use_last_error=True)
-    k.CreateFileW.restype = wintypes.HANDLE
-    k.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
-                              wintypes.DWORD, wintypes.HANDLE]
-    k.ReadFile.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
-    k.CloseHandle.argtypes = [wintypes.HANDLE]
-    # GENERIC_READ, share read | write | delete, OPEN_EXISTING, sequential scan
-    h = k.CreateFileW(path, 0x80000000, 0x7, None, 3, 0x08000000, None)
-    if not h or h == wintypes.HANDLE(-1).value:
+    f = open_shared(path)
+    if f is None:
         return b''
-    try:
-        out, chunk = [], min(n, 1 << 20)
-        buf = ctypes.create_string_buffer(chunk)
-        got = wintypes.DWORD()
-        left = n
+    out, left = [], n
+    with f:
         while left > 0:
-            if not k.ReadFile(h, buf, min(chunk, left), ctypes.byref(got), None):
+            try:
+                part = f.read(min(left, 1 << 20))
+            except OSError:
                 return None if out or n > SAMPLE else b''
-            if not got.value:
+            if not part:
                 break
-            out.append(buf.raw[:got.value])
-            left -= got.value
-        return b''.join(out)
-    finally:
-        k.CloseHandle(h)
+            out.append(part)
+            left -= len(part)
+    return b''.join(out)
 
 
 def open_shared(path):
-    """The file open for reading without getting in anyone's way (see read_head), or None."""
+    """The file open for reading without getting in anyone's way (see read_head), or None. A file that another program holds
+    is not waited for: this runs in the loop of the watch."""
     try:
         if os.name != 'nt':
             return open(path, 'rb')
-        import ctypes
         import msvcrt
-        from ctypes import wintypes
-        k = ctypes.WinDLL('kernel32', use_last_error=True)
-        k.CreateFileW.restype = wintypes.HANDLE
-        k.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
-                                  wintypes.DWORD, wintypes.HANDLE]
-        h = k.CreateFileW(path, 0x80000000, 0x7, None, 3, 0, None)
-        if not h or h == wintypes.HANDLE(-1).value:
-            return None
-        return os.fdopen(msvcrt.open_osfhandle(h, os.O_RDONLY), 'rb')
+        return os.fdopen(msvcrt.open_osfhandle(elevate.open_to_read(path, wait=0.1), os.O_RDONLY | os.O_BINARY), 'rb')
     except OSError:
         return None
 

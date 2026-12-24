@@ -151,7 +151,7 @@ class Read(unittest.TestCase):
         for sign in ('[Reflection.Assembly]::' + 'Load($b)', 'Register-Scheduled' + 'Task -TaskName x -Action $a'):
             f = check(enc(HELPER + sign, '-w hidden'))
             self.assertEqual((f['level'], f['kind']), ('high', ''), sign[:12])
-        self.assertEqual(kind(enc(HELPER + '[Reflection.Assembly]::' + 'Load($b)')), '', 'told every time, also with a window')
+        self.assertTrue(check(enc(HELPER + '[Reflection.Assembly]::' + 'Load($b)'))['harm'], 'told for what it does, also with a window')
 
     def test_what_could_not_be_read_is_not_called_read(self):
         stage = 'QUJD' * 3000
@@ -180,13 +180,13 @@ class Read(unittest.TestCase):
         f = check(CODED + V.encoded_command('$n = 1\n' * 20000))
         self.assertIn('could not read all of it', f['title'])
 
-    def test_a_command_that_is_not_encoded_is_told_as_before(self):
+    def test_a_command_that_is_not_encoded_is_told_for_what_it_does(self):
         task = 'Register-Scheduled' + 'Task -TaskName x -Action $a'
         for cmd in (f'{PS} -w hidden -c "{task}"', f'{PS} -w hidden -c "robocopy C:\\a D:\\b /e /copyall ; {task}"',
                     f'{PS} -c "$x = [Convert]::FromBase64' + f"String('{'QUJD' * 500}'); .\\a.ps1 $x\""):
             f = check(cmd)
-            self.assertEqual((f['level'], f['kind']), ('medium', ''), cmd[60:100])
-            self.assertIn('is running a suspicious command', f['title'])
+            self.assertEqual((f['level'], f['harm'], bool(f['kind'])), ('medium', True, True), cmd[60:100])      # (once a day)
+            self.assertIn('was started with a command that', f['title'])
             self.assertNotIn('What it says', f['detail'])
 
     def test_a_launcher_the_user_trusts(self):
@@ -572,8 +572,8 @@ class Wiring(Times, unittest.TestCase):
     def test_a_sign_that_is_never_lowered(self):
         for sign in (self.CHAT, 'net us' + 'er helper secret /add'):
             f = check(enc(sign + ' #' + 'x' * 600))
-            self.assertEqual(f['kind'], '', sign[:10])
-            self.assertIn('suspicious command', f['title'])
+            self.assertTrue(f['harm'], sign[:10])
+            self.assertNotIn('an encoded command', f['title'])
 
 
 TOAST = P.toast

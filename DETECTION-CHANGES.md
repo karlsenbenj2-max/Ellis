@@ -4,6 +4,17 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-25.1
+
+**Code is rated when it runs, wherever it came from.** Ellis saw the command line of a program, but not the code that a command gets from a file, a variable or the internet after it has started.
+
+- **PowerShell:** Ellis reads Windows' record of the code PowerShell runs. It rates the text alone, because a program can make up the file name in such an entry. Only code that does harm is told, never code that is merely disguised or encoded. Such a find is Medium or High, never Critical, and nothing is stopped or quarantined because of it. A Medium one is told once a day for each program that started it. The same High find gets three notifications a day; after that it waits for one about all of them, and the Event log lists every one.
+- **Script files:** when a program such as PowerShell, `cmd`, `wscript`, `mshta`, MSBuild, Python, Node.js or Java is started with a file from a folder you can write to, that file is read at once and rated as the kind of script it is run as, whatever its name or ending. One that the same command line makes first is looked for until its program ends. One rated Medium is told once for its content, one rated Low not at all. A file that a command only reads, lists or compares is not counted as started.
+- **46 new rules** for what the later steps of an attack do: they switch off or blind Microsoft Defender, the firewall or the script log; delete backups; read saved passwords; copy browser cookies, game logins, wallets or keys; record keys or the screen; start hidden scripts with Windows; build a way in from outside; or run what they fetched. They count for code that runs, for PowerShell and `cmd` command lines, and for started script files. Ordinary scans of files do not use them.
+- One act counts once, also when several rules recognise it.
+- In tests, 6 of 6,470 harmless pieces of code and scripts were flagged, and 0 of 1,020 script tools on one PC. Of 45 harmful examples written without knowing the rules, the first version found 26 and this one 41, so expect misses.
+- What is still not seen is listed in [DETECTIONS.md](DETECTIONS.md#code-that-runs).
+
 ## 2026-12-24.2
 
 **Encoded PowerShell commands are read, not only noticed.** Many programs hand PowerShell its command encoded (`-EncodedCommand`), because that avoids trouble with quotes. Ellis rated every long one Medium for that alone, and never looked at what it says.
