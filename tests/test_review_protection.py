@@ -255,7 +255,11 @@ class Gatekeeper(GateBase):
         os.remove(os.path.join(os.path.dirname(GK.STATE_FILE), kept[0]))
 
     def test_a_list_changed_outside_is_told_once_in_both_windows(self):
-        A.seal.take_events()                                        # what an earlier test in this process left
+        # What earlier tests in this process left: messages, and a threat list without a seal, which would be told as well.
+        A.seal.take_events()
+        p = mock.patch.object(A.E, 'INTEL_FILE', os.path.join(_env.work_dir('no-lists'), 'threat-lists.json'))
+        p.start()
+        self.addCleanup(p.stop)
         self.sealed()
         d = json.load(open(GK.STATE_FILE, encoding='utf-8'))
         d['allowed']['f' * 64] = {'name': 'sneaked in', 'at': 1}

@@ -4,6 +4,7 @@
 import os
 import random
 import stat
+import threading
 import time
 import unittest
 from unittest import mock
@@ -260,12 +261,24 @@ class OneProgramStartedManyTimes(unittest.TestCase):
             def gone(self, h):
                 return False
 
+        came, all_came = [], threading.Event()
+
         def scan(path, why):
             scans.append(why)
+            all_came.wait(5)                                        # on a slow PC the last copy starts much later
             time.sleep(0.3)
             return {'level': 'high', 'verdict': 'High risk', 'score': 60, 'sha256': '', 'reasons': []}
         g = GK.Gate(lambda: 'block', scan, lambda *a: None, lambda *a: None, ask=lambda i: asked.append(i['pid']),
                     win=Win(), own_pid=1)
+        shared = g.shared
+
+        def counted(what, it, fn):
+            if what == 'scan':
+                came.append(it['pid'])
+                if len(came) == 6:
+                    all_came.set()
+            return shared(what, it, fn)
+        g.shared = counted
         with mock.patch.object(GK, 'STATE_FILE', os.path.join(_env.work_dir('many-state'), 'gatekeeper.json')), \
                 mock.patch.object(g, 'signed', lambda p: False):
             for pid in range(100, 106):

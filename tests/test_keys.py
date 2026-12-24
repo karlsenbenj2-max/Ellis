@@ -135,6 +135,7 @@ class Network(unittest.TestCase):
         self.assertEqual(E.scrub_secret('nothing here', k, '', None), 'nothing here')
 
     def test_list_update_errors_never_contain_the_key(self):
+        self.addCleanup(lambda: os.path.exists(E.INTEL_FILE) and os.remove(E.INTEL_FILE))       # later tests would find it
         def fetch(url, limit=0):
             self.assertIn(MB, url)                                   # abuse.ch puts the key in the address
             raise RuntimeError(f'could not open {url}')
