@@ -20,7 +20,7 @@ public sealed partial class SettingsView
     {
         var f = Section("Gatekeeper (trial)");
         _gateState = Hint("Not checked yet.");
-        AutomationProperties.SetLiveSetting(_gateState, AutomationLiveSetting.Polite);
+        Ui.Live(_gateState);
         Row(f, "Pause risky programs and ask me", new[]
         {
             "Works on every program that starts from a folder outside Windows and Program Files. That is Downloads and Desktop, and also many apps that are installed only for you. A program with a valid signature continues as soon as the signature is checked. **Watch only** pauses nothing and writes in the log what it would have done. **Pause and ask** pauses a program as it starts, for at most 3 seconds, while it is scanned. If it is rated High or Critical, or can't be checked, it stays paused and Ellis asks you, with the reasons: **Allow** (asked twice) lets it carry on and it is not paused again; **Block** closes it and any other running copy of it, so unsaved work in it is lost, and stops the file from being started until you unblock it on the Blocked programs page.",
@@ -73,8 +73,7 @@ public sealed partial class SettingsView
         if (J.Str(r, "error") is { Length: > 0 } err) parts.Add("It has a problem: " + err);
         if (held > 0) parts.Add(held == 1 ? "One program is paused and waiting for your answer." : held + " programs are paused and waiting for your answer.");
         if (locked > 0) parts.Add(locked == 1 ? "One program is blocked." : locked + " programs are blocked.");
-        var text = string.Join(" ", parts);
-        if (_gateState.Text != text) _gateState.Text = text;        // screen readers read out each change
+        Ui.Say(_gateState, string.Join(" ", parts));
     }
 
     // ================================================================= Rewind (trial)
@@ -99,7 +98,7 @@ public sealed partial class SettingsView
         }, Sel("rewind_cap", "Disk space Rewind may use", ("1", "1 GB"), ("2", "2 GB"), ("5", "5 GB"), ("10", "10 GB"), ("20", "20 GB")));
 
         _rwState = Hint("Not checked yet.");
-        AutomationProperties.SetLiveSetting(_rwState, AutomationLiveSetting.Polite);
+        Ui.Live(_rwState);
         _rwPlan = Hint("");
         _rwPlan.Visibility = Visibility.Collapsed;
         _rwSpan = new ComboBox { MinWidth = 110 };
@@ -134,7 +133,7 @@ public sealed partial class SettingsView
     async Task RenderRewind()
     {
         var r = await S.Call("rewind_status");
-        if (J.IsErr(r)) { _rwState.Text = J.ErrText(r); return; }
+        if (J.IsErr(r)) { Ui.Say(_rwState, J.ErrText(r)); return; }
         bool exists = J.Bool(r, "exists"), on = J.Bool(r, "on");
         var parts = new List<string>();
         if (!exists) parts.Add(on ? "Nothing saved yet. The first run starts within a minute of real-time protection being on." : "Off. Nothing is saved.");
@@ -149,7 +148,7 @@ public sealed partial class SettingsView
         }
         if (J.Long(r, "full") > 0) parts.Add("Full: " + Fmt.Num(J.Long(r, "full")) + " new or changed files were not saved.");
         if (exists && !on) parts.Add("Rewind is off; what was saved is kept until you delete it.");
-        _rwState.Text = string.Join(" ", parts);
+        Ui.Say(_rwState, string.Join(" ", parts));
         var vis = exists ? Visibility.Visible : Visibility.Collapsed;
         _rwLook.Visibility = vis;
         _rwSpan.Visibility = vis;

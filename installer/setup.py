@@ -285,7 +285,13 @@ def swap_in(folder, staging):
     started again), Setup stopped with Ellis.exe already gone, leaving a folder that neither Setup nor the
     uninstaller would touch. Now the old files are moved into a holding folder (a move of a folder fails as a whole
     if anything inside is in use), the new ones are moved in, and the old ones are deleted last. Any failure puts
-    everything back as it was."""
+    everything back as it was, also a new Ellis.exe that is gone again (another antivirus may take a program it does
+    not know)."""
+    def must_be_in(d):
+        if not os.path.isfile(os.path.join(d, C.EXE_NAME)):
+            raise RuntimeError('The new Ellis.exe disappeared while Setup was installing it. Another antivirus may have '
+                               'removed it: look there, then open Setup again.')
+    must_be_in(staging)
     old = os.path.join(folder, C.OLD_FILES)
     if os.path.lexists(old):
         _remove(old)
@@ -300,6 +306,7 @@ def swap_in(folder, staging):
         for e in os.listdir(staging):
             _retry(lambda e=e: os.replace(os.path.join(staging, e), os.path.join(folder, e)))
             placed.append(e)
+        must_be_in(folder)
     except BaseException:
         C.log('swap failed; putting the previous version back')
         for e in placed:
@@ -380,6 +387,7 @@ class Api:
         self._window = None
         self._thread = None
         self._folder, self._closed_in, self._again = '', None, False
+        self._finished, self._open = False, True            # Finish was pressed; the last page's "Open Ellis now" box
 
     def info(self):
         e = C.read_uninstall_entry() or {}
@@ -475,8 +483,8 @@ class Api:
         return self._inst.snapshot()
 
     def start_again(self):
-        """Starts the Ellis that was closed for this install, when the install came to nothing: until it runs again nothing
-        is watched. True when it runs."""
+        """Starts the Ellis that was closed for this install, when the install came to nothing or the last page was closed
+        without Finish: until it runs again nothing is watched. True when it runs."""
         was = self._closed_in or self._inst.closed_in
         if not was or self._again:
             return self._again
@@ -509,7 +517,12 @@ class Api:
                   ' Setup had closed it and could not start it again, so nothing is being watched now: start it from the Start menu.')
         return s + ' A log of what happened is in'
 
+    def open_after(self, on):
+        """The user changed the last page's "Open Ellis now" box: it also counts when the window is closed without Finish."""
+        self._open = bool(on)
+
     def finish(self, launch):
+        self._finished = True
         if launch and self._inst.p['state'] == 'done':
             try:
                 exe = os.path.join(self._folder, C.EXE_NAME)
@@ -549,7 +562,7 @@ def run_wizard(inst):
     if dark:
         win.events.shown += lambda: C.dark_title_bar(win)
     webview.start(gui='edgechromium', private_mode=True)
-    if inst.p['state'] != 'done':
+    if inst.p['state'] != 'done' or (api._open and not api._finished):
         api.start_again()
     return 0 if inst.p['state'] in ('done', 'idle') else 1
 

@@ -91,6 +91,7 @@ class Base(unittest.TestCase):
     def restart(self):
         """What a new start of Ellis knows: nothing."""
         seal._key.clear()
+        seal._late.clear()
         E._allow.update(items=None, again=0.0)
         E._fc.update(data=None, dirty=0)
         GK._told.clear()
@@ -398,6 +399,7 @@ class DeletedSeal(Base):
             seal.take_over_late(self.d)
         else:                                                   # as an earlier version leaves it: the key, but no such note
             os.remove(os.path.join(self.d, seal.LATE_NAME))
+            self.restart()
 
     def plant(self):
         with open(GK.STATE_FILE, encoding='utf-8') as f:
@@ -460,6 +462,7 @@ class DeletedSeal(Base):
 
     def test_a_seal_note_open_elsewhere_is_not_known(self):
         self.begin()
+        self.restart()                                          # a process that knows already need not read it
         os.remove(GK.STATE_FILE + '.seal')
         with Held(os.path.join(self.d, seal.LATE_NAME)):
             self.assertEqual(seal.late_state(GK.STATE_FILE, 0.05), seal.BUSY)

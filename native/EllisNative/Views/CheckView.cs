@@ -64,6 +64,7 @@ public sealed class CheckView : ViewBase
 
         // ---- progress
         _status = Ui.T("Looks for weak Windows settings and for suspicious things that start with Windows or run in the background. Nothing is changed.", size: 13, brush: "Ink2");
+        Ui.Live(_status);
         _bar = new ProgressBar { Style = Ui.S("Bar"), Minimum = 0, Maximum = 100, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
         var prog = new StackPanel { Margin = new Thickness(24, 0, 24, 12) };
         prog.Children.Add(_status);
@@ -200,7 +201,7 @@ public sealed class CheckView : ViewBase
     void OnBegin()
     {
         var label = Areas.FirstOrDefault(a => a.key == S.CheckWhich).label ?? "System";
-        _status.Text = (S.CheckWhich == "all" ? "Full system check" : label + " check") + " started.";
+        Ui.Say(_status, (S.CheckWhich == "all" ? "Full system check" : label + " check") + " started.");
         _grid.Clear();
         _grid.ClearSelection();
         CheckDetail(new List<JsonObject>());
@@ -210,7 +211,7 @@ public sealed class CheckView : ViewBase
     {
         if (!finished)
         {
-            _status.Text = "The check did not finish, so it says nothing about this PC. Start it again.";
+            Ui.Say(_status, "The check did not finish, so it says nothing about this PC. Start it again.");
             _ = S.RefreshState();
             return;
         }
@@ -221,8 +222,8 @@ public sealed class CheckView : ViewBase
         var parts = Fmt.CountLine(counts, new[] { "critical", "high", "medium", "low" });
         // a check that could not run found nothing because it did not look: say so next to "No problems found"
         int blind = S.Findings.Values.Count(f => J.Str(f, "level") == "info" && Regex.IsMatch(J.Str(f, "title"), "could not check|check failed"));
-        _status.Text = "Check finished. " + (parts.Count > 0 ? string.Join(", ", parts) + "." : "No problems found.")
-            + (blind > 0 ? " " + blind + (blind == 1 ? " check" : " checks") + " could not run; see the list." : "");
+        Ui.Say(_status, "Check finished. " + (parts.Count > 0 ? string.Join(", ", parts) + "." : "No problems found.")
+            + (blind > 0 ? " " + blind + (blind == 1 ? " check" : " checks") + " could not run; see the list." : ""));
         _ = S.RefreshState();
     }
 

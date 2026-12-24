@@ -77,7 +77,8 @@ public static class Fmt
     public static readonly Dictionary<string, string> LevelLabel = new() { ["critical"] = "Critical", ["high"] = "High", ["medium"] = "Medium", ["low"] = "Low", ["ok"] = "OK", ["info"] = "Info" };
     public static int Rank(string? l) => l != null && LevelRank.TryGetValue(l, out var r) ? r : -1;
     public static string Lvl(string? l) => l != null && LevelRank.ContainsKey(l) ? l : "info";
-    public static string Label(string? l) => LevelLabel[Lvl(l)];
+    /// <summary>"unknown" is what a quarantined item has whose details cannot be read: not the same as harmless.</summary>
+    public static string Label(string? l) => l == "unknown" ? "Unknown" : LevelLabel[Lvl(l)];
 
     public static readonly Dictionary<string, string> Kind = new()
     {
@@ -100,7 +101,7 @@ public static class Fmt
 
     /// <summary>What a scan that found nothing risky may say.</summary>
     public static string ScanNothing(JsonNode? d) =>
-        !J.Bool(d, "stopped") && !J.Bool(d, "failed") ? "Nothing risky found" : ScanReached(d) > 0 ? "Nothing risky in what was checked" : "Nothing was checked";
+        !J.Bool(d, "stopped") && !J.Bool(d, "failed") && (J.Long(d, "files") > 0 || J.Long(d, "errors") == 0) ? "Nothing risky found" : ScanReached(d) > 0 ? "Nothing risky in what was checked" : "Nothing was checked";
 
     /// <summary>The line on the Scan page once a scan has ended.</summary>
     public static string ScanDoneText(string label, JsonNode? d)

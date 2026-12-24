@@ -106,7 +106,11 @@ public sealed class Installer
             tasks.Add(new() { Key = "lnk", Label = "Create shortcuts" });
             tasks.Add(new() { Key = "run", Label = "Start with Windows" });
         }
-        lock (_lock) { _p.State = "running"; _p.Done = 0; _p.Total = Total; _p.Files = 0; _p.FilesTotal = 1; _p.Tasks = tasks; _p.Error = ""; _p.File = ""; _p.Notes.Clear(); }
+        lock (_lock)
+        {
+            if (_p.State == "running") return false;                 // two at once would clear each other's staging folder
+            _p.State = "running"; _p.Done = 0; _p.Total = Total; _p.Files = 0; _p.FilesTotal = 1; _p.Tasks = tasks; _p.Error = ""; _p.File = ""; _p.Notes.Clear();
+        }
         ClosedIn = null; Placed = false;
         Inst.Log("install to", folder, $"start_menu={startMenu} desktop={desktop} autostart={autostart} register={register}");
         bool created = false;
@@ -259,10 +263,17 @@ public sealed class Installer
     /// <summary>
     /// Replaces the installed version with the one in staging, or changes nothing. The old files are moved into a holding
     /// folder (moving a folder fails as a whole if anything inside is in use), the new ones moved in, and the old ones
-    /// deleted last. Any failure puts everything back as it was.
+    /// deleted last. Any failure puts everything back as it was, also a new Ellis.exe that is gone again (another
+    /// antivirus may take a program it does not know).
     /// </summary>
     public static void SwapIn(string folder, string staging)
     {
+        void MustBeIn(string dir)
+        {
+            if (!File.Exists(System.IO.Path.Combine(dir, Inst.ExeName)))
+                throw new SetupError("The new Ellis.exe disappeared while Setup was installing it. Another antivirus may have removed it: look there, then open Setup again.");
+        }
+        MustBeIn(staging);
         var old = System.IO.Path.Combine(folder, Inst.OldFiles);
         if (Exists(old)) Remove(old);
         Directory.CreateDirectory(old);
@@ -274,11 +285,12 @@ public sealed class Installer
             foreach (var n in names) { Retry(() => Move(System.IO.Path.Combine(folder, n), System.IO.Path.Combine(old, n))); moved.Add(n); }
             foreach (var e in Directory.EnumerateFileSystemEntries(staging).Select(System.IO.Path.GetFileName).ToList())
             { Retry(() => Move(System.IO.Path.Combine(staging, e!), System.IO.Path.Combine(folder, e!))); placed.Add(e!); }
+            MustBeIn(folder);
         }
         catch
         {
             Inst.Log("swap failed; putting the previous version back");
-            foreach (var e in placed)
+            foreach (var e in placed.Where(e => Exists(System.IO.Path.Combine(folder, e))))
                 try { Retry(() => Move(System.IO.Path.Combine(folder, e), System.IO.Path.Combine(staging, e))); } catch (Exception x) { Inst.Log("could not take back", e, x.Message); }
             foreach (var n in Enumerable.Reverse(moved))
                 try { Retry(() => Move(System.IO.Path.Combine(old, n), System.IO.Path.Combine(folder, n))); } catch (Exception x) { Inst.Log("could not put back", n, x.Message); }

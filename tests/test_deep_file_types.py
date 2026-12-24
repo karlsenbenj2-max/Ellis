@@ -348,7 +348,7 @@ class Speed(unittest.TestCase):
         lines = [b'[ZoneTransfer]\r\n' + x for x in fills]
         lines += [b'[ZoneTransfer]\r\nHostUrl=https://' + x + b'\r\nx' for x in fills] + [b'[ZoneTransfer]' + b'HostUrl=\r\n' * n + b'x',
                   b'[ZoneTransfer]\r\nHostUrl=data:' + b'a' * n, b'[ZoneTransfer]\r\n' + b'HostUrl=C:\\ a \r\n' * n + b'x']
-        for rx, f, texts in ((E._PDF_OBJ, 'search', fills), (E._NOT_SCRIPT, 'match', fills), (E._DOWNLOAD_MARK, 'fullmatch', fills + lines)):
+        for rx, f, texts in ((E._PDF_OBJ_START, 'search', fills), (E._NOT_SCRIPT, 'match', fills), (E._DOWNLOAD_MARK, 'fullmatch', fills + lines)):
             for x in texts:
                 t = time.perf_counter()
                 getattr(rx, f)(x)

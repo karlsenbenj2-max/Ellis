@@ -529,7 +529,7 @@ def _ntfs_files(disk, base, b, prefix, out, work, notes):
     mft = _read_extents(disk, base, runs(table), min(size, MAX_MFT), work)
     if len(mft) < min(size, MAX_MFT) and NOTE_DAMAGED not in notes:
         notes.append(NOTE_DAMAGED)                          # the rest of the table is listed somewhere this does not follow
-    names, short, files, parts, packed = {}, {}, {}, {}, set()
+    names, short, files, parts, packed, streams = {}, {}, {}, {}, set(), set()
     for n in range(len(mft) // rsz):
         work.tick()
         rec = record(mft[n * rsz:(n + 1) * rsz])
@@ -548,11 +548,14 @@ def _ntfs_files(disk, base, b, prefix, out, work, notes):
                     # name, used only if there is no other.
                     (short if body[65] == 2 else names).setdefault(owner, []).append(
                         (_u64(body, 0) & 0xffffffffffff, body[66:66 + 2 * body[64]].decode('utf-16-le', 'replace')))
-                elif kind == 0xc0 and a[8] == 0 and len(body) >= 4 and _u32(body, 0) == WOF_TAG:
-                    packed.add(owner)
+                elif kind == 0xc0:
+                    if a[8]:                                # normally in the record itself, but it may be elsewhere
+                        body = _read_extents(disk, base, runs(a), 4, work)
+                    if len(body) >= 4 and _u32(body, 0) == WOF_TAG:
+                        packed.add(owner)
                 elif kind == 0x80 and a[9]:                 # a side stream
                     if a[_u16(a, 10):_u16(a, 10) + 2 * a[9]] == WOF_STREAM:
-                        packed.add(owner)
+                        streams.add(owner)
                 elif kind == 0x80:                          # the file's contents
                     if a[8] == 0:
                         parts.setdefault(owner, []).append((0, body, None, 0))
@@ -601,7 +604,10 @@ def _ntfs_files(disk, base, b, prefix, out, work, notes):
         size = len(first[1]) if first[2] is None and first[1] is not None else first[2] or 0
         if n not in names and size and NOTE_DAMAGED not in notes:
             notes.append(NOTE_DAMAGED)
-        read = read_file(pieces, size, n in packed)         # one for all its names: the caller can tell it is one file
+        # The mark is what makes Windows unpack the side stream. Without it the stream means nothing as long as the file has
+        # contents of its own; it only tells why they are missing.
+        gone = n in streams and all(p[1] is not None and p[2] is not None and all(e[0] is None for e in p[1]) for p in pieces)
+        read = read_file(pieces, size, n in packed or gone)     # one for all its names: the caller can tell it is one file
         for parent, nm in dict.fromkeys(names.get(n, ())):
             _add(out, prefix + path_of(parent, nm), size, hidden, read)
 

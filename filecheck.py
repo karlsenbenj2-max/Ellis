@@ -182,7 +182,7 @@ def _png(r):
     return ''
 
 
-_JPG_FF = re.compile(rb'\xff+([^\xff])')
+_JPG_FF = re.compile(rb'\xff([^\xff])')          # (the last FF of a run; \xff+ tried a long run again from each of its FFs)
 _JPG_PARTS = {0xC4, 0xCC, 0xDA, 0xDB, 0xDC, 0xDD, 0xFE, *range(0xE0, 0xF0)}  # between the scans of one picture
 
 

@@ -96,9 +96,7 @@ class Base(unittest.TestCase):
         P._unread['settings'] = False
         seal.take_events()
         for p in (P.SETTINGS_FILE, self.record, self.off):
-            if os.path.exists(p):
-                os.chmod(p, 0o600)
-                os.remove(p)
+            _env.remove_file(p)
 
     def save(self, **settings):
         P.save_settings(dict(P.DEFAULTS, first_run=False, **settings))

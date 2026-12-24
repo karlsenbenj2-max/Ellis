@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Riza Karlsen
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
@@ -29,6 +31,30 @@ public static class Ui
         return t;
     }
 
+    /// <summary>Marks a line that screen readers should read out when it changes. That alone is silent in WPF: the change
+    /// itself is told by <see cref="Say"/> or <see cref="Announce"/>.</summary>
+    public static void Live(TextBlock t, bool urgent = false) =>
+        AutomationProperties.SetLiveSetting(t, urgent ? AutomationLiveSetting.Assertive : AutomationLiveSetting.Polite);
+
+    /// <summary>Changes the text of a Live line and has it read out, if it is really another text.</summary>
+    public static void Say(TextBlock t, string text)
+    {
+        if (t.Text == text) return;
+        t.Text = text;
+        Announce(t);
+    }
+
+    /// <summary>Has a screen reader read a Live line out now. It waits for the layout, because a line that was just added
+    /// or made visible has no place in the window before that. A line on a page that is not open says nothing.</summary>
+    public static void Announce(TextBlock t)
+    {
+        if (string.IsNullOrEmpty(t.Text) || !AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged)) return;
+        t.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+        {
+            if (t.IsVisible) UIElementAutomationPeer.CreatePeerForElement(t)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        });
+    }
+
     /// <summary>.h-sec: small mono capitals with a short rule before them (Modern).</summary>
     public static FrameworkElement HSec(string text, Thickness? margin = null)
     {
@@ -45,13 +71,14 @@ public static class Ui
     /// <summary>riskEl(): a coloured square and the level name in mono capitals.</summary>
     public static FrameworkElement Risk(string? level, string? label = null)
     {
-        var l = Fmt.Lvl((level ?? "").ToLowerInvariant());
+        var name = (level ?? "").ToLowerInvariant();
+        var l = Fmt.Lvl(name);
         var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var sq = new Rectangle { Width = 7, Height = 7, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center, Fill = Fmt.LevelBrush(l) };
         sp.Children.Add(sq);
         var t = new TextBlock
         {
-            Text = (label ?? Fmt.LevelLabel[l]).ToUpperInvariant(), FontFamily = Mono, FontSize = 11,
+            Text = (label ?? Fmt.Label(name)).ToUpperInvariant(), FontFamily = Mono, FontSize = 11,
             FontWeight = l is "critical" or "high" ? FontWeights.Bold : FontWeights.Medium,
             Foreground = Fmt.LevelBrush(l), VerticalAlignment = VerticalAlignment.Center,
         };
@@ -201,7 +228,8 @@ public sealed class SheetWindow : Window
         SizeToContent = SizeToContent.Height;
         Width = 480;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        var outer = new Grid { Margin = new Thickness(8) };
+        // never taller than the screen: on a small or strongly scaled one the text scrolls, and the buttons stay in sight
+        var outer = new Grid { Margin = new Thickness(8), MaxHeight = Math.Max(120, SystemParameters.WorkArea.Height - 16) };
         var card = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(24, 20, 24, 18) };
         card.SetResourceReference(Border.BackgroundProperty, "Surface");
         card.SetResourceReference(Border.BorderBrushProperty, "Line3");
@@ -213,7 +241,10 @@ public sealed class SheetWindow : Window
             outer.Children.Add(Corner(key, true));
             outer.Children.Add(Corner(key, false));
         }
-        var sp = new StackPanel();
+        var sp = new Grid();
+        sp.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        sp.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        sp.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var h = Ui.T(title, "H2");
         h.Margin = new Thickness(0, 0, 0, 12);
         sp.Children.Add(h);
@@ -224,13 +255,16 @@ public sealed class SheetWindow : Window
             if (x is UIElement e) bodyPanel.Children.Add(e);
             else bodyPanel.Children.Add(Ui.P(x.ToString() ?? "", "Ink"));
         }
-        sp.Children.Add(new ScrollViewer { Content = bodyPanel, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        var scroll = new ScrollViewer { Content = bodyPanel, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        Grid.SetRow(scroll, 1);
+        sp.Children.Add(scroll);
         var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
         var cancel = new Button { Content = "Cancel", Style = Ui.S("Btn"), Margin = new Thickness(0, 0, 8, 0), IsCancel = true };
         var okb = new Button { Content = ok, Style = Ui.S(danger ? "BtnDanger" : "BtnPrimary"), IsDefault = !focusCancel };
         cancel.Click += (_, _) => { DialogResult = false; };
         okb.Click += (_, _) => { DialogResult = true; };
         btns.Children.Add(cancel); btns.Children.Add(okb);
+        Grid.SetRow(btns, 2);
         sp.Children.Add(btns);
         card.Child = sp;
         Content = outer;

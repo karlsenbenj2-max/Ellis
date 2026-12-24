@@ -299,6 +299,13 @@ TEXTS = [
     ({'files': 0, 'scanned': 0, 'failed': True, 'counts': {'high': 2}, 'errors': 1},
      'Full scan did not finish (scanner error) before any file was checked. 2 high. 1 file could not be scanned.',
      '0 files (did not finish: scanner error) · 2 high · 1 file could not be scanned', 'Nothing was checked'),
+    # every file is only online: none was opened
+    ({'files': 0, 'scanned': 0, 'seconds': 1, 'counts': dict(CLEAN, low=0), 'errors': 5},
+     'Full scan finished in 1 s: 0 files checked. Nothing was checked. 5 files could not be scanned.',
+     '0 files · nothing was checked · 5 files could not be scanned', 'Nothing was checked'),
+    # an empty folder
+    ({'files': 0, 'scanned': 0, 'seconds': 1, 'counts': dict(CLEAN, low=0), 'errors': 0},
+     'Full scan finished in 1 s: 0 files checked. Nothing risky found.', '0 files · nothing risky found', 'Nothing risky found'),
     # an older record: no "scanned"
     ({'files': 40, 'failed': True, 'counts': CLEAN},
      'Full scan did not finish (scanner error) after 40 files. Nothing risky in what was checked.',

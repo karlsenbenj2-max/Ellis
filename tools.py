@@ -251,8 +251,9 @@ DEVICE_PS = WU_PICK_PS + r'''
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $o = [ordered]@{}
-function IsoUtc($d) { if ($d -is [datetime] -and $d.Year -gt 1970) { $d.ToString('yyyy-MM-ddTHH:mm:ss') + 'Z' } else { $null } }
-function IsoLocal($d) { if ($d -is [datetime] -and $d.Year -gt 1970) { $d.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss') + 'Z' } else { $null } }
+# InvariantCulture: otherwise the year, and the mark between hours and minutes, are those of the PC's region
+function IsoUtc($d) { if ($d -is [datetime] -and $d.Year -gt 1970) { $d.ToString('yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture) + 'Z' } else { $null } }
+function IsoLocal($d) { if ($d -is [datetime] -and $d.Year -gt 1970) { IsoUtc $d.ToUniversalTime() } else { $null } }
 
 # TPM. Get-Tpm and Win32_Tpm need admin: without it Get-Tpm says "not present" instead of failing, and Win32_Tpm
 # takes seconds to say "access denied". So without admin go straight to the PnP device list (presence only).
@@ -328,12 +329,15 @@ BITLOCKER_SHELL = {  # System.Volume.BitLockerProtection
 
 
 def _parse_iso(s):
+    """The time in s, or None. None also for a time that is still to come: it must not count as "today"."""
     if not s or not isinstance(s, str):
         return None
     try:
-        return datetime.datetime.strptime(s.rstrip('Z'), '%Y-%m-%dT%H:%M:%S').replace(tzinfo=datetime.timezone.utc)
+        dt = datetime.datetime.strptime(s.rstrip('Z'), '%Y-%m-%dT%H:%M:%S').replace(tzinfo=datetime.timezone.utc)
     except ValueError:
         return None
+    soon = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)
+    return dt if dt.year > 1970 and dt <= soon else None
 
 
 def _age_days(dt):

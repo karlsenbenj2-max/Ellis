@@ -124,7 +124,7 @@ public sealed class ScanAnimation : UserControl
 
         _title = new TextBlock { FontFamily = (FontFamily)Application.Current.Resources["FDisplay"], FontSize = 26, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
         _title.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
-        System.Windows.Automation.AutomationProperties.SetLiveSetting(_title, System.Windows.Automation.AutomationLiveSetting.Polite);
+        Ui.Live(_title);
         _pathT = new TextBlock { FontFamily = Ui.Mono, FontSize = 12, Margin = new Thickness(0, 8, 0, 22), MinHeight = 17, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
         _pathT.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
 
@@ -576,12 +576,12 @@ public sealed class ScanAnimation : UserControl
         bool alert = _det > 0;
         LedLook();
         _labelT.Text = (_label.Length > 0 ? _label : "Threat scan").ToUpperInvariant();
-        _title.Text = ph == "paused" ? "Paused"
+        Ui.Say(_title, ph == "paused" ? "Paused"
             : ph == "done" ? "Threat scan complete"
             : ph == "stopped" ? "Scan stopped"
             : ph == "failed" ? "The scan did not finish"
             : ph == "running" ? (_stopping ? "Stopping…" : "Threat scan in progress…")
-            : "Ready to scan";
+            : "Ready to scan");
         bool showPath = active && _path.Length > 0;
         _pathT.Text = showPath ? ShortPath(_path, 78) : active ? "Preparing…" : "";
         _pathT.ToolTip = showPath ? _path : null;

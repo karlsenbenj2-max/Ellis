@@ -10,8 +10,9 @@ the file back and the fingerprint does not fit, the file was changed outside Ell
 
 What this does and does not give: an edit made with a text editor, a script or a copied-in file is noticed. A program
 that runs as the user and was written to attack Ellis can ask Windows for the key, as with anything else kept for the
-user without a password, and it can delete the key and every seal, which looks the same as a first start. So this
-raises the bar; it is not a lock.
+user without a password, and while Ellis is closed it can delete the key and every seal, which looks the same as a
+first start. An Ellis that is running knows better, and writes a deleted key back. So this raises the bar; it is not a
+lock.
 
 Off unless a program switches it on (ENABLED): the app and ellis-scan do, on Windows only. The seal file keeps the
 fingerprints of the new version and of the one still on disk, and is written before the file is swapped in, so another Ellis process reading
@@ -21,6 +22,7 @@ import base64
 import hashlib
 import hmac
 import os
+import threading
 import time
 
 ENABLED = False
@@ -33,6 +35,8 @@ SEAL_LINES = 8                                  # fingerprints kept at most; mor
 OK, CHANGED, UNSEALED, BUSY = 'ok', 'changed', 'unsealed', 'busy'
 EVENTS = []                                     # (path, what was done about it), for the app to tell the user once
 _key = {}
+_late = set()                                   # folders in which this process knows that LATE has been taken over
+_keep_lock = threading.Lock()
 
 
 def active():
@@ -111,6 +115,7 @@ def _key_for(folder, create, wait=2.0):
     """The key kept in this data folder, or None. It is made only when Ellis first writes a sealed file. OSError: there
     is a key, but another program has it open. It is then never replaced: every seal made with it would be lost."""
     if folder in _key:
+        _keep_key(folder)
         return _key[folder]
     p = os.path.join(folder, KEY_NAME)
     key, first = None, False
@@ -147,6 +152,24 @@ def _key_for(folder, create, wait=2.0):
     return key
 
 
+def _keep_key(folder):
+    """Writes the key file back when it was deleted while Ellis runs. Otherwise the next start would make a new key, and
+    every list the user has would look changed. A key another Ellis has made meanwhile is left alone."""
+    p = os.path.join(folder, KEY_NAME)
+    if os.path.exists(p):
+        return
+    tmp = f'{p}.{os.getpid()}.tmp'
+    with _keep_lock:
+        try:
+            write_synced(tmp, (PREFIX + base64.b64encode(_dpapi(_key[folder], True)).decode('ascii')).encode('ascii'))
+            os.rename(tmp, p)                   # not replace: Windows refuses this when there is one again
+        except OSError:                         # tried again at the next look
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
 def _mac(key, data):
     return hmac.new(key, data, hashlib.sha256).hexdigest()
 
@@ -177,15 +200,32 @@ def _late_done(folder, key, wait=1.0):
             if os.path.exists(path) and not os.path.exists(path + '.seal'):
                 _swap_in(path + '.seal', _mac(key, again(lambda: _bytes_of(path), wait)) + '\n', wait)
         _swap_in(os.path.join(folder, LATE_NAME), _late_mark(key) + '\n', wait)
+        _late.add(folder)
     except OSError:
         pass                                    # at the next start, then
 
 
 def _late_begun(folder, key, wait):
     try:
-        return read_own(os.path.join(folder, LATE_NAME), wait).strip() == _late_mark(key)
+        there = read_own(os.path.join(folder, LATE_NAME), wait).strip() == _late_mark(key)
     except (FileNotFoundError, ValueError):
-        return False
+        there = False
+    if there:
+        _late.add(folder)
+    return there
+
+
+def keep():
+    """Call now and then while Ellis runs: puts back the key and the note of LATE_NAME when something deleted them."""
+    if not active():
+        return
+    for folder, key in list(_key.items()):
+        _keep_key(folder)
+        try:
+            if folder in _late and not _late_begun(folder, key, 0):
+                _swap_in(os.path.join(folder, LATE_NAME), _late_mark(key) + '\n', 0)
+        except OSError:
+            pass
 
 
 def take_over_late(folder):
@@ -203,13 +243,13 @@ def take_over_late(folder):
 def late_state(path, wait=0.5):
     """check() for a file of LATE. One without a seal is UNSEALED (taken as it is) only until take_over_late() has run
     in this folder. After that a missing seal means CHANGED, as for every other file: otherwise deleting the seal
-    would be enough to make Ellis believe any list."""
+    would be enough to make Ellis believe any list. This process remembers it, so deleting the note is no help."""
     if not active() or not os.path.exists(path) or os.path.exists(path + '.seal'):
         return check(path, wait)
     folder = os.path.dirname(path)
     try:
         key = _key_for(folder, False, wait)
-        if key is None or not _late_begun(folder, key, wait):
+        if key is None or folder not in _late and not _late_begun(folder, key, wait):
             return UNSEALED
     except OSError:
         return BUSY
@@ -276,8 +316,8 @@ def check(path, wait=0.5):
     if not active() or not os.path.exists(path):
         return OK
     folder = os.path.dirname(path)
-    if not os.path.exists(os.path.join(folder, KEY_NAME)):
-        return UNSEALED
+    if folder not in _key and not os.path.exists(os.path.join(folder, KEY_NAME)):
+        return UNSEALED                         # (deleted while Ellis runs: the key is still known, see _keep_key)
     try:
         key = _key_for(folder, False, wait)
         if key is None:

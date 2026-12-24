@@ -49,13 +49,13 @@ class SignatureDiscount(unittest.TestCase):
 
     def test_a_signature_windows_accepts_unchecked_lowers_less(self):
         r = signed('Some Software Ltd', 'o')
-        self.assertEqual((r['score'], r['level']), (48, 'high'))    # 70 x 0.8 - 8; it was 27, Medium
+        self.assertEqual((r['score'], r['level']), (37, 'medium'))  # 70 x 0.7 - 12; checked, it is 27
         self.assertIn('could not check', r['details']['signed by'])
         r = signed('Google LLC', 'o')
-        self.assertEqual((r['score'], r['level']), (22, 'medium'))  # 70 x 0.6 - 20; it was 3, Low
+        self.assertEqual((r['score'], r['level']), (13, 'low'))     # 70 x 0.5 - 22; checked, it is 3
         self.assertTrue(r['trusted_signer'])
-        self.assertEqual(signed('Some Software Ltd', 'o', 35)['level'], 'medium')
-        self.assertEqual(signed('Some Software Ltd', 'o', 30)['level'], 'low')     # ordinary signed programs stay Low
+        self.assertEqual(signed('Some Software Ltd', 'o', 46)['level'], 'medium')
+        self.assertEqual(signed('Some Software Ltd', 'o', 44)['level'], 'low')     # ordinary signed programs stay Low
         self.assertNotIn('could not check', signed('Some Software Ltd', 'r')['details']['signed by'])
 
     def test_answers_remembered_before_this_are_asked_again(self):

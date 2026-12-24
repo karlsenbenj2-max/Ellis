@@ -199,6 +199,12 @@ def scrub_stored_secrets(keys):
                 tmp = path + '.tmp'
                 with open(tmp, 'w', encoding='utf-8', errors='surrogateescape', newline='') as f:
                     f.write(clean)
+                if path == E.INTEL_FILE:            # sealed: this change is Ellis's own (one made by others stays noticed)
+                    state = seal.late_state(path)
+                    if state == seal.BUSY:
+                        return
+                    if state != seal.CHANGED:
+                        seal.about_to_write(path, clean.encode('utf-8', 'surrogateescape'))
                 os.replace(tmp, path)
                 if path == E.INTEL_FILE:
                     E.intel_reload()
@@ -527,10 +533,13 @@ def quarantine_refused(path):
     """Why Ellis must not move this file, or ''. Windows' own files (System32, drivers, userinit.exe...) are never
     moved: Windows may not start without them. Junctions and short names are resolved first."""
     path = E.plain(path)
-    win = os.path.normcase(os.path.normpath(windows_dir()))
+    # Both names of the Windows folder too: one that was given with a short 8.3 name would not be met by the resolved path.
+    wins = {os.path.normcase(f(windows_dir())) for f in (os.path.normpath, os.path.realpath)}
     for p in {os.path.normcase(os.path.normpath(path)), os.path.normcase(os.path.realpath(path))}:
         p = re.sub(r'^\\\\[^\\]+\\([a-z])\$(?=\\)', r'\1:', p)      # \\pc\c$\... is drive C of that PC
-        if p.startswith(win + os.sep):
+        for win in wins:
+            if not p.startswith(win + os.sep):
+                continue
             rest = p[len(win) + 1:]
             if any(rest.startswith(d + os.sep) for d in WINDOWS_DROP_DIRS):
                 continue                        # but look at the other form too: a link in there can lead to System32
@@ -862,6 +871,24 @@ def _qdir(qid):
     return d
 
 
+class _OddPath(ValueError):
+    """The saved original location is not written as an ordinary full path."""
+
+
+def _tidy_meta(meta):
+    """The saved details with the location in its ordinary spelling. Versions up to 1.7.9 saved it just as a start-up entry
+    wrote it (C:\\x\\bin\\..\\y.exe). It is only respelled here; whether a file may go there is for _restore_target to say. Not
+    abspath: that would make a full path out of one that is not, and cut a dot off the end of a name."""
+    dest, name = meta.get('original_path'), meta.get('name')
+    if not isinstance(dest, str):
+        return meta
+    dest = re.sub(r'::\$DATA$', '', dest.replace('/', '\\'), flags=re.I)
+    name = re.sub(r'::\$DATA$', '', name, flags=re.I) if isinstance(name, str) else name
+    if dest.startswith('\\\\.\\') and dest[5:7] == ':\\':
+        dest = dest[4:]
+    return dict(meta, original_path=dest if dest.startswith('\\\\?\\') else os.path.normpath(dest), name=name)
+
+
 def _restore_target(meta):
     """Where a restored file may go: the full path it came from, with the same file name. Never into Windows's own
     folders; the ones ordinary programs write to (Windows\\Temp and the like) are allowed, as quarantine takes files from there."""
@@ -871,7 +898,7 @@ def _restore_target(meta):
     bare = E.plain(dest) if isinstance(dest, str) else ''        # a name ending in a dot or space is kept with \\\\?\\ in front
     if not (re.match(r'^[A-Za-z]:\\', bare) or re.match(r'^\\\\(?!\.+\\)[^\\/:*?"<>|]+\\[^\\/:*?"<>|]+\\', bare)) \
             or ':' in bare[2:] or '..' in bare.replace('/', '\\').split('\\'):
-        raise ValueError('the saved original location is not a normal file path')
+        raise _OddPath('the saved original location is not a normal file path')
     if not meta.get('name') or dest.endswith(('\\', '/')) or os.path.basename(dest) != meta.get('name'):
         raise ValueError('the saved original location does not match the file name')
     if quarantine_refused(dest):
@@ -974,11 +1001,18 @@ def quarantine_restore(qid):
     except PermissionError:
         raise ValueError('another program has the details of this item open. It is still in quarantine; try again in a '
                          'moment') from None
+    recovered = os.path.join(E.HOME, 'Documents', RECOVERED_DIR, f'recovered-{qid}.quarantined')
     if meta is None:                    # details lost: the contents go to a fixed, harmless place and name
-        meta = {}
-        dest = os.path.join(E.HOME, 'Documents', RECOVERED_DIR, f'recovered-{qid}.quarantined')
+        meta, dest = {}, recovered
     else:
-        dest = _restore_target(meta)
+        meta = _tidy_meta(meta)
+        try:
+            dest = _restore_target(meta)
+        except _OddPath:                # such as a data stream of another file, which versions up to 1.7.9 took in
+            if not os.path.isabs(meta.get('original_path') or ''):
+                raise
+            dest = recovered
+            log_event('info', f'{meta["original_path"]} is not a place a file can be put back to, so {qid} is restored to {dest}')
     dest = _restore_folder(dest)
     long = _any_length(dest)
     tmp = os.path.join(os.path.dirname(long), f'.ellis-restore-{os.urandom(4).hex()}.tmp')
@@ -1200,6 +1234,7 @@ def rewind_resume(settings):
         os.remove(os.path.join(REWIND_DIR, 'incident.json'))
     except OSError:
         pass
+    _rewind['last'] = 0.0                   # look at everything now: what changed or was put back meanwhile is not on any list
     log_event('action', 'Rewind is saving new versions again')
     return {'ok': True}
 
@@ -1715,6 +1750,8 @@ class Monitor(threading.Thread):
         n = self.retries.get(key, 0)
         if n < len(self.RETRY_DELAYS):
             self.retries[key] = n + 1
+            if why == self.BESIDE and key in self.retry_due:    # as in queue_scan: the reason that alarms sooner wins
+                why = self.retry_due[key][2]
             self.retry_due[key] = (time.time() + self.RETRY_DELAYS[n], path, why)
             return
         self.retries.pop(key, None)
@@ -2624,7 +2661,8 @@ def stop_refused(path):
         return 'it is part of Windows'
     pl = os.path.normcase(os.path.normpath(E.plain(path)))
     import sys
-    if pl == os.path.normcase(os.path.normpath(sys.executable)):
+    if pl == os.path.normcase(os.path.normpath(sys.executable)) or own_program(pl):
+        # The engine, or its window (Ellis.exe): without the window the engine ends too, and protection with it.
         return 'it is Ellis itself'
     return ''
 

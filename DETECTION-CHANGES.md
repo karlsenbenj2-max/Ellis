@@ -13,13 +13,13 @@ Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wro
 | Windows says "valid", and ... | Reasons count | Then |
 |---|---|---|
 | it could check that the certificate was not withdrawn | 60% (40% for the big known publishers) | 15 points off (25) |
-| **new:** it had no list to look in | 80% (60%) | 8 points off (20) |
+| **new:** it had no list to look in | 70% (50%) | 12 points off (22) |
 | it refused until that check was left out | in full | nothing off |
 
 The second row was treated like the first before, although the text said otherwise. It is the case for nearly half of the signed programs on an ordinary PC.
 
 - **Every kind of script** with 20 points or more is now looked up in Windows' own catalogs, not only `.ps1`. Windows' own `PSModule.psm1` was High (47) and is now trusted. A changed `.psm1` or `.psd1` whose signature no longer fits gets the 45 points a `.ps1` got.
-- **A signature doesn't cover hidden streams:** a script with something hidden in one gets nothing off.
+- **A signature doesn't cover hidden streams:** what is found in an alternate data stream of a file counts in full, and so does a script in the part of a program's signature block that Windows does not check. A good signature or a known fingerprint took most of those points off.
 
 **Programs and libraries**
 
@@ -28,6 +28,8 @@ The second row was treated like the first before, although the text said otherwi
 - **Version details** are read from the place Windows uses. Text from a threat list is also found in its two-byte form, which most .NET programs use.
 - **Download mark:** each kind of reason counts once per download, not once for the file and again for its page. A file that is not a program gets no points for coming from an address in your own network.
 - **Named rules (YARA)** did not load from a folder with letters such as "é", Cyrillic or Chinese ones. If the built-in ones cannot be loaded, the result says that not everything was checked.
+- **A Windows driver inside a download** adds 5 points instead of 25. "Kernel driver stored in a user folder" is only said of a driver that lies loose in such a folder.
+- **Add-ons of Electron apps** are looked up in the threat lists too.
 - **Ellis's own files** are left out of the text rules when they are exactly the ones Ellis brought along. Changed or added ones are not.
 
 **Archives, installers and disk images**
@@ -36,23 +38,29 @@ The second row was treated like the first before, although the text said otherwi
 - **Zip bombs:** many entries alone no longer count (up to 100,000 in a ZIP), and 20 GB of contents counts only when it is also over 200 times the size of the archive.
 - **Opened now:** `.bz2`; damaged `.gz`, `.bz2` and `.xz` as far as they go; archives behind other bytes; every cabinet, program and script in an `.msi`; cabinets that list the same file several times; archives anywhere behind a program; FAT32 volumes in images.
 - **Two names for one file** (in ZIP, `.gz`, CAB, ISO and NTFS) are both checked, and the worse result counts.
+- **The worst files inside always count.** Three odd-looking programs next to a harmful script could push it out of the rating.
+- **Cabinets** with an unusual header byte that Windows ignores, and cabinets among a program's own resources (setups made with Windows' IExpress), are opened.
+- **A damaged entry or a very long list of files** in an `.iso` no longer keeps the other files from being checked, and a file behind a block of attributes is read from the right place.
 - **Files on a malware list** are recognised inside every kind of archive, not only in ZIP files.
 - **"Could not fully scan"** now appears for installers of a kind Ellis cannot open, for data behind a program that nobody can read, for files that are named like an archive but are none, and for compiled AutoIt, Python, Lua and JavaScript from the internet. It adds no points by itself.
 
 **Documents**
 
 - **PDF:** scripts that format or add up form fields, and a page to start at, no longer count as "runs JavaScript automatically" or "opens a web link".
+- **PDF, packed parts:** more of them are unpacked, and one that could not be unpacked is said instead of counting as read.
+- **E-mails (`.eml`)** are read as mail whatever their first or last bytes look like, so their attachments are checked.
 - **Old Office macros** are judged by the macro itself. A word such as "Environment" in the text was enough before. Macros that run on closing, or for a new document, count (30 points) when they can also start or download something.
 - **Remote templates** behind `mhtml:`, `script:` and similar addresses count like ordinary ones (30 points), also in PowerPoint shows, templates and add-ins.
 - **OneNote:** words such as "battery" no longer count as an attached script, and more kinds of attached scripts do.
 
 **Scripts, web pages and commands**
 
-- **"Downloads something and runs it"** (25 points) needs something that is started afterwards. A plain download gets 10.
+- **"Downloads something and runs it"** (25 points) needs something that is started afterwards. A plain download gets 10. Also recognised now: a downloaded script (`.ps1`, `.vbs`, `.hta`) that is started, and a batch file that keeps the path of its download in a name (`%F%`). No longer mistaken for it: methods named `eval` or `exec` in Python programs, and code highlighters that list PowerShell's command names.
 - **Windows' build and clean-up tools** (`msbuild`, `forfiles`, `InstallUtil`, `odbcconf`) add 4 points in a script instead of 15, unless the line looks like the known trick.
 - **"Reads browser passwords"** needs more than the words "login data".
-- **The ClickFix trick** needs a step that pastes something, or the words of a fake "are you human" check. Pages that show the keys in bold or in boxes are now recognised.
-- **HTML smuggling:** the data of a picture, font, sound or film that the page shows no longer counts as a hidden file, unless the page's code reads it back.
+- **The ClickFix trick** needs a step that pastes something, or the words of a fake "are you human" check. Pages that show the keys in bold or in boxes are now recognised. A copy button near an ordinary `curl` example no longer counts.
+- **HTML smuggling:** the data of a picture, font, sound or film that the page shows no longer counts as a hidden file, unless the page's code reads it back. If the page has code that could, the data must really be a whole picture.
+- **"Goes after Telegram sessions"** needs Telegram's own folder, not `testdata` or `chartData`. **"Clears Windows event logs"** needs more than a function named `clearLog`.
 - **Restore points deleted** through PowerShell or VBScript objects (35 points), and Defender's real-time monitoring switched off with a colon or as a policy (25 points), are recognised.
 - **Start-up entries and running commands:** a Windows tool that runs code straight from a web address or a network share gets 25 points. It got 0 to 15.
 - **Scripts for Node (`.cjs`), Lua, AutoIt and AutoHotkey** are read like other scripts.
@@ -61,11 +69,13 @@ The second row was treated like the first before, although the text said otherwi
 **Links**
 
 - **A listed link** is found in every way of writing it that opens the same page. One listed page no longer marks a whole big site.
+- **An IP address in another spelling** (one number, hex, octal or shortened) is the same address.
+- **A site on ThreatFox's list** stays High (60 points) when one of its links is listed too. It fell to 40. One customer's own address at Amazon or CloudFront counts when it is listed by name.
 - **Control servers** from ThreatFox count in links to exactly that address and port (60 points).
 - **Look-alike letters** get 25 points, however the link is written. Ordinary names with accents get 3 and a note (they got 25). A backslash that hides the real site gets 30.
 - **CIRCL:** a record marked as malicious, or with low trust, no longer lowers the score.
 
-**System check:** services are rated like scheduled tasks, extensions loaded from a folder are read, and a script that a start-up entry runs through another program is checked too.
+**System check:** services are rated like scheduled tasks, extensions loaded from a folder and those of newer versions of Opera are read, a program set in Winlogon's Taskman or AppSetup value is High, and a script that a start-up entry runs through another program is checked too.
 
 **Ransomware watch:** encrypted data written out as letters and digits counts as damage. Endings such as `_original`, `.bak.1` or a number no longer count by themselves. New files are counted once, not twice.
 

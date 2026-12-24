@@ -142,7 +142,7 @@ public sealed class WelcomeView : UserControl
         }
         _dailyMsg = Note("");
         _dailyMsg.Margin = new Thickness(0, 0, 0, 0);
-        System.Windows.Automation.AutomationProperties.SetLiveSetting(_dailyMsg, System.Windows.Automation.AutomationLiveSetting.Polite);
+        Ui.Live(_dailyMsg);
         _tzAuto = Radio("Automatic (recommended)", "Use the time zone Windows is set to.", true, out _tzAutoSub);
         _tzPick = Radio("Pick my time zone", "If Windows is set to a different time zone from the one you live in.", false, out _);
         _tzAuto.Checked += (_, _) => _ = Tz();
@@ -565,7 +565,7 @@ public sealed class WelcomeView : UserControl
     {
         bool has = _mb.Value.Length > 0 || J.Bool(J.Obj(S.State, "settings"), "has_mb_key");
         bool intel = _daily.First(x => x.value == "intel").cb.IsChecked == true;
-        _dailyMsg.Text = intel && !has ? "You have not added an abuse.ch key, so \"Update threat lists\" will be skipped until you do." : "";
+        Ui.Say(_dailyMsg, intel && !has ? "You have not added an abuse.ch key, so \"Update threat lists\" will be skipped until you do." : "");
         _dailyMsg.Visibility = _dailyMsg.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         _dailyMsg.Margin = new Thickness(0, -12, 0, 0);
     }

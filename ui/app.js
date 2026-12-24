@@ -40,8 +40,8 @@ const rank = (l) => (l in LEVEL_RANK ? LEVEL_RANK[l] : -1);
 const lvl = (l) => (l in LEVEL_RANK ? l : 'info');
 
 function riskEl(level, label) {
-  const l = lvl(String(level || '').toLowerCase());
-  return h('span', { class: 'risk ' + l }, h('i', { 'aria-hidden': 'true' }), label || LEVEL_LABEL[l] || 'Unknown');
+  const name = String(level || '').toLowerCase(), l = lvl(name);
+  return h('span', { class: 'risk ' + l }, h('i', { 'aria-hidden': 'true' }), label || (name === 'unknown' ? 'Unknown' : LEVEL_LABEL[l]));
 }
 
 const KIND = {
@@ -149,7 +149,7 @@ function scanReached(d) {
 }
 /* What a scan that found nothing risky may say. */
 function scanNothing(d) {
-  return !d || !(d.stopped || d.failed) ? 'Nothing risky found' : scanReached(d) ? 'Nothing risky in what was checked' : 'Nothing was checked';
+  return !d || !(d.stopped || d.failed || !d.files && d.errors) ? 'Nothing risky found' : scanReached(d) ? 'Nothing risky in what was checked' : 'Nothing was checked';
 }
 /* The line on the Scan page once a scan has ended. */
 function scanDoneText(label, d) {

@@ -43,6 +43,22 @@ def remove_tree(d, seconds=2.0):
         time.sleep(0.05)
 
 
+def remove_file(p, seconds=2.0):
+    """Removes one file, if it is there. Like remove_tree, it is tried again for a while when something else (an antivirus
+    that looks at the new file) has it open. Raises if that did not help."""
+    end = time.time() + seconds
+    while os.path.lexists(p):
+        try:
+            os.chmod(p, 0o600)
+            os.remove(p)
+        except FileNotFoundError:
+            return
+        except PermissionError:
+            if time.time() >= end:
+                raise
+            time.sleep(0.05)
+
+
 def clear_old_runs(temp, days=1):
     """A test run that was stopped never reaches its own clean-up, and one folder can hold 400 MB. This removes the test
     folders that are more than a day old. Each is renamed first: Windows refuses that while a run still uses it."""

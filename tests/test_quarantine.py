@@ -154,7 +154,8 @@ class RestoreTests(Base):
     def test_restore_refuses_a_forged_location(self):
         p, qid = self._quarantined('a.txt', b'x')
         mp = os.path.join(E.QDIR, qid, 'meta.json')
-        for bad in (os.path.join(P.windows_dir(), 'System32', 'a.txt'), p + '\\..\\..\\a.txt', 'relative\\a.txt',
+        for bad in (os.path.join(P.windows_dir(), 'System32', 'a.txt'),
+                    os.path.join(P.windows_dir(), 'Temp', '..', 'System32', 'a.txt'), 'relative\\a.txt',
                     os.path.join(self.d, 'other-name.txt')):
             with open(mp, encoding='utf-8') as f:
                 meta = json.load(f)

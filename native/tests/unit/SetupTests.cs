@@ -23,7 +23,7 @@ static class SetupTests
     {
         _scratch = scratch;
         Check = (what, ok, got) => check(what, ok, got);
-        foreach (var t in new Action[] { Shortcuts, OtherFolder, Versions, StartMenuChoice, FailedInstall, FinishNotes, Data })
+        foreach (var t in new Action[] { Shortcuts, OtherFolder, Versions, StartMenuChoice, FailedInstall, FinishNotes, LostProgram, TwoClicks, ClosedAtTheEnd, Data })
             try { t(); } catch (Exception e) { Check("the test " + t.Method.Name + " ran to the end", false, (e as TargetInvocationException)?.InnerException ?? e); }
     }
 
@@ -54,6 +54,7 @@ static class SetupTests
         if (o.GetType().GetField(name, Any) is { } f) f.SetValue(o, v);
         else (o.GetType().GetProperty(name, Any) ?? throw new MissingFieldException(o.GetType().Name, name)).SetValue(o, v);
     }
+    static void GoTo(SetupWindow w, string page) => w.GetType().GetMethod("Show", Any, new[] { typeof(string) }).Invoke(w, new object[] { page });
     static string TextOf(object e) => e switch
     {
         TextBlock t => t.Text, Border b => TextOf(b.Child), Panel p => string.Join(" ", p.Children.Cast<object>().Select(TextOf)), _ => "",
@@ -193,6 +194,92 @@ static class SetupTests
         var said = TextOf(((System.Collections.IDictionary)Get(w, "_views"))["finish"]);
         Check("the last page says what did not work", said.Contains("A shortcut could not be made"), said);
         w.Close();
+    }
+
+    /// <summary>The new Ellis.exe can disappear between copying and swapping: another antivirus may take it.</summary>
+    static void LostProgram()
+    {
+        var f = Install(Path.Combine(_scratch, "lost", "Ellis"), "1.0.0");
+        var staging = Path.Combine(f, ".setup-staging");
+        string Swap() { try { Installer.SwapIn(f, staging); return ""; } catch (Exception e) { return e.Message; } }
+        Directory.CreateDirectory(staging);
+        var said = Swap();
+        Check("a new Ellis.exe that is gone again fails the install", said.Contains("disappeared"), said);
+        Check("... and the old one stays", File.Exists(Path.Combine(f, "Ellis.exe")) && File.Exists(Path.Combine(f, "installed-files.txt")) && !Directory.Exists(Path.Combine(f, ".setup-old")), null);
+        Put("new", staging, "Ellis.exe");
+        said = Swap();
+        Check("... one that is there takes its place", said == "" && File.ReadAllText(Path.Combine(f, "Ellis.exe")) == "new", said);
+
+        var inst = new Installer(Put("new", _scratch, "lost", "payload"));
+        ((Progress)Get(inst, "_p")).State = "running";
+        Check("an install that runs already is not started twice", !inst.Run(f, register: false) && !inst.Placed && inst.Snapshot().State == "running", inst.Snapshot().State);
+    }
+
+    static void TwoClicks()
+    {
+        // the program file is missing on purpose, so each install that starts stops at once
+        var w = new SetupWindow(new Installer(Path.Combine(_scratch, "twice", "missing")));
+        ((TextBox)Get(w, "_dir")).Text = Path.Combine(_scratch, "sandbox", "twice", "Ellis");
+        ((CheckBox)Get(w, "_accept")).IsChecked = true;
+        void Do(string name, params object[] args) => w.GetType().GetMethod(name, Any).Invoke(w, args);
+        int Starts() { using var r = new StreamReader(new FileStream(Inst.LogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)); return r.ReadToEnd().Split("install to").Length - 1; }
+        var temp = Directory.CreateDirectory(Path.Combine(_scratch, "twice", "temp")).FullName;
+        foreach (var n in new[] { "TMP", "TEMP" }) Environment.SetEnvironmentVariable(n, temp);      // where Setup's log goes
+        Inst.SetLog("two-clicks.log");
+        Inst.Log("two clicks");
+        var loaded = typeof(Rules).GetProperty("Loaded");           // the rules are packed only into a release build
+        bool was = Rules.Loaded;
+        loaded.SetValue(null, true);
+        GoTo(w, "options");
+        Do("OnNext"); Do("OnNext");
+        for (int i = 0; i < 100 && (string)Get(w, "_page") != "error"; i++) Program.Pump(50);
+        Program.Pump(300);
+        loaded.SetValue(null, was);
+        Check("a double click on Install starts one install", Starts() == 1, Starts());
+        Check("... which is told when it fails", (string)Get(w, "_page") == "error", Get(w, "_page"));
+        w.Close();
+    }
+
+    static void ClosedAtTheEnd()
+    {
+        var f = Install(Path.Combine(_scratch, "end", "Ellis"), "1.0.0");
+        var started = new List<string>();
+        TextBlock Asked(SetupWindow w) => (TextBlock)typeof(WizardShell).GetField("_askText", Any).GetValue(w);
+        SetupWindow Finished(string closed, bool open = true)
+        {
+            var inst = new Installer();
+            var w = new SetupWindow(inst);
+            ((Progress)Get(inst, "_p")).State = "done";
+            Set(inst, "Placed", true);
+            Set(w, "_installedTo", f);
+            Set(w, "_closedIn", closed);
+            Set(w, "_launch", new Func<string, bool>(x => { started.Add(x); return true; }));
+            ((CheckBox)Get(w, "_oLaunch")).IsChecked = open;
+            GoTo(w, "finish");
+            started.Clear();
+            return w;
+        }
+        var moved = Path.Combine(_scratch, "end", "earlier folder");
+        var w1 = Finished(moved);
+        bool closedNow = false;
+        w1.Closed += (_, _) => closedNow = true;
+        w1.GetType().GetMethod("OnCancel", Any).Invoke(w1, null);
+        Check("Esc on the last page closes Setup and asks nothing", closedNow, Asked(w1).Text);
+        Check("... and the Ellis it closed runs again, from the new folder", started.SequenceEqual(new[] { f }), string.Join(", ", started));
+        if (!closedNow) w1.Close();
+        Finished(moved, open: false).Close();
+        Check("... not when the user took the tick away", started.Count == 0, started.Count);
+        Finished(null).Close();
+        Check("... nor when none was running", started.Count == 0, started.Count);
+        var w4 = Finished(moved);
+        Set(w4, "_finished", true);
+        w4.Close();
+        Check("... nor a second time after Finish", started.Count == 0, started.Count);
+        var w5 = Finished(null);
+        w5.GetType().GetMethod("Ask", Any).Invoke(w5, new object[] { "Cancel setup?", "Cancel setup", new Action(() => { }), "Keep going" });
+        GoTo(w5, "finish");
+        Check("a question about an earlier page does not stay on the next one", Asked(w5).Visibility != System.Windows.Visibility.Visible, null);
+        w5.Close();
     }
 
     static void Data()

@@ -301,7 +301,7 @@ public sealed class SetupWindow : WizardShell
     readonly TextBlock _errState = Ui.T("", size: 12.5, brush: "Ink2");
     readonly StackPanel _finNotes = new();
     string _installedTo = "";
-    bool _again;
+    bool _again, _starting;
     string? _closedIn, _olderOk;             // the folder of an Ellis this window closed; the folder where an older version is wanted
     Func<string, bool> _launch = LaunchInstalled;
     readonly SetupInfo _info;
@@ -314,7 +314,8 @@ public sealed class SetupWindow : WizardShell
         _poll.Tick += (_, _) => Poll();
         BuildPages();
         _dir.Text = _info.Dir;
-        Closed += (_, _) => { if (_inst.Snapshot().State != "done") StartAgain(); };
+        // also when the last page is closed without Finish: the box there still says that Ellis opens
+        Closed += (_, _) => { if (_inst.Snapshot().State != "done" || (!_finished && _oLaunch.IsChecked == true)) StartAgain(); };
         Loaded += async (_, _) =>
         {
             if (_info.Existing != null) await Validate();
@@ -471,6 +472,7 @@ public sealed class SetupWindow : WizardShell
     void Show(string name)
     {
         _page = name;
+        CloseAsk();                                        // a question belongs to the page it was asked on
         Page.Content = _views[name];
         int idx = Array.IndexOf(Pages, name);
         SetSteps(Labels, name == "error" ? Array.IndexOf(Pages, "install") : idx, idx >= 0 ? idx : Array.IndexOf(Pages, "install"));
@@ -579,8 +581,11 @@ public sealed class SetupWindow : WizardShell
     // ---- install
     async void StartInstall()
     {
+        if (_starting || _page == "install") return;       // the second click of a double click
         if (!Accepted()) { Show("terms"); return; }        // never install without the user's acceptance
-        var r0 = await Validate();
+        CheckResult r0;
+        _starting = true;
+        try { r0 = await Validate(); } finally { _starting = false; }
         if (!r0.Ok) { Show("location"); return; }
         if (Mode == "downgrade" && _olderOk != r0.Path)
         {
@@ -638,8 +643,8 @@ public sealed class SetupWindow : WizardShell
 
     static string Mb(long n) => (n / 1048576.0).ToString("0", CultureInfo.InvariantCulture) + " MB";
 
-    /// <summary>Starts the Ellis that was closed for this install, when the install came to nothing: until it runs again
-    /// nothing is watched. True when it runs.</summary>
+    /// <summary>Starts the Ellis that was closed for this install, when the install came to nothing or the last page was
+    /// closed without Finish: until it runs again nothing is watched. True when it runs.</summary>
     bool StartAgain()
     {
         var was = _closedIn ?? _inst.ClosedIn;
@@ -710,7 +715,7 @@ public sealed class SetupWindow : WizardShell
     protected override void OnCancel()
     {
         if (_page == "install" || _finished) return;
-        if (_page == "error") { Close(); return; }
+        if (_page is "error" or "finish") { Close(); return; }
         Ask("Cancel setup? Nothing has been installed yet.", "Cancel setup", Close);
     }
 

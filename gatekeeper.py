@@ -716,8 +716,27 @@ class Gate(threading.Thread):
                 self.allow(it['pid'], it['at'])
             elif choice == 'block':
                 ok, why = self.block(it['pid'], it['at'])
-                if not ok and why not in (NOT_PAUSED, NO_FILE):
+                if why == NOT_PAUSED:
+                    self.too_late(it)
+                elif not ok and why != NO_FILE:
                     self.say('high', f'Gatekeeper could not fully block {it["name"]}', why[0].upper() + why[1:] + '.', it['path'])
+
+    def too_late(self, it):
+        """The user chose Block in a question that was still open although the program is no longer paused. If it was let
+        continue meanwhile, it still runs: that must be said, or the user believes it was closed."""
+        h = self.win.open(it['pid'], it['path'])
+        running = bool(h) and not self.win.gone(h)
+        if h:
+            self.win.close(h)
+        if not running:
+            self.log('info', f'Gatekeeper: {it["name"]} was not paused any more when you chose Block, and it is not running '
+                             f'any more [{it["path"]}]')
+            return
+        self.say('high', f'Gatekeeper did not block {it["name"]}, so it keeps running',
+                 'It was let continue before you chose Block, because real-time protection or Gatekeeper was switched, or '
+                 'because you allowed it in the app. It is still running'
+                 + ('.' if is_locked(it['path']) else ', and its file is not blocked.')
+                 + ' If you do not know this program, close it, then scan its file from the Scan page.', it['path'])
 
     # --- what is paused
     def sweep(self):

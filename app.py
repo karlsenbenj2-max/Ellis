@@ -1073,10 +1073,20 @@ ConvertTo-Json -Compress -InputObject $o
                 return {'ok': False, 'error': f'Could not change the start-up setting: {e}'}
         if key == 'realtime':
             return self.set_realtime(value)
+        failed = None
         with self.lock:
             old = self.settings.get(key)
             self.settings[key] = value
-        self._save_settings()
+            try:
+                self._save_settings()
+            except OSError as e:                # the answer is "not saved", so the choice must not be in force either
+                log_crash('save settings')
+                self.settings[key] = old
+                failed = e.strerror or e
+        if failed:
+            self._undo_in_windows(key, old)
+            return {'ok': False, 'error': 'Nothing was changed, because Ellis could not write its settings file '
+                                          f'({failed}). Try again in a moment.'}
         if key == 'trusted_launchers':
             S.set_trusted_launchers(value)
         if key == 'tripwire' and old != value:
@@ -1091,6 +1101,16 @@ ConvertTo-Json -Compress -InputObject $o
             P.log_event('action', f'daily check time zone: {TZ.display(self.tz_key()) if value else "not chosen"}'
                                   + (' (follows Windows)' if value == TZ.AUTO else ''))
         return {'ok': True, 'key': key, 'value': '' if secret else value}       # a key is never sent back to the page
+
+    def _undo_in_windows(self, key, old):
+        """Puts back what set_setting() had already changed in Windows for a setting that could not be saved."""
+        try:
+            if key == 'explorer_menu':
+                P.set_explorer_menu(old, scan_command(), f'{sys.executable},0' if FROZEN else '')
+            elif key == 'start_with_windows':
+                P.set_start_with_windows(old, launcher_command())
+        except OSError:
+            log_crash('undo a setting')
 
     def _tripwire_changed(self, on):
         def work():
@@ -1262,7 +1282,7 @@ ConvertTo-Json -Compress -InputObject $o
             t0 = time.time()
             counts = {'critical': 0, 'high': 0, 'medium': 0, 'low': 0}
             files = []
-            prog = {'scanned': 0, 'errors': 0, 'failed': False, 'unread': [], 'not_asked': 0}
+            prog = {'scanned': 0, 'errors': 0, 'failed': False, 'unread': [], 'not_asked': 0, 'online_only': 0}
 
             def place(p):
                 return os.path.normcase(os.path.normpath(E.plain(p)))
@@ -1272,6 +1292,11 @@ ConvertTo-Json -Compress -InputObject $o
                 return counts.get('medium', 0) + counts.get('high', 0) + counts.get('critical', 0)
 
             def handle(r):
+                if r['kind'] == 'cloud' and not r.get('allowed'):     # only online (OneDrive): never opened
+                    prog['online_only'] += 1
+                    prog['errors'] += 1
+                    self._deliver_result(r)
+                    return
                 counts[r['level']] = counts.get(r['level'], 0) + 1
                 if r.get('error') or r.get('incomplete'):
                     prog['errors'] += 1             # opened but not (fully) read: never counted as checked and clean
@@ -1339,13 +1364,21 @@ ConvertTo-Json -Compress -InputObject $o
                 if prog['not_asked']:
                     n = prog['not_asked']
                     self.notice('info', f'{n:,} file{"s" if n != 1 else ""} could not be looked up online, most often '
-                                        'because the free daily or per-minute limit was reached. Ellis\'s own checks did '
+                                        'because a service could not be reached or its free daily or per-minute limit '
+                                        'was reached. Ellis\'s own checks did '
                                         'run on them, and the next scan asks again.')
+                if prog['online_only']:
+                    n = prog['online_only']
+                    self.notice('info', (f'{n:,} files are only online, so they were' if n != 1 else
+                                         '1 file is only online, so it was') +
+                                        ' not checked: Ellis does not download files. To have them checked, right-click them '
+                                        'in File Explorer, choose "Always keep on this device" and scan again.')
             except Exception as e:
                 log_crash('scan worker')
                 prog['failed'] = True
                 self.notice('high', f'The scan stopped because of an error: {e.__class__.__name__}: {e}')
             finally:
+                listed, reached = len(files) - prog['online_only'], prog['scanned'] - prog['online_only']
                 closed = len({place(d) for d in prog['unread']})    # two targets can both meet the same closed folder
                 with self.lock:
                     was_paused = not self.scan_run.is_set()
@@ -1357,16 +1390,16 @@ ConvertTo-Json -Compress -InputObject $o
                     self.scan_busy = False
                     self.scan_cancel = None
                     self.scan_more = None
-                    self.state['last_scan'] = {'when': now_iso(), 'files': len(files), 'counts': counts, 'label': label,
+                    self.state['last_scan'] = {'when': now_iso(), 'files': listed, 'counts': counts, 'label': label,
                                                'stopped': cancel.is_set(), 'errors': prog['errors'],
                                                'folders_unread': closed,
-                                               'failed': prog['failed'], 'scanned': prog['scanned']}
+                                               'failed': prog['failed'], 'scanned': reached}
                 self._save_state()
                 if was_paused:
                     self.emit('scan_paused', paused=False)
                 P.background_thread(False)
-                self.emit('scan_done', counts=counts, files=len(files), seconds=secs, stopped=cancel.is_set(),
-                          kind=kind, label=label, scanned=prog['scanned'], errors=prog['errors'], failed=prog['failed'],
+                self.emit('scan_done', counts=counts, files=listed, seconds=secs, stopped=cancel.is_set(),
+                          kind=kind, label=label, scanned=reached, errors=prog['errors'], failed=prog['failed'],
                           folders_unread=closed)
 
         threading.Thread(target=work, name='scan', daemon=True).start()
@@ -1743,7 +1776,7 @@ ConvertTo-Json -Compress -InputObject $o
                             complete = False
                         ne, nf = int(ls.get('errors') or 0), int(ls.get('folders_unread') or 0)
                         lines.append(f'{label}: ' + (f'{n} risky file{"s" if n != 1 else ""}' if n else
-                                                     'nothing was checked' if cut and not ls.get('scanned', ls.get('files')) else
+                                                     'nothing was checked' if (cut or ne) and not ls.get('scanned', ls.get('files')) else
                                                      'nothing risky in what was checked' if cut else 'nothing risky')
                                      + (' (stopped early)' if ls.get('stopped') else '')
                                      + (' (did not finish: scanner error)' if ls.get('failed') else '')
@@ -2530,8 +2563,13 @@ ConvertTo-Json -Compress -InputObject $o
         with self.lock:
             if self.settings.get('rewind'):
                 self.settings['rewind'] = False
-        self._save_settings()
-        return P.rewind_clear()
+        unsaved = save_or_say(self)                     # the copies go all the same
+        r = P.rewind_clear()
+        if unsaved:                                     # a full disk may have room now
+            unsaved = save_or_say(self)
+        if unsaved:
+            self.notice('high', f'Rewind is off. {unsaved}')
+        return r
 
     SETTINGS_SKIP = ('first_run',) + tuple(P.SECRET_SETTINGS)       # never exported, never imported
     SETTINGS_FILE_MAX = 64 * 1024
@@ -3025,7 +3063,7 @@ ConvertTo-Json -Compress -InputObject $o
             if not self.settings.get('tray_notice_shown'):
                 with self.lock:
                     self.settings['tray_notice_shown'] = True
-                self._save_settings()
+                save_or_say(self)               # an error here would close the window, and the watch with it
                 try:
                     self.tray.notify('Real-time watch is still on. Right-click the tray icon to open Ellis or quit.',
                                      'Ellis is still running')
@@ -3636,6 +3674,7 @@ def tell_outside_changes(core):
     notification while the window is not on the screen, and in the protection history: Ellis mostly starts hidden."""
     said = []
     P.seal_settings_late()
+    seal.keep()
 
     def tell(text):
         said.append(text)

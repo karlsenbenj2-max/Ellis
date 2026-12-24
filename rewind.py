@@ -20,7 +20,9 @@ Storage stays under a cap. What may be removed, oldest first, is a version that 
 `gone_hold` seconds (30 days). The newest version of a file that is still there never is. So a program that rewrites or
 deletes every file cannot push the good versions out: when nothing may be removed the store is full and new versions are
 not kept (`full` counts them). The last fifth of the store takes only files that already have a version, so that a large
-photo folder does not end the saving of every later edit. Snapshots also stop while the store is frozen (freeze(), for the ransomware watch to call when
+photo folder does not end the saving of every later edit. Contents that are in the store already take no room, so a file
+that was moved, renamed or put back is noted also when the store is full. What a restore replaced is probably the damage:
+it does not count as a file's newest version. Snapshots also stop while the store is frozen (freeze(), for the ransomware watch to call when
 it raises an alarm), files that are not on this PC (cloud-only, offline) are never opened, and links are not followed.
 Off unless the user turns it on in Settings."""
 import collections
@@ -108,6 +110,11 @@ def changed_at(path, st):
         return st.st_mtime
 
 
+def _newest(vs):
+    """The newest version that is not just what a restore replaced (that was probably damaged)."""
+    return next((v for v in reversed(vs) if not v.get('replaced_by_restore')), vs[-1] if vs else None)
+
+
 def _why(ex):
     """What went wrong, for the user: without the long form of a path or the name of a temporary file."""
     return str(isinstance(ex, OSError) and ex.strerror or ex)[:200]
@@ -127,6 +134,8 @@ class Vault:
         self.root, self.cap, self.clock, self.hold, self.gone_hold = root, int(cap_bytes), clock, hold, gone_hold
         self.full = 0                      # versions not kept in the last snapshot because the store was full
         self._stuck = 0                    # the room that could not be made in this run (_version)
+        self._sizes = None                 # (size, mtime_ns) of all saved versions, made when a run needs it (_may_be_here)
+        self._walked = False               # a whole walk was done since the start, so moved files are known (_prune)
         self.objects = os.path.join(root, 'objects')
         self.index_path = os.path.join(root, 'index.json')
         self.lock = threading.Lock()       # held for a whole snapshot or restore: one of them at a time
@@ -283,6 +292,7 @@ class Vault:
             if self.closed or self.frozen():
                 return 0
             self.full = self._stuck = 0
+            self._sizes = None
             seen = set()
             try:
                 for top in folders:
@@ -297,6 +307,7 @@ class Vault:
                             seen.add(os.path.normcase(p))
                             stored += self._version(p)
                 self._mark_gone(folders, seen)
+                self._walked = True
             finally:
                 self._prune()
                 self._save()
@@ -309,7 +320,7 @@ class Vault:
         with self.lock:
             if self.closed or self.frozen():
                 return 0
-            self._stuck = 0
+            self._stuck, self._sizes = 0, None
             try:
                 for p in paths:
                     if stop() or self.frozen() or self.restoring.is_set():
@@ -371,28 +382,46 @@ class Vault:
         if vs and vs[-1]['size'] == st.st_size and vs[-1]['mtime_ns'] == st.st_mtime_ns and not lost:
             return 0
         room = self.cap if vs else self.cap - self.cap // 5       # the last fifth is for files that have a version
+        no_room = False
         if self._used >= room:
             if room > self._stuck:
                 self._prune(room)
             if self._used >= room:
                 self._stuck = max(self._stuck, room)       # not tried again for every file of this run
-                self.full += 1                     # nothing may be removed yet: the versions already kept stay
-                return 0
+                no_room = True                     # nothing may be removed yet: the versions already kept stay
+                if not self._may_be_here(vs, st):
+                    self.full += 1
+                    return 0
         data = ransom.read_head(full, st.st_size + 1)
         if data is None or len(data) != st.st_size:
             return 0                               # changed or unreadable while reading: next time
+        if no_room and not os.path.exists(self._obj(sha256(data))):
+            self.full += 1
+            return 0
         sha = self._put(data)
         if vs and vs[-1]['sha'] == sha:
-            vs[-1].update(size=st.st_size, mtime_ns=st.st_mtime_ns)
+            with self.ilock:
+                vs[-1].update(size=st.st_size, mtime_ns=st.st_mtime_ns)
+                vs[-1].pop('replaced_by_restore', None)       # the user has put it back: it is the file's own again
             return int(lost)
         now = self.clock()
         with self.ilock:
             if vs:
                 vs[-1]['until'] = now              # when it stopped being the newest: the hold counts from here
+                if _newest(vs)['sha'] == sha:
+                    _newest(vs)['until'] = now     # put back by a restore: the file has held it until today
             vs.append({'sha': sha, 'size': st.st_size, 'mtime_ns': st.st_mtime_ns, 'taken': now})
             e.pop('gone', None)
             self.index[k] = e
         return 1
+
+    def _may_be_here(self, vs, st):
+        """Could these contents be in the store already? Asked when it is full, so that not every file is read again in
+        every run: a file that was put back has the size of one of its versions (vs), and moving, renaming or copying
+        a file keeps its size and time."""
+        if self._sizes is None:
+            self._sizes = {(v['size'], v['mtime_ns']) for e in self.index.values() for v in e['versions']}
+        return (st.st_size, st.st_mtime_ns) in self._sizes or any(v['size'] == st.st_size for v in vs)
 
     def _live(self):
         return {v['sha'] for e in self.index.values() for v in e['versions']}
@@ -400,7 +429,8 @@ class Vault:
     def _prune(self, room=None):
         """Removes saved copies nothing refers to, then, while the store holds more than `room` (its cap), the oldest
         versions that may go: replaced at least `hold` seconds ago, or beyond KEEP_VERSIONS and past the hold. When that
-        is not enough, the copies of files deleted long ago. Never the newest version of a file that is still there."""
+        is not enough, the copies of files deleted long ago. Never the newest version of a file that is still there, and
+        that is not what a restore replaced: the version from before it is the good one until the next is saved."""
         room = self.cap if room is None else room
         if not self._orphans_kept():
             live = self._live()
@@ -411,7 +441,8 @@ class Vault:
         refs = collections.Counter(v['sha'] for e in self.index.values() for v in e['versions'])
         now = self.clock()
         may_go = sorted(((v.get('until', v['taken']), k, v) for k, e in self.index.items()
-                         for v in e['versions'][:-1] if now - v.get('until', v['taken']) >= self.hold),
+                         for keep in (_newest(e['versions']),) for v in e['versions']
+                         if v is not keep and now - v.get('until', v['taken']) >= self.hold),
                         key=lambda x: x[:2])
         for until, k, old in may_go:
             vs = self.index[k]['versions']
@@ -423,7 +454,8 @@ class Vault:
             refs[old['sha']] -= 1
             if not refs[old['sha']]:
                 self._drop(old['sha'])
-        if self._used <= room or self.frozen():     # an attack deletes files too
+        # an attack deletes files too, and before the first whole walk a file may be under a new name nobody noted yet
+        if self._used <= room or self.frozen() or not self._walked:
             return
         for gone, k in sorted((e['gone'], k) for k, e in self.index.items() if now - e.get('gone', now) >= self.gone_hold):
             if self._used <= room:
@@ -457,10 +489,11 @@ class Vault:
         not stop at the alarm.
         Damage can go unnoticed, so the version from before start is the one to put back. Only for the kinds that can be
         checked all the way through (filecheck.whole) a later saved version is taken when it is whole, and a file that is
-        whole as it is now is left alone ('whole'). Another later version is only mentioned (its item has 'newer')."""
+        whole as it is now is left alone ('whole'). Another later version is only mentioned (its item has 'newer'). What a
+        restore replaced is never taken by itself: after an earlier attack that is the damage."""
         out = {'restore': [], 'no_version': [], 'changed_since': [], 'unchanged': [], 'whole': []}
         for k, path, vs, gone in self._view():
-            last = next((v for v in reversed(vs) if v['taken'] <= start), None)
+            last = next((v for v in reversed(vs) if v['taken'] <= start and not v.get('replaced_by_restore')), None)
             full = long_form(path)
             try:
                 st = os.stat(full)

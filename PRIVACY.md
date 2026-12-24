@@ -42,7 +42,7 @@ Outside that folder, Ellis keeps:
 - if you used Harden Windows: your earlier settings, in the registry for the whole PC (`HKLM\SOFTWARE\Ellis`), so that Undo can put them back
 - on each program you blocked: a Windows permission that stops it from starting
 - if you turned them on: tripwire files, hidden in your document folders
-- a folder `Ellis recovered` in Documents, if you restored a file whose old place no longer exists
+- a folder `Ellis recovered` in Documents, if you restored a file whose old place no longer exists or can't be used
 
 Your VirusTotal and abuse.ch keys are encrypted with Windows (DPAPI) for your account, and are never shown to the app's page. If Windows can't encrypt a key, Ellis doesn't save it.
 

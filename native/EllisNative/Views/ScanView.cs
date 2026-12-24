@@ -77,6 +77,7 @@ public sealed class ScanView : ViewBase
 
         // ---- progress (.progress)
         _status = Ui.T("Pick a scan above. Only files that need a look are listed.", size: 13, brush: "Ink2");
+        Ui.Live(_status);
         _bar = new ProgressBar { Style = Ui.S("Bar"), Minimum = 0, Maximum = 100, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
         _pathCnt = new TextBlock { FontFamily = Ui.Mono, FontSize = 12, Margin = new Thickness(0, 0, 8, 0) };
         _pathCnt.SetResourceReference(TextBlock.ForegroundProperty, "Rust");
@@ -296,11 +297,11 @@ public sealed class ScanView : ViewBase
                 _grid.Clear();
                 ScanDetail(new List<JsonObject>());
                 long total = J.Long(ev, "total");
-                _status.Text = S.ScanLabel + " started" + (total > 0 ? ": " + Fmt.Plural(total, "file") + " to check." : ".");
+                Ui.Say(_status, S.ScanLabel + " started" + (total > 0 ? ": " + Fmt.Plural(total, "file") + " to check." : "."));
                 break;
             }
             case "scan_done":
-                _status.Text = Fmt.ScanDoneText(S.ScanLabel ?? "", ev);
+                Ui.Say(_status, Fmt.ScanDoneText(S.ScanLabel ?? "", ev));
                 break;
         }
     }
@@ -495,7 +496,10 @@ internal static class ScHelp
     public static string RowName(JsonObject o)
     {
         var what = new[] { J.Str(o, "title"), J.Str(o, "name"), Fmt.BaseOf(J.Str(o, "path")) }.FirstOrDefault(x => x.Length > 0) ?? "Unnamed";
-        return what + ", " + Fmt.Label(J.Str(o, "level")) + (J.Bool(o, "quarantined") ? ", quarantined" : "");
+        // a file that could not be checked is rated low, like a clean one: its verdict says what it is
+        bool unread = J.Str(o, "level") == "low" && (J.Str(o, "error") != "" || J.Bool(o, "incomplete"));
+        var risk = !unread ? Fmt.Label(J.Str(o, "level")) : J.Str(o, "verdict") is { Length: > 0 } v ? v : "Could not fully scan";
+        return what + ", " + risk + (J.Bool(o, "quarantined") ? ", quarantined" : "");
     }
 
     /// <summary>.split: the list on the left, a 340 px detail pane on the right, with a splitter between.</summary>

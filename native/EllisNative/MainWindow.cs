@@ -645,12 +645,14 @@ public sealed class MainWindow : Window
         DockPanel.SetDock(x, Dock.Right);
         dp.Children.Add(x);
         var t = Ui.T(text ?? "", "Body");
+        Ui.Live(t, urgent: l is "critical" or "high" or "error" or "warning");
         var copy = new MenuItem { Header = "Copy" };
         copy.Click += (_, _) => { try { Clipboard.SetText(text ?? ""); } catch { } };
         t.ContextMenu = new ContextMenu { Items = { copy } };
         dp.Children.Add(t);
         card.Child = dp;
         _notices.Children.Add(card);
+        Ui.Announce(t);
         while (_notices.Children.Count > 4) _notices.Children.RemoveAt(0);
         if (!sticky && l is not ("critical" or "high" or "error" or "warning"))
         {

@@ -67,7 +67,7 @@ public sealed class AgreeView : UserControl
 
         _err = new TextBlock { FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 14, 0, 0), Visibility = Visibility.Collapsed, FontSize = 13.5 };
         _err.SetResourceReference(TextBlock.ForegroundProperty, "Rust");
-        System.Windows.Automation.AutomationProperties.SetLiveSetting(_err, System.Windows.Automation.AutomationLiveSetting.Assertive);
+        Ui.Live(_err, urgent: true);
         page.Children.Add(_err);
 
         _tick = new CheckBox { Content = new TextBlock { Text = "I have read this. The computer is mine or I am allowed to manage it, and I want to use Ellis, including what point 3 says it does by itself.", FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap } };
@@ -93,6 +93,7 @@ public sealed class AgreeView : UserControl
     {
         _err.Text = text;
         _err.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+        Ui.Announce(_err);              // also when a second try fails with the same words
     }
 
     async void Agree()

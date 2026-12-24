@@ -171,9 +171,13 @@
 
   // ---------------------------------------------------------------- install
   let olderOk = null;               // the folder where the user chose an older version than the one there
+  let starting = false;
   async function startInstall() {
+    if (starting || page === 'install') return;       // the second click of a double click
     if (!accepted()) { show('terms'); return; }       // never install without the user's acceptance
-    const r0 = await validate(true);
+    let r0;
+    starting = true;
+    try { r0 = await validate(true); } finally { starting = false; }
     if (!r0 || !r0.ok) { show('location'); return; }
     if (mode() === 'downgrade' && olderOk !== r0.path) {
       ask(`Replace Ellis ${r0.newer} with the older ${info.version}?`, 'Use the older one', () => { olderOk = r0.path; startInstall(); }, 'Go back');
@@ -251,7 +255,7 @@
 
   function cancel() {
     if (page === 'install' || finished) return;
-    if (page === 'error') { api.quit(); return; }
+    if (page === 'error' || page === 'finish') { api.quit(); return; }
     ask('Cancel setup? Nothing has been installed yet.', 'Cancel setup', () => api.quit());
   }
 
@@ -299,6 +303,7 @@
     $('cancel').onclick = cancel;
     $('ask-no').onclick = () => { closeAsk(); $('next').focus(); };
     $('ask-yes').onclick = () => { const f = askYes; closeAsk(); if (f) f(); };
+    $('o-launch').addEventListener('change', () => { if (api.open_after) api.open_after($('o-launch').checked); });
     $('browse').onclick = async () => { const p = await api.browse($('dir').value); if (p) { $('dir').value = p; validate(true); } };
     $('dir').addEventListener('input', () => validate(false));
     $('o-accept').addEventListener('change', () => { if (page === 'terms') $('next').disabled = !accepted(); });

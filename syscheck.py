@@ -4,6 +4,7 @@
 browser extensions, drivers, ClickFix traces and Windows security settings. Read-only."""
 import os, re, json, glob, ctypes, socket, struct, subprocess, winreg
 from ctypes import wintypes
+from itertools import islice
 import engine as E
 
 HKCU, HKLM = winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE
@@ -18,8 +19,23 @@ def finding(area, level, title, detail='', path='', fix=''):
 
 
 # ----------------------------------------------------------------------------- registry helpers
+class RegValues(dict):
+    """The values of a registry key. Windows takes 'taskman' and 'Taskman' for the same name, so get() and [] do too."""
+    def __missing__(self, name):
+        for n, v in self.items():
+            if n.lower() == name.lower():
+                return v
+        raise KeyError(name)
+
+    def get(self, name, default=None):
+        try:
+            return self[name]
+        except KeyError:
+            return default
+
+
 def reg_values(hive, sub, flag=0):
-    out = {}
+    out = RegValues()
     try:
         with winreg.OpenKey(hive, sub, 0, winreg.KEY_READ | flag) as k:
             i = 0
@@ -74,6 +90,7 @@ _FILE_ARG = re.compile(r'(?:' + _DRIVE.pattern + r')(?:[^",:]|:(?![\\/]))+?\.(?:
 _TIDY = re.compile(r'(?:^|[\s"&|(])(?:del|erase|rd|rmdir)\s', re.I)
 _UNREAD = re.compile(r'[?\ufffd]')                   # no file name can hold these: letters Windows could not print
 _CODE_EXT = E.EXEC | E.SCRIPT | set('cjs pyc rb pl php lua au3 a3x ahk'.split())
+_ADDED_ENDINGS = ('.pif', '.com', '.exe', '.bat', '.lnk', '.cmd')       # what Windows tries for a name without one
 
 
 def _stem(path):
@@ -84,8 +101,28 @@ def _stem(path):
 def _split_cmd(cmd):
     """(the program a command line starts, the rest of the line)."""
     c = os.path.expandvars(str(cmd or '')).strip()
-    m = re.match(r'"([^"]+)"', c) or _HOST_CMD.match(c) or _PROGRAM_CMD.match(c) or re.match(r'([^ ]*)', c)
-    return m.group(1), c[m.end():]
+    quoted = re.match(r'"([^"]+)"', c)
+    m = quoted or _HOST_CMD.match(c) or _PROGRAM_CMD.match(c) or re.match(r'([^ ]*)', c)
+    p, rest = m.group(1), c[m.end():]
+    if _drive_path(p) and not os.path.isfile(p):
+        return _as_started([(p, rest)] if quoted else
+                           [(c[:x.start()], c[x.start():]) for x in islice(re.finditer(r'[\s"]|$', c[:1024]), 32)]) or (p, rest)
+    return p, rest
+
+
+def _drive_path(p):
+    return local_path(p.removeprefix('\\\\?\\'))
+
+
+def _as_started(splits):
+    """The first (program, rest) that Windows finds a file for, or None. It completes a name without an ending
+    (C:\\x\\tool starts tool.exe), and without quotation marks it tries the line up to one space after the other."""
+    for p, rest in splits:
+        if _drive_path(p):
+            for end in ('',) + _ADDED_ENDINGS:
+                if os.path.isfile(p + end):
+                    return p + end, rest
+    return None
 
 
 def local_path(p):
@@ -734,12 +771,12 @@ def autostart_entries(include_tasks=True):
             pass
     wl = reg_values(HKLM, r'Software\Microsoft\Windows NT\CurrentVersion\Winlogon', W64)
     for n in ('Shell', 'Userinit', 'Taskman', 'AppSetup'):
-        if n in wl:
-            ent[f'Winlogon\\{n}'] = ('Winlogon', n, str(wl[n]))
+        if wl.get(n) is not None:
+            ent[f'Winlogon\\{n}'] = ('Winlogon', n, str(wl.get(n)))
     wlu = reg_values(HKCU, r'Software\Microsoft\Windows NT\CurrentVersion\Winlogon')
     for n in ('Shell', 'Userinit'):
-        if n in wlu:
-            ent[f'Winlogon (user)\\{n}'] = ('Winlogon (user)', n, str(wlu[n]))
+        if wlu.get(n) is not None:
+            ent[f'Winlogon (user)\\{n}'] = ('Winlogon (user)', n, str(wlu.get(n)))
     script = reg_get(HKCU, 'Environment', 'UserInitMprLogonScript', '')
     if str(script or '').strip():
         ent['Logon script (user)'] = ('Logon script (user)', 'UserInitMprLogonScript', str(script))
@@ -795,11 +832,20 @@ def audit_persistence(progress=None):
         low = cmd.lower()
         if where.startswith('Winlogon'):
             ok = {'Shell': ('explorer.exe',), 'Userinit': ('c:\\windows\\system32\\userinit.exe,', 'userinit.exe')}
-            if name in ok and low.strip().rstrip(',') not in [x.rstrip(',') for x in ok[name]] and \
-                    low.strip() not in ok[name]:
+            if not low.strip(' ,') and name not in ok or \
+                    name in ok and low.strip().rstrip(',') in [x.rstrip(',') for x in ok[name]]:
+                continue
+            if name in ok:
                 out.append(finding('Start-up & persistence', 'critical', f'Winlogon {name} has been changed',
                                    f'Value: {cmd}\nExpected: {ok[name][0]}', target_of(cmd),
                                    'Malware uses this to start before you even see the desktop.'))
+            else:
+                out.append(finding('Start-up & persistence', 'high', f'{where} {name} is set', f'Runs: {cmd}', target_of(cmd),
+                                   'Windows starts this when you sign in. Hardly any home PC has this value, and malware uses '
+                                   'it because few people look there. Fine if you set it.'))
+            for f in startup_files(cmd, where):         # a Shell or Userinit value is never "safe to remove"
+                if name not in ok or os.path.isfile(f):
+                    targets.setdefault(f, []).append((where, name, cmd))
             continue
         if where.startswith(('Image File', 'Silent process', 'AppInit')):
             out.append(finding('Start-up & persistence', 'high', f'{where}: {name}', f'Runs: {cmd}', target_of(cmd),
@@ -1028,16 +1074,24 @@ def audit_extensions():
         root = os.path.normpath(os.path.join(LOCAL, rel))
         if not os.path.isdir(root):
             continue
-        profiles = [root] if 'Opera' in br else [p for p in glob.glob(os.path.join(root, '*'))
-                                                 if os.path.isfile(os.path.join(p, 'Preferences'))]
+        # Opera kept its one profile in the folder itself; newer versions have a "Default" folder in it like the others.
+        # More profiles of Opera GX are in _side_profiles.
+        inside = ('', '*', r'_side_profiles\*', r'_side_profiles\*\Default') if 'Opera' in br else ('*',)
+        profiles = [os.path.normpath(p) for x in inside for p in glob.glob(os.path.join(glob.escape(root), x))
+                    if os.path.isfile(os.path.join(p, 'Preferences'))]
         for prof in profiles:
             settings = {}
             for pf in ('Secure Preferences', 'Preferences'):
                 try:
                     with open(os.path.join(prof, pf), encoding='utf-8', errors='replace') as f:
-                        settings.update(json.load(f).get('extensions', {}).get('settings', {}))
-                except (OSError, ValueError, AttributeError, TypeError, RecursionError):
-                    pass                                # unreadable or oddly shaped file: the other profiles still count
+                        ext = json.load(f).get('extensions', {})
+                except (OSError, ValueError, AttributeError, RecursionError):
+                    continue                            # unreadable or oddly shaped file: the other profiles still count
+                for k in ('settings', 'opsettings'):    # newer versions of Opera keep the list under the second name
+                    try:
+                        settings.update(ext.get(k) or {})
+                    except (AttributeError, TypeError, ValueError):
+                        pass
             pname = os.path.basename(prof)
             for eid, s in settings.items():
                 try:
@@ -1089,6 +1143,10 @@ def audit_extensions():
                     if upd and 'google.com' not in upd and 'microsoft.com' not in upd and 'opera.com' not in upd:
                         pts += 15
                         why.append(f'updates from a private server ({upd[:60]})')
+                    elif br.startswith('Opera') and loc in (1, 6) and s.get('was_installed_by_default') is True and \
+                            re.match(r'https://extension-updates\.opera\.com/', upd):
+                        pts = min(pts, 20)              # a part of Opera itself, which has wide rights
+                        why.append('came with Opera')
                     if eid in GOOD_EXT:
                         # An extension's ID comes from a key inside it, and those keys are public, so a copy loaded
                         # from a folder can carry any well-known ID. The ID is trusted only on an extension that
@@ -1267,7 +1325,7 @@ try { $o.AV = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiV
 try { $o.Firewall = @(Get-NetFirewallProfile -ErrorAction Stop | ForEach-Object { "$($_.Name)=$($_.Enabled)" }) } catch {}
 try { $d = Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard -ClassName Win32_DeviceGuard -ErrorAction Stop
   $o.VBS = $d.VirtualizationBasedSecurityStatus; $o.SecSvc = @($d.SecurityServicesRunning) } catch {}
-try { $o.LastHotfix = (Get-HotFix | Where-Object InstalledOn | Sort-Object InstalledOn -Descending | Select-Object -First 1).InstalledOn.ToString('yyyy-MM-dd') } catch {}
+try { $o.LastHotfix = (Get-HotFix | Where-Object InstalledOn | Sort-Object InstalledOn -Descending | Select-Object -First 1).InstalledOn.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) } catch {}
 try { $o.Admins = @(Get-LocalGroupMember -SID S-1-5-32-544 -ErrorAction Stop | ForEach-Object { $_.Name }) } catch {}
 try { $o.BuiltinAdmin = (Get-LocalUser | Where-Object { $_.SID -like '*-500' }).Enabled; $o.Guest = (Get-LocalUser | Where-Object { $_.SID -like '*-501' }).Enabled } catch {}
 try { $o.Shares = @(Get-SmbShare -ErrorAction Stop | Where-Object { $_.Name -notmatch '\$$' } | ForEach-Object { "$($_.Name)=$($_.Path)" }) } catch {}
@@ -1431,9 +1489,13 @@ def posture():
     lh = g('LastHotfix')
     if lh:
         import datetime
-        age = (datetime.date.today() - datetime.date.fromisoformat(lh)).days
-        item(age <= 40, 6, f'Windows updates installed recently ({lh})', f'Last Windows update was {age} days ago ({lh})',
-             'Settings > Windows Update > Check for updates', 'medium')
+        try:
+            age = (datetime.date.today() - datetime.date.fromisoformat(lh)).days
+        except ValueError:
+            age = -2
+        known = age >= -1                               # a date that is still to come says nothing about the updates
+        item(age <= 40 if known else None, 6, 'Windows updates installed recently' + (f' ({lh})' if known else ''),
+             f'Last Windows update was {age} days ago ({lh})', 'Settings > Windows Update > Check for updates', 'medium')
     if g('BuiltinAdmin'):
         out.append(finding('Security settings', 'medium', 'built-in Administrator account is enabled', '', '',
                            'Disable it unless you need it: lusrmgr.msc'))
