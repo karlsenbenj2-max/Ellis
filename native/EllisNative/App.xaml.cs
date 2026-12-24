@@ -14,6 +14,7 @@ public partial class App : Application
 {
     const string MutexName = @"Local\Ellis.SingleInstance";
     const string ShowEventName = @"Local\Ellis.ShowWindow";
+    const string WindowName = @"Local\Ellis.Window";
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -39,9 +40,14 @@ public partial class App : Application
         try { Directory.CreateDirectory(DataDir.Path); } catch { }
         if (scan.Count > 0) QueueScanRequest(scan);
 
-        // The engine owns the real mutex; this only looks whether another Ellis already holds it.
+        // One window at a time. The engine makes its own mutex only once it has loaded, so several Ellis started together
+        // (Explorer starts one for each selected file) each opened a window, and all but one then said "already running".
         var suffix = DataDir.InstanceSuffix;
-        var other = HandOver(MutexName + suffix, ShowEventName + suffix, tray, 10000);
+        var other = Other.None;
+        while (other == Other.None && !TakeWindow(WindowName + suffix))
+            other = HandOver(WindowName + suffix, ShowEventName + suffix, tray, 10000, 60000);
+        // The engine owns the real mutex (the web version has one too); this only looks whether another Ellis holds it.
+        if (other == Other.None) other = HandOver(MutexName + suffix, ShowEventName + suffix, tray, 10000);
         if (other != Other.None)
         {
             if (other == Other.Silent && !tray)
@@ -53,8 +59,10 @@ public partial class App : Application
 
         Theme.Apply("modern");
         var engine = new EngineClient();
+        engine.Exited += _ => FreeWindow();          // a window without an engine must not keep a new Ellis from starting
         var win = new MainWindow(tray);
         MainWindow = win;
+        SessionEnd.Watch(win.EndSession);
         try { engine.Start(tray); }
         catch (Exception ex)
         {
@@ -66,23 +74,55 @@ public partial class App : Application
         win.Boot();
     }
 
+    static Mutex? _window;
+
+    /// <summary>True when this is the only Ellis window (or start of one); it counts as one until it ends or FreeWindow.</summary>
+    public static bool TakeWindow(string name)
+    {
+        try
+        {
+            var m = new Mutex(false, name, out bool first);
+            if (first) { _window = m; return true; }
+            m.Dispose();
+            return false;
+        }
+        catch (UnauthorizedAccessException) { return false; }           // one that runs as administrator
+        catch (Exception) { return true; }                               // a name in use for something else: never a reason not to start
+    }
+
+    public static void FreeWindow() => Interlocked.Exchange(ref _window, null)?.Dispose();
+
     public enum Other { None, Shown, Silent }
 
     /// <summary>
     /// Whether another Ellis is there. Shown: it took over (its window opens). Silent: it is there, but nobody took the
     /// message; before, clicking Ellis then did nothing at all. An engine that is just closing (Setup ended the old
     /// version a moment ago) still holds the mutex, so this keeps looking for a few seconds: None as soon as it is gone.
+    /// startMs: how long to wait instead for one that is only starting, whose engine cannot take the message yet.
     /// </summary>
-    public static Other HandOver(string mutex, string showEvent, bool tray, int waitMs)
+    public static Other HandOver(string mutex, string showEvent, bool tray, int waitMs, int startMs = 0)
     {
-        var end = DateTime.UtcNow.AddMilliseconds(waitMs);
+        var begin = DateTime.UtcNow;
         while (AlreadyRunning(mutex))
         {
             if (!tray && SignalFirstInstance(showEvent)) return Other.Shown;
-            if (DateTime.UtcNow >= end) return Other.Silent;
+            if ((DateTime.UtcNow - begin).TotalMilliseconds >= (startMs > waitMs && !Listens(showEvent) ? startMs : waitMs)) return Other.Silent;
             Thread.Sleep(300);
         }
         return Other.None;
+    }
+
+    /// <summary>False while no engine has made the "show window" event yet. One of an administrator's Ellis cannot be opened,
+    /// but it is there.</summary>
+    static bool Listens(string showEvent)
+    {
+        try
+        {
+            if (!EventWaitHandle.TryOpenExisting(showEvent, out var e)) return false;
+            e.Dispose();
+            return true;
+        }
+        catch (UnauthorizedAccessException) { return true; }
     }
 
     /// <summary>True when another Ellis holds the mutex. One that runs as administrator holds a mutex this process may
@@ -98,12 +138,17 @@ public partial class App : Application
         catch (UnauthorizedAccessException) { return true; }
     }
 
+    /// <summary>The full path of what Explorer passed on. For a drive it writes "D:\", and Windows reads the \" at its end
+    /// as a quotation mark: D:" is what arrives here. No path can hold that mark, so it is turned back, and before
+    /// GetFullPath: that would take D:" for a file in the current folder.</summary>
+    public static string WholePath(string p) => System.IO.Path.GetFullPath(p.EndsWith('"') ? p[..^1] + "\\" : p);
+
     /// <summary>Same format as app.py's queue_scan_request: a JSON list of absolute paths, written then renamed.</summary>
     static void QueueScanRequest(List<string> paths)
     {
         try
         {
-            var ps = paths.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => System.IO.Path.GetFullPath(p)).Take(200).ToList();
+            var ps = paths.Where(p => !string.IsNullOrWhiteSpace(p)).Select(WholePath).Take(200).ToList();
             if (ps.Count == 0) return;
             var dir = System.IO.Path.Combine(DataDir.Path, "scan-requests");
             Directory.CreateDirectory(dir);

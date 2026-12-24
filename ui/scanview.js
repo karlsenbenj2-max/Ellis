@@ -246,7 +246,7 @@
     clearTimeout(ak.timer); ak.timer = 0;
     const now = Date.now(), ph = view.phase;
     let clip;
-    if (isReduced() || ph === 'paused' || ph === 'stopped' || ph === 'idle') clip = 'still';
+    if (isReduced() || ph === 'paused' || ph === 'stopped' || ph === 'failed' || ph === 'idle') clip = 'still';
     else if (now < ak.burstUntil) { clip = 'burst'; ak.timer = setTimeout(akariScene, ak.burstUntil - now + 16); }
     else if (ph === 'running') clip = 'scan';
     else clip = view.detections > 0 ? 'review' : 'focus';
@@ -258,8 +258,8 @@
   const view = {
     host: null, root: null, el: {}, api: null, onViewResults: null, onClose: null,
     visible: false, theme: 'modern',
-    phase: 'idle',             // idle | running | paused | done | stopped
-    label: '', kind: '', t0: 0, finalSecs: null,
+    phase: 'idle',             // idle | running | paused | done | stopped | failed
+    label: '', kind: '', t0: 0, pausedAt: 0, finalSecs: null,       // pausedAt: set while paused, the clock stands still
     scanned: 0, detections: 0, done: 0, total: 0, path: '',
     stages: null, stage: '', counts: null, doneEvt: null,
     busyPause: false, stopping: false, note: '', clockT: 0,
@@ -400,6 +400,7 @@
     view.label = (evt && evt.label) || 'Threat scan';
     view.kind = (evt && evt.kind) || '';
     view.t0 = Date.now();
+    view.pausedAt = 0;
     view.finalSecs = null;
     view.scanned = 0; view.detections = 0; view.done = 0;
     view.total = (evt && isNum(evt.total)) ? evt.total : 0;
@@ -453,8 +454,9 @@
         break;
 
       case 'scan_done': {
-        const stopped = !!evt.stopped;
-        view.phase = stopped ? 'stopped' : 'done';
+        const failed = !!evt.failed && !evt.stopped;
+        const stopped = !!evt.stopped || failed;                       // either way it did not get to the end
+        view.phase = failed ? 'failed' : stopped ? 'stopped' : 'done';
         view.doneEvt = evt;
         view.counts = evt.counts && typeof evt.counts === 'object' ? evt.counts : null;
         if (view.counts) {
@@ -464,7 +466,8 @@
         }
         if (isNum(evt.scanned)) view.scanned = evt.scanned;
         else if (isNum(evt.files)) view.scanned = Math.max(view.scanned, evt.files);
-        view.finalSecs = isNum(evt.seconds) ? evt.seconds : (view.t0 ? (Date.now() - view.t0) / 1000 : 0);
+        view.finalSecs = isNum(evt.seconds) ? evt.seconds : elapsedSecs();
+        view.pausedAt = 0;
         if (evt.kind) view.kind = String(evt.kind);
         if (view.stages) {
           for (const s of view.stages) {
@@ -486,6 +489,9 @@
   }
 
   function applyPaused(p) {
+    // each pause and each resume arrives twice: as the answer to the button and as the engine's event
+    if (p) view.pausedAt = view.pausedAt || Date.now();
+    else if (view.pausedAt) { view.t0 += Date.now() - view.pausedAt; view.pausedAt = 0; }
     view.phase = p ? 'paused' : 'running';
     setScene(p ? 'paused' : 'run');
   }
@@ -531,7 +537,7 @@
   /* ---------------------------------------------------------------- rendering */
   function elapsedSecs() {
     if (view.finalSecs != null) return view.finalSecs;
-    return view.t0 ? (Date.now() - view.t0) / 1000 : 0;
+    return view.t0 ? ((view.pausedAt || Date.now()) - view.t0) / 1000 : 0;
   }
   function clockRunning() {
     return view.visible && !document.hidden && (view.phase === 'running' || view.phase === 'paused');
@@ -573,12 +579,18 @@
     const parts = [];
     for (const k of ['critical', 'high', 'medium']) if (+c[k] > 0) parts.push(fmtN(+c[k]) + ' ' + k);
     const detLine = plural(det, 'detection') + (parts.length ? ' (' + parts.join(', ') + ')' : '');
+    const e = view.doneEvt || {};
+    const missed = (e.errors > 0 ? ' ' + plural(e.errors, 'file') + ' could not be scanned.' : '') +
+      (e.folders_unread > 0 ? ' ' + plural(e.folders_unread, 'folder') + ' could not be opened.' : '');
+    if (view.phase === 'failed') {
+      return 'The scan did not finish. ' + (det ? detLine + ' in the ' + items + ' it checked.' : 'Nothing risky in the ' + items + ' it checked.') + missed;
+    }
     if (view.phase === 'stopped') {
       return 'Stopped after ' + items + ' in ' + dur + '. ' +
-        (det ? detLine + ' so far.' : 'Nothing risky found before it stopped.');
+        (det ? detLine + ' so far.' : 'Nothing risky found before it stopped.') + missed;
     }
-    if (det) return detLine + '. ' + items + ' scanned in ' + dur + '.';
-    return 'No threats found. ' + items + ' scanned in ' + dur + '.';
+    if (det) return detLine + '. ' + items + ' scanned in ' + dur + '.' + missed;
+    return 'No threats found. ' + items + ' scanned in ' + dur + '.' + missed;
   }
 
   function paint() {
@@ -593,6 +605,7 @@
       ph === 'paused' ? 'Paused' :
       ph === 'done' ? 'Threat scan complete' :
       ph === 'stopped' ? 'Scan stopped' :
+      ph === 'failed' ? 'The scan did not finish' :
       ph === 'running' ? (view.stopping ? 'Stopping…' : 'Threat scan in progress…') :
       'Ready to scan';
 
@@ -633,7 +646,7 @@
       el.progBar.style.width = known ? (Math.min(1, view.done / view.total) * 100).toFixed(2) + '%' : '';
     }
 
-    const finished = ph === 'done' || ph === 'stopped';
+    const finished = ph === 'done' || ph === 'stopped' || ph === 'failed';
     el.summary.hidden = !finished;
     if (finished) el.summary.textContent = summaryText();
     el.note.hidden = !view.note;

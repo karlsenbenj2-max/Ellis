@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import ssl
 import tempfile
 import urllib.error
 import urllib.request
@@ -32,6 +33,9 @@ MAX_SETUP = 400 * 2**20
 MODEL_NAME = 'aegis_model.json'
 MAX_MODEL = 64 * 2**20
 _VERSION = re.compile(r'^v?(\d{1,4})\.(\d{1,4})\.(\d{1,4})$')
+
+
+CUT_SHORT = 'The download was cut short. Check your connection and try again.'
 
 
 class UpdateError(Exception):
@@ -57,8 +61,11 @@ def _open(url, accept, timeout=30):
 def _get(url, limit, accept):
     with _open(url, accept) as r:
         data = r.read(limit + 1)
+        total = int(r.headers.get('Content-Length') or 0)
     if len(data) > limit:
         raise UpdateError('GitHub sent more data than expected.')
+    if len(data) < total:                       # read(n) does not complain about a connection that ended early
+        raise UpdateError(CUT_SHORT)
     return data
 
 
@@ -107,6 +114,10 @@ def check(current):
         return {'ok': False, 'error': 'GitHub is limiting requests right now. Try again in an hour.' if e.code in (403, 429)
                 else f'GitHub answered with an error ({e.code}).'}
     except (OSError, ValueError, http.client.HTTPException) as e:       # the last: an answer that was cut short
+        if any(isinstance(x, ssl.SSLCertVerificationError) for x in (e, getattr(e, 'reason', None))):
+            return {'ok': False, 'error': "Ellis got through, but could not verify GitHub's certificate, so it did not go on. "
+                                          "Check this computer's date and time. Missing root certificates, or a network or "
+                                          'security program that opens secure connections, can also cause this.'}
         return {'ok': False, 'error': f'Could not reach GitHub ({e.__class__.__name__}). Check your connection.'}
 
 
@@ -156,6 +167,8 @@ def download(info, dest_root, progress=None, cancel=None):
                 f.write(chunk)
                 if progress:
                     progress(done, total)
+        if done < total:                        # not a changed file: only part of it arrived
+            raise UpdateError(CUT_SHORT)
         if h.hexdigest() != want:
             raise UpdateError('The downloaded installer did not match its published SHA-256, so it was deleted.')
         with open(path, 'rb') as f:
@@ -220,7 +233,10 @@ def update_model(info, models_dir, current_sha):
         blob = _get(model['url'], MAX_MODEL, 'application/octet-stream')
         if hashlib.sha256(blob).hexdigest() != want:
             return {'ok': False, 'error': 'The downloaded model did not match its published SHA-256.'}
-        why = aegis.install_model(blob, want, models_dir)
+        try:
+            why = aegis.install_model(blob, want, models_dir)
+        except OSError as e:
+            return {'ok': False, 'error': f'The new model could not be saved: {e.strerror or e}'}
         return {'ok': True, 'updated': True} if why is None else {'ok': True, 'updated': False, 'note': why}
     except UpdateError as e:
         return {'ok': False, 'error': str(e)}

@@ -131,8 +131,14 @@ def layers(settings, mon_status, breaker_paused):
             mode = (settings or {}).get(info['mode'], 'watch')
             running = alive and (checks.get('processes') or {}).get('enabled', True)
             state = 'off' if mode == 'off' or not running else 'on' if mode == 'block' else 'watching'
+        elif info.get('setting') and not (settings or {}).get(info['setting'], info.get('default', True)):
+            state = 'off'
+        elif info.get('setting') and not info['checks']:
+            state = 'on'
         elif info.get('setting'):
-            state = 'on' if (settings or {}).get(info['setting'], info.get('default', True)) else 'off'
+            # switched on, but it only works while its check runs
+            bad = [c for c in info['checks'] if not (checks.get(c) or {}).get('ok', True) or c in breaker_paused]
+            state = 'off' if not alive else 'offline' if bad else 'on'
         elif not alive:
             state = 'off'
         else:

@@ -298,7 +298,12 @@ public sealed class SetupWindow : WizardShell
     // finish and error
     readonly TextBlock _hFinish = H1("Ellis is installed"), _finDir = Ui.T("", size: 13.5, brush: "Ink2");
     readonly TextBlock _errText = Ui.T("", size: 13.5), _errLog = Ui.T("", size: 12.5, brush: "Ink3");
+    readonly TextBlock _errState = Ui.T("", size: 12.5, brush: "Ink2");
+    readonly StackPanel _finNotes = new();
     string _installedTo = "";
+    bool _again;
+    string? _closedIn, _olderOk;             // the folder of an Ellis this window closed; the folder where an older version is wanted
+    Func<string, bool> _launch = LaunchInstalled;
     readonly SetupInfo _info;
 
     public SetupWindow(Installer inst) : base("Ellis Setup", "Ellis Setup", 800, 580, "Installs for this Windows account only. No administrator permission needed.")
@@ -309,6 +314,7 @@ public sealed class SetupWindow : WizardShell
         _poll.Tick += (_, _) => Poll();
         BuildPages();
         _dir.Text = _info.Dir;
+        Closed += (_, _) => { if (_inst.Snapshot().State != "done") StartAgain(); };
         Loaded += async (_, _) =>
         {
             if (_info.Existing != null) await Validate();
@@ -438,6 +444,7 @@ public sealed class SetupWindow : WizardShell
         f.Children.Add(_hFinish);
         _finDir.Margin = new Thickness(0, 6, 0, 16);
         f.Children.Add(_finDir);
+        f.Children.Add(_finNotes);
         _oLaunch = Option("Open Ellis now", "It opens with a short welcome sheet where you pick real-time watch, start-up and the tripwire.", true);
         f.Children.Add(_oLaunch);
         f.Children.Add(Ui.T("To remove it later: Settings, Apps, Installed apps, Ellis, Uninstall.", size: 12.5, brush: "Ink2"));
@@ -451,7 +458,7 @@ public sealed class SetupWindow : WizardShell
         e.Children.Add(H1("Setup couldn't finish"));
         _errText.Margin = new Thickness(0, 8, 0, 10);
         e.Children.Add(_errText);
-        e.Children.Add(Ui.T("Ellis was not installed. Setup kept only the note that you agreed, if you did, and a log of what happened in", size: 12.5, brush: "Ink2"));
+        e.Children.Add(_errState);
         e.Children.Add(_errLog);
         _views["error"] = e;
     }
@@ -459,7 +466,7 @@ public sealed class SetupWindow : WizardShell
     static void AutomationName(UIElement e, string name) => System.Windows.Automation.AutomationProperties.SetName(e, name);
 
     string Mode => _check?.Mode ?? "install";
-    static readonly Dictionary<string, string> Verb = new() { ["install"] = "Install", ["upgrade"] = "Upgrade", ["repair"] = "Repair" };
+    static readonly Dictionary<string, string> Verb = new() { ["install"] = "Install", ["upgrade"] = "Upgrade", ["repair"] = "Repair", ["downgrade"] = "Replace" };
 
     void Show(string name)
     {
@@ -515,22 +522,27 @@ public sealed class SetupWindow : WizardShell
             _dirFacts.Inlines.Add(" free on drive " + r.Drive.Replace(":", "") + ".");
         }
         if (!r.Ok) _dirMsg.Children.Add(Msg("err", Ui.T(r.Error, size: 13, weight: FontWeights.SemiBold)));
-        else if (r.Mode != "install")
+        else if (r.Mode != "install" || r.Other != null)
         {
+            var here = r.Newer ?? r.ExistingVersion ?? r.OtherVersion;
+            var ver = here is null or "?" ? "" : here + " ";
             var kids = new List<UIElement>
             {
                 Ui.T(r.Mode == "repair"
                     ? $"Ellis {r.ExistingVersion} is already here. Setup will repair it: the program files are replaced, your settings and quarantine are kept."
-                    : $"Ellis {(r.ExistingVersion == "?" ? "" : r.ExistingVersion + " ")}is already here. Setup will upgrade it to {Inst.Version}. Your settings and quarantine are kept.", size: 13),
+                    : r.Mode == "downgrade" ? $"A newer Ellis is installed: {ver.Trim()}. This Setup would replace it with the older {Inst.Version}, without the detections and fixes added since. Your settings and quarantine are kept."
+                    : r.ExistingVersion == null ? $"Ellis {ver}is installed in another folder. Setup will move it here. Your settings and quarantine are kept."
+                    : $"Ellis {ver}is already here. Setup will upgrade it to {Inst.Version}. Your settings and quarantine are kept.", size: 13),
             };
+            if (r.Other != null) kids.Add(Ui.T($"The program files in {r.Other} will be removed.", size: 13));
             if (r.Running > 0)
             {
                 var act = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-                act.Children.Add(Ui.T("Ellis is running from this folder and has to close first. ", size: 13, wrap: false));
+                act.Children.Add(Ui.T("Ellis is running and has to close first. ", size: 13, wrap: false));
                 act.Children.Add(Ui.Link("Close Ellis", () => _ = CloseRunning()));
                 kids.Add(act);
             }
-            _dirMsg.Children.Add(Msg(r.Running > 0 ? "warn" : "note", kids.ToArray()));
+            _dirMsg.Children.Add(Msg(r.Running > 0 || r.Mode == "downgrade" ? "warn" : "note", kids.ToArray()));
         }
         if (_page == "location") Nav();
     }
@@ -538,8 +550,13 @@ public sealed class SetupWindow : WizardShell
     async Task<bool> CloseRunning()
     {
         Status.Text = "Closing Ellis…";
-        var path = _check?.Path ?? _dir.Text;
-        bool ok = await Task.Run(() => Inst.TerminateRunning(path));
+        var folders = new[] { _check?.Path ?? _dir.Text, _check?.Other }.OfType<string>().ToList();
+        var (ok, was) = await Task.Run(() =>
+        {
+            var on = folders.FirstOrDefault(p => Inst.FindRunning(p).Count > 0);
+            return (folders.All(p => Inst.TerminateRunning(p)), on);
+        });
+        _closedIn ??= was;
         Status.Text = ok ? "" : "Ellis could not be closed. Quit it from its tray icon, then try again.";
         await Validate();
         return ok;
@@ -565,23 +582,29 @@ public sealed class SetupWindow : WizardShell
         if (!Accepted()) { Show("terms"); return; }        // never install without the user's acceptance
         var r0 = await Validate();
         if (!r0.Ok) { Show("location"); return; }
+        if (Mode == "downgrade" && _olderOk != r0.Path)
+        {
+            Ask($"Replace Ellis {r0.Newer} with the older {Inst.Version}?", "Use the older one",
+                () => { _olderOk = r0.Path; StartInstall(); }, "Go back");
+            return;
+        }
         if (r0.Running > 0)
         {
-            Ask("Ellis is running from this folder. Close it and continue?", "Close and " + Verb[Mode].ToLowerInvariant(), async () =>
+            Ask("Ellis is running. Close it and continue?", "Close and " + Verb[Mode].ToLowerInvariant(), async () =>
             {
                 if (await CloseRunning()) StartInstall();
             });
             return;
         }
         Show("install");
-        _hInstall.Text = Mode switch { "upgrade" => "Upgrading", "repair" => "Repairing", _ => "Installing" };
+        _hInstall.Text = Mode switch { "upgrade" => "Upgrading", "repair" => "Repairing", "downgrade" => "Replacing", _ => "Installing" };
         _toDir.Text = r0.Path;
         _installedTo = r0.Path;
         Inst.Log("terms of use accepted in the wizard:", Rules.TermsStamp());
         RecordRules("Setup wizard");
         bool start = _oStart.IsChecked == true, desk = _oDesktop.IsChecked == true, auto = _oAuto.IsChecked == true;
         Busy = true;
-        _ = Task.Run(() => _inst.Run(r0.Path, start, desk, auto, register: true));
+        _ = Task.Run(() => _inst.Run(r0.Path, start, desk, auto, register: true, startOff: _info.Autostart && !auto));
         _poll.Start();
     }
 
@@ -597,8 +620,10 @@ public sealed class SetupWindow : WizardShell
         {
             _poll.Stop();
             Busy = false;
-            _hFinish.Text = Mode switch { "upgrade" => "Ellis is upgraded", "repair" => "Ellis is repaired", _ => "Ellis is installed" };
+            _hFinish.Text = Mode switch { "upgrade" => "Ellis is upgraded", "repair" => "Ellis is repaired", "downgrade" => $"Ellis {Inst.Version} is installed", _ => "Ellis is installed" };
             _finDir.Text = "It's in " + _installedTo + ".";
+            _finNotes.Children.Clear();
+            foreach (var n in p.Notes) { var m = Msg("warn", Ui.T(n, size: 13)); m.Margin = new Thickness(0, 0, 0, 14); _finNotes.Children.Add(m); }
             var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
             t.Tick += (_, _) => { t.Stop(); Show("finish"); };
             t.Start();
@@ -613,8 +638,39 @@ public sealed class SetupWindow : WizardShell
 
     static string Mb(long n) => (n / 1048576.0).ToString("0", CultureInfo.InvariantCulture) + " MB";
 
+    /// <summary>Starts the Ellis that was closed for this install, when the install came to nothing: until it runs again
+    /// nothing is watched. True when it runs.</summary>
+    bool StartAgain()
+    {
+        var was = _closedIn ?? _inst.ClosedIn;
+        if (was == null || _again) return _again;
+        var folder = _inst.Placed ? _installedTo : was;
+        _again = Inst.FindRunning(folder).Count > 0 || (SetupMain.ShouldLaunch(false, folder) && _launch(folder));
+        Inst.Log("Ellis was closed for this install; started again:", _again);
+        return _again;
+    }
+
+    /// <summary>What is true after a failed install, in words.</summary>
+    string AfterFailure()
+    {
+        var was = _closedIn ?? _inst.ClosedIn;
+        var folder = _inst.Placed ? _installedTo : was ?? (_installedTo != "" ? _installedTo : _dir.Text);
+        bool there = false;
+        try { there = File.Exists(System.IO.Path.Combine(folder, Inst.ExeName)); } catch { }
+        if (!there)
+            return (was != null ? "Ellis was closed, and its program file is gone: nothing is being watched now. Open Setup again to install it."
+                                : "Ellis was not installed.") + " Setup kept only the note that you agreed, if you did, and a log of what happened in";
+        var s = _inst.Placed ? "The new program files are in place, but Setup could not do the rest. Open Setup again to repair it."
+                             : "Nothing was changed: the Ellis you had is still there.";
+        if (Inst.FindRunning(folder).Count > 0) s += " It is running.";          // it could not be closed, or was started again
+        else if (was != null) s += StartAgain() ? " Setup had closed it, and started it again."
+                                                : " Setup had closed it and could not start it again, so nothing is being watched now: start it from the Start menu.";
+        return s + " A log of what happened is in";
+    }
+
     void Fail(string text)
     {
+        _errState.Text = AfterFailure();
         _errText.Text = string.IsNullOrEmpty(text) ? "Something went wrong." : text;
         _errLog.Text = Inst.LogPath;
         Show("error");
@@ -701,8 +757,10 @@ public sealed class SetupInfo
         i.Dir = d;
         var ver = Inst.InstalledVersion(d);
         if (ver != null) i.Existing = (d, ver);
+        i.StartMenu = ver == null || File.Exists(Inst.StartMenuLnk());
         i.Desktop = ver != null && File.Exists(Inst.DesktopLnk());
-        i.Autostart = ver != null && Inst.RunIsOurs(d);
+        // Ellis goes by its own setting at the next start, so the box shows that one too (also when the data was kept)
+        i.Autostart = (ver != null && Inst.RunIsOurs(d)) || Inst.SavedStart();
         return i;
     }
 }
@@ -713,6 +771,8 @@ public sealed class CheckResult
     public bool Ok;
     public string Path = "", Error = "", Mode = "install", Need = "", Free = "", Drive = "";
     public string? ExistingVersion;
+    public string? Other, OtherVersion;             // Ellis in another folder, which this install replaces
+    public string? Newer;                           // the version that is there, when it is newer than this Setup's
     public int Running;
 
     public static CheckResult For(string raw, long total)
@@ -728,8 +788,11 @@ public sealed class CheckResult
             long free = Inst.FreeBytes(path);
             var ver = Inst.InstalledVersion(path);
             r.ExistingVersion = ver;
-            r.Mode = ver == null ? "install" : ver == Inst.Version ? "repair" : "upgrade";
-            r.Running = ver != null ? Inst.FindRunning(path).Count : 0;
+            r.Other = Inst.OtherInstall(path);
+            r.OtherVersion = r.Other == null ? null : Inst.InstalledVersion(r.Other);
+            r.Newer = Inst.IsNewer(ver) ? ver : Inst.IsNewer(r.OtherVersion) ? r.OtherVersion : null;
+            r.Mode = r.Newer != null ? "downgrade" : ver == null ? "install" : ver == Inst.Version ? "repair" : "upgrade";
+            r.Running = (ver != null ? Inst.FindRunning(path).Count : 0) + (r.Other != null ? Inst.FindRunning(r.Other).Count : 0);
             r.Need = Inst.FmtSize(total);
             r.Free = Inst.FmtSize(free);
             r.Drive = path[..2].ToUpperInvariant();

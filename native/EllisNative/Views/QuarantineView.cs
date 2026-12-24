@@ -115,7 +115,7 @@ public sealed class QuarantineView : ViewBase
         pane.Children.Add(DetailA.Path(J.Str(q, "original_path")));
         double? score = J.Num(q, "score");
         pane.Children.Add(DetailA.Verdict(
-            Ui.Risk(J.Str(q, "level"), J.Bool(q, "damaged") ? "Details lost" : null),
+            Ui.Risk(J.Str(q, "level"), J.Bool(q, "damaged") ? "Details lost" : J.Str(q, "level") == "unknown" ? "Unknown" : null),
             score != null ? Mono(Fmt.Num(score.Value) + " / 100") : null,
             string.IsNullOrEmpty(J.Str(q, "verdict")) ? null : J.Str(q, "verdict")));
         var sha = J.Str(q, "sha256");
@@ -162,6 +162,19 @@ public sealed class QuarantineView : ViewBase
 
     // ================================================================= restore / delete / open folder
 
+    /// <summary>Windows asks before it opens a downloaded file, but only one that carries the download mark. A file from a
+    /// USB drive, or unpacked by a program that drops the mark, has none, and nothing may be promised for it.</summary>
+    static string SafeNote(List<JsonObject> items)
+    {
+        int marked = items.Count(m => Regex.IsMatch(J.Str(m, "zone"), @"^ZoneId\s*=\s*[34]\s*$", RegexOptions.Multiline));
+        if (items.Count == 1)
+            return "Only restore it if you are sure it is safe; " + (marked == 1 ? "Windows will still treat it as downloaded."
+                : "Windows will not warn about it as a download, because it had no download mark.");
+        return "Only restore them if you are sure they are safe; " + (marked == items.Count ? "Windows will still treat them as downloaded."
+            : marked == 0 ? "Windows will not warn about them as downloads, because they had no download mark."
+            : "Windows may not warn about all of them, because some had no download mark.");
+    }
+
     async Task RestoreFlow(List<JsonObject> items)
     {
         if (items == null || items.Count == 0) return;
@@ -197,7 +210,7 @@ public sealed class QuarantineView : ViewBase
             last.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
             last.Inlines.Add(new Run(items.Count == 1 ? "It goes back to " : "They go back to their original folders, e.g. "));
             last.Inlines.Add(new Run(Fmt.ParentOf(J.Str(items[0], "original_path"))) { FontFamily = Ui.Mono, FontSize = 12.5 });
-            last.Inlines.Add(new Run(". Only restore it if you are sure it is safe; Windows will still treat it as downloaded."));
+            last.Inlines.Add(new Run(". " + SafeNote(items)));
             body.Add(last);
             var ok = await Ui.Confirm(items.Count == 1 ? "Restore " + J.Str(items[0], "name") + "?" : "Restore " + Fmt.Plural(items.Count, "item") + "?",
                 body, "Restore anyway", danger: true, focusCancel: true);
@@ -206,7 +219,11 @@ public sealed class QuarantineView : ViewBase
         foreach (var m in items)
         {
             var r = await S.Call("quarantine_restore", m["id"]?.DeepClone());
-            if (J.IsOk(r)) S.Notice("low", "Restored " + J.Str(m, "name") + (string.IsNullOrEmpty(J.Str(r, "dest")) ? "" : " to " + J.Str(r, "dest")) + ".");
+            if (J.IsOk(r))
+            {
+                S.Notice("low", "Restored " + J.Str(m, "name") + (string.IsNullOrEmpty(J.Str(r, "dest")) ? "" : " to " + J.Str(r, "dest")) + ".");
+                Actions.MarkRestored(J.Str(r, "dest"), J.Str(m, "sha256"));
+            }
             else if (J.Str(r, "error") != "cancelled") S.Notice("high", "Could not restore " + J.Str(m, "name") + ": " + J.ErrText(r));
         }
         _grid.Clear();

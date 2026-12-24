@@ -26,6 +26,8 @@ VHDX_FILE, VHDX_SIZE = _GUID('caa16737-fa36-4d43-b3b6-33f0aa44e76b'), _GUID('2fa
 VHDX_SECTOR = _GUID('8141bf1d-a96f-4709-ba47-f233a8faab5f')
 GPT_RESERVED = _GUID('e3c9e316-0b5c-4db8-817d-f92df00215ae')        # Microsoft reserved partition: holds no files
 
+WOF_TAG, WOF_STREAM = 0x80000017, 'WofCompressedData'.encode('utf-16-le')     # a file packed with "compact /exe"
+
 NOTE_PARENT = 'the disk image only holds the changes to another disk image, so not everything in it could be checked'
 NOTE_LOG = 'the disk image was not closed properly, so its latest changes may not have been checked'
 NOTE_FORMAT = 'part of the disk image is in a format Ellis does not open (not FAT, exFAT or NTFS), so its files were not checked'
@@ -35,6 +37,7 @@ NOTE_DAMAGED = 'part of the disk image is damaged, so not all of it was checked'
 NOTE_DEEP = 'folders nested more than 16 deep in the disk image were not opened'
 NOTE_PARTS = 'the disk image has more partitions than Ellis reads, so not all of it was checked'
 NOTE_RECORDS = 'the disk image holds more files than Ellis lists in one scan, so not all of it was checked'
+NOTE_BIG_FOLDER = 'a folder in the disk image is larger than Ellis reads, so not all of it was checked'
 
 
 class Unreadable(Exception):
@@ -314,7 +317,8 @@ def _fat_files(disk, base, b, prefix, out, work, notes):
     root_at = rsv + nfat * fsz
     first = root_at + (rootn * 32 + bps - 1) // bps
     nclus = max(0, total - first) // spc
-    bits = 12 if nclus < 4085 else 16 if nclus < 65525 else 32
+    # Windows takes a volume whose 16-bit table size is 0 for FAT32, however few clusters it has
+    bits = 32 if not _u16(b, 22) else 12 if nclus < 4085 else 16
     csz = bps * spc
     fat = disk.read(base + rsv * bps, min(fsz * bps, 32 * MB))
 
@@ -421,6 +425,7 @@ def _exfat_files(disk, base, b, prefix, out, work, notes):
     seen = {root}
 
     def walk(raw, path, lvl):
+        """raw: the folder's entries, one more than DIR_BYTES holds when the folder is larger than that."""
         i = 0
         while i + 32 <= len(raw):
             work.tick()
@@ -444,11 +449,15 @@ def _exfat_files(disk, base, b, prefix, out, work, notes):
                         notes.append(NOTE_DEEP)
                 elif c not in seen:
                     seen.add(c)
-                    want = min(size, DIR_BYTES)
+                    want = min(size, DIR_BYTES + 32)
                     walk(_read_extents(disk, base, extents(c, want, flags & 2), want, work), path + name + '/', lvl + 1)
             else:
                 _add(out, path + name, size, bool(attr & 2), read_file(c, size, flags & 2))
-    walk(_read_extents(disk, base, extents(root, DIR_BYTES, False), DIR_BYTES, work), prefix, 0)
+        else:                                               # no end mark in what was read
+            if len(raw) > DIR_BYTES and NOTE_BIG_FOLDER not in notes:
+                notes.append(NOTE_BIG_FOLDER)
+    want = DIR_BYTES + 32
+    walk(_read_extents(disk, base, extents(root, want, False), want, work), prefix, 0)
 
 
 # ----------------------------------------------------------------------------- 3c. NTFS
@@ -518,14 +527,16 @@ def _ntfs_files(disk, base, b, prefix, out, work, notes):
     if size > MAX_MFT and NOTE_RECORDS not in notes:
         notes.append(NOTE_RECORDS)
     mft = _read_extents(disk, base, runs(table), min(size, MAX_MFT), work)
-    names, files, parts = {}, {}, {}
+    if len(mft) < min(size, MAX_MFT) and NOTE_DAMAGED not in notes:
+        notes.append(NOTE_DAMAGED)                          # the rest of the table is listed somewhere this does not follow
+    names, short, files, parts, packed = {}, {}, {}, {}, set()
     for n in range(len(mft) // rsz):
         work.tick()
         rec = record(mft[n * rsz:(n + 1) * rsz])
         if rec is None or not _u16(rec, 22) & 1:            # not a record, or a deleted file
             continue
         owner = _u64(rec, 32) & 0xffffffffffff or n         # a record that continues another file's record
-        name, hidden = None, False
+        hidden = False
         for kind, a in attributes(rec):
             try:
                 if a[8] == 0:
@@ -533,10 +544,16 @@ def _ntfs_files(disk, base, b, prefix, out, work, notes):
                 if kind == 0x10 and a[8] == 0 and len(body) >= 36:
                     hidden = bool(_u32(body, 32) & 2)
                 elif kind == 0x30 and a[8] == 0 and len(body) >= 66:
-                    space = body[65]                        # 2 is the short 8.3 name, used only if there is no other
-                    if name is None or space != 2:
-                        name = (_u64(body, 0) & 0xffffffffffff, body[66:66 + 2 * body[64]].decode('utf-16-le', 'replace'))
-                elif kind == 0x80 and a[9] == 0:            # the file's contents (a named one is a side stream)
+                    # A file has one name for each folder entry that leads to it (hard links). 2 marks the short 8.3
+                    # name, used only if there is no other.
+                    (short if body[65] == 2 else names).setdefault(owner, []).append(
+                        (_u64(body, 0) & 0xffffffffffff, body[66:66 + 2 * body[64]].decode('utf-16-le', 'replace')))
+                elif kind == 0xc0 and a[8] == 0 and len(body) >= 4 and _u32(body, 0) == WOF_TAG:
+                    packed.add(owner)
+                elif kind == 0x80 and a[9]:                 # a side stream
+                    if a[_u16(a, 10):_u16(a, 10) + 2 * a[9]] == WOF_STREAM:
+                        packed.add(owner)
+                elif kind == 0x80:                          # the file's contents
                     if a[8] == 0:
                         parts.setdefault(owner, []).append((0, body, None, 0))
                     else:
@@ -544,23 +561,25 @@ def _ntfs_files(disk, base, b, prefix, out, work, notes):
             except (struct.error, IndexError, ValueError):
                 parts.setdefault(owner, []).append((0, None, 0, 0))
         if owner == n:
-            if name:
-                names[n] = name
             if not _u16(rec, 22) & 2 and n >= 16:           # records 0-15 are the file system's own
                 files[n] = hidden
+    for n, only in short.items():
+        names.setdefault(n, only)
 
-    def path_of(n):
-        bits, cur = [], n
-        for _ in range(64):
-            parent, nm = names.get(cur, (5, '?'))
-            bits.append(nm)
+    def path_of(parent, nm):
+        bits, cur = [nm], None
+        for _ in range(63):
             if parent == 5 or parent == cur or parent not in names:
                 break
             cur = parent
+            parent, nm = names[cur][0]
+            bits.append(nm)
         return '/'.join(reversed(bits))
 
-    def read_file(pieces, size):
+    def read_file(pieces, size, squeezed):
         def read(cap):
+            if squeezed:                                    # only a hole is left where the contents should be
+                raise Unreadable('compressed by Windows')
             want = min(size, cap)
             first = pieces[0]
             if first[1] is None:
@@ -576,11 +595,15 @@ def _ntfs_files(disk, base, b, prefix, out, work, notes):
         return read
     for n, hidden in files.items():
         pieces = sorted(parts.get(n, ()), key=lambda p: p[0])
-        if not pieces or n not in names:
+        if not pieces:
             continue
         first = pieces[0]
         size = len(first[1]) if first[2] is None and first[1] is not None else first[2] or 0
-        _add(out, prefix + path_of(n), size, hidden, read_file(pieces, size))
+        if n not in names and size and NOTE_DAMAGED not in notes:
+            notes.append(NOTE_DAMAGED)
+        read = read_file(pieces, size, n in packed)         # one for all its names: the caller can tell it is one file
+        for parent, nm in dict.fromkeys(names.get(n, ())):
+            _add(out, prefix + path_of(parent, nm), size, hidden, read)
 
 
 # ----------------------------------------------------------------------------- all together

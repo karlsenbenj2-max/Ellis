@@ -49,10 +49,12 @@ public sealed class MainWindow : Window
     {
         _tray = tray;
         Title = "Ellis";
-        MinWidth = 980; MinHeight = 620;
+        // A small or strongly scaled screen has less room than the usual minimum (1920x1080 at 200% leaves 960x492):
+        // a taller window is centred with its title bar above the edge of the screen, out of reach.
         var wa = SystemParameters.WorkArea;
-        Width = Math.Max(980, Math.Min(1240, wa.Width - 40));
-        Height = Math.Max(620, Math.Min(780, wa.Height - 80));
+        MinWidth = Math.Min(980, wa.Width); MinHeight = Math.Min(620, wa.Height);
+        Width = Math.Max(MinWidth, Math.Min(1240, wa.Width - 40));
+        Height = Math.Max(MinHeight, Math.Min(780, wa.Height - 80));
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Icon = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Resources/ellis.ico"));
         FontFamily = (FontFamily)Application.Current.Resources["FText"];
@@ -65,8 +67,9 @@ public sealed class MainWindow : Window
         AllowDrop = false;              // nothing in Ellis takes drops (the page blocked them too)
         Content = Build();
         Closing += OnClosing;
-        IsVisibleChanged += (_, _) => _ = S.Call("host_visible", IsVisible && WindowState != WindowState.Minimized);
-        StateChanged += (_, _) => _ = S.Call("host_visible", IsVisible && WindowState != WindowState.Minimized);
+        S.OnScreen = false;
+        IsVisibleChanged += (_, _) => OnScreen(IsVisible && WindowState != WindowState.Minimized);
+        StateChanged += (_, _) => OnScreen(IsVisible && WindowState != WindowState.Minimized);
         Theme.Changed += () => { RenderStatusbar(); RenderSide(); Theme.TitleBar(this); };
         SourceInitialized += (_, _) => Theme.TitleBar(this);
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, e) =>
@@ -677,8 +680,16 @@ public sealed class MainWindow : Window
         }
     }
 
+    void OnScreen(bool on)
+    {
+        S.OnScreen = on;
+        if (S.LogShown) S.AlertsSeen();         // the alerts that came meanwhile are in the log in front of the user
+        _ = S.Call("host_visible", on);
+    }
+
     public void ShowFromTray()
     {
+        if (!ShowTray) return;
         if (!IsVisible) Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
@@ -687,7 +698,7 @@ public sealed class MainWindow : Window
         _ = S.Call("host_visible", true);
     }
 
-    /// <summary>False in the unit tests: no icon and no Windows notification of theirs belongs on anyone's desktop.</summary>
+    /// <summary>False in the unit tests: no icon, no window and no Windows notification of theirs belongs on anyone's desktop.</summary>
     public static bool ShowTray = true;
 
     void StartTray()
@@ -696,8 +707,11 @@ public sealed class MainWindow : Window
         _niToggle.Click += async (_, _) =>
         {
             bool on = J.Bool(S.State, "realtime_on");
+            // nothing is watched before the rules are agreed: the window shows them
+            if (!on && S.State?["rules_agreed"] is JsonValue ra && ra.TryGetValue(out bool agreed) && !agreed) { ShowFromTray(); return; }
             var r = await S.Call("set_realtime", !on);
-            if (J.IsErr(r)) S.Notice("error", J.ErrText(r));
+            if (J.IsErr(r) && J.Str(r, "error") != "cancelled")
+                S.Notice("high", "Could not switch real-time protection " + (on ? "off" : "on") + ": " + J.ErrText(r));
             await S.RefreshState();
             S.Mark("side", "overview", "realtime");
         };
@@ -757,6 +771,19 @@ public sealed class MainWindow : Window
         }
         e.Cancel = true;
         QuitAll();
+    }
+
+    /// <summary>Windows is ending the session now: the engine lets every paused program go and stops (it gets 4 seconds,
+    /// Windows waits 5), then the window closes.</summary>
+    public void EndSession()
+    {
+        if (!_quitting)
+        {
+            _quitting = true;
+            RemoveTray();
+            EngineClient.Instance.Quit();
+        }
+        Application.Current.Shutdown(0);
     }
 
     public void QuitAll()

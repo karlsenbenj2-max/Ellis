@@ -16,9 +16,11 @@ Ransomware can also take its time. So files that were certainly damaged are coun
 had been there for a day or more, and those whose original vanished as the encrypted copy appeared.
 
 Not noticed: fewer than ten damaged files a day, small damage inside a film or a sound file (that looks random anyway),
-and damage from before Ellis or the PC was started again, since the count is kept in memory only.
+text files (.txt, .csv...) replaced by encrypted data written out as letters and digits, kinds of file that are not
+listed below, and damage from before Ellis or the PC was started again, since the count is kept in memory only.
 
 This only warns. It never stops a program or changes a file: rollback needs saved earlier versions (see Rewind)."""
+import base64
 import os
 import re
 import threading
@@ -41,15 +43,21 @@ LATER_MAX = 3000              # files waiting to be checked further in
 
 # What the start of each kind of file must look like. Several endings share a format.
 MAGIC = {
-    ('docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'zip', 'epub', 'vsdx'): (b'PK\x03\x04', b'PK\x05\x06'),
-    ('doc', 'xls', 'ppt', 'msg', 'vsd'): (b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1',),
+    ('docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'zip', 'epub', 'vsdx', 'docm', 'xlsm', 'pptm', 'dotx', 'dotm', 'xltx', 'xltm',
+     'potx', 'potm', 'ppsx', 'ppsm', 'xlsb'): (b'PK\x03\x04', b'PK\x05\x06'),
+    ('doc', 'xls', 'ppt', 'msg', 'vsd', 'pub'): (b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1',),
     ('pdf',): (b'%PDF',),
     ('jpg', 'jpeg'): (b'\xff\xd8\xff',),
     ('png',): (b'\x89PNG\r\n\x1a\n',),
     ('gif',): (b'GIF87a', b'GIF89a'),
     ('bmp',): (b'BM',),
     ('mp3',): (b'ID3',),                                       # or an MPEG audio frame: checked below
-    ('mp4', 'mov', 'm4a', 'heic'): (None,),                    # a box name at offset 4: checked below
+    ('mp4', 'mov', 'm4a', 'heic', 'cr3'): (None,),             # a box name at offset 4: checked below
+    ('webp',): (None,),                                        # RIFF, and WEBP at offset 8: checked below
+    ('tif', 'tiff', 'dng', 'cr2', 'nef', 'arw'): (b'II*\x00', b'MM\x00*', b'II+\x00', b'MM\x00+'),
+    ('raf',): (b'FUJIFILM',),
+    ('orf',): (b'IIRO', b'IIRS', b'MMOR'),
+    ('rw2',): (b'IIU\x00',),
     ('7z',): (b"7z\xbc\xaf'\x1c",),
     ('rar',): (b'Rar!\x1a\x07',),
     ('psd',): (b'8BPS',),
@@ -64,6 +72,7 @@ KNOWN_STARTS = tuple(m for ms in MAGIC.values() for m in ms if m and len(m) >= 3
 OFFLINE = 0x1000 | 0x40000 | 0x400000      # not on this PC: reading it would download it from the cloud
 TEXT_EXTS = {'txt', 'csv', 'md', 'json', 'xml', 'html', 'htm', 'py', 'js', 'ini', 'log', 'tex', 'srt'}
 PERSONAL_EXTS = set(MAGIC_OF) | TEXT_EXTS
+CAMERA_RAW = {'dng', 'cr2', 'cr3', 'nef', 'arw', 'raf', 'orf', 'rw2'}    # 20 to 60 MB each: watched, not kept by Rewind
 # Endings that the user's own tools add to a file they pack, encrypt, download or back up. What such a file holds may
 # well look random, so it says nothing.
 TOOL_ENDS = {'gz', 'br', 'zst', 'xz', 'bz2', 'lz4', 'lzma', 'lz', 'z', '7z', 'zip', 'rar', 'gpg', 'pgp', 'asc', 'sig', 'age', 'aes',
@@ -80,6 +89,25 @@ NOTE_WORDS = (b'encrypted', b'decrypt', b'bitcoin', b'ransom', b'.onion', b'tor 
 
 
 entropy = filecheck.entropy
+_B64 = b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/-_='
+_HEX = b'0123456789abcdefABCDEF'
+
+
+def written_out(head):
+    """Random bytes written out as letters and digits (base64 or hex), as simple encryptors do? Such a file looks like
+    text to entropy(). Contents that are only packed that way, a picture for example, are not."""
+    b = head.translate(None, b'\r\n')
+    if len(b) < 1024 or b.translate(None, _B64):
+        return False
+    try:
+        if b.translate(None, _HEX):
+            b = b.translate(bytes.maketrans(b'-_', b'+/'), b'=')
+            raw = base64.b64decode(b[:len(b) // 4 * 4])
+        else:
+            raw = bytes.fromhex(b[:len(b) // 2 * 2].decode('ascii'))
+    except ValueError:
+        return False
+    return entropy(raw) > 7.2 and not known_start(raw) and not raw.startswith(OTHER_STARTS)
 
 
 def ext_of(p):
@@ -119,11 +147,12 @@ def looks_encrypted(path, head, kind=None):
     if e in MAGIC_OF and len(head) >= 16:
         want = MAGIC_OF[e]
         ok = known_start(head) or any(m and head.startswith(m) for m in want) or (e == 'mp3' and mpeg_frame(head))
-        if not ok and entropy(head) > 7.2:
+        if not ok and (entropy(head) > 7.2 or written_out(head)):
             return f'a .{e} file no longer looks like one and its contents look encrypted'
     elif e in TEXT_EXTS and len(head) >= 256:
         printable = sum(1 for x in head if 32 <= x < 127 or x in (9, 10, 13)) / len(head)
-        if printable < 0.6 and entropy(head) > 7.2 and not head.startswith((b'\xef\xbb\xbf', b'\xff\xfe', b'\xfe\xff')):
+        named = ext_of(os.path.basename(path)[:-len(e) - 1]) in MAGIC_OF and known_start(head)       # a whole photo.jpg.txt
+        if printable < 0.6 and entropy(head) > 7.2 and not named and not head.startswith((b'\xef\xbb\xbf', b'\xff\xfe', b'\xfe\xff')):
             return f'a .{e} text file now holds random-looking bytes'
     return ''
 
@@ -149,6 +178,14 @@ def added_ending(old, new):
         return False
     extra = new[len(old):]
     return ext_of(old) in PERSONAL_EXTS and re.fullmatch(r'[._-][A-Za-z0-9._\[\]{}@-]{1,40}', extra) is not None
+
+
+def keeps_a_version(old, new):
+    """Does the added ending only say that this is an earlier version, a numbered copy or another ordinary kind of file:
+    photo.jpg_original (ExifTool), photo.jpg_1, photo.jpg.bak.2, photo.jpg.jpg? What the file holds is still looked at."""
+    if ext_of(new) in BACKUP_ENDS or ext_of(new) in PERSONAL_EXTS:
+        return True
+    return all(x in BACKUP_ENDS or x.isdigit() for x in re.split(r'[._-]+', new[len(old):].lower()) if x)
 
 
 def read_head(path, n=SAMPLE):
@@ -387,8 +424,8 @@ class Detector:
                 continue
             with self.lock:
                 self.fresh.pop(p.lower(), None)
-                if len(head) >= 1024 and entropy(head) > 7.8 and not known_start(head) and not head.startswith(OTHER_STARTS) \
-                        and self.gone.pop(was, None):
+                if len(head) >= 1024 and (entropy(head) > 7.8 and not known_start(head) and not head.startswith(OTHER_STARTS)
+                                          or written_out(head)) and self.gone.pop(was, None):
                     self._damaged(now, p, 'a file vanished and a new one full of random-looking bytes took its place', True)
 
     def renamed(self, old, new):
@@ -398,7 +435,8 @@ class Detector:
             self.later.pop(old, None)
             if ext_of(old) in PERSONAL_EXTS:
                 self._left(now, old)
-            if added_ending(os.path.basename(old), os.path.basename(new)) and ext_of(new) not in BACKUP_ENDS:
+            was, name = os.path.basename(old), os.path.basename(new)
+            if added_ending(was, name) and not keeps_a_version(was, name):
                 self.hits.append((now, new, 'a file was renamed with a new ending added'))
             self._check(now)
 

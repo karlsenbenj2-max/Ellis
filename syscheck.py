@@ -59,22 +59,58 @@ def reg_get(hive, sub, name, default=None, flag=0):
         return default
 
 
+# Windows' own tools that run a script, a library or another command named after them.
+_HOSTS = ('rundll32', 'regsvr32', 'wscript', 'cscript', 'mshta', 'powershell', 'pwsh', 'cmd', 'conhost')
+# Language runtimes. Many programs bring one along, properly signed, and what they do is in the script it is given.
+_RUNTIMES = re.compile(r'(python|pypy|node|java|autoit|autohotkey|ruby|perl|php|lua|bun|deno|electron)[\w.-]*$|pyw?$')
+_HOST_CMD = re.compile(r'(' + '|'.join(_HOSTS) + r')(?=\s|$)', re.I)
+_PROGRAM_CMD = re.compile(r'(.+?\.(?:exe|bat|cmd|com|ps1|vbs|js|dll|scr|lnk|hta|msi))(?![\w\\]|\.\w)', re.I)
+# The start of a path on a drive (C:\ or C:/, but not the end of https://), and a whole one that ends like a script or
+# program. A path never runs on into the next one, so a long line is read once.
+_DRIVE = re.compile(r'[a-z]:\\|(?<![a-z])[a-z]:/(?!/)', re.I)
+_FILE_ARG = re.compile(r'(?:' + _DRIVE.pattern + r')(?:[^",:]|:(?![\\/]))+?\.(?:dll|ocx|cpl|vbs|vbe|js|jse|mjs|cjs|wsf|wsh|hta|'
+                       r'sct|ps1|psm1|bat|cmd|exe|scr|msi|py|pyw|jar)(?![\w\\]|\.\w)', re.I)
+# cmd.exe told to delete something: updaters clean up after themselves this way at the next start
+_TIDY = re.compile(r'(?:^|[\s"&|(])(?:del|erase|rd|rmdir)\s', re.I)
+_UNREAD = re.compile(r'[?\ufffd]')                   # no file name can hold these: letters Windows could not print
+_CODE_EXT = E.EXEC | E.SCRIPT | set('cjs pyc rb pl php lua au3 a3x ahk'.split())
+
+
+def _stem(path):
+    n = re.split(r'[\\/]', path.lower())[-1]
+    return n[:-4] if n.endswith('.exe') else n
+
+
+def _split_cmd(cmd):
+    """(the program a command line starts, the rest of the line)."""
+    c = os.path.expandvars(str(cmd or '')).strip()
+    m = re.match(r'"([^"]+)"', c) or _HOST_CMD.match(c) or _PROGRAM_CMD.match(c) or re.match(r'([^ ]*)', c)
+    return m.group(1), c[m.end():]
+
+
+def local_path(p):
+    """p as a plain path on a drive of this PC, or '' for anything else. Merely opening a file on somebody else's
+    network share can hand them the Windows login."""
+    p = os.path.normpath(p) if isinstance(p, str) and p and '\0' not in p else ''
+    return p if re.match(r'[a-z]:\\', p, re.I) and k32.GetDriveTypeW(ctypes.c_wchar_p(p[:3])) != 4 else ''
+
+
 def target_of(cmd):
-    """Best-effort path of the program a command line starts."""
+    """Best-effort path of the program a command line starts, or of the script or library that one of Windows' own
+    tools is told to run."""
     if not cmd:
         return ''
-    c = os.path.expandvars(str(cmd)).strip()
-    m = re.match(r'^"([^"]+)"', c)
-    p = m.group(1) if m else ''
-    if not p:
-        m = re.match(r'^(.+?\.(exe|bat|cmd|com|ps1|vbs|js|dll|scr|lnk|hta|msi))\b', c, re.I)
-        p = m.group(1) if m else c.split(' ')[0]
-    low = p.lower()
-    if low.endswith(('rundll32.exe', 'regsvr32.exe', 'wscript.exe', 'cscript.exe', 'mshta.exe', 'powershell.exe',
-                     'cmd.exe', 'pwsh.exe', 'conhost.exe')) or os.path.basename(low) in ('rundll32', 'wscript', 'mshta'):
-        m = re.search(r'([a-z]:\\[^",]+?\.(dll|vbs|js|jse|vbe|ps1|hta|bat|cmd|exe|wsf))', c, re.I)
-        if m:
-            return m.group(1)
+    p, rest = _split_cmd(cmd)
+    if _stem(p) in _HOSTS and not (os.path.isabs(p) and E.user_writable(p)):    # a copy in a user folder is looked at itself
+        tool, tidy = '', _stem(p) == 'cmd' and _TIDY.search(rest)
+        for m in _FILE_ARG.finditer(rest):
+            if tidy and not os.path.isfile(m.group(0)):         # deleted already, so not a program that is missing
+                continue
+            if _stem(m.group(0)) not in _HOSTS:
+                return m.group(0)
+            tool = tool or m.group(0)
+        if tool:
+            return tool
     if not os.path.isabs(p):
         for d in (os.path.join(WINDIR, 'system32'), WINDIR):
             q = os.path.join(d, p if p.lower().endswith('.exe') else p + '.exe')
@@ -83,9 +119,69 @@ def target_of(cmd):
     return p
 
 
+def _commands(where, cmd):
+    """The commands of a start-up entry, for the kinds of entry that can name several: the actions of a scheduled task
+    (scheduled_tasks joins them with "; "), and the lists in Winlogon, AppInit_DLLs and Load/Run. The entry read as one
+    command comes first, as before: a file name may hold these marks itself."""
+    cmd = str(cmd or '')
+    parts = []
+    if where.startswith('Scheduled task'):
+        parts = cmd.split('; ')
+    elif where.startswith('Winlogon'):
+        parts = cmd.split(',')
+    elif where.startswith(('AppInit_DLLs', 'Windows Load/Run')):
+        parts = re.findall(r'"[^"]*"|[^\s,"]+', cmd)
+    return [p for p in dict.fromkeys([cmd] + [x.strip() for x in parts]) if p]
+
+
+def targets_of(where, cmd):
+    """Every program a start-up entry starts."""
+    found = [t for t in map(target_of, _commands(where, cmd)) if t]
+    if len(set(found)) > 1 and not os.path.isfile(found[0]):
+        del found[0]                                    # it was a list after all, so this is no name of a file
+    return list(dict.fromkeys(found))
+
+
+def named_files(cmd, most=8):
+    """Files on this PC that a command line names after its program: the script behind node.exe, the library behind
+    rundll32.exe. A runtime runs a file of any name; for other programs only scripts and programs count.
+    A script whose path came with unreadable letters is listed too, so that it can be reported."""
+    p, rest = _split_cmd(cmd)
+    rest = rest[:32768]                                 # Windows starts no longer command
+    any_name = _stem(p) in _HOSTS or _RUNTIMES.match(_stem(p))
+    found = [m.group(0) for m in _FILE_ARG.finditer(rest)]
+    for t in re.findall(r'(?:"[^"]*"|[^\s"])+', rest):
+        t = t.replace('"', '')
+        d = _DRIVE.search(t)
+        if d:
+            t = t[d.start():]
+            found += [t] + re.split(r"[;,']", t)
+    out, seen = [], set()
+    for x in found:
+        x = local_path(x)
+        if x and x.lower() not in seen:
+            seen.add(x.lower())
+            code = E.ext_of(x) in _CODE_EXT
+            if (any_name or code) and os.path.isfile(x) or code and _UNREAD.search(x):
+                out.append(x)
+                if len(out) >= most:
+                    break
+    return out
+
+
+def startup_files(cmd, where=''):
+    """What to look at for a start-up entry: its programs first, then the files they are told to run."""
+    if where == 'Startup folder':
+        return [cmd]
+    out = {}
+    for f in targets_of(where, cmd) + [f for c in _commands(where, cmd)[:64] for f in named_files(c)]:
+        out.setdefault(os.path.normpath(f).lower(), f)
+    return list(out.values())
+
+
 def lolbin_cmd(cmd):
     c = (cmd or '')[:8192].lower()
-    return bool(re.search(r'(powershell|pwsh|mshta|wscript|cscript|rundll32|regsvr32|cmd(\.exe)?\s*/c|certutil|bitsadmin|'
+    return bool(re.search(r'(powershell|pwsh|mshta|wscript|cscript|rundll32|regsvr32|cmd(\.exe)?"?\s*/c|certutil|bitsadmin|'
                           r'curl(\.exe)?\s|msiexec[^\n]{0,400}https?:)', c))
 
 
@@ -595,7 +691,7 @@ def scheduled_tasks():
     try:
         p = subprocess.run([E.V.sys_exe('schtasks.exe'), '/query', '/xml', 'ONE'], capture_output=True, timeout=120, creationflags=E.NOWIN)
         raw = p.stdout
-        txt = raw.decode('utf-16', 'replace') if raw[:2] in (b'\xff\xfe', b'\xfe\xff') else raw.decode('utf-8', 'replace')
+        txt = raw.decode('utf-16', 'replace') if raw[:2] in (b'\xff\xfe', b'\xfe\xff') else console_text(raw)
     except Exception:
         return tasks
     for m in re.finditer(r'<!--\s*(\\[^>]*?)\s*-->(.*?)(?=<!--\s*\\|</Tasks>|\Z)', txt, re.S):
@@ -608,6 +704,15 @@ def scheduled_tasks():
         cmd = '; '.join((c + ' ' + a).strip() for c, a in cmds) if cmds else (f'COM handler {com.group(1)}' if com else '')
         tasks[name] = (unescape(cmd), unescape(author.group(1)) if author else '', hidden, enabled)
     return tasks
+
+
+def console_text(raw):
+    """What a Windows console program printed. It writes in the console's own (OEM) code page, not in UTF-8, so an
+    accented folder name would come out wrong. A letter that code page does not have arrives as '?'."""
+    try:
+        return raw.decode('utf-8')
+    except UnicodeDecodeError:
+        return raw.decode('oem', 'replace')
 
 
 def unescape(s):
@@ -661,7 +766,7 @@ def autostart_entries(include_tasks=True):
         ent['AppInit_DLLs'] = ('AppInit_DLLs (loads into every program)', 'AppInit_DLLs', str(win['AppInit_DLLs']))
     for sk in reg_subkeys(HKLM, r'Software\Microsoft\Active Setup\Installed Components', W64):
         sp = reg_get(HKLM, r'Software\Microsoft\Active Setup\Installed Components\\' + sk, 'StubPath', '', W64)
-        if sp and E.user_writable(target_of(sp)):
+        if sp and any(map(E.user_writable, startup_files(sp))):
             ent[f'ActiveSetup\\{sk}'] = ('Active Setup', sk, str(sp))
     for sk in reg_subkeys(HKLM, r'System\CurrentControlSet\Services'):
         v = reg_values(HKLM, r'System\CurrentControlSet\Services\\' + sk)
@@ -718,13 +823,24 @@ def audit_persistence(progress=None):
                 tp = os.path.join(WINDIR, tp.split('\\', 1)[-1] if tp.lower().startswith('\\') else tp)
             if E.user_writable(tp) or (tp and not os.path.exists(tp) and where == 'Driver' and False):
                 targets.setdefault(tp, []).append((where, name, cmd))
+            if where == 'Service':
+                for f in named_files(cmd):
+                    if E.user_writable(f) and f.lower() != os.path.normpath(tp or '.').lower():
+                        targets.setdefault(f, []).append((where, name, cmd))
+                t = E.new_result('cmd')
+                E.analyze_command(t, low)
+                E.finalize(t)
+                if t['score'] >= 20:
+                    out.append(finding('Start-up & persistence', 'high', f'Service "{name}" starts a suspicious command',
+                                       f'Command: {cmd}\n\nWhy it matters: ' + '; '.join(x[1] for x in t['reasons'] if x[0] > 0),
+                                       tp, 'A service runs with full rights each time Windows starts. If you do not know this '
+                                       'one, run a full scan before you change anything.'))
             continue
-        if where.startswith('Scheduled task') and (name.startswith('\\Microsoft\\') and not E.user_writable(target_of(cmd))) \
+        files = startup_files(cmd, where)
+        if where.startswith('Scheduled task') and (name.startswith('\\Microsoft\\') and not any(map(E.user_writable, files))) \
                 and not re.search(r'(powershell|pwsh|mshta|wscript|cscript|certutil|bitsadmin)', (cmd or '')[:8192].lower()):
             continue
-        tp = target_of(cmd)
-        if where == 'Startup folder':
-            tp = cmd
+        tp = files[0] if files else ''
         if lolbin_cmd(cmd):
             t = E.new_result('cmd')
             E.analyze_command(t, low)
@@ -734,12 +850,18 @@ def audit_persistence(progress=None):
                                f'Command: {cmd}\n\nWhy it matters: ' + ('; '.join(x[1] for x in t['reasons'] if x[0] > 0)
                                                                       or 'malware often starts through PowerShell/mshta/rundll32.'),
                                tp))
-        if tp:
-            targets.setdefault(tp, []).append((where, name, cmd))
+        for f in files:
+            targets.setdefault(f, []).append((where, name, cmd))
     files = [p for p in targets if os.path.isfile(p)]
     missing = [p for p in targets if not os.path.isfile(p) and E.user_writable(p)]
     for p in missing:
         w = targets[p][0]
+        if _UNREAD.search(p.removeprefix('\\\\?\\')):
+            out.append(finding('Start-up & persistence', 'medium', f'{w[0]} "{w[1]}" could not be checked',
+                               f'Command: {w[2]}\n\nThe path of a file it starts has letters that Ellis could not read, so '
+                               'that file was not looked at. This does not mean that it is missing or harmful.', '',
+                               'A scan of the folder it is in checks the file itself.'))
+            continue
         out.append(finding('Start-up & persistence', 'medium', f'{w[0]} "{w[1]}" points to a file that no longer exists',
                            f'Command: {w[2]}', '', 'Leftover from removed software or cleaned malware - safe to remove.'))
     for r in E.scan_files(files, {'defender': False}, total=len(files)):
@@ -844,20 +966,60 @@ BROWSERS = [('Chrome', r'Google\Chrome\User Data'), ('Edge', r'Microsoft\Edge\Us
             ('Chromium', r'Chromium\User Data'), ('Arc', r'Packages\TheBrowserCompany.Arc_ttt1ap7aakyb4\LocalCache\Local\Arc\User Data')]
 
 
+def small_json(path, most=1 << 20):
+    """The JSON object in a file of an extension. Raises OSError or ValueError for anything else."""
+    with open(path, 'rb') as f:
+        b = f.read(most + 1)
+    try:
+        j = json.loads(b.decode('utf-8-sig')) if len(b) <= most else None
+    except RecursionError:
+        j = None
+    if not isinstance(j, dict):
+        raise ValueError('not a small JSON object')
+    return j
+
+
 def ext_name(d, man):
-    n = man.get('name', '?')
+    n = str(man.get('name', '?'))
     if n.startswith('__MSG_'):
         key = n[6:-2]
         for loc in ('en', 'en_US', 'en_GB', man.get('default_locale', 'en')):
+            if not re.fullmatch(r'[A-Za-z0-9_-]{1,20}', str(loc)):      # the extension chose it: never a path to elsewhere
+                continue
             try:
-                with open(os.path.join(d, '_locales', loc, 'messages.json'), encoding='utf-8-sig') as f:
-                    msgs = json.load(f)
-                for k, v in msgs.items():
+                for k, v in small_json(os.path.join(d, '_locales', str(loc), 'messages.json')).items():
                     if k.lower() == key.lower():
-                        return v.get('message', n)
-            except (OSError, ValueError):
+                        return str(v.get('message', n))
+            except (OSError, ValueError, AttributeError):
                 continue
     return n
+
+
+def folder_manifest(path):
+    """(manifest, folder, problem) of an extension loaded from a folder. The browser keeps only the folder's name and
+    reads the manifest there at each start. problem is '' or why there is no manifest."""
+    d = local_path(path)
+    if not d:
+        return {}, '', 'its folder is not on a drive of this PC, so Ellis did not open it'
+    try:
+        return small_json(os.path.join(d, 'manifest.json')), d, ''
+    except (FileNotFoundError, NotADirectoryError):
+        return {}, d, 'its folder is gone'
+    except (OSError, ValueError):
+        return {}, d, 'Ellis could not read the manifest.json in its folder'
+
+
+def unread_extension(browser, eid, s, problem, d=''):
+    """The finding for an extension loaded from a folder that could not be looked at. Never left out: this is a common
+    way to add a spying extension."""
+    disabled = bool(s.get('disable_reasons')) or s.get('state') == 0
+    gone = problem == 'its folder is gone'
+    return finding('Browser extensions', 'low' if disabled or gone else 'medium',
+                   f'{browser}: extension loaded from a folder could not be checked{" [disabled]" if disabled else ""}',
+                   f'ID: {eid}\nSource: {LOCATIONS.get(s.get("location"))}\nFolder: {str(s.get("path", "not known"))[:400]}\n\n'
+                   f'Why: {problem}. ' + ('The browser cannot load it from there; probably a leftover.' if gone else
+                                         'Info-stealers add spy extensions this way.'),
+                   d, 'Remove it on the extensions page of the browser if you do not recognise it.')
 
 
 def audit_extensions():
@@ -884,7 +1046,12 @@ def audit_extensions():
                         continue
                     man = s.get('manifest') or {}
                     d = os.path.join(prof, 'Extensions', eid)
-                    if not man and os.path.isdir(d):
+                    if loc in (4, 8):
+                        m, d, problem = folder_manifest(s.get('path'))
+                        man = m or man                  # a copy in the browser's own settings, if there is one
+                        if not man:
+                            out.append(unread_extension(f'{br} ({pname})', eid, s, problem or 'its manifest.json is empty', d))
+                    elif not man and os.path.isdir(d):
                         vers = sorted(os.listdir(d))
                         if vers:
                             try:
@@ -893,8 +1060,6 @@ def audit_extensions():
                                 d = os.path.join(d, vers[-1])
                             except (OSError, ValueError):
                                 pass
-                    if loc == 4:
-                        d = s.get('path', d)
                     if not man:
                         continue
                     name = ext_name(d, man)
@@ -949,7 +1114,9 @@ def audit_extensions():
                                        + ('Why it is flagged: ' + '; '.join(why) if why else 'Nothing unusual.'),
                                        d, 'Remove extensions you do not recognise or no longer use.'))
                 except Exception:
-                    continue        # one oddly shaped entry must not end the whole check
+                    # one oddly shaped entry must not end the whole check
+                    if isinstance(s, dict) and s.get('location') in (4, 8):
+                        out.append(unread_extension(f'{br} ({pname})', eid, s, 'its manifest.json is oddly shaped'))
     # Firefox
     for prof in glob.glob(os.path.join(APPDATA, r'Mozilla\Firefox\Profiles\*')):
         try:
@@ -1042,10 +1209,11 @@ def runbox_risk(cmd):
     if not RUNBOX_TOOLS.search(c) or not re.search(r'\s', c):
         return None
     t = E.new_result('runbox')
-    E.analyze_script_text(t, c.lower())
+    E.analyze_command(t, c)
     E.finalize(t)
     why = '; '.join(x[1] for x in sorted(t['reasons'], key=lambda x: -x[0]) if x[0] > 0)
-    if t['score'] >= 45 or re.search(r'https?://|\\\\[\w.-]+\\', c, re.I):    # fetches code from the internet or a share
+    # fetches code from the internet or a share (\\server@80\ and \\server@SSL\ are web servers opened as a share)
+    if t['score'] >= 45 or re.search(r'https?://|\\\\[\w.@-]+\\', c, re.I):
         return 'critical', why
     return ('high' if t['score'] >= 20 else 'medium'), why
 
@@ -1151,9 +1319,23 @@ def posture():
             out.append(finding('Security settings', level_bad, bad, detail, '', fix))
 
     g = s.get
-    others = [a.split('=')[0] for a in (g('AV') or []) if not a.lower().startswith('windows defender') and
-              len(a.split('=')) == 2 and (int(a.split('=')[1], 16) >> 12) & 0xF in (1, 3)]
-    if 'passive' in str(g('AMRunningMode') or '').lower() and others:
+    others = []                                         # switched on (1); not snoozed (2) or expired (3)
+    for a in g('AV') or []:
+        av, _, st = str(a).rpartition('=')
+        try:
+            st = (int(st, 16) >> 12) & 0xF
+        except ValueError:
+            continue
+        if st == 1 and not av.lower().startswith('windows defender'):
+            others.append(av)
+    # With another antivirus switched on, Windows puts Defender in passive mode or switches it off ("Not running")
+    mode = str(g('AMRunningMode') or '').lower()
+    standby = bool(others and ('passive' in mode or 'edr block' in mode or g('RealTimeProtectionEnabled') is False))
+
+    def defender_item(*a):
+        if not standby:                                 # these say nothing about a Defender that is not in charge
+            item(*a)
+    if standby:
         pts_total += 20
         pts_got += 17
         out.append(finding('Security settings', 'ok', f'{others[0]} is your main real-time antivirus (Defender is on standby)',
@@ -1161,35 +1343,36 @@ def posture():
         out.append(finding('Security settings', 'medium', 'Defender extras are paused while it is on standby',
                            'Attack-surface-reduction rules, network protection, unwanted-app blocking and Defender behaviour '
                            f'monitoring only work when Defender is the active antivirus. {others[0]} covers real-time scanning, but '
-                           'those Defender layers are off. Note: if a paid trial ends, the free version may have no real-time '
-                           'protection - Defender should switch itself back on; check Windows Security when that happens.', '',
+                           'those Defender layers are off, and the settings of Defender are not rated here. Note: if a paid trial '
+                           'ends, the free version may have no real-time protection - Defender should switch itself back on; '
+                           'check Windows Security when that happens.', '',
                            f'Best of both: in {others[0]} settings, turn off "Always register in Windows Security Center" so '
-                           'Defender stays active and both protect you.'))
-        s['BehaviorMonitorEnabled'] = None
+                           'Defender stays active and both protect you.' if 'malwarebytes' in others[0].lower() else
+                           f'Nothing to do while {others[0]} is on and up to date.'))
     else:
       item(g('RealTimeProtectionEnabled'), 20, 'Defender real-time protection is on', 'Defender real-time protection is OFF',
          'Windows Security > Virus & threat protection > Manage settings > Real-time protection', 'critical')
-    item(g('IsTamperProtected'), 8, 'Tamper protection is on (makes it harder for malware to switch Defender off)', 'Tamper protection is OFF',
+    defender_item(g('IsTamperProtected'), 8, 'Tamper protection is on (makes it harder for malware to switch Defender off)', 'Tamper protection is OFF',
          'Windows Security > Virus & threat protection > Manage settings > Tamper Protection', 'high')
-    item(g('BehaviorMonitorEnabled'), 5, 'Defender behaviour monitoring is on', 'Defender behaviour monitoring is off', 'Hardening tab', 'high')
-    item(None if g('AntivirusSignatureAge') is None else g('AntivirusSignatureAge') <= 3, 5,
+    defender_item(g('BehaviorMonitorEnabled'), 5, 'Defender behaviour monitoring is on', 'Defender behaviour monitoring is off', 'Hardening tab', 'high')
+    defender_item(None if g('AntivirusSignatureAge') is None else g('AntivirusSignatureAge') <= 3, 5,
          'Defender virus definitions are up to date', f'Defender definitions are {g("AntivirusSignatureAge")} days old',
          'Windows Security > Virus & threat protection > Protection updates')
-    item(None if g('PUAProtection') is None else g('PUAProtection') == 1, 5, 'Blocking of unwanted/bundled apps (PUA) is on',
+    defender_item(None if g('PUAProtection') is None else g('PUAProtection') == 1, 5, 'Blocking of unwanted/bundled apps (PUA) is on',
          'Blocking of potentially unwanted apps (PUA) is off', 'Hardening tab, or Windows Security > App & browser control > Reputation-based protection')
-    item(None if g('MAPSReporting') is None else g('MAPSReporting') > 0, 6, 'Cloud-delivered protection is on',
+    defender_item(None if g('MAPSReporting') is None else g('MAPSReporting') > 0, 6, 'Cloud-delivered protection is on',
          'Cloud-delivered protection is off (Defender misses brand-new malware)', 'Windows Security > Manage settings > Cloud-delivered protection', 'high')
-    item(None if g('CloudBlockLevel') is None else g('CloudBlockLevel') >= 2, 3, 'Cloud block level is High or stronger',
+    defender_item(None if g('CloudBlockLevel') is None else g('CloudBlockLevel') >= 2, 3, 'Cloud block level is High or stronger',
          'Cloud block level is default (could be stricter)', 'Hardening tab', 'low')
-    item(None if g('EnableNetworkProtection') is None else g('EnableNetworkProtection') == 1, 5,
+    defender_item(None if g('EnableNetworkProtection') is None else g('EnableNetworkProtection') == 1, 5,
          'Network protection is on (blocks known malicious sites in every app)', 'Network protection is off', 'Hardening tab')
-    ids = [x.lower() for x in (g('AsrIds') or [])]
-    acts = g('AsrActions') or []
-    on = [ASR_NAMES.get(i, i) for i, a in zip(ids, acts) if a in (1, 6)]
-    item(len(on) >= 8, 10, f'{len(on)} attack-surface-reduction rules active',
+    ids = g('AsrIds')                   # [null] when no rule was ever set, which is how Windows comes; missing when not known
+    on = [ASR_NAMES.get(str(i).lower(), str(i)) for i, a in zip(ids or [], g('AsrActions') or []) if i and a in (1, 6)]
+    defender_item(None if ids is None else len(on) >= 8, 10,
+         'Attack-surface-reduction rules' if ids is None else f'{len(on)} attack-surface-reduction rules active',
          f'Only {len(on)} of {len(ASR_NAMES)} attack-surface-reduction rules are active', 'Hardening tab', 'medium',
-         'Active: ' + ('; '.join(on) or 'none'))
-    item(None if g('EnableControlledFolderAccess') is None else g('EnableControlledFolderAccess') == 1, 3,
+         '' if ids is None else 'Active: ' + ('; '.join(on) or 'none'))
+    defender_item(None if g('EnableControlledFolderAccess') is None else g('EnableControlledFolderAccess') == 1, 3,
          'Ransomware protection (controlled folder access) is on', 'Ransomware protection (controlled folder access) is off',
          'Optional: Windows Security > Ransomware protection (games saving to Documents may need allowing)', 'low')
     excl = [x for x in (g('ExclusionPath') or []) + (g('ExclusionProcess') or []) + (g('ExclusionExtension') or [])
@@ -1224,7 +1407,11 @@ def posture():
     vdb = reg_get(HKLM, r'System\CurrentControlSet\Control\CI\Config', 'VulnerableDriverBlocklistEnable', 1)
     item(vdb != 0, 5, 'Microsoft vulnerable-driver blocklist is on', 'Vulnerable-driver blocklist is off', 'Hardening tab', 'medium')
     ppl = reg_get(HKLM, r'System\CurrentControlSet\Control\Lsa', 'RunAsPPL', 0)
-    item(ppl in (1, 2), 4, 'Local Security Authority protection is on (makes stealing passwords from memory harder)', 'LSA protection is off',
+    # 2 means "on, without a lock in the firmware", and only Windows 11 22H2 (build 22621) and newer act on it
+    build = str(reg_get(HKLM, r'Software\Microsoft\Windows NT\CurrentVersion', 'CurrentBuildNumber', ''))
+    unused = ppl == 2 and not (build.isdigit() and int(build) >= 22621)
+    item(ppl in (1, 2) and not unused, 4, 'Local Security Authority protection is on (makes stealing passwords from memory harder)',
+         'LSA protection is off' + (': it is set in a way that only Windows 11 22H2 and newer use' if unused else ''),
          'Windows Security > Device security > Core isolation > Local Security Authority protection', 'low')
     sb = reg_get(HKLM, r'System\CurrentControlSet\Control\SecureBoot\State', 'UEFISecureBootEnabled', None)
     item(None if sb is None else sb == 1, 4, 'Secure Boot is on', 'Secure Boot is off (boot-level malware possible)',

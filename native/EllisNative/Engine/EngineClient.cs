@@ -59,6 +59,9 @@ public sealed class EngineClient : IDisposable
         if (trayMode) psi.ArgumentList.Add("--tray");
         psi.Environment["ELLIS_UI_EXE"] = Environment.ProcessPath ?? "";
         psi.Environment["PYTHONDONTWRITEBYTECODE"] = "1";
+        psi.Environment.Remove("ELLIS_OWN_TEXT");
+        try { using var z = Embedded(); psi.Environment["ELLIS_OWN_TEXT"] = OwnText(z); }
+        catch { /* without the list, the engine's own files are scanned like any other */ }
         _proc = Process.Start(psi) ?? throw new InvalidOperationException("The Ellis engine did not start.");
         _in = _proc.StandardInput;
         _in.AutoFlush = true;
@@ -69,11 +72,30 @@ public sealed class EngineClient : IDisposable
 
     public static string Unpack()
     {
-        var asm = Assembly.GetExecutingAssembly();
-        using var s = asm.GetManifestResourceStream("engine.zip") ?? throw new InvalidOperationException("engine.zip is missing from Ellis.exe");
+        using var s = Embedded();
         string hash;
         using (var sha = SHA256.Create()) hash = Convert.ToHexString(sha.ComputeHash(s))[..12].ToLowerInvariant();
         return UnpackTo(s, hash, System.IO.Path.Combine(DataDir.Path, "native"));
+    }
+
+    static Stream Embedded() => Assembly.GetExecutingAssembly().GetManifestResourceStream("engine.zip")
+        ?? throw new InvalidOperationException("engine.zip is missing from Ellis.exe");
+
+    /// <summary>{"engine.py": "sha256", ...}: the engine's own text files as they are inside this program. The engine's
+    /// rules contain the words they look for, so a Full scan rated Ellis's own files Critical. The engine skips its text
+    /// rules for a file that is exactly one of these; the list comes from here because the unpacked folder can be edited.</summary>
+    public static string OwnText(Stream s)
+    {
+        using var zip = new ZipArchive(s, ZipArchiveMode.Read, true);
+        var o = new JsonObject();
+        foreach (var e in zip.Entries)
+        {
+            var n = e.FullName.Replace('\\', '/');
+            if (!n.StartsWith("app/", StringComparison.Ordinal) || !(n.EndsWith(".py") || n.EndsWith(".yar") || n.EndsWith(".txt"))) continue;
+            using var f = e.Open();
+            o[n[4..]] = Convert.ToHexString(SHA256.HashData(f)).ToLowerInvariant();
+        }
+        return o.ToJsonString();
     }
 
     /// <summary>One process at a time: two Ellis starts right after an install each deleted the other's half-made folder.

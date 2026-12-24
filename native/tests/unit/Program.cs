@@ -23,19 +23,19 @@ using Ellis.Views;
 
 static class Program
 {
-    const BindingFlags Any = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static;
+    internal const BindingFlags Any = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static;
     static int _failed;
     static Store S => Store.I;
 
-    static void Check(string what, bool ok, object got = null)
+    internal static void Check(string what, bool ok, object got = null)
     {
         if (!ok) _failed++;
         Console.WriteLine((ok ? "PASS  " : "FAIL  ") + what + (ok || got == null ? "" : "   got: " + got));
     }
-    static object Field(object o, string name) => o.GetType().GetField(name, Any).GetValue(o);
-    static string Text(object o, string name) => ((TextBlock)Field(o, name)).Text;
-    static JsonObject Obj(string s) => (JsonObject)JsonNode.Parse(s);
-    static void Pump(int ms)
+    internal static object Field(object o, string name) => o.GetType().GetField(name, Any).GetValue(o);
+    internal static string Text(object o, string name) => ((TextBlock)Field(o, name)).Text;
+    internal static JsonObject Obj(string s) => (JsonObject)JsonNode.Parse(s);
+    internal static void Pump(int ms)
     {
         var f = new DispatcherFrame();
         var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ms) };
@@ -65,6 +65,13 @@ static class Program
         blank.Freeze();
         typeof(Ellis.Controls.Akari).GetField("_still", Any).SetValue(null, blank);
 
+        if (a.Length > 3 && a[3] == "setup")                      // tests/test_deep_setup_more.py
+        {
+            SetupTests.Run(scratch, Check);
+            Console.WriteLine(_failed == 0 ? "ALL PASSED" : _failed + " FAILED");
+            Console.Out.Flush();
+            Environment.Exit(_failed);
+        }
         SilentEngine(a[0], Path.Combine(scratch, "engine-x"));
         var client = new EngineClient();
         var psi = new ProcessStartInfo(a[0]) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true };
@@ -79,13 +86,16 @@ static class Program
 
         try
         {
+            if (a.Length > 3) { MoreWindow.Run(app, client); return Done(); }       // tests/test_deep_native_window_more.py
             Ids();
             HalfPair();
             Dialog(client);
             SecondStart();
             HandOver();
             ManyFiles();
+            QuarantinePages.Run(Check, Pump);
             Uninstall(Path.Combine(scratch, "sandbox"));
+            StartChoice();
             InstallFolder(scratch);
             Unpack(Path.Combine(scratch, "unpack"));
             Relaunch(Path.Combine(scratch, "inst"));
@@ -93,6 +103,11 @@ static class Program
         }
         catch (Exception e) { Check("the tests ran to the end", false, e); }
         finally { try { engine.Kill(); } catch { } }
+        return Done();
+    }
+
+    static int Done()
+    {
         Console.WriteLine(_failed == 0 ? "ALL PASSED" : _failed + " FAILED");
         Console.Out.Flush();
         Environment.Exit(_failed);
@@ -205,6 +220,18 @@ static class Program
         Check("an Ellis that listens takes over", Ellis.App.HandOver(m, e, false, 5000) == Ellis.App.Other.Shown && shown);
         new Thread(() => { Thread.Sleep(900); held.Dispose(); }) { IsBackground = true }.Start();
         Check("one that is just closing is waited for", Ellis.App.HandOver(m, e, true, 8000) == Ellis.App.Other.None);
+        var w = @"Local\EllisUnitTest.W" + Environment.ProcessId;
+        Check("the first window is the only one", Ellis.App.TakeWindow(w));
+        Check("... and a second start is not", !Ellis.App.TakeWindow(w));
+        var late = new Thread(() => { Thread.Sleep(1500); using var le = new EventWaitHandle(false, EventResetMode.AutoReset, e + "L"); le.WaitOne(8000); }) { IsBackground = true };
+        late.Start();
+        Check("one that is still starting is waited for", Ellis.App.HandOver(w, e + "L", false, 100, 9000) == Ellis.App.Other.Shown);
+        Ellis.App.FreeWindow();
+        Check("a window whose engine ended lets a new one start", Ellis.App.HandOver(w, e, false, 0) == Ellis.App.Other.None && Ellis.App.TakeWindow(w));
+        Ellis.App.FreeWindow();
+        using (new EventWaitHandle(false, EventResetMode.AutoReset, w + "E"))
+            Check("a name that cannot be used does not keep Ellis from starting", Ellis.App.TakeWindow(w + "E"));
+        Check("a drive from Explorer stays a drive", Ellis.App.WholePath("Q:\"") == @"Q:\" && Ellis.App.WholePath(@"Q:\a b\x.txt") == @"Q:\a b\x.txt");
         var name = "EllisUnitSetup" + Environment.ProcessId;
         var sec = new System.Security.AccessControl.MutexSecurity();
         sec.AddAccessRule(new System.Security.AccessControl.MutexAccessRule(new System.Security.Principal.SecurityIdentifier("S-1-5-18"),
@@ -277,6 +304,26 @@ static class Program
             Check("a failed undo is not called a declined prompt " + bad, Ellis.Setup.Uninstaller.UndoText(Obj(bad)) is { } u && u.StartsWith("Not undone") && !u.Contains("permission"));
     }
 
+    /// <summary>"Start with Windows" unticked in Setup: the box shows what Ellis itself goes by, and Ellis is told.</summary>
+    static void StartChoice()
+    {
+        var data = Environment.GetEnvironmentVariable("ELLIS_DATA_DIR"); var note = Path.Combine(data, "start-with-windows.off");
+        var settings = Path.Combine(data, "settings.json");
+        Directory.CreateDirectory(data);
+        Check("no settings yet: Ellis does not start with Windows", !Ellis.Setup.Inst.SavedStart());
+        foreach (var bad in new[] { "x", "[]", "{}", """{"start_with_windows":"yes"}""", """{"start_with_windows":false}""" })
+        {
+            File.WriteAllText(settings, bad);
+            Check("these settings do not say it starts with Windows: " + bad, !Ellis.Setup.Inst.SavedStart());
+        }
+        File.WriteAllText(settings, """{"start_with_windows":true}""");
+        Check("Setup's box shows the setting Ellis goes by", Ellis.Setup.Inst.SavedStart());
+        Ellis.Setup.Inst.NoteStartOff();
+        Check("unticked in Setup: Ellis is told", File.Exists(note));
+        Check("... and Setup opened again shows it unticked", !Ellis.Setup.Inst.SavedStart());
+        File.Delete(note); File.Delete(settings);
+    }
+
     static void InstallFolder(string scratch)
     {
         var real = Path.Combine(scratch, "real"); var link = Path.Combine(scratch, "link");
@@ -318,6 +365,10 @@ static class Program
             ts.ForEach(t => t.Join());
         }
         Check("two starts at once both get a whole engine folder", bad == 0, bad);
+
+        var own = Obj(EngineClient.OwnText(new MemoryStream(bytes)));
+        Check("the engine's own text files are listed with their SHA-256", own.Count == 60
+            && (string)own["f0.txt"] == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(new string('x', 200)))).ToLowerInvariant(), own.Count);
 
         var one = EngineClient.UnpackTo(new MemoryStream(bytes), "abc", Path.Combine(root, "r0"));
         File.Delete(Path.Combine(one, "app", "f7.txt"));

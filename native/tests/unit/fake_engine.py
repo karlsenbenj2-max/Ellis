@@ -29,8 +29,14 @@ for line in sys.stdin:
         r = {'ok': True}
     elif name == 'report':
         r = {'ok': True, 'text': f'report for {args[0]}'}
-    elif name in ('poll', 'quarantine_list'):
+    elif name == 'poll':
         r = []
+    elif name == 'quarantine_list':
+        r = [{'id': f'q{i}', 'name': 'x'} for i in range(STATE['quarantine_count'])]
+    elif name == 'hold':                        # this many items in quarantine from now on
+        STATE['quarantine_count'], r = args[0], {'ok': True}
+    elif name == 'quarantine_restore':          # "restored" to the path given as the id
+        r = {'ok': True, 'dest': args[0]}
     elif name == 'slow':                        # the next get_state takes this many seconds
         slow, r = args[0], {'ok': True}
     elif name == 'get_state':

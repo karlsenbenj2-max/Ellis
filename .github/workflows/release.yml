@@ -1,10 +1,16 @@
 # Builds the Ellis installer on GitHub's own Windows machines from the code in this repository, tests it, and attaches
 # it to the release, so every release has a ready-to-run download that anyone can trace back to the public code.
 #
-# To release: Releases > Draft a new release > choose a tag "v<version>" matching VERSION in app.py (for example
-# v1.1.0) > Publish. About 10 minutes later the release has Ellis-Setup.exe, Ellis-Setup-<version>.exe, the ellis-scan
-# downloads for Linux and macOS (ellis-scan-<version>-linux-x86_64.tar.gz, ellis-scan-<version>-macos-arm64.tar.gz) and
-# SHA256.txt.
+# To release:
+#   1. Push a tag "v<version>" matching VERSION in app.py (for example v1.1.0).
+#   2. Releases > Draft a new release > choose that tag > Save draft.
+#   3. Actions > Build release > Run workflow, and give the tag. About 10 minutes later the draft has Ellis-Setup.exe,
+#      Ellis-Setup-<version>.exe, the ellis-scan downloads for Linux and macOS (ellis-scan-<version>-linux-x86_64.tar.gz,
+#      ellis-scan-<version>-macos-arm64.tar.gz), aegis_model.json and SHA256.txt.
+#   4. Test those files, then publish the draft. Publishing keeps them as they are: see the job "already".
+#      Write your own notes above the "Download" part and leave that part in: it names the commit the files were built
+#      from, and without it publishing builds everything again.
+# A release published without step 3 is built then, but until that is done it is public with no installer.
 # To rebuild an existing release: Actions > Build release > Run workflow, and give its tag.
 name: Build release
 
@@ -27,7 +33,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Publishing a draft starts this workflow again. If the files were already built from this very commit, they were
+  # tested and stay: a second build would put different, untested files and hashes in their place, and while they are
+  # being swapped "Update now" in Ellis fails. Run by hand, the workflow always builds.
+  already:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      EVENT: ${{ github.event_name }}
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      skip: ${{ steps.look.outputs.skip }}
+    steps:
+      - name: Look for files already built from this tag
+        id: look
+        run: |
+          skip=false
+          if [ "$EVENT" = release ]; then
+            commit="$(gh api "repos/$GH_REPO/commits/tags/$TAG" --jq .sha)"
+            have="$(gh release view "$TAG" --json assets --jq '.assets[] | select(.state == "uploaded") | .name')"
+            notes="$(gh release view "$TAG" --json body --jq .body)"
+            skip=true
+            for f in Ellis-Setup.exe "Ellis-Setup-${TAG#v}.exe" "ellis-scan-${TAG#v}-linux-x86_64.tar.gz" \
+                     "ellis-scan-${TAG#v}-macos-arm64.tar.gz" aegis_model.json SHA256.txt; do
+              grep -qxF -- "$f" <<< "$have" || { echo "Not attached yet: $f"; skip=false; }
+            done
+            # the publishing job writes the commit into the notes last, when everything is attached
+            [ -n "$commit" ] && grep -qF -- "/commit/$commit)" <<< "$notes" || { echo 'The notes do not name this commit.'; skip=false; }
+          fi
+          echo "skip=$skip"
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: already
+    if: needs.already.outputs.skip != 'true'
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -136,6 +177,8 @@ jobs:
 
   # ellis-scan, the command-line file checker, for Linux and macOS. Like the Windows build, this job can only read.
   build-scan:
+    needs: already
+    if: needs.already.outputs.skip != 'true'
     strategy:
       fail-fast: true
       matrix:
@@ -174,7 +217,7 @@ jobs:
       - name: Run the tests that apply off Windows
         run: |
           export ELLIS_DATA_DIR="$RUNNER_TEMP/ellis-tests"
-          "${{ steps.py.outputs.python-path }}" -m unittest tests.test_agreement.Scan tests.test_agreement.Rules tests.test_agreement.ReviewFixes tests.test_repo_hygiene tests.test_aegis tests.test_packaging -v
+          "${{ steps.py.outputs.python-path }}" -m unittest tests.test_agreement.Scan tests.test_agreement.Rules tests.test_agreement.ReviewFixes tests.test_deep_scan_driver tests.test_repo_hygiene tests.test_aegis tests.test_packaging -v
 
       - name: Build ellis-scan
         run: ELLIS_PYTHON='${{ steps.py.outputs.python-path }}' bash build-scan.sh
@@ -188,8 +231,11 @@ jobs:
           set +e
           "$X" README.md < /dev/null; [ $? -eq 3 ] || { echo 'It checked files before the terms were confirmed.'; exit 1; }
           "${{ steps.py.outputs.python-path }}" -c "import os, selftest as T; T.D = os.path.join(os.environ['RUNNER_TEMP'], 'samples'); T.make_samples()"
-          "$X" --accept-terms "$RUNNER_TEMP/samples"; rc=$?
+          "$X" --accept-terms "$RUNNER_TEMP/samples" 2> "$RUNNER_TEMP/scan-err.txt"; rc=$?
+          cat "$RUNNER_TEMP/scan-err.txt"
           [ $rc -eq 1 ] || { echo "Expected the harmless test samples to be flagged (exit 1), got $rc."; exit 1; }
+          # one flagged sample is enough for exit 1, so a build without its named rules would pass: it says so itself
+          if grep -q 'named rules (YARA) are not in use' "$RUNNER_TEMP/scan-err.txt"; then echo 'The named rules are missing from this build.'; exit 1; fi
 
       - name: Hash it
         run: |

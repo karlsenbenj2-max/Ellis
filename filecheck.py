@@ -8,10 +8,13 @@ and keeps a checksum of each, a .png is a chain of pieces, and in a .jpg every F
 others. Where such a chain leads to random bytes, the file was overwritten.
 
 broken() answers only when it is sure: a file that is cut short, odd or of an unknown kind is not called broken. It
-reads a few places of the file, at most BUDGET bytes, and never changes anything."""
+reads a few places of the file, at most BUDGET bytes, and never changes anything. whole() is the other side: it says yes
+only when it could check the whole file (for Rewind)."""
+import io
 import math
 import re
 import struct
+import zipfile
 import zlib
 
 BUDGET = 6 << 20                # bytes read from one file at most
@@ -313,9 +316,9 @@ def _pdf(r):
         for o in rows[::max(1, len(rows) // 40)]:
             if not _OBJ.match(r.at(max(0, o - 2), 40)[0 if o < 2 else 2:]) and r.random_at(o):
                 return 'a part of it is overwritten'
-    # each piece says how long it is, and "endstream" follows it
+    # each piece says how long it is, and "endstream" follows it (a /Length in the object before it is something else)
     whole = r.at(0, 3 << 20)
-    for i, s in enumerate(re.finditer(rb'/Length\s+(\d+)(?!\d|\s+\d+\s+R)[^\0]{0,400}?\bstream\r?\n', whole)):
+    for i, s in enumerate(re.finditer(rb'/Length\s+(\d+)(?!\d|\s+\d+\s+R)(?:(?!endobj)[^\0]){0,400}?\bstream\r?\n', whole)):
         end = s.end() + int(s.group(1))
         after = r.at(end, 4096)
         if len(after) == 4096 and b'endstream' not in after[:64] and entropy(after) > RANDOM \
@@ -344,6 +347,87 @@ CHECKS = {_zip: ('docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'zip', 'epub', 'vs
 CHECK_OF = {e: f for f, exts in CHECKS.items() for e in exts}
 STARTS = {_zip: (b'PK\x03\x04',), _png: (b'\x89PNG\r\n\x1a\n',), _jpg: (b'\xff\xd8\xff',), _ole: (b'\xd0\xcf\x11\xe0',), _7z: (b"7z\xbc\xaf'\x1c",),
           _pdf: (b'%PDF',)}
+
+
+PICTURES = ('png', 'jpg', 'jpeg')
+CAN_BE_WHOLE = PICTURES + ('docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'epub', 'vsdx', 'docm', 'xlsm', 'pptm', 'dotx', 'dotm', 'xltx',
+                           'xltm', 'potx', 'potm', 'ppsx', 'ppsm', 'xlsb')          # the kinds whole() can say yes to
+
+
+def _whole_zip(b):
+    with zipfile.ZipFile(io.BytesIO(b)) as z:
+        parts = z.infolist()
+        if not {'[Content_Types].xml', 'mimetype'} & {p.filename for p in parts}:
+            return False                                        # some other zip: what is inside could be scrambled itself
+        if any(p.flag_bits & 1 or p.compress_type not in (0, 8) for p in parts) or sum(p.file_size for p in parts) > 4 * OUT_MAX:
+            return False
+        return z.testzip() is None                              # unpacks every part and compares its checksum
+
+
+def _whole_png(b):
+    pos = 8
+    while pos + 12 <= len(b):
+        n, kind = struct.unpack_from('>I4s', b, pos)
+        end = pos + 12 + n
+        if end > len(b) or zlib.crc32(b[pos + 4:end - 4]) != struct.unpack_from('>I', b, end - 4)[0]:
+            return False
+        if kind == b'IEND':
+            return True
+        pos = end
+    return False
+
+
+def _between_scans(mark, d):
+    """Is this piece one that may stand after the first scan of a picture, and is it built as it must be? Its length says
+    where to go on, so a chance match in random bytes would jump over the rest of the damage."""
+    if mark == 0xDA:
+        return 1 <= d[0] <= 4 and len(d) == 4 + 2 * d[0]
+    if mark == 0xC4:
+        at = 0
+        while at < len(d) and not d[at] & 0xEE:
+            at += 17 + sum(d[at + 1:at + 17])
+        return at == len(d) > 0
+    if mark == 0xDB:
+        return len(d) % 65 == 0 and len(d) > 0 and max(d[::65]) < 4
+    return mark in (0xDC, 0xDD) and len(d) == 2
+
+
+def _whole_jpg(b):
+    """In a picture every FF is followed by 00, a restart mark (when it says that it has them) or a well-built piece, up
+    to its closing mark. In 4 KB of random bytes there are about 16 FFs, and hardly ever does that hold for all of them."""
+    pos, scans, restarts = 2, 0, False
+    while True:
+        at = b.find(b'\xff', pos)
+        if at < 0 or not scans and at != pos:
+            return False
+        mark = b[at + 1:at + 65].lstrip(b'\xff')[:1]
+        if not mark:
+            return False
+        pos = b.index(mark, at + 1) + 1
+        mark = mark[0]
+        if scans and (not mark or restarts and 0xD0 <= mark <= 0xD7):
+            continue
+        if mark == 0xD9:
+            rest = b[pos:pos + 1024]                            # a film or a second picture may follow, not random bytes
+            return scans > 0 and (rest.startswith(b'\xff\xd8') or rest[4:8] == b'ftyp' or entropy(rest) < 6.5)
+        n = struct.unpack_from('>H', b, pos)[0]
+        if not (_between_scans(mark, b[pos + 2:pos + n]) if scans else mark in _JPG_PARTS or 0xC0 <= mark <= 0xCF):
+            return False
+        restarts |= mark == 0xDD
+        scans += mark == 0xDA
+        pos += n
+
+
+def whole(kind, b):
+    """True only when these contents of a file of this kind could be checked all the way through: every part of a .docx,
+    .xlsx, .odt or .epub and every piece of a .png against its checksum, and all the picture data of a .jpg. False also
+    means that Ellis cannot tell, as for a text file."""
+    try:
+        if kind in PICTURES:
+            return _whole_png(b) if b.startswith(b'\x89PNG\r\n\x1a\n') else b.startswith(b'\xff\xd8\xff') and _whole_jpg(b)
+        return b.startswith(b'PK\x03\x04') and _whole_zip(b)
+    except (zipfile.BadZipFile, zlib.error, OSError, ValueError, struct.error, IndexError, OverflowError, MemoryError, RuntimeError, EOFError):
+        return False
 
 
 def broken(kind, f):

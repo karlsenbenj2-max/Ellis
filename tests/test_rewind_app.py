@@ -72,7 +72,8 @@ class OffByDefault(Base):
     def test_the_layer_says_what_it_is(self):
         ls = {x['name']: x for x in SG.layers(dict(P.DEFAULTS), None, {})}
         self.assertEqual((ls['Rewind']['state'], ls['Rewind']['can']), ('off', 'restores'))
-        self.assertEqual({x['name']: x for x in SG.layers(self.s, None, {})}['Rewind']['state'], 'on')
+        self.assertEqual({x['name']: x for x in SG.layers(self.s, None, {})}['Rewind']['state'], 'off')      # real-time is off
+        self.assertEqual({x['name']: x for x in SG.layers(self.s, {'alive': True}, {})}['Rewind']['state'], 'on')
         self.assertEqual({x['name']: x for x in SG.layers({}, None, {})}['Rewind']['state'], 'off')
 
 

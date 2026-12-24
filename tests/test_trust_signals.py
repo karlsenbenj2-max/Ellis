@@ -14,7 +14,7 @@ from tests import _env
 import engine as E
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RULES_PIN = ('2026-12-23.2', 'd55e44923cc7c0f5a4eaa41154d0c7582bf8d967ec0a14c5667fdb7f62dacd58')
+RULES_PIN = ('2026-12-24.1', '8917907cf05ac67a14d8c7360eec4b1dd6e5d91f42f1b6f36933b0f4e16c62da')
 
 
 def _plain(x):

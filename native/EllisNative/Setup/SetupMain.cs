@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Riza Karlsen
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Windows;
 
 using System.Text;
@@ -47,12 +49,30 @@ public static class SetupMain
         return (f, o);
     }
 
+    [DllImport("kernel32.dll")] static extern bool GetProcessAffinityMask(IntPtr process, out nuint own, out nuint all);
+    [DllImport("kernel32.dll")] static extern bool SetProcessAffinityMask(IntPtr process, nuint mask);
+
+    /// <summary>The engine runs at low priority on a few processors, and up to 1.7.9 it passed that on to the Setup of an
+    /// update, which passed it on to the new Ellis window. A Setup with that priority goes back to normal.</summary>
+    static void FullSpeed()
+    {
+        try
+        {
+            using var me = Process.GetCurrentProcess();
+            if (me.PriorityClass != ProcessPriorityClass.BelowNormal) return;
+            me.PriorityClass = ProcessPriorityClass.Normal;
+            if (GetProcessAffinityMask(me.Handle, out _, out var all) && all != 0) SetProcessAffinityMask(me.Handle, all);
+        }
+        catch (Exception e) { Inst.Log("priority:", e.Message); }
+    }
+
     public static int RunSetup(Application app, string[] args)
     {
         var p = Parse(args, SetupFlags, new[] { "--dir", "--payload" });
         Inst.SetLog("Ellis-setup.log");
         Inst.Log("Ellis Setup", Inst.Version, "args", string.Join(" ", args), Inst.Sandbox != null ? "SANDBOX " + Inst.Sandbox : "");
         if (p == null) return 2;
+        FullSpeed();
         var (f, o) = p.Value;
         bool silent = f.Contains("--silent");
         Inst.SetAppId("Ellis.Ellis.Setup");
@@ -112,9 +132,11 @@ public static class SetupMain
         if (f.Contains("--update") && Inst.InstalledVersion(folder) != null)
         {
             // keep what the install already has (the web Setup dropped the desktop shortcut and start-up entry here)
+            startMenu &= File.Exists(Inst.StartMenuLnk());
             desktop |= File.Exists(Inst.DesktopLnk());
             auto |= Inst.RunIsOurs(folder);
         }
+        if (Inst.InstalledVersion(folder) is { } have && Inst.IsNewer(have)) Inst.Log("this Setup is older than the installed Ellis", have, "- replacing it with", Inst.Version);
         bool ok = inst.Run(folder, startMenu, desktop, auto, register: !f.Contains("--no-register"));
         // Setup closed Ellis before it copied anything. If the install then failed, the version that was there is still
         // there (or was put back), and it is started again: a failed update must not leave the PC without protection.

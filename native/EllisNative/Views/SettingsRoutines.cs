@@ -25,7 +25,7 @@ public sealed partial class SettingsView
         ("Update threat lists", "needs the abuse.ch key"),
         ("Create a restore point", "Windows asks for administrator permission"),
         ("Clean temporary files", "only old files that aren't in use"),
-        ("Full scan", "every drive, the longest step"),
+        ("Full scan", "every internal and USB drive, the longest step"),
         ("System check", "start-up entries, Windows protection, connections"),
         ("Check for app updates", "only checks (accepts the terms of winget's sources for you): installing stays your choice"),
     };
@@ -128,7 +128,7 @@ public sealed partial class SettingsView
         ctl.Children.Add(_weeklyHist);
         _weeklyRow = Row(f, "Run weekly check", new[]
         {
-            "A deeper once-a-week routine in one button: a full scan of every drive, a restore point and a clean-up on top of the daily checks. Start it when the PC can stay on for a while. You can keep using it, and every run is recorded.",
+            "A deeper once-a-week routine in one button: a full scan of every internal and USB drive, a restore point and a clean-up on top of the daily checks. Start it when the PC can stay on for a while. You can keep using it, and every run is recorded.",
             "Once a week: after a finished run the button opens again on Monday at 12:00 am.",
         }, ctl);
     }
@@ -325,7 +325,7 @@ public sealed partial class SettingsView
             Bullets(WeeklyNames),
             "Windows asks for administrator permission to make the restore point. If you say no, everything else still runs.",
             "The clean-up only deletes temporary files that are at least a day old and not in use. Documents, pictures and other personal files there stay for 30 days. Nothing in your own folders is touched.",
-            Ui.P("The full scan checks every drive, so this can take an hour or more. It runs at low priority, so you can keep using the PC.", "Ink3"),
+            Ui.P("The full scan checks every internal and USB drive, so this can take an hour or more. It runs at low priority, so you can keep using the PC.", "Ink3"),
         }, "Start weekly check", focusCancel: true);
         if (!ok) return;
         var r = await S.Call("weekly_run_now");

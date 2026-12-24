@@ -5,8 +5,10 @@ revocation could not be checked lowers nothing, a Microsoft name needs a Microso
 signature block is reported, a file replaced between the content check and the signature check gets neither, and a
 file rewritten in place is not taken for the one checked before. Fixtures are harmless bytes built here; no
 certificate is created or installed and nothing is run."""
+import ctypes
 import os
 import struct
+import time
 import unittest
 from unittest import mock
 
@@ -45,6 +47,30 @@ class SignatureDiscount(unittest.TestCase):
         self.assertEqual(r['score'], 27)                        # 70 x 0.6 - 15
         self.assertTrue(r['signed_valid'])
 
+    def test_a_signature_windows_accepts_unchecked_lowers_less(self):
+        r = signed('Some Software Ltd', 'o')
+        self.assertEqual((r['score'], r['level']), (48, 'high'))    # 70 x 0.8 - 8; it was 27, Medium
+        self.assertIn('could not check', r['details']['signed by'])
+        r = signed('Google LLC', 'o')
+        self.assertEqual((r['score'], r['level']), (22, 'medium'))  # 70 x 0.6 - 20; it was 3, Low
+        self.assertTrue(r['trusted_signer'])
+        self.assertEqual(signed('Some Software Ltd', 'o', 35)['level'], 'medium')
+        self.assertEqual(signed('Some Software Ltd', 'o', 30)['level'], 'low')     # ordinary signed programs stay Low
+        self.assertNotIn('could not check', signed('Some Software Ltd', 'r')['details']['signed by'])
+
+    def test_answers_remembered_before_this_are_asked_again(self):
+        p = os.path.join(_env.work_dir('sig'), 'a.exe')
+        with open(p, 'wb') as f:
+            f.write(b'MZ')
+        with mock.patch.object(E, 'IS_WINDOWS', True), mock.patch.object(E, 'WT', mock.Mock()) as wt, \
+                mock.patch.object(E, 'cache_get', return_value=['Valid', 'X', 'Authenticode', time.time(), 'r']), \
+                mock.patch.object(E, 'cache_put') as put:
+            wt.verify.return_value = ('Valid', 'X', 'Authenticode', 'o')
+            self.assertEqual(E.check_signatures([p]), {p: ('Valid', 'X', 'Authenticode', 'o')})
+            with mock.patch.object(E, 'cache_get', return_value=put.call_args.args[3]):
+                wt.verify.side_effect = AssertionError('remembered')
+                self.assertEqual(E.check_signatures([p])[p][3], 'o')
+
     def test_signature_with_unknown_revocation_lowers_nothing(self):
         r = signed('Some Software Ltd', '')
         self.assertEqual(r['score'], 70)
@@ -78,7 +104,7 @@ class SignatureDiscount(unittest.TestCase):
 
 
 class WinVerifyTrustFlags(unittest.TestCase):
-    def run_trust(self, results):
+    def run_trust(self, results, known=True):
         calls = []
 
         class FakeWT:
@@ -89,12 +115,24 @@ class WinVerifyTrustFlags(unittest.TestCase):
                 return results[len(calls) - 1]
 
         with mock.patch.object(W, '_load', return_value=(FakeWT(), None, None)), \
-                mock.patch.object(W, '_signer', return_value=('Some Software Ltd', False)):
+                mock.patch.object(W, '_signer', return_value=('Some Software Ltd', False, known)):
             return W._trust(W.WTD_CHOICE_FILE, None), calls
 
     def test_first_round_answer_is_marked_as_revocation_checked(self):
         (hr, name, flags), calls = self.run_trust([0])
         self.assertEqual((hr, name, flags, calls), (0, 'Some Software Ltd', 'r', [W.WTD_REVOKE_WHOLECHAIN]))
+
+    def test_an_answer_without_a_revocation_list_is_marked_as_such(self):
+        self.assertEqual(self.run_trust([0], known=False)[0], (0, 'Some Software Ltd', 'o'))
+
+    def test_the_status_of_the_chain_tells(self):
+        chain = (ctypes.c_uint32 * 4)(16)
+        s = W._PROV_SGNR(cbStruct=ctypes.sizeof(W._PROV_SGNR), pChainContext=ctypes.addressof(chain))
+        for status, known in ((0, True), (0x40, False), (0x1000000, False), (0x1000040, False), (0x8, True)):
+            chain[1] = status
+            self.assertEqual(W._revocation_known(ctypes.addressof(s)), known, hex(status))
+        s.pChainContext = None
+        self.assertFalse(W._revocation_known(ctypes.addressof(s)))
 
     def test_answer_from_the_no_revocation_retry_is_not(self):
         (hr, name, flags), calls = self.run_trust([0x800B010E - (1 << 32), 0])

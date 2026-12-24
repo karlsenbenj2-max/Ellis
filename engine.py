@@ -6,8 +6,9 @@ Judges files by reading them. It never runs, opens with an app, or extracts anyt
 Every analyser adds (points, reason) pairs; finalize() turns them into a 0-100 score and a
 Low / Medium / High / Critical level.
 """
-import os, re, io, sys, math, mmap, json, time, zlib, struct, bisect, shutil, hashlib, zipfile, gzip, bz2, lzma, tarfile
-import collections, itertools, subprocess, datetime, tempfile, threading, urllib.request, urllib.parse
+import os, re, io, sys, math, mmap, json, time, zlib, struct, bisect, shutil, hashlib, zipfile, bz2, lzma, tarfile
+import collections, itertools, ipaddress, subprocess, datetime, tempfile, threading, unicodedata, urllib.request, urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 import elevate as V
 import diskimage
 import seal
@@ -73,16 +74,22 @@ LEVELS = ['low', 'medium', 'high', 'critical']
 EXEC = set('exe dll scr com pif cpl msi msp msix msixbundle appx appxbundle sys ocx drv efi xll'.split())
 SCRIPT = set('ps1 psm1 psd1 bat cmd vbs vbe js jse mjs wsf wsh hta py pyw reg jar scf inf sct wsc chm '
              'appinstaller search-ms library-ms searchconnector-ms settingcontent-ms'.split())
+# Script types that need a program Windows does not come with (Node, a game's Lua, AutoIt, AutoHotkey), which malware
+# brings along. Read like any script, but not "dangerous" types: game, mod and tool folders are full of them.
+SCRIPT_MORE = set('cjs lua au3 ahk'.split())
+# The same kinds of script in compiled form, which Ellis cannot read (see unread_code)
+SCRIPT_COMPILED = set('a3x pyc jsc'.split())
 # Text files that open in a Windows tool and can make it run or fetch something. They are read by their own small
 # rules (analyze_launcher_file); they are not "dangerous" types, because an ordinary one is harmless.
 LAUNCHER = set('msc rdp iqy slk application appref-ms jnlp theme diagcab'.split())
 SHORTCUT = set('lnk url website'.split())
-ARCHIVE = set('zip gz tgz bz2 xz txz tar 7z rar cab iso img ima vfd vhd vhdx one eml asar'.split())
+ARCHIVE = set('zip gz tgz bz2 tbz tbz2 xz txz tar 7z rar cab iso img ima vfd vhd vhdx one eml asar'.split())
 RAW_DISK_EXT = set('img ima vfd flp dd raw dsk bin'.split())       # names disk-copying tools give a bare disk
 WEB = set('html htm shtml xhtml svg mht mhtml'.split())
-OFFICE = set('doc docm docx dot dotm xls xlsm xlsx xlsb xlt xltm ppt pptm pptx potm rtf'.split())
+OFFICE = set('doc docm docx dot dotm dotx xls xlsm xlsx xlsb xlt xltm xltx xlam ppt pptm pptx potm potx ppsm ppsx ppam '
+             'rtf'.split())
 DANGEROUS = EXEC | SCRIPT | SHORTCUT
-INTERESTING_EXT = DANGEROUS | ARCHIVE | WEB | OFFICE | LAUNCHER | {'pdf'}
+INTERESTING_EXT = DANGEROUS | ARCHIVE | WEB | OFFICE | LAUNCHER | SCRIPT_MORE | {'pdf', 'a3x'}
 LOOKS_HARMLESS = set('pdf doc docx xls xlsx ppt pptx txt rtf jpg jpeg png gif bmp webp mp3 mp4 mov avi mkv wav csv'.split())
 PE_OK_EXT = set('exe dll sys scr com cpl ocx drv efi xll node pyd mui bin dat tmp ax tlb winmd api asi pak '
                 'acm tsp ime flt mun rll'.split())
@@ -101,7 +108,9 @@ BRANDS = ('gskill', 'g-skill', 'microsoft', 'windows', 'google', 'nvidia', 'stea
           'nzxt', 'msi', 'amd', 'intel', 'apple', 'binance', 'metamask', 'exodus', 'riot', 'valorant', 'fortnite')
 SIDELOAD_NAMES = set('version winmm dbghelp uxtheme cryptbase cryptsp dwmapi wtsapi32 userenv profapi dxgi d3d9 d3d11 '
                      'winhttp wininet iphlpapi mpr netapi32 secur32 sspicli wldp amsi xinput1_3 xinput1_4 msimg32 '
-                     'propsys dpapi wsock32 libcurl sqlite3 vcruntime140 msvcp140'.split())
+                     'propsys dpapi wsock32 vcruntime140 msvcp140'.split())
+# Not Windows' own: many programs bring their own copy along, often unsigned. Used for side-loading too, so it still counts.
+COMMON_LIBRARIES = {'libcurl', 'sqlite3'}
 SYSTEM_PROC_NAMES = ('svchost.exe', 'lsass.exe', 'csrss.exe', 'winlogon.exe', 'services.exe', 'smss.exe',
                      'wininit.exe', 'explorer.exe', 'dllhost.exe', 'rundll32.exe', 'conhost.exe', 'taskhostw.exe',
                      'spoolsv.exe', 'runtimebroker.exe', 'sihost.exe', 'ctfmon.exe', 'dwm.exe', 'searchhost.exe',
@@ -153,20 +162,59 @@ WITHDRAWN_IOCS = {
 }
 
 
-def load_iocs():
+_iocs_note = {'told': None, 'new': None}         # a list that could not be used: said once per version of the file
+
+
+def load_iocs(keep=None):
+    """The entries of iocs.json: the starter list and what the user added. When the file cannot be used, the lists in
+    `keep` stay in use, or else the built-in ones, and iocs_note() says why."""
     p = os.path.join(APP_DIR, 'iocs.json')
     if not os.path.exists(p):
         with open(p, 'w', encoding='utf-8') as f:
             json.dump(DEFAULT_IOCS, f, indent=1)
+    d, bad = DEFAULT_IOCS, False
     try:
-        with open(p, encoding='utf-8') as f:
-            d = json.load(f)
-    except Exception:
-        d = DEFAULT_IOCS
-    if not isinstance(d, dict):
-        d = DEFAULT_IOCS
-    return {k: set(str(x).lower() for x in (d[k] if isinstance(d.get(k), list) else [])) - set(WITHDRAWN_IOCS.get(k, ()))
+        d = json.loads(seal.read_own(p, 1.0))
+        bad = not isinstance(d, dict) or any(k in d and not isinstance(d[k], list) for k in DEFAULT_IOCS if k != '_note')
+        if not bad:
+            _iocs_note['told'] = None
+    except OSError:
+        if keep is not None:
+            return dict(keep)                       # open in another program: the next threat scan reads it
+        _iocs_problem(p, 'unread', 'Another program has the file iocs.json open, so Ellis could not read it. Files and '
+                                   'sites you added to that list are not reported until Ellis has read it, at its next '
+                                   'start or threat scan. The built-in list works.')
+    except (ValueError, RecursionError):
+        d, bad = None, True
+    if bad:
+        try:
+            st = os.stat(p)
+            version = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            version = 'damaged'
+        _iocs_problem(p, version, 'There is a mistake in the file iocs.json, where you can add known-bad files and sites '
+                                  'of your own, so Ellis cannot use all of it. What you added there may not be reported '
+                                  'until it is corrected: it must be JSON text, saved as UTF-8, with a list in [ ] for '
+                                  'each kind. The built-in list works. Ellis did not change the file.')
+        if not isinstance(d, dict):
+            if keep is not None:
+                return dict(keep)
+            d = DEFAULT_IOCS
+    return {k: set(str(x).lower() for x in (d.get(k, []) if isinstance(d.get(k, []), list) else (keep or DEFAULT_IOCS)[k]))
+            - set(WITHDRAWN_IOCS.get(k, ()))
             for k in DEFAULT_IOCS if k != '_note'}
+
+
+def _iocs_problem(path, version, text):
+    if _iocs_note['told'] != (path, version):
+        _iocs_note.update(told=(path, version), new=(path, text))
+
+
+def iocs_note():
+    """Why the user's own entries in iocs.json are not (all) in use, once; '' when there is nothing to say."""
+    path, text = _iocs_note['new'] or ('', '')
+    _iocs_note['new'] = None
+    return text if path == os.path.join(APP_DIR, 'iocs.json') else ''
 
 
 IOCS = load_iocs()
@@ -197,7 +245,12 @@ def allow_items(writing=False):
                     raise
                 return []
             items = []
-            state = seal.check(ALLOW_FILE)
+            state = seal.check(ALLOW_FILE, 2.0 if writing else 0.5)
+            if state == seal.BUSY:              # not known yet whether it is still Ellis's own: asked again soon
+                _allow['again'] = time.monotonic() + 3
+                if writing:
+                    raise OSError('another program has the allow list, its seal or the seal key open. Try again in a moment')
+                return []
             if state == seal.CHANGED:
                 # Changed by something other than Ellis: an entry here silences warnings, so the list is not used.
                 # It is moved aside, not deleted, and the app tells the user where it is.
@@ -220,8 +273,7 @@ def _allow_save(items):
     tmp = ALLOW_FILE + '.tmp'
     data = json.dumps(items, indent=1).encode('utf-8')
     with _allow_lock:
-        with open(tmp, 'wb') as f:
-            f.write(data)
+        seal.write_synced(tmp, data)
         seal.about_to_write(ALLOW_FILE, data)
         os.replace(tmp, ALLOW_FILE)
         _allow.update(items=[dict(x) for x in items], again=0.0)
@@ -261,6 +313,9 @@ def plain(path):
 
 
 def allowed_entry(path, sha256=''):
+    """The entry that allows this file, or None. An entry for the file itself comes before one for its folder, whichever
+    was added first: only the first kind also allows a file that is on a malware list (apply_allow)."""
+    folder = None
     pl = os.path.normpath(plain(path)).lower()
     s = (sha256 or '').lower()
     for x in allow_items():
@@ -270,9 +325,9 @@ def allowed_entry(path, sha256=''):
                 return x
             if not x.get('sha256') and xp == pl:
                 return x
-        elif pl.startswith(xp.rstrip('\\') + '\\'):
-            return x
-    return None
+        elif folder is None and pl.startswith(xp.rstrip('\\') + '\\'):
+            folder = x
+    return folder
 
 
 def disk_path(path):
@@ -322,7 +377,15 @@ _intel_lock = threading.Lock()
 BIG_PLATFORMS = ('github.com', 'githubusercontent.com', 'google.com', 'googleusercontent.com', 'dropbox.com',
                  'dropboxusercontent.com', 'discord.com', 'discordapp.com', 'discordapp.net', 'microsoft.com',
                  'onedrive.live.com', '1drv.ms', 'sharepoint.com', 'bitbucket.org', 'gitlab.com', 'mediafire.com',
-                 'amazonaws.com', 'cloudfront.net', 'cdn.discordapp.com', 'telegram.org', 't.me', 'pastebin.com')
+                 'amazonaws.com', 'cloudfront.net', 'cdn.discordapp.com', 'telegram.org', 't.me', 'pastebin.com',
+                 # malware keeps the address of its server in a profile or post on some of these; others carry
+                 # everybody's uploads. One listed page says nothing about the rest of the site.
+                 'steamcommunity.com', 'youtube.com', 'youtu.be', 'x.com', 'twitter.com', 'facebook.com',
+                 'instagram.com', 'reddit.com', 'tiktok.com', 'linkedin.com', 'pinterest.com', 'vk.com', 'telegra.ph',
+                 'archive.org', 'sourceforge.net', 'huggingface.co', 'codeberg.org', 'mega.nz')
+# The same, but only the host itself: a name in front of it (bucket.storage.googleapis.com) is one customer's own place.
+SHARED_HOSTS = ('storage.googleapis.com', 'firebasestorage.googleapis.com')
+_BIG_ENDS = tuple('.' + b for b in BIG_PLATFORMS)         # one look for all of them: the lists hold 300,000 names
 
 
 def _intel_read():
@@ -331,9 +394,12 @@ def _intel_read():
     file, and an entry taken out hides one)."""
     try:
         text = seal.read_own(INTEL_FILE, 1.0)
-        if not os.path.exists(INTEL_FILE + '.seal'):
+        state = seal.late_state(INTEL_FILE, 1.0)
+        if state == seal.UNSEALED:
             seal.seal_now(INTEL_FILE)               # from a version that did not seal it: taken as it is, once
-        elif seal.check(INTEL_FILE) == seal.CHANGED:
+        elif state == seal.BUSY:
+            raise OSError('another program has the threat list, its seal or the seal key open')
+        elif state == seal.CHANGED:
             seal.note(INTEL_FILE, 'lists|' + (seal.set_aside(INTEL_FILE) or ''))
             text = ''
         d = json.loads(text)
@@ -347,28 +413,66 @@ def _intel_read():
     return dict({'meta': {}}, **{k: {} for k in INTEL_KINDS})
 
 
+def browser_address(url):
+    """The address as browsers read it: in a web link, a backslash before the first "?" or "#" is a slash, so
+    https://a.example\\.b.example/ opens a.example. Python's urlsplit takes all of that for the name of the site."""
+    if not re.match(r'(?i)\s*https?:', url):
+        return url
+    end = min((i for i in (url.find('?'), url.find('#')) if i >= 0), default=len(url))
+    return url[:end].replace('\\', '/') + url[end:]
+
+
+def _ascii_label(label):
+    """One part of a host name in the form browsers look up: "xn--..." when it has letters outside plain ASCII."""
+    if label.isascii() or len(label) > 63:          # no real one is longer
+        return label
+    label = unicodedata.normalize('NFKC', ''.join(c.lower() for c in unicodedata.normalize('NFKC', label)))
+    label = re.sub('[\u00ad\u200b-\u200d\u2060\ufeff\ufe00-\ufe0f]', '', label)       # drawn as nothing at all
+    return label if label.isascii() else 'xn--' + label.encode('punycode', 'replace').decode('ascii')
+
+
+def site_name(host):
+    """A link's host name the way browsers look it up, so that every spelling of one site compares as equal: lower
+    case, %-signs decoded, letters of other alphabets in their xn-- form, and without the final dot."""
+    if len(host) > 1000:                            # not a name that can be looked up
+        return host.lower()
+    if '%' in host and ':' not in host:
+        host = urllib.parse.unquote(host)
+    if not host.isascii():                          # the first step turns some signs into a dot, so it comes before the split
+        host = '.'.join(_ascii_label(x) for x in re.split('[.\u3002]', unicodedata.normalize('NFKC', host)))
+    return host.lower().removesuffix('.')
+
+
 def _host_of(u):
     try:
-        return (urllib.parse.urlsplit(u).hostname or '').lower()
+        return site_name(urllib.parse.urlsplit(browser_address(u)).hostname or '')
     except ValueError:
         return ''
 
 
+def _big_platform(h):
+    return h in SHARED_HOSTS or h in BIG_PLATFORMS or h.endswith(_BIG_ENDS)
+
+
 def _intel_apply(d):
+    """Puts these lists into use. Scans and real-time protection read the sets meanwhile, without a lock, so what is
+    in both the old and the new list is never missing: new entries go in first, then the old ones go out."""
     hashes = set(d['sha256'])
     urls = set(d['urls'])
     hosts = set()
     for u in urls:
         h = _host_of(u)
-        if h and not any(h == b or h.endswith('.' + b) for b in BIG_PLATFORMS):
+        if h and not _big_platform(h):
             hosts.add(h)
-    INTEL_HASHES.clear(); INTEL_HASHES.update(hashes)
-    INTEL_URLS.clear(); INTEL_URLS.update(urls)
-    INTEL_HOSTS.clear(); INTEL_HOSTS.update(hosts)
-    INTEL_DOMAINS.clear(); INTEL_DOMAINS.update(x for x in d.get('domains', {})
-                                                if not any(x == b or x.endswith('.' + b) for b in BIG_PLATFORMS))
-    INTEL_C2.clear(); INTEL_C2.update(d.get('c2', {}))
-    INTEL_FAMILY.clear(); INTEL_FAMILY.update(d.get('family', {}))
+    domains = {x for x in d.get('domains', {}) if not _big_platform(x)}
+    family = d.get('family', {})
+    INTEL_FAMILY.update(family)
+    for used, new in ((INTEL_HASHES, hashes), (INTEL_URLS, urls), (INTEL_HOSTS, hosts), (INTEL_DOMAINS, domains),
+                      (INTEL_C2, set(d.get('c2', {})))):
+        used.update(new)
+        used.intersection_update(new)
+    for x in [x for x in list(INTEL_FAMILY) if x not in family]:
+        INTEL_FAMILY.pop(x, None)
     _intel['meta'] = dict(d['meta'])
 
 
@@ -411,11 +515,14 @@ def _intel_rows(raw, kind, families=None):
         except ValueError:
             msg = raw[:200].decode('utf-8', 'replace')
         raise ValueError(str(msg)[:200])
-    out = set()
-    for line in raw.decode('utf-8', 'replace').splitlines():
+    out, lines = set(), 0
+    for line in raw.decode('utf-8-sig', 'replace').splitlines():
         line = line.strip()
         if not line or line.startswith('#'):
             continue
+        lines += 1
+        if lines == 1 and line.startswith('<'):            # a web page: the links in it are not listed ones
+            break
         if kind == 'sha256':
             m = re.search(r'(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])', line.lower())
             if m:
@@ -426,9 +533,12 @@ def _intel_rows(raw, kind, families=None):
                     if fam.lower() not in ('', 'n/a', 'null', 'none') and _FAMILY_RX.fullmatch(fam):
                         families[m.group(0)] = fam
         else:
-            m = re.search(r'"(https?://[^"]+)"', line) or re.search(r'(https?://[^\s,"]+)', line)
+            # in a line with quotes only a closed one counts: a line that was cut off would give another, shorter address
+            m = re.search(r'"(https?://[^"]+)"' if '"' in line else r'(https?://[^\s,"]+)', line)
             if m and len(m.group(1)) < 2048:
                 out.add(m.group(1).strip().lower())
+    if lines and not out:                                  # a list with nothing new has only comment lines
+        raise ValueError('the answer was not a threat list')
     return out
 
 
@@ -493,7 +603,34 @@ def _tls_context():
     import ssl
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)           # verify_mode CERT_REQUIRED and check_hostname by default
     ctx.load_default_certs()
+    if os.name != 'nt':
+        _system_roots(ctx)
     return ctx
+
+
+SYSTEM_ROOTS = ('/etc/ssl/cert.pem', '/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt',
+                '/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem', '/etc/ssl/ca-bundle.pem')
+
+
+def _system_roots(ctx):
+    """Linux and macOS: OpenSSL looks for the trusted roots where the computer that built it kept them. For the
+    released ellis-scan that is the build computer, and on a Mac, Fedora or Arch nothing is there. Then the list this
+    system keeps for its own programs is used. A place the user chose with SSL_CERT_FILE or SSL_CERT_DIR stands."""
+    import ssl
+    if os.environ.get('SSL_CERT_FILE') or os.environ.get('SSL_CERT_DIR'):
+        return
+    place = ssl.get_default_verify_paths()
+    try:
+        if place.cafile or place.capath and os.listdir(place.capath):
+            return
+    except OSError:
+        pass
+    for path in SYSTEM_ROOTS:
+        try:
+            ctx.load_verify_locations(cafile=path)
+            return
+        except OSError:                             # not there, or no certificates in it (ssl.SSLError is an OSError)
+            continue
 
 
 def _opener(same_host):
@@ -615,15 +752,23 @@ def _fetch(url, limit=120 * MB):
     req = urllib.request.Request(url, headers={'User-Agent': 'Ellis-scanner', 'Accept': 'text/csv, */*'})
     with _open_same_host(req, timeout=60) as resp:
         data = resp.read(limit + 1)
+        head = getattr(resp, 'headers', None) or {}
     if len(data) > limit:
         raise ValueError('download larger than expected')
+    # read(n) does not complain when the connection ends early. (A chunked answer does, and its length does not count.)
+    size = str(head.get('Content-Length') or '')
+    if size.isdecimal() and int(size) != len(data) and not head.get('Transfer-Encoding'):
+        raise ValueError('the download was cut off')
     return data
+
+
+MB_KEY_RX = re.compile(r'[A-Za-z0-9_-]{16,128}')         # what an abuse.ch key looks like
 
 
 def intel_update(key, force=False):
     """Downloads the recent MalwareBazaar and URLhaus lists and merges them into the local threat list."""
     key = (key or '').strip()
-    if not re.fullmatch(r'[A-Za-z0-9_-]{16,128}', key):
+    if not MB_KEY_RX.fullmatch(key):
         return dict(intel_status(), ok=False, error='Add your free abuse.ch Auth-Key in Settings first (the MalwareBazaar key).')
     if not _intel_lock.acquire(blocking=False):
         return dict(intel_status(), ok=False, error='An update is already running.')
@@ -700,10 +845,21 @@ def intel_update(key, force=False):
             d['meta'].update(updated=now, fetched_ts=time.time())
         tmp = INTEL_FILE + '.tmp'
         data = json.dumps(d, separators=(',', ':')).encode('utf-8')
-        with open(tmp, 'wb') as f:
-            f.write(data)
-        seal.about_to_write(INTEL_FILE, data)
-        os.replace(tmp, INTEL_FILE)
+        try:
+            seal.write_synced(tmp, data)
+            seal.about_to_write(INTEL_FILE, data)
+            os.replace(tmp, INTEL_FILE)
+        except OSError:
+            # Used all the same, and "checked" counts, so the next try is hours away and not two minutes.
+            errs.append('The lists could not be saved: the disk may be full, or another program has the file open. '
+                        'Ellis will download them again later')
+            d['meta']['error'] = '; '.join(errs)
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            _intel_apply(d)
+            return dict(intel_status(), ok=False, error=d['meta']['error'])
         _intel_apply(d)
         if not added:
             return dict(intel_status(), ok=False, error='; '.join(errs) or 'nothing downloaded')
@@ -897,6 +1053,14 @@ def new_result(path, size=0):
             'incomplete': False}
 
 
+def file_result(path, size=0):
+    """new_result for a file on disk. Its name may hold a '!' of its own; only inside an archive does '!' part the
+    archive from what is in it."""
+    r = new_result(path, size)
+    r['name'] = os.path.basename(path)
+    return r
+
+
 REASONS_MAX = 200
 
 
@@ -977,13 +1141,20 @@ def finalize(r):
         # without one, the unread part is somewhere to hide, and the result says so.
         r['text_cut'] = False
         incomplete(r, f"only the first {human(STR_FAR)} of this program's text was checked")
+    if r.get('packed_unread') and not (r['signed_valid'] and r.get('sig_discount', True)):
+        # Installers of a kind Ellis can't open (NSIS, Inno Setup and others). That is ordinary, so it adds no
+        # points, but nobody has looked at what they would install.
+        for text in r['packed_unread']:
+            add(r, 0, text)
+            _incomplete(r, text)
     hard = sum(p for p, t, h in r['reasons'] if h)
     heur = sum(p for p, t, h in r['reasons'] if not h and p > 0)
     neg = sum(p for p, t, h in r['reasons'] if p < 0)
-    # signed: heuristics count less, most for the big known publishers - but only when the certificate could be
-    # checked against a revocation list (apply_signature clears 'sig_discount' when it could not)
+    # signed: heuristics count less, most for the big known publishers, and less so when Windows had no list to see
+    # whether the certificate was withdrawn (apply_signature sets 'sig_discount' to 'part', or clears it)
     if r['signed_valid'] and r.get('sig_discount', True):
-        heur *= 0.4 if r.get('trusted_signer') else 0.6
+        part = r.get('sig_discount') == 'part'
+        heur *= (0.6 if part else 0.4) if r.get('trusted_signer') else (0.8 if part else 0.6)
     # What an Electron app's own code does is in other files. A signature or a known fingerprint speaks for this file
     # only, so it takes nothing off those points.
     app = r.get('app_code') or 0
@@ -1021,6 +1192,10 @@ def finalize(r):
 ZIP_EXT = set('zip jar docx docm dotx dotm xlsx xlsm xlsb xltx xltm pptx pptm ppsx potx potm apk war ear'.split())
 
 
+ISO_MARKS = b'CD001', b'BEA01'                             # at 0x8001 in a disc image
+UNREADABLE_EXT = set('7z rar cab gz tgz bz2 xz txz tar iso vhd vhdx'.split())    # a name that promises an archive
+
+
 def zip_end_record(data, strict=False):
     """True if the last 64 KB hold a zip end record. strict: the record must also end exactly at the end of the
     file and point inside it, so four chance bytes in some other file are not taken for one."""
@@ -1036,6 +1211,27 @@ def zip_end_record(data, strict=False):
         return True
     size, start, clen = struct.unpack_from('<IIH', tail, i + 12)
     return i + 22 + clen == len(tail) and 0 < size and size + start <= n
+
+
+def zip_list_at_end(data):
+    """True when the file ends in a real zip: an end record with the list of files right in front of it. Whatever comes
+    before, Java and unzip tools open that."""
+    n = len(data)
+    base = max(0, n - 65557)
+    tail = bytes(data[base:])
+    i = tail.rfind(b'PK\x05\x06')
+    while i >= 0:
+        if len(tail) - i >= 22:
+            size = struct.unpack_from('<I', tail, i + 12)[0]
+            at = base + i - size
+            if i >= 20 and tail[i - 20:i - 16] == b'PK\x06\x07' or size and at >= 0 and bytes(data[at:at + 4]) == b'PK\x01\x02':
+                return True
+        i = tail.rfind(b'PK\x05\x06', 0, i)
+    return False
+
+
+PDF_START = 1024 + 5                    # PDF readers accept the mark "%PDF-" anywhere in the first 1,024 bytes
+_PDF_OBJ = re.compile(rb'[0-9][\x00\t\n\x0c\r ]{1,20}[0-9]{1,5}[\x00\t\n\x0c\r ]{1,20}obj')
 
 
 def sniff(data, name=''):
@@ -1072,7 +1268,7 @@ def sniff(data, name=''):
     if h[:4] == b'\x04\0\0\0' and h[16:17] == b'{' and (ext == 'asar' or h[17:].lstrip()[:7] == b'"files"'):
         return 'asar'
     try:
-        if len(data) > 0x8006 and bytes(data[0x8001:0x8006]) in (b'CD001', b'BEA01'):
+        if len(data) > 0x8006 and bytes(data[0x8001:0x8006]) in ISO_MARKS:
             return 'iso'
         if diskimage.vhd_footer(data):          # a fixed-size .vhd is the bare disk with its mark at the very end
             return 'disk'
@@ -1089,13 +1285,13 @@ def sniff(data, name=''):
         return 'pdf'
     if zip_end_record(data, strict=ext not in ZIP_EXT):
         return 'zip'
-    if b'%PDF-' in h[:1024]:
+    if b'%PDF-' in (bytes(data[:PDF_START]) if ext == 'pdf' else h):
         return 'pdf'
     if rtf_start(h):
         return 'rtf'
     if ext in WEB:
         return 'web'
-    if ext in SCRIPT or ext in SHORTCUT:
+    if ext in SCRIPT or ext in SCRIPT_MORE or ext in SHORTCUT:
         return 'script' if ext not in ('url', 'website') else 'urlfile'
     if ext == 'eml' or mail_start(data):
         return 'eml'
@@ -1136,28 +1332,73 @@ def mail_start(data):
     return b'\nmime-version:' in b'\n' + low and b'\ncontent-type:' in b'\n' + low
 
 
-def hash_all(r, m):
-    """SHA-256, SHA-1 and MD5 of the whole file. Big files hash on three threads at once (hashlib releases the GIL),
-    so a 1.4 GB installer costs one pass of the slowest hash instead of all three in a row."""
-    hs = [hashlib.sha256(), hashlib.sha1(), hashlib.md5()]
+# Files up to this size are read into memory, larger ones are mapped. When a page of a map cannot be read (a bad place on
+# the disk, a USB stick that was pulled out, on Linux also a file that got shorter), Python only turns that into an
+# error inside mmap's own methods. Anything else that reads the map, a regular expression for example, ends the process.
+READ_WHOLE = 64 * MB if IS_WINDOWS else 256 * MB
+CUT_SHORT = 'the file got shorter while it was being read - scan it again'
 
-    def run(h):
-        mv = memoryview(m)
+
+def file_content(f):
+    """What is in an open file: its bytes, or a read-only map of a large one. Close it when it is not bytes. Raises
+    OSError when it cannot be read."""
+    size = os.fstat(f.fileno()).st_size
+    if not size:
+        raise OSError(CUT_SHORT)
+    if size <= READ_WHOLE:
         try:
-            for i in range(0, len(m), 4 * MB):
-                h.update(mv[i:i + 4 * MB])
-        finally:
-            mv.release()
+            data = f.read(size)
+            if len(data) < size:
+                raise OSError(CUT_SHORT)
+            return data
+        except PermissionError:
+            if not IS_WINDOWS:                  # Windows: another program locked a part of it. A map can still be read
+                raise
+        except MemoryError:
+            pass
+    elif not IS_WINDOWS:                        # there even slices of a map end the process: read first where sniff looks
+        for at in (0, max(0, size - MB)):
+            f.seek(at)
+            f.read(MB)
+    return mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+
+
+def _pieces(m, f):
+    """The content in pieces for hash_all. Of a mapped file every piece is read from the file itself: see READ_WHOLE."""
+    step = 4 * MB
+    for pos in range(0, len(m), step):
+        want = min(step, len(m) - pos)
+        if f is None or isinstance(m, bytes):
+            b = m[pos:pos + want]
+        else:
+            try:
+                f.seek(pos)
+                b = f.read(want)
+            except PermissionError:
+                if not IS_WINDOWS:
+                    raise
+                b = m[pos:pos + want]           # a part another program locked: slices of a map raise OSError if need be
+            if len(b) < want:
+                raise OSError(CUT_SHORT)
+        yield b
+
+
+def hash_all(r, m, f=None):
+    """SHA-256, SHA-1 and MD5 of the whole file: m is what file_content(f) gave. Big files hash on three threads at
+    once (hashlib releases the GIL), so a 1.4 GB installer costs one pass of the slowest hash instead of all three in
+    a row. Nothing is set when the file cannot be read to its end."""
+    hs = [hashlib.sha256(), hashlib.sha1(), hashlib.md5()]
     if len(m) > 16 * MB:
-        ts = [threading.Thread(target=run, args=(h,), daemon=True) for h in hs[1:]]
-        for t in ts:
-            t.start()
-        run(hs[0])
-        for t in ts:
-            t.join()
+        with ThreadPoolExecutor(2) as pool:
+            for b in _pieces(m, f):
+                rest = [pool.submit(h.update, b) for h in hs[1:]]
+                hs[0].update(b)
+                for x in rest:
+                    x.result()
     else:
-        for h in hs:
-            run(h)
+        for b in _pieces(m, f):
+            for h in hs:
+                h.update(b)
     r['sha256'], r['sha1'], r['md5'] = (h.hexdigest() for h in hs)
 
 
@@ -1176,7 +1417,7 @@ def _fcache():
         d = None
         state = seal.check(CACHE_FILE)
         try:
-            if state != seal.CHANGED:           # a cache changed outside Ellis is not believed: files are checked again
+            if state not in (seal.CHANGED, seal.BUSY):      # a cache changed outside Ellis is not believed: files are checked again
                 with open(CACHE_FILE, encoding='utf-8') as f:
                     d = json.load(f)
         except (OSError, ValueError):
@@ -1230,9 +1471,23 @@ def open_shared(path):
 _usn_api = []
 
 
+def _change_time(st):
+    """st_ctime of a file on Linux or macOS: the system sets it at every change and programs cannot. FAT and exFAT have
+    no such time and show the modified time or, on older systems, the creation time instead, in steps of 10 ms or
+    more: 0. (A drive that only counts whole seconds gives 0 too. Its files are then read at every scan.)"""
+    c = st.st_ctime_ns
+    return c if c % 10_000_000 else 0
+
+
 def file_usn(path):
     """The file's NTFS change number (USN): Windows raises it whenever the file's data, times or attributes change,
-    and a program cannot set it back. 0 when it cannot be read (FAT/exFAT drives, some network shares)."""
+    and a program cannot set it back. 0 when it cannot be read (FAT/exFAT drives, some network shares). Linux and
+    macOS keep the time of the last change for the same purpose."""
+    if not IS_WINDOWS:
+        try:
+            return _change_time(os.stat(path))
+        except OSError:
+            return 0
     try:
         import ctypes
         from ctypes import wintypes
@@ -1278,8 +1533,9 @@ def _cache_key(st, path):
     identity on the disk, its creation time, and its NTFS change number. A different file moved into the same path
     with the same size and a copied modified time no longer passes for the one checked earlier, and neither does the
     same file rewritten in place with its size kept and its modified time put back: Windows raises the change number
-    on every write and a program cannot lower it. On drives without one (FAT, exFAT) the number is 0 and only the
-    first four count. Entries written by earlier versions have a shorter key and are simply checked again once."""
+    on every write and a program cannot lower it (Linux and macOS: the time of the last change, see file_usn). On
+    drives without one (FAT, exFAT) the number is 0 and nothing is reused (cache_get). Entries written by earlier
+    versions have a shorter key and are simply checked again once."""
     return _stat_key(st) + [file_usn(path)]
 
 
@@ -1293,9 +1549,9 @@ def cache_get(path, st, part):
     if v is None:
         return None
     usn = file_usn(path)
-    # On Windows drives without a change number (FAT, exFAT, some shares) nothing shows that a file was rewritten
-    # with its size kept and its times put back, so nothing is reused there: the file is checked again.
-    return v if k[4] == usn and (usn or not IS_WINDOWS) else None
+    # On drives without a change number (FAT, exFAT, some shares) nothing shows that a file was rewritten with its size
+    # kept and its times put back, so nothing is reused there: the file is checked again.
+    return v if usn and k[4] == usn else None
 
 
 def cache_put(path, st, part, value, key=None):
@@ -1345,7 +1601,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-23.2'          # bump whenever detection rules change
+RULES_REV = '2026-12-24.1'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -1358,12 +1614,14 @@ def verdict_gen(settings):
         model = ''
     try:
         import yararules
-        own_rules = yararules.user_rules_stamp()
+        own_rules = yararules.refresh()         # rules the user changed since are loaded now, for this scan
     except Exception:
         own_rules = ''
     y, w, _ = datetime.date.today().isocalendar()
     parts = (RULES_REV, _intel['meta'].get('updated') or '', ioc, model, own_rules, y, w,
-             bool(settings.get('online')), bool(settings.get('defender', True)), bool(settings.get('aegis', True)))
+             bool(settings.get('online')), bool(settings.get('defender', True)), bool(settings.get('aegis', True)),
+             # whether these services are asked, never the keys themselves
+             *(bool((settings.get(k) or '').strip()) for k in ('vt_key', 'mb_key')))
     return hashlib.sha1(repr(parts).encode()).hexdigest()[:12]
 
 
@@ -1376,7 +1634,7 @@ def clean_result_cached(path, gen):
     v = cache_get(path, st, 'v')
     if not isinstance(v, dict) or v.get('g') != gen or 'w' in v and app_code_keys(path) != v['w']:
         return None, st
-    r = new_result(path, st.st_size)
+    r = file_result(path, st.st_size)
     for k in ('kind', 'score', 'level', 'verdict', 'sha256', 'sha1', 'md5', 'signed_valid', 'signer', 'sig_status',
               'downloaded', 'company'):
         if k in v:
@@ -1390,7 +1648,7 @@ def clean_result_cached(path, gen):
 
 def remember_clean(r, st, gen, key=None):
     if st is None or r.get('allowed') or r['error'] or r.get('incomplete') or r.get('not_asked') or r['level'] != 'low' or r['score'] >= 20 or r['known_malware'] \
-            or r['bomb'] or r['kind'] in ('cloud', '?') or r.get('app_keys', 0) is None:
+            or r['bomb'] or r['kind'] in ('cloud', '?') or r.get('app_keys', 0) is None or r.get('alone'):
         return
     v = {k: r[k] for k in ('kind', 'score', 'level', 'verdict', 'sha256', 'sha1', 'md5', 'signed_valid', 'signer',
                            'sig_status', 'downloaded', 'company') if r.get(k) not in (None, '', False, 0) or k in ('score', 'level')}
@@ -1400,6 +1658,38 @@ def remember_clean(r, st, gen, key=None):
     if 'app_keys' in r:
         v['w'] = r['app_keys']                  # an Electron app's own code: it can change while the program does not
     cache_put(r['path'], st, 'v', v, key)
+
+
+def _unmarked_wide(b):
+    """The two- or four-byte encoding this text without a mark looks like, or ''. The first 4 KB decide: every second
+    byte zero is UTF-16, three of four is UTF-32. Counting zero bytes over the whole file let a script hide by adding a
+    run of them at its end, which made all of it read as two-byte gibberish while cmd.exe ran it as written."""
+    if b[:2] in (b'\xff\xfe', b'\xfe\xff') or b[:3] == b'\xef\xbb\xbf':
+        return ''
+    head = b[:4096]
+    n = max(len(head) // 2, 1)
+    odd, even = head[1::2].count(0) / n, head[0::2].count(0) / n
+    if odd > 0.9 and even > 0.4 and len(b) % 4 == 0:
+        return 'utf-32-le'
+    if even > 0.9 and odd > 0.4 and len(b) % 4 == 0:
+        return 'utf-32-be'
+    if odd > 0.6 and even < 0.2:
+        return 'utf-16-le'
+    if even > 0.6 and odd < 0.2:
+        return 'utf-16-be'
+    return ''
+
+
+def narrow_text(data, full, cap):
+    """The same text read byte by byte, without its zero bytes, when get_text only guessed that it is UTF-16 or UTF-32
+    (full: what get_text returned); '' when that reads no different. A script host does not guess like that: behind a
+    first comment, or in front of a tail, with a zero after every letter, it runs plain commands that the guess turned
+    into gibberish."""
+    b = bytes(data[:cap])
+    if not _unmarked_wide(b):
+        return ''
+    t = b.replace(b'\0', b'').decode('latin1').lower()
+    return '' if t == full else t
 
 
 def get_text(data, cap=4 * MB):
@@ -1417,22 +1707,7 @@ def get_text(data, cap=4 * MB):
     elif b[:3] == b'\xef\xbb\xbf':
         t = b[3:].decode('utf-8', 'replace')
     else:
-        # Without a mark, the first 4 KB decide: every second byte zero is UTF-16, three of four is UTF-32. Counting
-        # zero bytes over the whole file let a script hide by adding a run of them at its end, which made all of it
-        # read as two-byte gibberish while cmd.exe ran it as written.
-        head = b[:4096]
-        n = max(len(head) // 2, 1)
-        odd, even = head[1::2].count(0) / n, head[0::2].count(0) / n
-        if odd > 0.9 and even > 0.4 and len(b) % 4 == 0:
-            t = b.decode('utf-32-le', 'replace')
-        elif even > 0.9 and odd > 0.4 and len(b) % 4 == 0:
-            t = b.decode('utf-32-be', 'replace')
-        elif odd > 0.6 and even < 0.2:
-            t = b.decode('utf-16-le', 'replace')
-        elif even > 0.6 and odd < 0.2:
-            t = b.decode('utf-16-be', 'replace')
-        else:
-            t = b.decode('utf-8', 'replace')
+        t = b.decode(_unmarked_wide(b) or 'utf-8', 'replace')
     # a zero character is nothing to the programs that run scripts, so one inside a word must not split it here
     return t.replace('\x00', '').lower() if '\x00' in t else t.lower()
 
@@ -1445,8 +1720,17 @@ def name_checks(r, name, prefix=''):
     if re.search(r'\.(pdf|docx?|xlsx?|pptx?|txt|rtf|jpe?g|png|gif|mp[34]|mov|avi|zip|rar|html?)[\s_.\-]*\.'
                  r'(exe|scr|com|pif|bat|cmd|js|jse|vbs|vbe|wsf|hta|lnk|msi|ps1|cpl)$', base, re.I):
         add(r, 35, prefix + f'double extension "{base}": looks like a document or picture but is a program')
+    if ext_of(base) in SCRIPT_COMPILED and '__pycache__/' not in name.replace('\\', '/'):
+        unread_code(r, base)                    # (Python imports a file from __pycache__ only next to its readable source)
     if re.search(r'\s{6}\S', base[-1024:]):      # same matches as \s{6,}\S, without the quadratic search on a huge name
         add(r, 15, prefix + 'long run of spaces in the name, used to push the real extension out of view')
+
+
+def unread_code(r, name):
+    """Remembers a script that is stored compiled. Ordinary programs, above all those made with Python, come with
+    thousands of these, so analyze_file says it only of what came from the internet and of AutoIt's .a3x."""
+    if ext_of(r.get('unread_code') or '') != 'a3x':
+        r['unread_code'] = name.replace('\\', '/').rsplit('/', 1)[-1][:60]
 
 
 def location_checks(r, path):
@@ -1474,12 +1758,19 @@ def location_checks(r, path):
         elif name in SYSTEM_PROC_NAMES:
             add(r, 45, SYSTEM_IMPOSTER + f' ({r["name"]}) but lives outside Windows', True)
         base = os.path.splitext(name)[0]
-        if ext_of(path) == 'dll' and base in SIDELOAD_NAMES:
+        if ext_of(path) == 'dll' and (base in SIDELOAD_NAMES or base in COMMON_LIBRARIES):
             folder = os.path.dirname(path)
+            r['alone'] = True                   # so far: a program may still arrive, see remember_clean
             try:
                 if any(e.lower().endswith('.exe') for e in os.listdir(folder)):
-                    add(r, 18, f'"{r["name"]}" has the name of a Windows library and lies next to a program - '
-                               f'this can be a trick (DLL side-loading) to make a trusted app load malware')
+                    r['alone'] = False
+                    if base in SIDELOAD_NAMES:
+                        add(r, 18, f'"{r["name"]}" has the name of a Windows library and lies next to a program - '
+                                   f'this can be a trick (DLL side-loading) to make a trusted app load malware')
+                    else:
+                        # 1 point: an app that was downloaded and unpacked today gets 18 for each of its unsigned files
+                        add(r, 1, f'"{r["name"]}" is a library many programs bring along, and it lies next to a program - '
+                                  f'usually harmless, but malware has used the name to be loaded by a trusted app')
             except OSError:
                 pass
 
@@ -1550,42 +1841,120 @@ def c2_family(ip, port):
     return INTEL_FAMILY.get(k, '') if k in INTEL_C2 else None
 
 
-def judge_url(r, url, what='downloaded from', exec_like=True):
+def _link_listed(url, parts, host):
+    """Is this link on the list of links that spread malware? The same link can be written with http or https, with
+    the usual port spelled out, with another "#..." at its end, or with a differently written host name. The "?..."
+    part counts: with another one it can be another file."""
+    if url.strip().lower() in INTEL_URLS:
+        return True
+    if not INTEL_URLS or parts.scheme not in ('http', 'https'):
+        return False
     try:
-        hn = (urllib.parse.urlsplit(url).hostname or '').lower()
+        port = parts.port
+    except ValueError:                              # not a number
+        return False
+    ports = ('', ':80', ':443') if port in (None, 80, 443) else (f':{port}',)
+    ends = [(parts.path or '/') + ('?' + parts.query if parts.query else '')]
+    if ends[0] == '/':
+        ends.append('')
+    if parts.fragment:                              # some sites name the file after the "#": such an entry needs it
+        ends += [e + '#' + parts.fragment for e in ends]
+    name = f'[{host}]' if ':' in host else host
+    return any(f'{scheme}://{name}{p}{e}'.lower() in INTEL_URLS for scheme in ('http', 'https') for p in ports for e in ends)
+
+
+def _link_c2(parts, host):
+    """c2_family() for the server a link leads to: only for the exact address and port, because many sites can share
+    one address."""
+    if not re.fullmatch(r'\d{1,3}(\.\d{1,3}){3}', host):
+        return None
+    try:
+        port = parts.port or {'http': 80, 'https': 443}.get(parts.scheme)
+    except ValueError:
+        return None
+    fam = c2_family(host, port)
+    return None if fam is None else (f'{host}:{port}', fam)
+
+
+# Short brand names are also parts of ordinary words (pineapple, amsterdam-siding, intelligent). They count only as a
+# word of the address, alone or with a word that belongs to the brand or to a download or sign-in page.
+SHORT_BRANDS = ('msi', 'amd', 'intel', 'apple', 'riot', 'asus')
+SHORT_BRAND_RX = re.compile(
+    r'(?:^|[-.]|(?:get|my|the|free|new|download|official|secure|login|signin|verify|support|update)s?)'
+    r'(msi|amd|intel|apple|riot|asus)'
+    r'(?=$|[-.\d]|id|i?cloud|care|pay|music|tv|watch|store|shop|support|help|account|login|signin|secur|verif|update|'
+    r'download|install|setup|driver|software|app|game|client|official|global|online|web|site|pc|gpu|cpu|vga|graphic|'
+    r'radeon|ryzen|adrenalin|catalyst|after|burner|kombustor|dragon|center|xtu|arc|vanguard|valorant|launcher|rog|'
+    r'armou?ry|aura|tuf|bios|motherboard|laptop|mac|iphone|ipad|itunes|findmy|usa|com|net|org|inc|'
+    r'gift|card|wallet|refund|bill|invoice|service|unlock|locat|points|reward|chipset)')
+
+
+def private_ip(hn):
+    """Is this an address inside the user's own network (a router, a network drive) or this PC itself?"""
+    try:
+        ip = ipaddress.ip_address(hn.split('%')[0])
+    except ValueError:
+        return False
+    return ip.is_private or ip.is_loopback or ip.is_link_local
+
+
+def judge_url(r, url, what='downloaded from', exec_like=True, seen=None):
+    """seen: the kinds of soft reason already given for the same download. They are not given a second time, since the
+    page and the file it links to usually lie on one site. Threat lists always count."""
+    seen = set() if seen is None else seen
+    try:
+        parts = urllib.parse.urlsplit(browser_address(url))
+        hn = site_name(parts.hostname or '')
     except ValueError:
         return
-    if not hn:
+    if not hn or len(hn) > 1000:                    # longer than any name that can be looked up
         return
+
+    def soft(kind, pts, text, hard=False):
+        if kind not in seen:
+            seen.add(kind)
+            add(r, pts, text, hard)
     tld = hn.rsplit('.', 1)[-1]
-    if url.strip().lower() in INTEL_URLS:
+    listed = next((d for d in [hn] + _parents(hn) if d in INTEL_DOMAINS), None)    # looked up once: the lists can change
+    c2 = _link_c2(parts, hn)
+    if _link_listed(url, parts, hn):
         r['known_malware'] = True
-        add(r, 85, f'{what} a link URLhaus lists as spreading malware', True)
+        add(r, 85, f'{what} a link that is on the abuse.ch lists of malware links', True)
+    elif c2:
+        add(r, 60, f'{what} a server ThreatFox lists as a malware control server ({c2[0]}' + (f', {c2[1]})' if c2[1] else ')'), True)
     elif hn in INTEL_HOSTS:
-        add(r, 40, f'{what} a site that has recently served malware ({hn}, URLhaus)', True)
-    elif hn in INTEL_DOMAINS or any(hn.endswith('.' + d) for d in _parents(hn) if d in INTEL_DOMAINS):
-        dom = hn if hn in INTEL_DOMAINS else next(d for d in _parents(hn) if d in INTEL_DOMAINS)
+        add(r, 40, f'{what} a site with a page or file on the abuse.ch lists of malware links ({hn})', True)
+    elif listed:
+        dom = listed
         fam = INTEL_FAMILY.get(dom)
         add(r, 60, f'{what} a site ThreatFox lists as used by malware ({dom}' + (f', {fam})' if fam else ')'), True)
-    dom = next((d for d in IOCS['domains'] if hn == d or hn.endswith('.' + d)), None)
+    dom = next((d for d in IOCS['domains'] for s in (site_name(d),) if s and (hn == s or hn.endswith('.' + s))), None)
     if dom:
         r['known_malware'] = True
         add(r, 70, f'{what} a site on {whose_list("domains", dom)} of malware sites ({hn})', True)
     if re.fullmatch(r'[\d.]+', hn) or ':' in hn:
-        add(r, 15, f'{what} a bare IP address ({hn}) instead of a named website')
+        if exec_like or not private_ip(hn):         # a photo from the network drive at home is nothing to report
+            soft('ip', 15, f'{what} a bare IP address ({hn}) instead of a named website')
     elif tld in BAD_TLDS and exec_like:
-        add(r, 15, f'{what} a ".{tld}" site - an ending that often appears on threat lists')
+        soft('ending', 15, f'{what} a ".{tld}" site - an ending that often appears on threat lists')
         flat = hn.replace('-', '').replace('.', '')
+        short = {m.group(1) for m in SHORT_BRAND_RX.finditer(hn)}
         for b in BRANDS:
-            if b.replace('-', '') in flat:
-                add(r, 25, f'{what} "{hn}", an address that uses the name "{b}" on a ".{tld}" site', True)
+            if b in short or b not in SHORT_BRANDS and b.replace('-', '') in flat:
+                soft('brand', 25, f'{what} "{hn}", an address that uses the name "{b}" on a ".{tld}" site', True)
                 break
     if exec_like and any(a in hn for a in ABUSED_HOSTS):
-        add(r, 8, f'{what} a file-sharing site where anyone can upload programs ({hn})')
+        soft('sharing', 8, f'{what} a file-sharing site where anyone can upload programs ({hn})')
 
 
 _streams_api = None
-STREAM_QUIET = {'zone.identifier', 'smartscreen'}       # written by Windows and browsers on a downloaded file
+# The "downloaded from" mark as Windows and browsers write it. Anyone can give a stream that name, so only one with
+# nothing but these lines is passed over. (Characters no address holds as they are mean it is checked like any stream.)
+_MARK_URL = (rb'(?:(?:(?:https?|ftps?|ms-[a-z-]{1,40}):/|blob:[a-z]{1,20}:/|data:[\w/+.=;-]*,)[^\s<>"|]*|about:[a-z]{0,20}(?=[\r\n]|$)|'
+             rb'(?:file:/|[a-z]:\\|\\\\)[^\r\n<>"|]*)')
+_DOWNLOAD_MARK = re.compile(
+    rb'(?:\xef\xbb\xbf)?\[ZoneTransfer\]\s*(?:(?:(?:App(?:Defined)?)?ZoneId=[0-9]{1,3}|(?:HostUrl|ReferrerUrl)=(?:' + _MARK_URL +
+    rb')?|(?:HostIpAddress|LastWriterPackageFamilyName)=[\w.:-]*)(?:[\r\n]+|$))*\x00?', re.I)
 
 
 STREAMS_MAX = 5000              # more than NTFS can keep in one file's list
@@ -1632,8 +2001,18 @@ def alt_streams(path):
 def stream_hides_program(path):
     """True when one of the file's alternate data streams starts like a program or a shortcut (Full scan uses this to
     pick up a harmless-looking file that carries one)."""
-    return any(size >= 64 and name.lower() not in STREAM_QUIET and starts_like_program(f'{path}:{name}')
-               for name, size in alt_streams(path))
+    return any(size >= 64 and starts_like_program(f'{path}:{name}') for name, size in alt_streams(path))
+
+
+def _download_mark(path, name, size):
+    """True for the genuine "downloaded from" mark, which needs no check (motw_checks rates its addresses)."""
+    if name.lower() != 'zone.identifier' or size > 64 * KB:
+        return False
+    try:
+        with open_shared(f'{path}:{name}') as f:
+            return bool(_DOWNLOAD_MARK.fullmatch(f.read(64 * KB + 1)))
+    except OSError:
+        return False
 
 
 def stream_checks(r, path, ctx):
@@ -1641,7 +2020,7 @@ def stream_checks(r, path, ctx):
     file of its own and reported with the file that carries it. Other streams (the "downloaded from" mark, notes
     left by sync tools) are left alone unless their text does what a harmful script does."""
     members = []
-    todo = [(n, s) for n, s in alt_streams(path) if n.lower() not in STREAM_QUIET and s >= 16]
+    todo = [(n, s) for n, s in alt_streams(path) if s >= 16 and not _download_mark(path, n, s)]
     if len(todo) > 64:
         todo.sort(key=lambda t: not starts_like_program(f'{path}:{t[0]}'))      # any number of notes hides no program
         incomplete(r, f'{len(todo) - 64:,} alternate data streams of this file were not checked (limit of 64)')
@@ -1690,9 +2069,10 @@ def motw_checks(r, path):
             r['details']['download page'] = ref
         exec_like = r['kind'] in ('pe', 'script', 'lnk', 'urlfile', 'zip', '7z', 'rar', 'iso', 'disk', 'rawdisk', 'ole', 'cab',
                                   'onenote', 'chm', 'web') or ext_of(path) in DANGEROUS
+        seen = set()
         for u, w in ((host, 'downloaded from'), (ref, 'download started on')):
             if u and not u.startswith(('about:', 'blob:about')):
-                judge_url(r, u, w, exec_like)
+                judge_url(r, u, w, exec_like, seen)
         if r['kind'] in ('iso', 'disk', 'rawdisk') or ext_of(path) in ('iso', 'img', 'vhd', 'vhdx'):
             add(r, 15, 'disk image from the internet - often used to dodge Windows "downloaded file" warnings')
 
@@ -1800,10 +2180,58 @@ def ver_string(m, key, lo, hi):
     j = i + len(k)
     while j < hi and bytes(m[j:j + 2]) == b'\x00\x00' and j < i + len(k) + 6:
         j += 2
+    if i - 6 >= lo:
+        # Each entry starts with its length, the length of its value and its type. When the value is empty (or only
+        # its closing zero), what comes next is the next entry's raw bytes, not text. Only a header that makes sense
+        # is believed.
+        length, value, typ = struct.unpack_from('<HHH', m, i - 6)
+        if value <= 1 and typ <= 1 and 6 + len(k) <= length <= j - i + 6:
+            return ''
     end = j
     while end < min(hi, j + 400) and bytes(m[end:end + 2]) != b'\x00\x00':
         end += 2
     return bytes(m[j:end]).decode('utf-16-le', 'replace').strip()
+
+
+def version_block(m, res_rva, rva2off):
+    """Where the program's own version details lie, found the way Windows finds them: through the resource directory
+    (type 16), whatever its section is called. (start, end); (0, 0) when the directory has none; None when it could
+    not be read."""
+    try:
+        base = rva2off(res_rva) if res_rva else None
+        if base is None:
+            return None
+
+        def entries(at):
+            named, ids = struct.unpack_from('<HH', m, at + 12)
+            return [struct.unpack_from('<II', m, at + 16 + 8 * i) for i in range(named + ids)]
+
+        def pick(items, *best):
+            by = dict(reversed(items))
+            return next((by[b] for b in best if b in by), items[0][1])
+        off = next((o for n, o in entries(base) if n == 16), None)
+        if off is None:
+            return 0, 0
+        for best in ((1,), (0, 0x409)):         # its number, then its language: neutral, else US English, else the first
+            if not off & 0x80000000:
+                return None
+            off = pick(entries(base + (off & 0x7FFFFFFF)), *best)
+        rva, size = struct.unpack_from('<II', m, base + off)
+        lo = rva2off(rva)
+        if off & 0x80000000 or lo is None or size < 6 or lo + 6 > len(m) or not any(bytes(m[lo:lo + 64])):
+            return None
+        return lo, min(len(m), lo + size)
+    except (struct.error, ValueError, IndexError):
+        return None
+
+
+def dotnet_precompiled(m, clr_rva, rva2off):
+    """Did the .NET SDK compile this library to machine code ahead of time ("ReadyToRun")? Its .NET header then
+    points to a native part."""
+    try:
+        return any(struct.unpack_from('<II', m, rva2off(clr_rva) + 64))
+    except (struct.error, TypeError):
+        return False
 
 
 def analyze_pe(r, m, size, truncated=False):
@@ -2018,7 +2446,9 @@ def analyze_pe(r, m, size, truncated=False):
         if len(hits) >= need:
             add(r, pts, f'{text} ({", ".join(hits[:3])})')
     pup_checks(r, blob)
-    iocs = [s for s in IOCS['strings'] if s.encode() in blob or s.encode() in far]
+    wide = b'\x00' in blob          # .NET and many other programs keep their text as UTF-16
+    iocs = [s for s in IOCS['strings'] if s.encode() in blob or s.encode() in far
+            or wide and s.encode('utf-16-le') in blob]
     if iocs:
         add(r, 45, f'contains text found in malware samples ({", ".join(iocs[:3])})', True)
     # version info
@@ -2026,7 +2456,14 @@ def analyze_pe(r, m, size, truncated=False):
     for nm, vs, va, rs, rp, ch in secs:
         if nm == b'.rsrc':
             rs_lo, rs_hi = rp, min(len(m), rp + rs)
-    if rs_hi:
+    block = version_block(m, dirs[2][0], rva2off)
+    # When an app is published ahead-of-time compiled, the SDK rewrites the Microsoft libraries it uses: their name
+    # stays and their signature goes. It puts the version details outside .rsrc. Not a claim to be Microsoft.
+    rebuilt = block and not rs_lo <= block[0] < rs_hi and dotnet and is_dll and \
+        dotnet_precompiled(m, dirs[14][0], rva2off)
+    if block:                                       # else: a damaged directory, so any version text in .rsrc is taken
+        rs_lo, rs_hi = block
+    if rs_hi or block:
         comp = ver_string(m, 'CompanyName', rs_lo, rs_hi)
         prod = ver_string(m, 'ProductName', rs_lo, rs_hi)
         orig = ver_string(m, 'OriginalFilename', rs_lo, rs_hi)
@@ -2038,7 +2475,9 @@ def analyze_pe(r, m, size, truncated=False):
             comp = prod = orig = desc = None
             r['original_name'] = ''
         if comp:
-            d['company'] = r['company'] = comp[:80]
+            d['company'] = comp[:80]
+            if not rebuilt:
+                r['company'] = comp[:80]
         if prod:
             d['product'] = prod[:80]
         if desc:
@@ -2058,12 +2497,17 @@ def analyze_pe(r, m, size, truncated=False):
 # ----------------------------------------------------------------------------- scripts, shortcuts, documents
 # Ellis's own installed files: Aegis does not judge the running copy of Ellis (an unsigned, packed Python program
 # looks much like the packed malware the model learned from). Every other check still applies to them.
-OWN_DIR = os.path.normcase(os.path.dirname(os.path.abspath(sys.executable))) if getattr(sys, 'frozen', False) else None
+def built():
+    """Is this the built app? Its engine is a copy of python.exe named ellis-engine.exe, which does not set sys.frozen
+    (only the one-file builds before 1.7.0 did)."""
+    return bool(getattr(sys, 'frozen', False)) or os.path.basename(sys.executable or '').lower() == 'ellis-engine.exe'
+
+
+OWN_DIR = os.path.normcase(os.path.dirname(os.path.abspath(sys.executable))) if built() else None
 # Since 1.7.0 the window (Ellis.exe) and the engine are two programs in two folders, and the rule above only covered
 # the engine's: Ellis.exe itself got "Aegis: 70.9% similar to malware" in its details. The window names its own file
 # when it starts the engine.
-OWN_UI = os.path.normcase(os.path.abspath(os.environ['ELLIS_UI_EXE'])) \
-    if getattr(sys, 'frozen', False) and os.environ.get('ELLIS_UI_EXE') else None
+OWN_UI = os.path.normcase(os.path.abspath(os.environ['ELLIS_UI_EXE'])) if os.environ.get('ELLIS_UI_EXE') else None
 
 
 def own_file(path):
@@ -2072,6 +2516,37 @@ def own_file(path):
         return False
     p = os.path.normcase(os.path.abspath(path))
     return bool(OWN_DIR and os.path.dirname(p) == OWN_DIR) or bool(OWN_UI and p == OWN_UI)
+
+
+# The engine is installed as readable files, and its rules are full of the very words they look for: a Full scan rated
+# Ellis's own engine.py Critical. Ellis.exe hands the engine the SHA-256 of each text file it carries inside itself, so
+# the list cannot be changed by editing the folder. {'yara_rules/ellis.yar': sha256}; empty when run from source.
+OWN_APP = os.path.normcase(os.path.realpath(os.path.dirname(os.path.abspath(__file__))))
+OWN_TEXT = {}
+
+
+def set_own_text(listing):
+    """Takes the list Ellis.exe made (JSON). Anything that is not such a list counts as none."""
+    try:
+        d = json.loads(listing or '{}')
+        d = {os.path.normcase(os.path.normpath(k)): v.lower() for k, v in d.items() if re.fullmatch(r'(?i)[0-9a-f]{64}', v)}
+    except (ValueError, TypeError, AttributeError):
+        d = {}
+    OWN_TEXT.clear()
+    OWN_TEXT.update(d)
+
+
+def own_text(path, data, sha256):
+    """Is this one of the running engine's own text files, in its place and exactly as it was released? Only the rules
+    that read its text are left out then: a changed file, an added file or a copy elsewhere is checked like any other."""
+    if not sha256 or sha256 not in OWN_TEXT.values():
+        return False
+    try:
+        rel = os.path.relpath(os.path.normcase(os.path.realpath(plain(path))), OWN_APP)
+    except (OSError, ValueError):                   # e.g. on another drive
+        return False
+    # what was read just now, not only the remembered fingerprint
+    return OWN_TEXT.get(rel) == hashlib.sha256(data).hexdigest()
 
 
 def aegis_check(r, data, size, path=None):
@@ -2178,10 +2653,11 @@ class Near:
     'line' (no line break) and 'url' (no space or quote)."""
     _BREAKS = {'line': re.compile(r'\n'), 'url': re.compile(r'[\s"\']'), 'any': None}
 
-    def __init__(self, *parts):
+    def __init__(self, *parts, first=0):
         self.steps = [re.compile('(?=(' + x + '))') for x in parts[::2]]
         self.gaps = list(parts[1::2])
         self.plain = [re.compile(x) for x in parts[::2]]        # the same patterns without the look-ahead
+        self.plain.insert(0, self.plain.pop(first))             # (speed only: the rarest is looked for before the others)
 
     def search(self, t, seen=None):
         # Speed only: a chain can be found only if every one of its patterns is somewhere in the text, and present()
@@ -2190,11 +2666,19 @@ class Near:
         for rx in self.plain:
             if not present(rx, t, seen):
                 return False
-        cur = sorted({m.end(1) for m in self.steps[0].finditer(t)})
+        def places(step):                       # (several chains share a pattern: `seen` keeps where it was found, too)
+            key = 'at', step
+            found = seen.get(key) if seen is not None else None
+            if found is None:
+                found = [(m.start(), m.end(1)) for m in step.finditer(t)]
+                if seen is not None and len(found) < 100000:
+                    seen[key] = found
+            return found
+        cur = sorted({e for _, e in places(self.steps[0])})
         for (gap, kind), step in zip(self.gaps, self.steps[1:]):
             if not cur:
                 return False
-            found = [(m.start(), m.end(1)) for m in step.finditer(t)]
+            found = places(step)
             starts = [a for a, _ in found]
             brk, nxt = self._BREAKS[kind], set()
             for e in cur:
@@ -2218,7 +2702,9 @@ _RUNS = (r'\biex\b|invoke-expression|start-process|\.run\b|shellexecute|rundll32
          r'subprocess|os\.system|child_process|\|\s{0,20}(iex|sh|bash|cmd)')
 _DL = (r'downloadstring|downloadfile|downloaddata|invoke-webrequest|invoke-restmethod|\biwr\b|\birm\b|net\.webclient|'
        r'start-bitstransfer')
-_DL_ANY = _DL + r'|curl(\.exe)?\s|wget\s|urllib\.request|requests\.get|urlretrieve'
+# (curl and wget as words of their own: "docUrl =" is no download)
+_CURL, _WGET = r'curl(?<![a-z0-9_]curl)(\.exe)?\s', r'wget(?<![a-z0-9_]wget)\s'
+_DL_ANY = _DL + '|' + _CURL + '|' + _WGET + r'|urllib\.request|requests\.get|urlretrieve'
 _PROG_EXT = r'\.(exe|msi|ps1|bat|cmd|vbs|hta|dll|scr)\b'
 _PROG_URL = r'https?://[^\s"\'<>]{1,300}' + _PROG_EXT
 # A script that only contains a download somewhere and starts a program somewhere else (a build script that fetches a
@@ -2227,13 +2713,112 @@ _PROG_URL = r'https?://[^\s"\'<>]{1,300}' + _PROG_EXT
 DOWNLOAD_AND_STARTS = (10, 'downloads from the internet and also starts programs', (
     Near(_DL + r'|bitsadmin[^\n]{0,30}/transfer|certutil[^\n]{0,40}-urlcache|msxml2\.(server)?xmlhttp|'
          r'winhttp\.winhttprequest|urllib\.request|requests\.get', A, _RUNS),
-    Near(r'curl(\.exe)?\s', L, r'https?:', A, _RUNS),
-    Near(r'wget\s', L, r'https?:', A, _RUNS)))
+    Near(_CURL, L, r'https?:', A, _RUNS),
+    Near(_WGET, L, r'https?:', A, _RUNS)))
+# For a program that is downloaded: what runs it, or has it run later. The name of a program counts only where a command
+# starts, or right after a word that starts one. Anywhere else it may be the file the download is saved to, or the next
+# download ("curl.exe -o tool.exe https://..." runs nothing). A download tool is no such program, unless it lies in a folder
+# for temporary or shared files.
+_FETCHER = (r'(?!["\']?(?![^\s"\'|&;<>]{0,200}(?:te?mp|appdata|public)%?[\\/])(?:[^\s"\'|&;<>]{0,200}[\\/])?'
+            r'(?:(?:curl|wget|aria2c|certutil|bitsadmin)\.exe\b|'
+            r'(?:powershell|pwsh|cmd)\.exe\b[^\n;&|]{0,300}?(?:' + _DL + r'|(?<![a-z0-9_])(?:curl|wget)\b)))')
+_PROG_NAME = (r'(?!["\']?(?:https?:|ftp:|//))(?:"[^"\n]{1,250}\.(?:exe|scr|msi|bat|cmd)"|\'[^\'\n]{1,250}\.(?:exe|scr|msi|bat|cmd)\'|'
+              r'[\w%$.\\/][^\s"\'|&;<>=?,(){}]{0,250}\.(?:exe|scr|msi|bat|cmd)\b)')
+_NO_ITEM = r'(?!["\']?\s{0,5}[,:=+\]]|["\']\})'                 # not an item of a list
+_NO_LIST = r'(?!["\']?\))' + _NO_ITEM                            # ...or the last argument of a call
+_WORD = r'(?:"[^"\n]{0,200}"|[^\s"(]{1,200})'
+_STARTS = (r'\biex\b|start-process|\bsaps\b|\.run\b|shellexecute|rundll32|regsvr32|msiexec|\bexec\s*\(|subprocess|child_process|'
+           r'\bos\.(?:system|execute|startfile|popen|exec|spawn)|\bio\.popen|\bspawn(?:sync)?\s*\(|\bexec(?:file|sync|filesync)\s*\(|'
+           r'\|\s{0,20}(?:iex|sh|bash|cmd)\b|invoke-(?:expression|item|command|wmimethod|cimmethod)|win32_process|'
+           r'\bpopen\s{0,5}\(|\bstartfile\s{0,5}\(|(?<![\w.])system\s{0,5}\(|(?<![\w.])call\s{0,5}\(\s{0,5}[\["\']|\bwinexec\b|'
+           r'\bcreateprocess|\bpcalua\b|\bshell\s{1,5}(?:environ|\w{1,40}\s{0,3}&)|shell\.application["\')]{1,3}\.open\b|'
+           r'process\s{1,5}call\s{1,5}create|process\]?(?:::|\.)start\b|startinfo\b|\.exec\b|\brunas\b|\bshell\s{0,5}[("]|'
+           r'\brun(?:wait)?\s{0,5}\(|\n\s{0,20}run(?:wait)?[\s,]{1,5}["\'%\w@]|'
+           r'\bschtasks\b|scheduledtask|currentversion[\\/]{1,2}run|new-service\b|\bsc(?:\.exe)?\s{1,5}create\b|'
+           # the name of a program (or PowerShell's & with a stored name) where a command starts
+           r'(?:\A|[\n;&|{]|\(\s)\s{0,20}@?(?:\.\s{1,5})?' + _FETCHER + _PROG_NAME + _NO_LIST + r'|'
+           r'(?:\A|[\n;&|{=(])\s{0,20}(?:[&.]|start\s|ii\s)\s{0,5}["\'(]?\$[\w:{]|'
+           # & (Join-Path $env:TEMP "a.exe"), (& .\a.exe), $x = .\a.exe
+           r'(?:\A|[\n;&|{=(])\s{0,20}[&.]\s{0,5}[(@][^\n;]{0,200}?\.(?:exe|scr|msi|bat|cmd)\b|\(\s{0,5}&\s{0,5}' + _FETCHER + _PROG_NAME + '|'
+           r'\$[\w:]{1,40}\s{0,5}=\s{0,5}(?=\.[\\/])' + _PROG_NAME + r'|(?:\A|[\n;&|])\s{0,20}\(\s{0,5}' + _FETCHER + _PROG_NAME + _NO_ITEM + '|'
+           r'\b(?:start|call|do|else|explorer(?:\.exe)?|sudo|wine)\s{1,10}@?'
+           r'(?:(?:/d\s{0,3}' + _WORD + r'|/affinity\s{1,3}\w{1,16}|/\w{1,12}|"[^"\n]{0,80}")\s{1,10}){0,6}'
+           + _FETCHER + _PROG_NAME + _NO_ITEM + r'|'
+           # if exist a.exe a.exe, if defined x a.exe, if "%x%"=="1" (a.exe
+           r'(?:\b(?:exist|defined|errorlevel|equ|neq|geq|leq|gtr|lss)\s{1,5}|==\s{0,5})' + _WORD + r'\s{1,10}\(?\s{0,5}'
+           + _FETCHER + _PROG_NAME + _NO_ITEM + r'|'
+           r'\b(?:powershell|pwsh)["\']?\s{1,5}(?:-\w{1,20}\s{1,5}(?:(?:hidden|minimized|bypass|unrestricted|remotesigned)\s{1,5})?){0,8}'
+           r'["\'{&\s]{0,4}' + _FETCHER + _PROG_NAME + '|'
+           r'\s/[ckr]\s{0,5}["\']{0,3}' + _FETCHER + _PROG_NAME)
 # PowerShell accepts any unambiguous start of a parameter name (-e, -ec, -enc, -enco ...), "/" or a typographic dash in
 # place of "-", and quotes around the value.
 _DASH = '[-/\u2013\u2014\u2015]'
 _ENC_ARG = _DASH + '(?:' + '|'.join(sorted({'encodedcommand'[:i] for i in range(1, 15)} | {'ec'}, key=len, reverse=True)) + ')'
 _WIN_ARG = _DASH + '(?:' + '|'.join(sorted(('windowstyle'[:i] for i in range(1, 12)), key=len, reverse=True)) + ')'
+# "/d 1" of reg.exe and "-Value 1" of PowerShell, also as 0x1
+_DATA_1 = r'[-/](?:d|v(?:a(?:l(?:ue?)?)?)?)[\s:]{1,10}["\']?(?:0x0{0,7})?1\b'
+# The class of the restore snapshots and what follows it, as long as that does not pick one snapshot by its ID (left open:
+# what one character may be, and how many)
+_SNAPSHOTS = r'win32_shadowcopy\b(?:(?!win32_shadowcopy|(?<!\$)\b(?:id|deviceobject)["\']?\s{0,5}(?:-eq\b|=))'
+_ALL = (1 << 40, 'any')                         # anywhere in the text
+
+
+def _both(rare, other):
+    """Both patterns somewhere in the text, in either order."""
+    return Near(rare, _ALL, other), Near(other, _ALL, rare, first=1)
+
+
+# The two words in a sentence ("check your login data") are no browser file. A part of a path is, and so is the whole name
+# in quotes or in a list without spaces, when the text also has what a reader of that file needs: the folder or the
+# database it is in, or the key. The label "Login data" of a sign-in form has none of these.
+_LOGIN_FILE = (r'\\login data\b|(?:(?<!/)|(?<=[\w}%*]/))/login data(?: for account)?(?:["\'`\\*]|-journal)')
+_LOGIN_NAME = r'(?<!/)/login data(?: for account)?\s{0,5}(?:\n|\r|\Z)|["\'`|,;*]login data(?: for account)?(?:["\'`|;*\\/]|,(?!\s)|-journal|\.\w)'
+_LOGIN_PLACE = (r'[\\/]user data\b|user data[\\/]|[\\/"\'`]local state["\'`\\/]|web data\b|localappdata|applicationdata|'
+                r'[\\/"\'`%@_]appdata|env[.:]{1,2}appdata|application support|\.config[\\/]|sqlite|os_crypt|encrypted_key|'
+                r'unprotectdata|protecteddata|[%:]userprofile|\$home\b|expanduser|path\.home\b')
+# Windows' decrypt call is also how a program keeps its own settings private. It counts next to the name of a browser or
+# another program whose logins are kept that way.
+_DPAPI = r'cryptunprotectdata|win32crypt'
+_DPAPI_OF = (r'chrom(?:e|ium)\b|\bbrave\b|\bopera\b|\bvivaldi\b|\byandex\b|\bmsedge\b|[\\/]edge\b|firefox|mozilla|discord|'
+             r'user data\b|local state\b|login data\b|web data\b|[\\/"\']cookies\b|os_crypt|encrypted_key|wallet|metamask|exodus')
+_DECODES = r'\batob\(|base64\.b64decode|buffer\.from\([^)]{0,200}base64'
+_STORED = (r'\b(?P<name>[a-z_$][\w$]{0,40})\s*=\s*(?:window\.|self\.|globalthis\.)?(?:atob\(|base64\.b64decode\(|buffer\.from\()'
+           r'[\s\S]{0,300}?')
+# ".exec(" is what every pattern in JavaScript has (/a(.*)b/.exec(text)). It runs something only as a method of these.
+_EXEC_OWNER = r'child_process|\bbuiltins\b|__builtins__|wscript\.shell|activexobject|\bshelljs\b'
+_BY_TOOL = 'abuses built-in Windows tools to run code'
+# The lure: press Win+R, paste, press Enter. "Press Win+R, type winver" and lists of shortcuts are ordinary help, so the
+# paste step has to be there as something to do (or the words of a fake "are you human" check).
+_WIN_R = r'win(?<![a-z0-9]win)(?:dows)?(?:\s{1,5}logo)?\s{0,5}(?:key|button)?\s{0,5}\+\s{0,5}r\b'
+_WIN_X = _WIN_R[:-3] + r'x\b'
+_CTRL_V = r'(?:ctrl|control)\s{0,5}\+\s{0,5}v\b'
+_PRESS_V = r'press\s{1,5}(?:the\s{1,5})?(?:keys?\s{1,5})?' + _CTRL_V
+_ENTER = r'(?<!\+)(?<!\+\s)\benter\b'
+_HUMAN = r'captcha|\brobot\b|\bhuman\b(?!-|\s{1,5}(?:resource|interface|readable|error))'
+_PASTE = (_PRESS_V + r'|\b(?:hold|hit|push|use|do|then|and)\s{1,5}' + _CTRL_V + '|' + _CTRL_V + r'[\s\S]{0,60}?(?:\bok\b|' + _ENTER + ')|'
+          r'\bpast(?:e|ing)\s{1,5}(?:in|into|it|the|this|that|and|your|our|with|using|by)\b|\b(?:select|choose|click)\W{1,5}paste\b')
+_RUN_BOX = _WIN_R + '|' + _WIN_X + r'|\brun\s{1,5}(?:command\s{1,5})?(?:box|dialog|window|prompt)\b'
+_TERMINAL = r'\bterminal\b|powershell|\bcommand\s{1,5}prompt\b'
+_COPY_OLD = r'execcommand\s{0,5}\(\s{0,5}["\'`]copy'
+_COMMAND_TEXT = (r'(?:(?<!class=)["\'`]|<textarea[^<>]{0,200}>)\s{0,20}(?:(?:powershell|pwsh|mshta)(?:\.exe)?\s{1,5}[^\s"\'`]|'
+                 r'cmd(?:\.exe)?\s{0,5}/[ck])')      # a command in the page's own code
+_PRESS_KEYS = (
+    Near(_WIN_R, (400, 'any'), _PASTE + '|' + _HUMAN),
+    Near(_PRESS_V, (400, 'any'), _HUMAN + '|' + _RUN_BOX), Near(_HUMAN + '|' + _RUN_BOX, (400, 'any'), _PRESS_V, first=1),
+    Near(_TERMINAL, (400, 'any'), _PRESS_V, (200, 'any'), _ENTER, first=1),
+    Near(_PRESS_V, (400, 'any'), _TERMINAL, (200, 'any'), _ENTER))
+# These four have an ordinary use that looks the same: build a project, act on old files, remove a service, set up a
+# data source. In a script file they get the few points of TOOLS_EVERYDAY, and the 15 of the rule below only with a sign
+# of the trick. As a running command, a start-up entry, in a shortcut or in a macro they count in full (COMMAND_RULES).
+_TOOL_LINES = (
+    Near(r'installutil', L, r'/u'),
+    Near(r'forfiles', L, r'/c'),
+    Near(r'odbcconf', L, r'/a'),
+    Near(r'msbuild', L, r'\.(xml|csproj)'))
+TOOLS_EVERYDAY = (4, 'uses a Windows tool that can also run other code (msbuild, forfiles, InstallUtil or odbcconf)', _TOOL_LINES)
+# a file in a folder for temporary or shared files, written without a space
+_LOOSE = (r'(?:%(?:temp|tmp|appdata|localappdata|public)%|\$\{?env:(?:temp|tmp|appdata|localappdata|public)\b|\\te?mp\\|'
+          r'\\programdata\\|%programdata%|\\appdata\\|\\users\\public\\)[^\s"\'|&;<>]{0,200}')
 # Each rule is (points, reason, pattern); a pattern is a regex, or a tuple of regexes and Near chains (any one hits).
 SCRIPT_RULES = [
     (25, 'downloads something from the internet and runs it', (
@@ -2241,11 +2826,11 @@ SCRIPT_RULES = [
         Near(r'\biex\b|invoke-expression', L, _DL),
         Near(_DL, L, r'\|\s{0,20}(iex|invoke-expression)\b'),
         Near(_DL, (300, 'any'), r'\biex\b|invoke-expression'),        # kept in a variable, run a line or two later
-        Near(r'curl(\.exe)?\s|wget\s', L, r'https?:', L, r'\|\s{0,20}(iex|sh|bash|cmd|powershell|pwsh|python)\b'),
+        Near(_CURL + '|' + _WGET, L, r'https?:', L, r'\|\s{0,20}(iex|sh|bash|cmd|powershell|pwsh|python)\b'),
         # what is downloaded is a program or script, and something is run afterwards
-        Near(_DL_ANY, L, _PROG_EXT, A, _RUNS),
-        Near(_DL_ANY, A, _PROG_URL, A, _RUNS),
-        Near(_PROG_URL, A, _DL_ANY, A, _RUNS),
+        Near(_DL_ANY, L, _PROG_EXT, A, _STARTS),
+        Near(_DL_ANY, A, _PROG_URL, A, _STARTS),
+        Near(_PROG_URL, A, _DL_ANY, A, _STARTS),
         # Windows tools that have no everyday reason to download in a script
         Near(r'bitsadmin[^\n]{0,30}/transfer|certutil[^\n]{0,40}-urlcache|msxml2\.(server)?xmlhttp|'
              r'winhttp\.winhttprequest', A, _RUNS),
@@ -2257,37 +2842,52 @@ SCRIPT_RULES = [
         r'\[convert\]::frombase64',
         Near(r'powershell|pwsh', L, _WIN_ARG + r'\s+1\b'),         # -WindowStyle 1 is Hidden
         # decoding is everyday code in JavaScript and Python; it counts only when the decoded text is run
-        Near(r'\beval\s*\(|\bexec\s*\(|new\s+function\s*\(', (80, 'line'),
-             r'\batob\(|base64\.b64decode|buffer\.from\([^)]{0,200}base64'),
+        Near(r'eval(?<!\weval)\s*\(|exec(?<![\w.]exec)\s*\(|new\s+function\s*\(', (80, 'line'), _DECODES),
+        _both(_EXEC_OWNER, r'\.exec\s*\([^)\n]{0,80}?(?:' + _DECODES + ')'),
         # ...or stored in a name first and that name is then run. A decode and an unrelated "new Function" close
         # together (any minified library) is not that.
-        r'\b([a-z_$][\w$]{0,40})\s*=\s*(?:window\.|self\.|globalthis\.)?(?:atob\(|base64\.b64decode\(|buffer\.from\()'
-        r'[\s\S]{0,300}?(?:\beval|\bexec|new\s+function)\s*\(\s*\1\b')),
+        _STORED + r'(?:eval(?<!\weval)|exec(?<![\w.]exec)|new\s+function)\s*\(\s*(?P=name)\b',
+        _both(_EXEC_OWNER, _STORED + r'\.exec\s*\(\s*(?P=name)\b'))),
     (25, 'tries to switch off or blind antivirus', (
-        r'amsiutils|amsiinitfailed|amsiscanbuffer|disableantispyware|disablerealtimemonitoring\s+(\$true|1)',
+        r'amsiutils|amsiinitfailed|amsiscanbuffer|disableantispyware|disablerealtimemonitoring(?:\s+|\s*:\s*)(\$true|1)',
+        # the same as a policy value in the registry, set to 1 (the value may stand before or after its name)
+        r'disablerealtimemonitoring\b[^\n&|;]{0,80}?' + _DATA_1,
+        _DATA_1 + r'[^\n&|;]{0,80}?\bdisablerealtimemonitoring\b',
         Near(r'add-mppreference|set-mppreference', L, r'-exclusion'),
-        Near(r'set-mppreference', L, r'-disable\w{0,40}\s{1,10}(\$true|1)\b'))),
+        Near(r'set-mppreference', L, r'-disable\w{0,40}(?:\s{1,10}|\s{0,10}:\s{0,10})(\$true|1)\b'))),
     (12, 'sets up automatic start (scheduled task, Run key, service or Startup folder)',
      r'(schtasks(\.exe)?\s+/create|register-scheduledtask|new-scheduledtaskaction|currentversion[\\/]{1,2}run|'
      r'start menu[\\/]{1,2}programs[\\/]{1,2}startup|new-service\s|sc(\.exe)?\s+create\s)'),
     (35, 'deletes backups or restore points (ransomware behaviour)', (
         r'vssadmin(\.exe)?\s+delete\s+shadows|shadowcopy\s+delete',
+        # the snapshots fetched as objects and deleted on the same line. Not the one snapshot picked by its ID: that is
+        # how a backup script clears up its own. (.delete() with empty brackets: .delete(x) is everyday JavaScript)
+        _SNAPSHOTS + r'[^\n]){0,300}?(?:\.delete(?:\s{0,5}\(\s{0,5}\)|_\b)|\bremove-(?:ciminstance|wmiobject)\b|\brcim\b|\brwmi\b|'
+        r'(?:%|\bforeach(?:-object)?)\s{1,10}["\']?delete\b)',
+        # the same over several lines: the loop's own first step, and VBScript's .Delete_ (only WMI has that name)
+        _SNAPSHOTS + r'[^\n]){0,300}?\|\s{0,20}(?:%|foreach(?:-object)?)\s{0,20}\{\s{0,80}(?:\$_|\$psitem)\.delete\s{0,5}\(',
+        _SNAPSHOTS + r'[\s\S]){0,500}?\.delete_\b',
+        r'\bremove-ciminstance\b[^\n&|;]{0,120}?\bwin32_shadowcopy\b',
         Near(r'bcdedit', L, r'recoveryenabled\s+no'),
         Near(r'wbadmin', L, r'delete\s+catalog'))),
-    (15, 'abuses built-in Windows tools to run code', (
+    (15, _BY_TOOL, (
         r'mshta(\.exe)?\s+["\']?(https?:|vbscript:|javascript:)',
         Near(r'regsvr32', L, r'/i:\s{0,10}https?'),
         Near(r'rundll32', L, r'javascript:|https?:|appdata'),
         Near(r'msiexec', L, r'/q', L, r'https?:'),
         Near(r'cmstp', L, r'/s'),
-        Near(r'installutil', L, r'/u'),
-        Near(r'forfiles', L, r'/c'),
-        Near(r'odbcconf', L, r'/a'),
-        Near(r'msbuild', L, r'\.(xml|csproj)'),
+        Near(r'installutil[^\n]{0,300}?/u', L, _LOOSE + r'\.(exe|dll)\b|https?:'),
+        Near(r'installutil', L, _LOOSE + r'\.(exe|dll)\b|/logtoconsole=false', L, r'/u'),
+        # forfiles that starts something else than cmd's own del, move or echo, or that names one program of Windows
+        Near(r'forfiles', L, r'/c', L, r'powershell|pwsh|mshta|[wc]script|rundll32|regsvr32|msiexec|https?:|'
+             + _LOOSE + r'\.(exe|dll|scr|bat|cmd|ps1|vbs|js|hta)\b'),
+        Near(r'forfiles', L, r'/m\s{1,10}["\']?\w{1,60}\.exe\b', L, r'/c'),
+        Near(r'odbcconf', L, r'/a', L, r'\bregsvr\b'),
+        Near(r'msbuild', L, _LOOSE + r'\.(xml|csproj)\b'),
         Near(r'wmic', L, r'process\s+call\s+create'))),
     (20, 'reads browser passwords, cookies or crypto wallets',
-     r'(login data|cookies\.sqlite|logins\.json|key4\.db|wallet\.dat|[\\/"\']local state\b|browser_cookie3|'
-     r'cryptunprotectdata|win32crypt)'),
+     (_LOGIN_FILE + r'|cookies\.sqlite|logins\.json|key4\.db|wallet\.dat|[\\/"\']local state\b|browser_cookie3',
+      _both(_LOGIN_NAME, _LOGIN_PLACE), _both(_DPAPI, _DPAPI_OF))),
     (15, 'sends data to a Telegram bot or Discord webhook', r'(api\.telegram\.org/bot|discord(app)?\.com/api/webhooks)'),
     (12, 'goes after Discord, Steam or Telegram sessions',
      r'(discord[^\n]{0,40}(local storage|leveldb)|\\steam\\config\\loginusers|tdata[\\/]|ssfn\d)'),
@@ -2303,10 +2903,9 @@ SCRIPT_RULES = [
         r'https?://\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}|pastebin\.com/raw|paste\.ee/r|transfer\.sh|gofile\.io|\.onion\b|'
         r'ngrok(-free)?\.(io|app)|trycloudflare\.com',
         Near(r'raw\.githubusercontent\.com', (300, 'url'), r'\.(exe|ps1|bat|dll)'))),
-    (35, 'ClickFix trick: tells you to paste a command into Win+R or a terminal', (
-        Near(r'win(dows)?\s{0,5}(key)?\s{0,5}\+\s{0,5}r|press\s{1,5}ctrl\s{0,5}\+\s{0,5}v', (400, 'any'),
-             r'verify|captcha|human|robot|fix|enter'),
-        Near(r'navigator\.clipboard\.writetext', (1500, 'any'), r'powershell|mshta|cmd\s{0,5}/c|curl|iwr|irm'))),
+    (35, 'ClickFix trick: tells you to paste a command into Win+R or a terminal', _PRESS_KEYS + (
+        Near(r'navigator\.clipboard\.writetext', (1500, 'any'), r'powershell|mshta|cmd\s{0,5}/c|\bcurl\b|\biwr\b|\birm\b'),
+        Near(_COPY_OLD, (1500, 'any'), _COMMAND_TEXT), Near(_COMMAND_TEXT, (1500, 'any'), _COPY_OLD))),
     (15, 'adds a user or opens remote access', (
         r'net\s+user\s+\S{1,64}\s+\S{1,128}\s+/add|net\s+localgroup\s+administrators\s+\S{1,64}\s+/add|'
         r'fdenytsconnections[^\n]{0,20}\b0\b|enable-psremoting|screenconnect|ngrok\s+tcp',
@@ -2328,6 +2927,11 @@ _CERT_DL = _DASH + r'(urlcache|verifyctl)\b'
 # the last word: a file to save to can be called delete.txt)
 _CERT_URL = r'\b(?:https?|ftp)://(?!ctldl\.windowsupdate\.com/)[^\s"\']++["\']?+(?!\s+["\']?delete["\']?\s*(?:$|[&|<>)"\']))'
 _TASK, _TASK_SET = r'\bschtasks\b', r'[-/](create|change)\b'
+_WEB_ADDR = r'(?:https?|ftp)://'
+_SHARE = r'\\\\(?!\.\\)[\w.-]{1,255}(?:@\w{1,5}){0,2}\\'                   # \\server\ - also \\server@80\, \\server@ssl@443\
+_DAV = r'\\\\[\w.-]{1,255}(?:(?:@(?:ssl|\d{1,5})){1,2}|\\davwwwroot)\\'   # a "share" that is really a web server
+_MSI_FROM = r'(?<=[\s"\'])[-/](?:i|package|a|p|update|j[mu]?)["\']?\s*["\']?(?:' + _WEB_ADDR + '|' + _DAV + ')'
+_MSI_QUIET = r'(?<=[\s"\'])[-/](?:q(?:uiet|[nbrf])?|passive)\b'
 COMMAND_RULES = [
     (25, 'uses certutil, a Windows tool for certificates, to download a file', (
         Near(r'\bcertutil\b', _C, _CERT_DL, _C, _CERT_URL), Near(r'\bcertutil\b', _C, _CERT_URL, _C, _CERT_DL))),
@@ -2338,6 +2942,15 @@ COMMAND_RULES = [
      Near(_TASK, _C, _TASK_SET, _C, r'[-/]tr\b', _C,
           r'(\\temp\\|%temp%\\|%tmp%\\|\\users\\public\\|%public%\\|\\downloads\\|\\programdata\\|%programdata%\\)[^"\n]{0,300}'
           r'\.(ps1|vbs|vbe|js|jse|wsf|hta|bat|cmd|sct)\b')),
+    (15, _BY_TOOL, _TOOL_LINES),
+    # Only where the address says what to run. A printer share named later on a rundll32 line, a web address handed to a
+    # local installer as a setting, a logon script on the office server and "net use" of a web folder are everyday.
+    (25, 'has a Windows tool run code straight from a web address or a network share', (
+        r'\bmshta(?:\.exe)?["\']?\s+["\']?(?:' + _WEB_ADDR + '|' + _SHARE + ')',
+        r'\b(?:rundll32|regsvr32)(?:\.exe)?["\']?\s+(?:[-/][\w:]{1,20}\s+){0,6}["\']?' + _SHARE,
+        Near(r'\bregsvr32\b', _C, r'[-/]i:["\']?(?:' + _WEB_ADDR + '|' + _SHARE + ')'),
+        Near(r'\bmsiexec\b', _C, _MSI_FROM, _C, _MSI_QUIET), Near(r'\bmsiexec\b', _C, _MSI_QUIET, _C, _MSI_FROM),
+        _DAV + r'[^"\n|&<>]{0,300}?\.(?:exe|dll|cpl|scr|msi|ps1|bat|cmd|vbs|vbe|js|jse|wsf|hta|lnk|py|jar)\b')),
 ]
 
 _B64_GAPS = re.compile(r'[^a-z0-9+/]+')
@@ -2362,8 +2975,9 @@ def obfuscation_checks(r, t, prefix=''):
     if (prefix or ext_of(r.get('name') or r.get('path') or '') in ('bat', 'cmd')) and len(re.findall(r'[a-z]\^[a-z]\^[a-z]', t)) >= 3:
         hits.append('caret-split commands')
     if len(re.findall(r'\w`\w', t)) >= 20 and \
-            ext_of(r.get('name') or r.get('path') or '') not in ('js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'html', 'htm', 'vue'):
-        hits.append('PowerShell backtick tricks')      # (backticks are ordinary string quotes in JavaScript)
+            ext_of(r.get('name') or r.get('path') or '') not in ('js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'html', 'htm', 'vue', 'ahk'):
+        # (backticks are ordinary string quotes in JavaScript, and `n is a line break in AutoHotkey)
+        hits.append('PowerShell backtick tricks')
     if longest_b64_run(t) >= 1500:
         hits.append('large hidden base64 block')
     if len(re.findall(r'["\']\s*\+\s*["\']', t)) >= 60:
@@ -2374,7 +2988,7 @@ def obfuscation_checks(r, t, prefix=''):
         hits.append('command name assembled with the format operator')
     if _IEX_ALIAS.search(t):
         hits.append('command name picked out of a system variable')
-    if len(re.findall(r'\[char\]\s*\(?\s*(?:0x[0-9a-f]+|\d+)', t)) + 3 * len(re.findall(r'\[char\[\]\]', t)) >= 15 \
+    if len(re.findall(r'\[char\]\s*(?:\(\s*)?(?:0x[0-9a-f]+|\d+)', t)) + 3 * len(re.findall(r'\[char\[\]\]', t)) >= 15 \
             and 'character-code strings' not in hits:
         hits.append('character-code strings')
     if len(re.findall(r'fromcharcode\(', t)) >= 8 or re.search(r'fromcharcode\((?:\s*\d+\s*,){30}', t):
@@ -2407,11 +3021,12 @@ def unbuild_strings(t, js=False):
         t = t.replace('`', '')
     t = t.replace('^', '')
     # character codes -> quoted characters, which the joining step below then glues together
-    t = re.sub(r'\[char\[\]\]\s*\(?\s*((?:(?:0x[0-9a-f]{1,4}|\d{1,5})\s*,\s*){1,2000}(?:0x[0-9a-f]{1,4}|\d{1,5}))\s*\)?',
+    # (the bracket and the spaces after it are one optional group: \s*\(?\s* tries every way to split a run of spaces)
+    t = re.sub(r'\[char\[\]\]\s*(?:\(\s*)?((?:(?:0x[0-9a-f]{1,4}|\d{1,5})\s*,\s*){1,2000}(?:0x[0-9a-f]{1,4}|\d{1,5}))\s*\)?',
                lambda m: "'" + ''.join(_chr(x.strip()) for x in m.group(1).split(',')) + "'", t)
     t = re.sub(r'string\.fromcharcode\(\s*((?:(?:0x[0-9a-f]{1,4}|\d{1,5})\s*,\s*){0,2000}(?:0x[0-9a-f]{1,4}|\d{1,5}))\s*\)',
                lambda m: "'" + ''.join(_chr(x.strip()) for x in m.group(1).split(',')) + "'", t)
-    t = re.sub(r'\[char\]\s*\(?\s*(0x[0-9a-f]{1,4}|\d{1,5})\)?', lambda m: "'" + _chr(m.group(1)) + "'", t)
+    t = re.sub(r'\[char\]\s*(?:\(\s*)?(0x[0-9a-f]{1,4}|\d{1,5})\)?', lambda m: "'" + _chr(m.group(1)) + "'", t)
     t = re.sub(r'\bchr[w$]?\s*\(\s*(&h[0-9a-f]{1,4}|\d{1,5})\s*\)',
                lambda m: '"' + _chr(m.group(1).replace('&h', '0x')) + '"', t)
     t = _IEX_ALIAS.sub(' iex ', t)
@@ -2446,6 +3061,11 @@ def analyze_script_text(r, t, prefix=''):
                 add(r, pts, prefix + text)
     if SCRIPT_RULES[0][1] not in hits and any(rule_hit(DOWNLOAD_AND_STARTS[2], x, m) for x, m in zip(texts, seen)):
         add(r, DOWNLOAD_AND_STARTS[0], prefix + DOWNLOAD_AND_STARTS[1])
+    if prefix + _BY_TOOL not in {x[1] for x in r['reasons']} and any(rule_hit(_TOOL_LINES, x, m) for x, m in zip(texts, seen)):
+        if prefix:                              # nobody has a shortcut or a macro for these
+            add(r, 15, prefix + _BY_TOOL)
+        else:
+            add(r, *TOOLS_EVERYDAY[:2])
     if ps_hidden_encoded(built):
         add(r, 20, prefix + 'starts PowerShell hidden with an encoded command, so what it does cannot be read')
     obfuscation_checks(r, t, prefix)
@@ -2479,10 +3099,10 @@ def analyze_command(r, cmd):
     plain = _QUOTED_EXE.sub(r'\1.exe', t)
     same = _SLASHED_PATH.sub(lambda m: m.group(0).replace('/', '\\'), _INNER_QUOTES.sub('', plain))
     for x in dict.fromkeys((t, plain, same)):                           # (a reason found in several counts once: add)
-        analyze_script_text(r, x)
-        for pts, why, rx in COMMAND_RULES:
-            if rule_hit(rx, x):
+        for pts, why, rx in COMMAND_RULES:                              # first: a tool that counts in full here does not
+            if rule_hit(rx, x):                                         # get the points of its everyday use as well
                 add(r, pts, why)
+        analyze_script_text(r, x)
 
 
 def plain_task_command(r, cmd):
@@ -2492,11 +3112,34 @@ def plain_task_command(r, cmd):
             and not re.search(_ENC_ARG + r'\s|frombase64', str(cmd or '').lower()))
 
 
+_AHK_WINDOW = re.compile(r'\bahk_exe\s++[^\s"\'`,)]{1,200}+')
+_WEB_OBJECT = re.compile(r'winhttp\.winhttprequest|msxml2\.(?:server)?xmlhttp')
+_STATE_KEY = re.compile(r'os_crypt|encrypted_key|unprotect|dpapi')
+_HOTKEY_TEXT = re.compile(r'win(?:dows)?\s{0,5}(?:key)?\s{0,5}\+\s{0,5}r|press\s{1,5}ctrl\s{0,5}\+\s{0,5}v')
+
+
 def analyze_script(r, data, name):
     full = get_text(data, 32 * MB)
-    t = full[:4 * MB]
     ext = ext_of(name)
+    if ext in ('ahk', 'au3'):
+        # "ahk_exe chrome.exe" names a window, it starts nothing. And these two languages have no other way to ask a web
+        # service something than the objects that count as a sign of a downloader in a Windows script, so here they are
+        # rated as any other language's ordinary download call.
+        full = _WEB_OBJECT.sub('urllib.request', _AHK_WINDOW.sub('ahk_exe', full))
+    if ext in SCRIPT_MORE:
+        # "Win+Right: next window" is how these scripts describe their own hotkeys. A lure that asks people to press keys
+        # is on a web page or in a document; whoever runs one of these has no need for it any more.
+        full = _HOTKEY_TEXT.sub('hotkey', full)
+        # "Local State" is also where a browser lists its profiles (VS Code's own helper for browsers reads that), and
+        # "local state =" is how Lua code starts. The file matters to a thief only for the key kept in it.
+        if not _STATE_KEY.search(full):
+            full = full.replace('local state', 'localstate')
+    t = full[:4 * MB]
     analyze_script_text(r, t)
+    narrow = narrow_text(data, full, 32 * MB)
+    if narrow:
+        analyze_script_text(r, narrow[:4 * MB])
+        t += '\n' + narrow[:4 * MB]
     if ext in ('bat', 'cmd') and data[:2] in (b'\xff\xfe', b'\xfe\xff'):
         # cmd.exe does not know this mark: it reads the file byte by byte and runs it, while a UTF-16 reader sees gibberish
         analyze_script_text(r, bytes(data[2:4 * MB]).replace(b'\0', b'').decode('latin1').lower())
@@ -2505,8 +3148,9 @@ def analyze_script(r, data, name):
     pup_checks(r, t.encode('utf-8', 'replace'))
     # The script host runs all of a script, so a payload after megabytes of comments must be read too. The rules are
     # linear, so the rest is checked in overlapping 4 MB windows.
-    for i in range(4 * MB - 8 * KB, len(full), 4 * MB - 8 * KB):
-        analyze_script_text(r, full[i:i + 4 * MB])
+    for x in (full, narrow):
+        for i in range(4 * MB - 8 * KB, len(x), 4 * MB - 8 * KB):
+            analyze_script_text(r, x[i:i + 4 * MB])
     if ext in ('url', 'website', 'scf') or 'iconfile=' in t:
         for u in re.findall(r'(?:url|iconfile)\s*=\s*(\S+)', t):
             if u.startswith(('file:', '\\\\', '//')) or re.match(r'^\\\\', u):
@@ -2532,7 +3176,8 @@ def analyze_script(r, data, name):
         add(r, 10, 'encoded script (.' + ext + ') - hides its code on purpose')
 
 
-_CMD_RUNS = r'cmd(\.exe)?\b(?:[^|&;]{0,300}?(?<![\w:]))?\s*/[ckr](?![\w\\/.-])'
+# (not past another cmd, which is then the one that counts: a text full of that word would be read 300 times over)
+_CMD_RUNS = r'cmd(\.exe)?\b(?:(?:(?!cmd\b)[^|&;]){0,300}?(?<![\w:]))?\s*/[ckr](?![\w\\/.-])'
 
 
 def analyze_lnk(r, data):
@@ -2544,16 +3189,18 @@ def analyze_lnk(r, data):
     t = ' '.join(strs).lower()
     r['details']['shortcut text'] = ' | '.join(' '.join(s.split()) for s in strs if len(s.strip()) > 3)[:300]
     # cmd takes other switches before the one that runs a command (/q /c, /v:on /c, /d /s /c), /r means /c, and a
-    # real shortcut keeps its working folder between the program and its arguments
+    # real shortcut keeps its working folder between the program and its arguments. Searched with every run of spaces as
+    # one space: _CMD_RUNS goes over the whole run from each of 300 places after each "cmd".
+    flat = re.sub(r'\s+', ' ', t)
     if re.search(r'(powershell|pwsh|' + _CMD_RUNS + r'|mshta|wscript|cscript|rundll32|regsvr32|certutil|bitsadmin|'
-                 r'curl(\.exe)?|msiexec|forfiles|conhost)', t):
+                 r'curl(\.exe)?|msiexec|forfiles|conhost)', flat):
         # "powershell -File C:\Scripts\backup.ps1" or "wscript C:\Scripts\logon.vbs" is how people make a shortcut to
         # their own script. It runs a file that Ellis rates by itself; nothing is hidden in the shortcut.
         plain = re.search(r'(powershell|pwsh)(\.exe)?\b[^|&;]{0,200}\s-file\s+"?[a-z]:\\[^|&;"]{1,260}\.ps1\b', t) \
             or re.search(r'(wscript|cscript)(\.exe)?"?\s+(//\w+\s+){0,3}"?[a-z]:\\[^|&;"]{1,260}\.(vbs|js|wsf)\b', t)
         tricks = re.search(r'\s-e(nc|ncodedcommand)?\s|\s-c(ommand)?\s|-w(indowstyle)?\s+h|\biex\b|invoke-|https?:|'
                            r'frombase64|downloadstring|mshta|rundll32|regsvr32|certutil|bitsadmin|curl|msiexec|forfiles|'
-                           r'conhost|' + _CMD_RUNS + r'|[|&;]', t)
+                           r'conhost|' + _CMD_RUNS + r'|[|&;]', flat)
         if plain and not tricks:
             add(r, 10, 'shortcut that runs a script file')
         else:
@@ -2567,11 +3214,86 @@ def analyze_lnk(r, data):
         add(r, 10, 'shortcut target is a program in a hidden user folder')
 
 
+_TAG = re.compile(r'<[^<>]*>')
+_UNSEEN = re.compile('[\u00ad\u200b-\u200f\u2060\ufeff]')
+
+
+def shown_text(t):
+    """About what a reader of this page sees: without the tags, with &nbsp; and the like as the characters they stand for."""
+    import html
+    return re.sub(r'\s+', ' ', _UNSEEN.sub('', html.unescape(_TAG.sub(' ', t))))
+
+
+# A picture, font, sound or film kept inside the page itself: in the attribute or style that shows it, and starting like
+# one. (Lower case, as all text here. In order: PNG, JPEG, GIF, RIFF (WebP, WAV), BMP, icon, WOFF2, WOFF, TrueType,
+# OpenType, MP4 and AVIF, WebM, MP3, Ogg.)
+_EMBEDDED = re.compile(
+    r'(?P<at>(?:(?<=[\s"\'/:])(?P<attr>src|href|poster)\s{0,5}=\s{0,5}["\']?|\burl\(\s{0,5}(?:["\']|&quot;|&#39;)?)'
+    r'data:(?:image|font|audio|video|application/(?:x-)?font)[\w./+-]{1,60}(?:;[\w.=-]{1,60}){0,3};base64,)'
+    r'(?:ivborw0kggo|/9j/|r0lgod|uklgr|qk[0-3]|aaabaa|d09gmg|d09grg|aaeaaa|t1rutw|aaaa[a-z0-9+/][gwm2]z0exb|gkxfow|suqz|t2dnuw)'
+    r'[a-z0-9+/=]{1000,}')                      # (short ones make no difference)
+_NO_PICTURE = r'[^"\'`<>\n]{0,200}\.(?!(?:png|jpe?g|gif|webp|bmp|ico|svg|avif|mp[34]|webm|wav|ogg)\b)\w'
+_SAVED_AS = re.compile(r'\sdownload\s{0,5}=\s{0,5}["\']?' + _NO_PICTURE)
+_SAVES = r'(?:\.download\s{0,5}=|setattribute\s{0,5}\(\s{0,5}["\'`]download["\'`]\s{0,5},)'
+_SAVES_AS = _SAVES + r'\s{0,5}["\'`]' + _NO_PICTURE
+# Code that takes the data back out of a picture on the page
+_READS = (r'\.(?:currentsrc|src)\b(?!\s{0,5}=[^=])|(?<!location)\.href\b(?!\s{0,5}=[^=])|getattribute\s{0,5}\(|backgroundimage|'
+          r'\[\s{0,5}["\'`](?:currentsrc|src|href)["\'`]\s{0,5}\](?!\s{0,5}=[^=])')
+_READS_ALL = _READS + r'|(?:inner|outer)html\b(?!\s{0,5}\+?=[^=])'
+_READ_BACK = (Near(_READS, (300, 'any'), r'\bfetch\s{0,5}\(|xmlhttprequest|\.open\s{0,5}\('),
+              Near(r'\bfetch\s{0,5}\(', (100, 'line'), r'\.(?:currentsrc|src|href)\b|getattribute\s{0,5}\(|\[\s{0,5}["\'`](?:src|href)["\'`]'),
+              Near(r'\.open\s{0,5}\(\s{0,5}["\'`]get["\'`]', (100, 'line'), _READS),
+              Near(r'(?:textcontent|innertext)\b(?!\s{0,5}=[^=])', (300, 'any'), r'\batob\b'),
+              Near(r'\batob\b', (300, 'any'), r'(?:textcontent|innertext)\b(?!\s{0,5}=[^=])'),
+              # the address of a picture given to a link that saves it under another kind of name
+              Near(r'\.href\s{0,5}=', (80, 'line'), r'\.(?:currentsrc|src)\b(?!\s{0,5}=[^=])', (300, 'any'), _SAVES, (0, 'any'),
+                   r'\s{0,5}["\'`]' + _NO_PICTURE),
+              Near(_SAVES_AS, (300, 'any'), r'\.href\s{0,5}=', (0, 'any'), r'[^=;\n]{1,80}\.(?:currentsrc|src)\b'),
+              Near(_READS_ALL, (3000, 'any'), r'\batob\b'), Near(r'\batob\b', (3000, 'any'), _READS_ALL),
+              Near(r'getimagedata\s{0,5}\(', (1500, 'any'), r'new\s{1,5}blob|createobjecturl'))
+
+
+def without_pictures(t):
+    """The text of a page (lower case) without the data of the pictures, fonts and films it shows, which is no hidden
+    file. Not inside <script>, where any text can be data for the code, and not when the page's code reads such data back."""
+    import html
+    if ';base64,' not in t or rule_hit(_READ_BACK, t):
+        return t
+    # (code that names a download without making one saves what a link of the page has in it)
+    saves = 'createobjecturl' not in t and present(re.compile(_SAVES_AS), t)
+
+    def cut(m):
+        if m.group('attr') == 'href':           # a link that saves its "picture" under another kind of name
+            _, there, tag = t[max(0, m.start() - 4000):m.start()].rpartition('<')
+            tag += '" ' + t[m.end():m.end() + 4000].partition('>')[0]
+            if not there or _SAVED_AS.search(' ' + html.unescape(tag)) or saves and re.match(r'a[\s/]', tag):
+                return m.group(0)
+        return m.group('at')
+    out, i = [], 0
+    while True:
+        a = t.find('<script', i)
+        out.append(_EMBEDDED.sub(cut, t[i:a if a >= 0 else len(t)]))
+        if a < 0:
+            return ''.join(out)
+        i = t.find('</script', a)
+        i = len(t) if i < 0 else i
+        out.append(t[a:i])
+
+
 def analyze_web(r, data, name):
     t = get_text(data, 16 * MB)
-    analyze_script_text(r, t)
+    narrow = narrow_text(data, t, 16 * MB)
+    own = without_pictures(t)
+    analyze_script_text(r, own)
+    if narrow:
+        plain = without_pictures(narrow)
+        analyze_script_text(r, plain)
+        own += '\n' + plain
+        t += '\n' + narrow
+    if SCRIPT_RULES[12][1] not in {x[1] for x in r['reasons']} and rule_hit(_PRESS_KEYS, shown_text(own)):
+        add(r, *SCRIPT_RULES[12][:2])           # the keys in bold or in boxes: <b>Win</b> + <b>R</b>
     pup_checks(r, t.encode('utf-8', 'replace'))
-    if longest_b64_run(t) >= 50000 and re.search(r'(createobjecturl|mssaveoropenblob|\.download\s*=|\bdownload\s*=)', t):
+    if longest_b64_run(own) >= 50000 and re.search(r'(createobjecturl|mssaveoropenblob|\.download\s*=|\bdownload\s*=)', t):
         add(r, 35, 'HTML smuggling: builds a file from hidden data and makes the browser save it')
     m = re.search(r'(?:href|src|url|location(?:\.href)?|window\.open)\s{0,5}[=(]\s{0,5}["\']?\s{0,5}'
                   r'(ms-msdt|search-ms|ms-officecmd|ms-search|ms-appinstaller)\s{0,3}:', t)
@@ -2585,9 +3307,122 @@ def analyze_web(r, data, name):
         judge_url(r, u, 'redirects to', True)
 
 
-def analyze_pdf(r, data):
+_PDF_TOKEN = re.compile(rb'<<|>>|[\[\](]|<[0-9A-Fa-f\s]{0,4000}>|/[^\s\x00/<>\[\](){}%]*|%[^\r\n]{0,2000}')
+_PDF_IN_STRING = re.compile(rb'\\[\x00-\xff]|[()]')
+_PDF_SPACE = re.compile(rb'[\s\x00]{0,1000}')
+_PDF_REF = re.compile(rb'(\d{1,10})\s{1,10}\d{1,5}\s{1,10}R(?![A-Za-z])')
+_PDF_OBJ = re.compile(rb'(?<!\d)(\d{1,10})\s{1,10}\d{1,5}\s{1,10}obj[\s\x00]{0,1000}')
+_PDF_VIEW = re.compile(rb'\[\s{0,20}(?:\d{1,10}\s{1,10}\d{1,5}\s{1,10}R|\d{1,10})\s{0,20}/(?:Fit[A-Z]{0,2}|XYZ)(?![A-Za-z])')
+_PDF_ACTION = re.compile(rb'[\s\x00]{0,20}/([A-Za-z]{1,20})(?![A-Za-z0-9#])')
+_PDF_DOC_SCRIPT = re.compile(rb'/JavaScript\s{0,20}(?:<<|\d{1,10}\s{1,10}\d{1,5}\s{1,10}R)')
+# what sets off a script of one form field: typing, formatting, checking, calculating, clicking and leaving it
+_PDF_FIELD_KEYS = {b'/K', b'/F', b'/V', b'/C', b'/X', b'/D', b'/U', b'/Fo', b'/Bl'}
+
+
+def _pdf_keys(b, i):
+    """The keys of the PDF dictionary that starts at b[i], each with the places where its values start. None when there
+    is no dictionary, or it is damaged or longer than 100 KB."""
+    if b[i:i + 2] != b'<<':
+        return None
+    keys, open_, want, pos, end = {}, [], True, i, min(len(b), i + 100 * KB)
+    while True:
+        m = _PDF_TOKEN.search(b, pos, end)
+        if not m:
+            return None
+        t = m.group()
+        if len(open_) == 1 and b[pos:m.start()].strip(b' \t\r\n\x0c\x00'):
+            want = True                                     # a number, a reference or "true" was the value
+        pos = m.end()
+        if t[:1] == b'%':
+            continue
+        if t[:1] == b'/' and len(open_) == 1:
+            if want:
+                keys.setdefault(_pdf_name(t), []).append(pos)
+            want = not want
+            continue
+        if t in (b'>>', b']'):
+            if not open_ or open_.pop() != t:
+                return None
+            if not open_:
+                return keys
+            continue
+        if len(open_) == 1:
+            want = True                                     # a string, a list or a dictionary is the value
+        if t == b'<<':
+            open_.append(b'>>')
+        elif t == b'[':
+            open_.append(b']')
+        elif t == b'(':
+            deep = 1
+            while deep:
+                m = _PDF_IN_STRING.search(b, pos, end)
+                if not m:
+                    return None
+                deep += {b'(': 1, b')': -1}.get(m.group(), 0)
+                pos = m.end()
+
+
+def _pdf_on_opening(b, packed):
+    """(a script may start, a web address may open) without a click, for a PDF's text and the objects its object streams
+    hold. A page to start at, and the scripts of a form's fields (a number format, a sum), are neither. What cannot be
+    followed counts as if it could be either."""
+    script, link, near, places, stop = False, False, b'/URI' in b[:200000], {}, time.time() + 5
+
+    def targets(at):
+        at = _PDF_SPACE.match(b, at).end()
+        m = _PDF_REF.match(b, at)
+        if not m:
+            return [(b, at)]
+        if not places:
+            for n, o in enumerate(_PDF_OBJ.finditer(b)):
+                if n >= 300_000:
+                    packed[None] = []
+                    break
+                places.setdefault(int(o.group(1)), []).append((b, o.end()))
+            places.setdefault(None, [])
+        n = int(m.group(1))
+        return [] if None in packed else places.get(n, []) + packed.get(n, [])
+
+    def on_a_page(at):
+        # /C is "calculate" for a field and "closed" for a page: the dictionary that /AA belongs to says which it is
+        i = at
+        for _ in range(30):
+            i = b.rfind(b'<<', max(0, at - 20000), i)
+            keys = _pdf_keys(b, i) if i >= 0 else None
+            if i < 0 or keys and at in keys.get(b'/AA', ()):
+                return not keys or b'/MediaBox' in keys or b'/Resources' in keys or any(
+                    not re.match(rb'\s{0,20}/(?!Page(?![A-Za-z]))', b[p:p + 40]) for p in keys.get(b'/Type', ()))
+        return True
+
+    for m in re.finditer(rb'/OpenAction(?![A-Za-z])', b):
+        found = targets(m.end()) if time.time() < stop else []
+        for buf, p in found:
+            if _PDF_VIEW.match(buf, p):
+                continue
+            keys, kind = _pdf_keys(buf, p), b''             # b'' = cannot be told
+            if keys and b'/Next' not in keys and len(keys.get(b'/S', ())) == 1:
+                m = _PDF_ACTION.match(buf, keys[b'/S'][0])
+                kind = m.group(1) if m else b''
+            link = link or kind == b'URI' or not kind and near
+            script = script or kind not in (b'URI', b'GoTo', b'Named')
+        if not found:
+            script, link = True, link or near
+        if script and link:
+            break
+    for m in re.finditer(rb'/AA(?=[\s<\[])', b):
+        if script:
+            break
+        found = targets(m.end()) if time.time() < stop else []
+        keys = [_pdf_keys(buf, p) for buf, p in found]
+        script = not keys or any(k is None or not _PDF_FIELD_KEYS.issuperset(k) for k in keys) \
+            or any(b'/C' in k for k in keys) and on_a_page(m.end())
+    return script, link
+
+
+def analyze_pdf(r, data, ctx=None):
     b = bytes(data[:16 * MB])
-    more, unread = pdf_object_streams(b, 16 * MB, report=True)
+    packed = {}
+    more, unread = pdf_object_streams(b, 16 * MB, report=True, objects=packed, ctx=ctx)
     encrypted = bool(re.search(rb'/Encrypt\s+\d+\s+\d+\s+R|/Encrypt\s*<<', b)) and b'/ObjStm' in b
     if encrypted:
         incomplete(r, 'password-protected PDF whose objects are stored encrypted, so what it does when opened could '
@@ -2595,20 +3430,24 @@ def analyze_pdf(r, data):
     elif unread:
         incomplete(r, f'{unread:,} packed part{"s" if unread != 1 else ""} of this PDF {"were" if unread != 1 else "was"} '
                       'not wholly read (damaged, or more than Ellis reads in one PDF)')
+    if unread:
+        packed[None] = []       # a newer copy of any object may be in there
     b += more
     if b'#' in b:               # a name may spell any of its letters as #xx: /J#61vaScript is /JavaScript
         b = re.sub(rb'#([0-9a-fA-F]{2})', lambda m: bytes([int(m.group(1), 16)]), b)
     js = len(re.findall(rb'/JavaScript(?![A-Za-z])|/JS(?=[\s(<\[])', b))
-    oa = len(re.findall(rb'/OpenAction(?![A-Za-z])|/AA(?=[\s<\[])', b))
-    if js and oa:
+    auto, link = _pdf_on_opening(b, packed)
+    if js and auto:
         add(r, 20, 'PDF runs JavaScript automatically when opened')
+    elif _PDF_DOC_SCRIPT.search(b):             # ordinary forms have these as well, so no more points than for any script
+        add(r, 8, 'PDF contains JavaScript that can run when it is opened')
     elif js:
         add(r, 8, 'PDF contains JavaScript')
     if b'/Launch' in b:
         add(r, 25, 'PDF can launch programs (/Launch)')
     if b'/EmbeddedFile' in b and re.search(rb'\.(exe|scr|js|vbs|hta|bat|cmd|lnk|dll)\)', b, re.I):
         add(r, 25, 'PDF has an embedded program or script file')
-    if b'/URI' in b and b'/OpenAction' in b and b'/URI' in b[:200000]:
+    if link:
         add(r, 4, 'PDF opens a web link automatically')
 
 
@@ -2672,8 +3511,9 @@ _PDF_FILTER = re.compile(rb'/(FlateDecode|Fl|ASCIIHexDecode|AHx|ASCII85Decode|A8
                          rb'Crypt|DCTDecode|JPXDecode|CCITTFaxDecode|JBIG2Decode)(?![A-Za-z0-9])')
 
 
-def _pdf_unpack(raw, head, cap):
-    """The stream's bytes with the filters its dictionary names undone, in order. Raises if one cannot be undone."""
+def _pdf_unpack(raw, head, cap, late=lambda: False):
+    """The stream's bytes with the filters its dictionary names undone, in order. Raises if one cannot be undone, if there
+    are more than 8 (real files name one or two, and each can take a second) or if late() says the time is up."""
     import zlib
     m = re.search(rb'/Filter\s*(\[[^\]]*\]|/[A-Za-z0-9]+)', head)
     names = [x.decode() for x in _PDF_FILTER.findall(m.group(1))] if m else []
@@ -2681,8 +3521,12 @@ def _pdf_unpack(raw, head, cap):
         raise ValueError('a filter Ellis does not know')
     if re.search(rb'/Predictor\s+(?!1\b)\d', head):
         raise ValueError('a predictor')
+    if len(names) > 8:
+        raise ValueError('too many filters')
     d = raw
     for nm in names:
+        if late():
+            raise ValueError('out of time')
         if nm in ('FlateDecode', 'Fl'):
             d = zlib.decompressobj().decompress(d, cap)
         elif nm in ('ASCIIHexDecode', 'AHx'):
@@ -2707,16 +3551,34 @@ def _pdf_name(b):
 _OBJSTM = re.compile(rb'/' + b''.join(b'(?:%c|#%02x)' % (c, c) for c in b'ObjStm') + rb'(?![A-Za-z])', re.I)
 
 
-def pdf_object_streams(b, limit=8 * MB, report=False):
+def _pdf_packed(d, head, objects):
+    """Notes where each object of an unpacked object stream starts: the stream begins with pairs of number and place.
+    objects gets the key None when that cannot be told, so nobody takes "not in the list" for "not in the file"."""
+    m = re.search(rb'/First\s{1,20}(\d{1,9})(?!\d|\s{1,20}\d)', head)
+    first = int(m.group(1)) if m else 0
+    nums = d[:min(first, 4 * MB)].split()
+    if not m or first > 4 * MB or len(nums) % 2 or len(nums) + len(objects) > 200_000 \
+            or not all(x.isdigit() and len(x) < 11 for x in nums):
+        objects[None] = []
+        return
+    for n, at in zip(nums[::2], nums[1::2]):
+        objects.setdefault(int(n), []).append((d, _PDF_SPACE.match(d, min(first + int(at), len(d))).end()))
+
+
+def pdf_object_streams(b, limit=8 * MB, report=False, objects=None, ctx=None):
     """The unpacked text of a PDF's compressed object streams (/ObjStm), where newer PDFs keep most of their objects -
     including the ones that say "run this script when opened". At most 3,000 streams and `limit` in all.
     Flate, ASCII hex, ASCII 85, LZW and run-length packing are undone, also one after another.
-    report=True: returns (text, how many object streams were not, or not wholly, unpacked)."""
+    report=True: returns (text, how many object streams were not, or not wholly, unpacked).
+    objects: a dictionary that gets {object number: [(unpacked stream, where the object starts in it)]}."""
     out, total, unread, done, stop = [], 0, 0, set(), time.time() + 30
+
+    def late():
+        return time.time() > stop or ctx is not None and bool(ctx_expired(ctx))
     for m in _OBJSTM.finditer(b):
         if _pdf_name(m.group(0)) != b'/ObjStm':     # the pattern ignores case for the sake of the hex digits
             continue
-        if len(done) >= 3000 or total >= limit or time.time() > stop:
+        if len(done) >= 3000 or total >= limit or late():
             unread += 1
             continue
         s = b.find(b'stream', m.end(), m.end() + 2000)
@@ -2735,10 +3597,12 @@ def pdf_object_streams(b, limit=8 * MB, report=False):
         e = b.find(b'endstream', s, s + 4 * MB)
         try:
             cap = limit - total
-            d = _pdf_unpack(b[s:e if e > 0 else s + 4 * MB], head, cap)
+            d = _pdf_unpack(b[s:e if e > 0 else s + 4 * MB], head, cap, late)
         except Exception:
             unread += 1
             continue
+        if objects is not None:
+            _pdf_packed(d, head, objects)
         out.append(d)
         total += len(d)
         unread += len(d) >= cap                     # cut there: the rest was not read
@@ -2749,6 +3613,7 @@ def pdf_object_streams(b, limit=8 * MB, report=False):
 def analyze_launcher_file(r, data, ext):
     """Small text files that make a Windows tool do something when double-clicked."""
     t = get_text(data, 4 * MB)
+    t += '\n' + narrow_text(data, t, 4 * MB)
     if ext == 'msc':
         r['details']['type'] = 'management console file'
         if re.search(r'apds\.dll|transformnode|activexobject|wscript\.shell|javascript:\s{0,5}eval|<script', t):
@@ -2757,11 +3622,11 @@ def analyze_launcher_file(r, data, ext):
         # the general script rules are not run here: Windows' own console files trip them by chance
     elif ext == 'rdp':
         r['details']['type'] = 'remote desktop connection file'
-        m = re.search(r'^\s*drivestoredirect:s:(\S.*)$', t, re.M)
+        m = re.search(r'^[^\S\n]*drivestoredirect:s:(\S.*)$', t, re.M)       # \s would run over blank lines: hours
         if m and 'signature:s:' not in t:
             add(r, 15, 'remote desktop file that shares this PC\'s drives with the computer it connects to, and is '
                        'not signed - sent by email, a way to copy files off your PC')
-        if re.search(r'^\s*(remoteapplicationprogram|alternate shell):s:\S', t, re.M) and m:
+        if m and re.search(r'^[^\S\n]*(remoteapplicationprogram|alternate shell):s:\S', t, re.M):
             add(r, 8, 'remote desktop file that also starts a program on connecting')
     elif ext == 'iqy':
         if re.search(r'https?://', t):
@@ -2781,7 +3646,8 @@ def analyze_launcher_file(r, data, ext):
         add(r, 8, 'troubleshooting pack: runs its own scripts when opened')
 
 
-_VBA_START = re.compile(rb'\x01[\x00-\xff][\x30-\x3f\xb0-\xbf]\x00[Aa]ttribut')
+# (or, when the first 4 KB are stored as they are, no flag byte before the first letter)
+_VBA_START = re.compile(rb'\x01[\x00-\xff](?:[\x30-\x3f\xb0-\xbf]\x00|[\x30-\x3f])[Aa]ttribut')
 
 
 def vba_decompress(b, start, limit=4 * MB):
@@ -2878,6 +3744,15 @@ def old_office_password(b):
     return ''
 
 
+# "environment" and "Shelley" are words in a letter or a comment, not something a macro calls
+_MACRO_ACTS = [(w, re.compile(rx)) for w, rx in (
+    ('shell', rb'(?<!sea)(?<!egg)(?<!nut)shell(?!(?:e?y|fish|ac)\b)'), ('createobject', rb'createobject'),
+    ('urldownloadtofile', rb'urldownloadtofile'), ('powershell', rb'powershell'), ('wscript', rb'wscript'),
+    ('xmlhttp', rb'xmlhttp'), ('adodb.stream', rb'adodb\.stream'), ('callbyname', rb'callbyname'),
+    ('environ', rb'environ(?!ment)'))]
+_MACRO_LATE = (b'autoclose', b'autoexit', b'autonew', b'document_close', b'document_new', b'workbook_beforeclose')
+
+
 def analyze_ole(r, data, name):
     b = bytes(data[:32 * MB])
     ext = ext_of(name)
@@ -2905,27 +3780,49 @@ def analyze_ole(r, data, name):
     if vba:
         add(r, 18, 'Office document with macros')
         src = vba_source(b)
-        low = b.lower() + b'\n' + src.encode('latin1')
+        # What a macro calls is looked for in its source and in the project's own list of names, which stays when the
+        # source is blanked. Not in the rest of the document: "Shell" can be a word in a cell there. Only when one of
+        # them cannot be read, or no macro is in the source, everything is searched.
+        code, missed = src.encode('latin1'), []
+        names = b'\n'.join(ole_big_streams(b, 64, missed=missed, name='_vba_project')).lower()
+        if missed or not names or not re.search(rb'\b(?:sub|function|property)\b', code):
+            names = b.lower()
+        low = names + b'\n' + code
         if src:
             r['details']['macro code'] = f'{human(len(src))} read'
             analyze_script_text(r, src, 'macro: ')
         auto = [x for x in (b'autoopen', b'auto_open', b'document_open', b'workbook_open', b'autoexec', b'auto_close')
                 if x in low]
-        act = [x for x in (b'shell', b'createobject', b'urldownloadtofile', b'powershell', b'wscript', b'xmlhttp',
-                           b'adodb.stream', b'callbyname', b'environ') if x in low]
+        act = [w for w, rx in _MACRO_ACTS if rx.search(low)]
         if auto and act:
-            add(r, 30, f'macro runs by itself when opened and can launch programs or download ({", ".join(a.decode() for a in act[:3])})')
+            add(r, 30, f'macro runs by itself when opened and can launch programs or download ({", ".join(act[:3])})')
+        elif [x for x in act if x not in ('createobject', 'environ')]:      # many tidy up or note a user name on closing
+            # ".AutoClose = True" is an ordinary property, so only a macro with that name counts, or the bare name in
+            # the project's list when the source does not show it at all
+            if any(re.search(rb'\b(?:sub|function)\s{1,20}' + x + rb'\b', code) or x in names and x not in code
+                   for x in _MACRO_LATE):
+                add(r, 30, 'macro runs by itself when the document is closed or a new one is made, and can launch '
+                           f'programs or download ({", ".join(act[:3])})')
     if b'Excel 4.0' in b or b'\x85\x00' in b[:4096] and b'Macro' in b:
         add(r, 10, 'may contain old Excel 4.0 (XLM) macros')
     if u16_variant(b'Ole10Native') in b and re.search(rb'\.(exe|scr|js|vbs|hta|bat|cmd|lnk)\x00', b, re.I):
         add(r, 25, 'document has an embedded program or script')
 
 
+# OneNote stores the name of an attached file as UTF-16 text that ends in a zero. ("Node.js" or "deploy.ps1" is an ordinary
+# page title in the same form, so those count only close behind the mark of the property with an attached file's name.)
+_ONE_NAME = re.compile(rb'\.\x00(?:' + b'|'.join(re.escape(u16_variant(x)) for x in (
+    b'hta', b'bat', b'vbs', b'vbe', b'jse', b'wsf', b'exe', b'scr', b'lnk', b'chm')) + rb')\x00\x00', re.I)
+_ONE_TITLE_NAME = re.compile(rb'\.\x00(?:' + b'|'.join(re.escape(u16_variant(x)) for x in (b'js', b'cmd', b'ps1', b'msi'))
+                             + rb')\x00\x00', re.I)
+_ONE_ATTACHED = b'\x9c\x1d\x00\x1c'
+
+
 def analyze_onenote(r, data):
     b = bytes(data[:64 * MB])
     if b'This program cannot be run' in b or re.search(rb'\.(hta|bat|cmd|vbs|vbe|js|wsf|exe|ps1|lnk|scr)\x00', b, re.I) \
-            or re.search(u16_variant(b'.hta') + b'|' + u16_variant(b'.bat') + b'|' + u16_variant(b'.vbs') + b'|' +
-                         u16_variant(b'.exe') + b'|' + u16_variant(b'.lnk'), b):
+            or _ONE_NAME.search(b) or _ONE_ATTACHED in b and any(
+                b.rfind(_ONE_ATTACHED, max(0, m.start() - 1500), m.start()) >= 0 for m in _ONE_TITLE_NAME.finditer(b)):
         add(r, 35, 'OneNote file with an embedded program/script hidden behind a fake "click to view" button')
 
 
@@ -2999,12 +3896,13 @@ def remote_relationship(t):
     http://schemas... name), and a template on a local drive is normal. Quotes, spaces round "=" and &#104;-style
     character references are all read the way Office reads them."""
     import html
-    for m in re.finditer(r'<relationship\b[^>]{0,4000}>', t):
+    for m in re.finditer(r'<(?:[\w.-]{1,50}:)?relationship\b[^>]{0,4000}>', t):
         el = html.unescape(m.group(0))
         at = {k: (a or b).strip() for k, a, b in re.findall(r'\b(type|target|targetmode)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', el)}
         if at.get('targetmode') != 'external' or not re.search(r'/(attachedtemplate|oleobject|frame)$', at.get('type', '')):
             continue
-        tg = at.get('target', '').replace('\\', '/')
+        # "mhtml:http://..." and "script:http://..." fetch the address behind the prefix just the same
+        tg = re.sub(r'^(?:(?:mhtml|script|scriptlet|url):\s{0,20}){1,20}', '', at.get('target', '').replace('\\', '/'))
         if re.match(r'(https?|ftp):', tg) or tg.startswith('//') or re.match(r'file:/{2}[^/]', tg) or re.match(r'file:/{4}', tg):
             return True
     return False
@@ -3075,12 +3973,43 @@ def zip_fake_end(src):
             pass
 
 
+def zip_unicode_name(raw, extra):
+    """The second name a zip entry can carry in its header (field 0x7075), or ''. It only counts when it goes with the
+    first name, raw, by its checksum."""
+    want, i = b'\x01' + struct.pack('<I', zlib.crc32(raw)), 0
+    while i + 4 <= len(extra):
+        end = i + 4 + int.from_bytes(extra[i + 2:i + 4], 'little')
+        if extra[i:i + 2] == b'up' and extra[i + 4:i + 9] == want:
+            return extra[i + 9:end].decode('utf-8', 'replace').split('\0')[0]
+        i = end
+    return ''
+
+
+ZIP_PARTS = {'rels', 'bin', 'class'}        # Office and Java find these by the plain name
+
+
+def zip_other_names(zi, local):
+    """An entry can have two names: the plain one and a Unicode one, which can also differ between its two headers.
+    zipfile gives only one of them, and other programs unpack under the other. Honest archives have the same name twice,
+    at most with other letters, so only names with another extension are returned, and only when one of them is a kind
+    of file that matters. zi.filename becomes the name that matters most (a program or script first)."""
+    names = [zi.filename]
+    for n in (zi.orig_filename.split('\0')[0], local):
+        if n and ext_of(n) not in [ext_of(x) for x in names]:
+            names.append(n)
+    if len(names) > 1 and any(ext_of(n) in INTERESTING_EXT | ZIP_PARTS for n in names):
+        zi.filename = max(names, key=lambda n: (ext_of(n) in DANGEROUS, ext_of(n) in ZIP_PARTS, ext_of(n) in INTERESTING_EXT))
+        names.remove(zi.filename)
+        return names
+    return []
+
+
 def analyze_zip(r, src, name, ctx, depth):
     if zip_fake_end(src):
         add(r, 45, 'zip hides a second, fake "end of archive" marker so some scanners see it as empty', True)
     n, cd = zip_entry_count(src)
-    if n > 20000 or cd > 16 * MB:
-        bomb(r, f'{n:,} entries (designed to exhaust programs that list or extract it)' if n > 20000 else
+    if n > 100000 or cd > 16 * MB:
+        bomb(r, f'{n:,} entries (designed to exhaust programs that list or extract it)' if n > 100000 else
              f'{human(cd)} file list (designed to exhaust programs that list or extract it)')
         return
     try:
@@ -3095,13 +4024,14 @@ def analyze_zip(r, src, name, ctx, depth):
     tc = sum(i.compress_size for i in infos)
     tu = sum(i.file_size for i in infos)
     r['details']['archive'] = f'{n:,} entries, {human(tc)} packed -> {human(tu)} unpacked'
-    if n > 20000:
+    if n > 100000:
         bomb(r, f'{n:,} entries (designed to exhaust programs that list or extract it)')
     if tu > 2 * GB and tu > 200 * max(tc, 1):
         bomb(r, f'claims to unpack to {human(tu)} from only {human(tc)} ({tu // max(tc, 1):,}x)')
     # overlapping entries = non-recursive "Fifield" zip bomb
-    spans, bad = [], 0
+    spans, bad, others, dressed = [], 0, {}, []
     for zi in infos[:60000]:
+        local = ''
         try:
             src.seek(zi.header_offset)
             h = src.read(30)
@@ -3110,18 +4040,33 @@ def analyze_zip(r, src, name, ctx, depth):
                 continue
             nl, el = struct.unpack('<HH', h[26:30])
             spans.append((zi.header_offset, zi.header_offset + 30 + nl + el + zi.compress_size))
+            if el:
+                h = src.read(nl + el)
+                local = zip_unicode_name(h[:nl], h[nl:])
         except Exception:
             bad += 1
+        finally:
+            if local or zi.orig_filename != zi.filename:
+                more = zip_other_names(zi, local)
+                if more:
+                    others[id(zi)] = more
+                    plain = [x for x in more if ext_of(x) not in DANGEROUS]
+                    if ext_of(zi.filename) in DANGEROUS and plain:
+                        dressed.append((zi.filename, plain[0]))
     spans.sort()
     overl = sum(1 for a, b in zip(spans, spans[1:]) if b[0] < a[1])
     if overl:
         bomb(r, f'{overl:,} entries overlap and reuse the same data (non-recursive zip bomb technique)')
     if bad:
         add(r, 10, f'{bad} entries point to invalid data (malformed on purpose?)')
+    if dressed:
+        add(r, 30, f'"{dressed[0][0][:60]}" inside has a second name, "{dressed[0][1][:60]}", so some programs do not show '
+                   f'that it is a program or script')
     names_low = [(zi.filename.rstrip('/') if zi.file_size else zi.filename).lower() for zi in infos]
     if any(x.endswith('vbaproject.bin') for x in names_low):
         add(r, 18, 'Office document with macros')
-    if ext in OFFICE or 'word/document.xml' in names_low or 'xl/workbook.xml' in names_low:
+    if ext in OFFICE or 'word/document.xml' in names_low or 'xl/workbook.xml' in names_low \
+            or 'ppt/presentation.xml' in names_low:
         for zi in infos:
             if zi.filename.lower().endswith('.rels'):
                 if ctx_expired(ctx) or zi.file_size > 8 * MB:
@@ -3181,20 +4126,24 @@ def analyze_zip(r, src, name, ctx, depth):
         todo.append(zi)
     # 2. open the members, programs and scripts first, so a pile of harmless files cannot use up the limits. Of the
     # large files with a harmless name only the first bytes are read: a program among them is opened as one.
+    # In an Office file a large part can also be the macros or an embedded document (its name need not say so).
     unopened, really = [], set()
+    office = ext in OFFICE or '[content_types].xml' in names_low
     for k, zi in enumerate(rest):
         if k >= PEEK_MAX or ctx_expired(ctx):
             incomplete(r, f'{len(rest) - k:,} large files inside were not looked at (limit)')
             break
         try:
             with zf.open(zi) as fh:
-                if is_program_start(fh.read(20)):
+                head = fh.read(20)
+                if is_program_start(head) or zi.filename.lower().endswith('vbaproject.bin') \
+                        or office and head[:8] == b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1':
                     really.add(zi.filename)
                     todo.append(zi)
         except Exception as e:
             unopened.append((zi.filename, e.__class__.__name__))
     todo.sort(key=lambda zi: (ext_of(zi.filename) not in DANGEROUS and zi.filename not in really,
-                              ext_of(zi.filename) not in INTERESTING_EXT))
+                              ext_of(zi.filename) not in INTERESTING_EXT - SCRIPT_MORE))
     for k, zi in enumerate(todo):
         if k >= 400 or ctx_expired(ctx):
             incomplete(r, f'{len(todo) - k:,} of {len(todo):,} files inside were not opened ' + ('(limit of 400)' if k >= 400 else '(time/size limit)'))
@@ -3213,15 +4162,18 @@ def analyze_zip(r, src, name, ctx, depth):
         if zi.file_size < 64 * MB and len(data) > zi.file_size:
             bomb(r, f'"{mname[:60]}" unpacks to more than its declared size (lies about its contents)')
             continue
-        sub = new_result(r['path'] + '!' + mname, zi.file_size)
-        sub['name'] = os.path.basename(mname)
-        listed_hash(sub, data)
-        try:
-            analyze_blob(sub, mname, data, ctx, depth + 1, size=zi.file_size)
-        except Exception as e:
-            sub['error'] = str(e)[:100]
-        finalize(sub)
-        members.append(sub)
+        subs = []
+        for mname in [mname] + others.get(id(zi), []):
+            sub = new_result(r['path'] + '!' + mname, zi.file_size)
+            sub['name'] = os.path.basename(mname)
+            listed_hash(sub, data)
+            try:
+                analyze_blob(sub, mname, data, ctx, depth + 1, size=zi.file_size)
+            except Exception as e:
+                sub['error'] = str(e)[:100]
+            finalize(sub)
+            subs.append(sub)
+        members.append(worst_of(subs))
     if unopened:
         # Said once, however many files it covers: "not checked" is a gap to report, not evidence that adds up. A
         # pack of pictures in a packing Ellis cannot undo is not a risk; programs nobody could check are.
@@ -3244,6 +4196,13 @@ def analyze_zip(r, src, name, ctx, depth):
     merge_members(r, members)
 
 
+def worst_of(subs):
+    """One file checked under each name it can be unpacked as: the result with the highest score."""
+    sub = max(subs, key=lambda x: x['score'])
+    sub['incomplete'] = any(x['incomplete'] for x in subs)
+    return sub
+
+
 def merge_members(r, members, app=False):
     members.sort(key=lambda m: -m['score'])
     r['members'] = [{'name': m['path'].split('!', 1)[-1], 'score': m['score'], 'level': m['level'],
@@ -3254,14 +4213,23 @@ def merge_members(r, members, app=False):
     # evidence (a disguised program, known malware, a bomb, a rule match) still counts in full.
     # app: the same for the scripts packed in an Electron app, unless one rates High by itself. Three install scripts
     # of a well-known test tool made VS Code's own archive Medium.
-    soft_left = 19
+    # Everything else without hard evidence that does not rate High by itself adds at most 30 points in total, so
+    # that a few Medium scripts in a project do not add up to a High archive. A small archive with just one such file
+    # is not a sum: there the file counts in full.
+    soft_left, mild_left = 19, 30
+    if len(members) <= 3 and sum(1 for m in members if m['score'] >= 20) == 1:
+        mild_left = 100
     for m in members[:3]:
         if m['score'] >= 20:
             why = next((t for p, t, h in sorted(m['reasons'], key=lambda x: -x[0]) if p > 0), '')
             pts = m['score'] * 0.9
-            if (m.get('kind') == 'pe' or app and m['score'] < 45) and not (m['known_malware'] or m['bomb'] or any(h for p, t, h in m['reasons'] if p > 0)):
-                pts = min(pts, soft_left)
-                soft_left -= pts
+            if not (m['known_malware'] or m['bomb'] or any(h for p, t, h in m['reasons'] if p > 0)):
+                if m.get('kind') == 'pe' or app and m['score'] < 45:
+                    pts = min(pts, soft_left)
+                    soft_left -= pts
+                if m['score'] < 45:
+                    pts = min(pts, mild_left)
+                    mild_left -= pts
             if pts > 0:
                 add(r, pts, f'contains "{m["path"].split("!", 1)[-1][:60]}" ({m["level"]}): {why}',
                     hard=m['known_malware'] or m['bomb'])
@@ -3269,51 +4237,130 @@ def merge_members(r, members, app=False):
             r['known_malware'] = True
         if m['bomb']:
             r['bomb'] = True
+    if r['kind'] not in ('pe', 'ole'):          # an installer is a program; that its files are compiled goes without saying
+        for m in members:
+            if m.get('unread_code'):
+                unread_code(r, m['unread_code'])
     gaps = [m for m in members if m.get('incomplete') or m.get('error')]
     if gaps:
-        incomplete(r, f'could not check all of "{gaps[0]["path"].split("!", 1)[-1][:60]}"'
-                      + (f' and {len(gaps) - 1} more' if len(gaps) > 1 else ''))
+        text = f'could not check all of "{gaps[0]["path"].split("!", 1)[-1][:60]}"' + (f' and {len(gaps) - 1} more' if len(gaps) > 1 else '')
+        if all(m.get('packed_unread') and not m.get('gap_scored') and not m.get('error') for m in gaps):
+            add(r, 0, text)             # ordinary installers Ellis can't open: said, but no points (see finalize)
+            _incomplete(r, text)
+        else:
+            incomplete(r, text)
 
 
 XZ_MEMLIMIT = 256 * MB          # an .xz file can ask for gigabytes of dictionary; refuse more than this
 
 
-def _xz_chunks(src, size=4 * MB):
-    """Unpacks .xz/.lzma data from a file object in pieces of at most `size`, with a memory limit (lzma.LZMAFile has
-    none). Handles several streams one after the other, like LZMAFile."""
-    d = lzma.LZMADecompressor(memlimit=XZ_MEMLIMIT)
+class _Gunzip:
+    """zlib's reader for .gz, one member at a time, used like the ones for .bz2 and .xz."""
+
+    def __init__(self):
+        self._d, self.needs_input = zlib.decompressobj(31), True
+
+    eof = property(lambda self: self._d.eof)
+    unused_data = property(lambda self: self._d.unused_data)
+
+    def decompress(self, raw, max_length):
+        out = self._d.decompress(self._d.unconsumed_tail + raw, max_length)
+        self.needs_input = len(out) < max_length
+        return out
+
+
+# kind: (a new reader, the bytes each part starts with). A file can hold several parts one after the other.
+STREAMS = {'gz': (_Gunzip, b'\x1f\x8b'), 'bz2': (bz2.BZ2Decompressor, b'BZh'),
+           'xz': (lambda: lzma.LZMADecompressor(memlimit=XZ_MEMLIMIT), b'\xfd7zXZ\x00')}
+
+
+class _BadStream(Exception):
+    """Compressed data that cannot be unpacked. at: where the piece of input begins that led to the error, or None when
+    the data just ends too early."""
+
+    def __init__(self, why, at=None):
+        super().__init__(why)
+        self.at = at
+
+
+class _MoreData(Exception):
+    """The compressed data is whole, but something else follows it."""
+
+
+def _unpack(kind, src, size, fine=None, skip=0):
+    """Unpacks from the start of src in pieces of at most `size`. A piece can be empty: the caller looks at the time
+    and at Stop after each one, and data that unpacks to nothing takes time too. From the position `fine` on the input
+    goes in byte by byte; the first `skip` bytes that come out are left out."""
+    new, magic = STREAMS[kind]
+    src.seek(0)
+    d, raw, at = new(), b'', 0
+
+    def take():
+        left = 64 * 1024 if fine is None else fine - src.tell()
+        return src.read(min(max(left, 1), 64 * 1024))
     while True:
-        if d.eof:
-            rest = d.unused_data
+        while d.eof:
+            rest = d.unused_data.lstrip(b'\0')              # zeros between and after the parts are padding
+            while len(rest) < len(magic):
+                more = take()
+                if not more:
+                    break
+                rest = (rest + more).lstrip(b'\0')
+                yield b''
             if not rest:
-                rest = src.read(64 * 1024)
-                if not rest:
-                    return
-            d = lzma.LZMADecompressor(memlimit=XZ_MEMLIMIT)
-            raw = rest
-        elif d.needs_input:
-            raw = src.read(64 * 1024)
-            if not raw:
-                if not d.eof:
-                    raise EOFError('compressed data ends early')
                 return
+            if not rest.startswith(magic):
+                raise _MoreData
+            d, raw = new(), rest
+            break
         else:
             raw = b''
-        out = d.decompress(raw, max_length=size)
-        if out:
-            yield out
+        if d.needs_input and not raw:
+            raw = take()
+            if not raw:
+                raise _BadStream('it ends early')
+        if raw:
+            at = src.tell() - len(raw)
+        try:
+            out = d.decompress(raw, min(4 * MB, skip) if skip else size)
+        except lzma.LZMAError as e:
+            if 'memory' in str(e).lower():
+                raise
+            raise _BadStream('it has errors', at) from e
+        except (zlib.error, OSError) as e:
+            raise _BadStream('it has errors', at) from e
+        if skip:
+            out, skip = b'', skip - len(out)
+        yield out
 
 
 def _stream_chunks(kind, src):
-    if kind == 'xz':
-        yield from _xz_chunks(src)
-        return
-    with {'gz': gzip.GzipFile, 'bz2': bz2.BZ2File}[kind](fileobj=src) as fh:
-        while True:
-            c = fh.read(4 * MB)
-            if not c:
-                return
-            yield c
+    """What a .gz, .bz2 or .xz file unpacks to, in pieces of at most 4 MB (some empty). When a reader meets an error
+    (one wrong byte in the checksum at the end is enough) it drops everything it unpacked in that step, though other
+    unpackers have already written it. So the step is done again in smaller ones, and only then given up."""
+    got, fine = 0, None
+    for size in (4 * MB, 4096, 1):
+        try:
+            for c in _unpack(kind, src, size, fine, got):
+                got += len(c)
+                yield c
+            return
+        except _BadStream as e:
+            if e.at is None or size == 1:
+                raise
+            fine = e.at
+
+
+def gz_stored_name(data):
+    """The file name kept in the header of a .gz, without folders, or ''. Some unpackers give the file that name."""
+    h = bytes(data[:70000])
+    if len(h) < 10 or not h[3] & 8:
+        return ''
+    i = 10
+    if h[3] & 4:
+        i += 2 + int.from_bytes(h[10:12], 'little')
+    end = h.find(b'\0', i, i + 1024)
+    return h[i:end].decode('latin1').replace('\\', '/').rsplit('/', 1)[-1] if end > 0 else ''
 
 
 def analyze_stream(r, data, kind, name, ctx, depth, path=None):
@@ -3330,31 +4377,46 @@ def analyze_stream(r, data, kind, name, ctx, depth, path=None):
                 if total > 1 * GB or ctx_expired(ctx):
                     stopped = True
                     break
-    except lzma.LZMAError as e:
-        if 'memory' in str(e).lower():
-            incomplete(r, f'needs more than {human(XZ_MEMLIMIT)} of memory to unpack, so it was not opened')
-        else:
-            add(r, 8, f'compressed data is damaged ({e.__class__.__name__})')
+    except lzma.LZMAError:
+        incomplete(r, f'needs more than {human(XZ_MEMLIMIT)} of memory to unpack, so it was not opened')
+    except _MoreData:
+        incomplete(r, 'has other data after the compressed part, which was not checked')
+    except _BadStream as e:
+        incomplete(r, f'compressed data is damaged ({e}), so not all of it could be checked')
     except Exception as e:
-        add(r, 8, f'compressed data is damaged ({e.__class__.__name__})')
+        incomplete(r, f'compressed data could not be read ({e.__class__.__name__}), so not all of it was checked')
     if stopped:
         incomplete(r, f'only the first {human(total)} was unpacked (time/size limit)')
     ratio = total / max(csize, 1)
     r['details']['archive'] = f'{human(csize)} packed -> {"more than " if stopped else ""}{human(total)}'
     if (stopped and ratio > 100) or (total > 500 * MB and ratio > 300):
         bomb(r, f'{kind} data expands {ratio:,.0f}x ({human(csize)} -> {"over " if stopped else ""}{human(total)})')
-    inner = re.sub(r'\.(gz|tgz|bz2|xz|txz)$', '', name, flags=re.I)
+    inner = re.sub(r'\.(gz|tgz|bz2|tbz2?|xz|txz)$', '', name, flags=re.I)
     if tar_header(head):
-        analyze_tar(r, io.BytesIO(bytes(head)), ctx, depth, partial=stopped or total > len(head))
+        analyze_tar(r, io.BytesIO(bytes(head)), ctx, depth, partial=stopped or total > len(head), packed=csize)
     elif head:
-        sub = new_result(r['path'] + '!' + os.path.basename(inner), total)
-        analyze_blob(sub, inner, bytes(head), ctx, depth + 1, size=total)
-        finalize(sub)
-        merge_members(r, [sub])
+        head = bytes(head)
+        names = [inner]
+        stored = gz_stored_name(data) if kind == 'gz' else ''
+        if ext_of(stored) != ext_of(inner) and ext_of(stored) in INTERESTING_EXT:
+            as_stored = sniff(head, stored)
+            # "invoice.gz" that some programs unpack to "invoice.bat" is checked as both. What is the same archive
+            # under either name is opened once.
+            if as_stored not in ARCHIVE or as_stored != sniff(head, inner):
+                names.append(stored)
+        subs = []
+        for n in names:
+            sub = new_result(r['path'] + '!' + os.path.basename(n), total)
+            if total == len(head):
+                listed_hash(sub, head)
+            analyze_blob(sub, n, head, ctx, depth + 1, size=total)
+            finalize(sub)
+            subs.append(sub)
+        merge_members(r, [worst_of(subs)])
 
 
-def analyze_tar(r, fobj, ctx, depth, partial=False):
-    members, declared, n, skipped = [], 0, 0, 0
+def analyze_tar(r, fobj, ctx, depth, partial=False, packed=1):
+    members, declared, n, skipped, more = [], 0, 0, 0, 0
     if partial:
         incomplete(r, 'only the start of this tar archive was checked')
     try:
@@ -3377,14 +4439,19 @@ def analyze_tar(r, fobj, ctx, depth, partial=False):
                     head = f.read(20) if f else b''
                     named = is_program_start(head)
                 if ti.isfile() and named:
-                    if len(members) >= 200:
+                    # (a game mod's hundreds of Lua files have a limit of their own: they must not use up the other one)
+                    extra = ext_of(ti.name) in SCRIPT_MORE and not is_program_start(head)
+                    if (more if extra else len(members) - more) >= 200:
                         skipped += 1
                         continue
+                    more += extra
                     f = f or tf.extractfile(ti)
                     if f:
                         data = head + f.read(64 * MB - len(head))
                         ctx['budget'] -= len(data)
                         sub = new_result(r['path'] + '!' + ti.name, ti.size)
+                        if len(data) >= ti.size:
+                            listed_hash(sub, data)
                         analyze_blob(sub, ti.name, data, ctx, depth + 1, size=ti.size)
                         finalize(sub)
                         members.append(sub)
@@ -3401,7 +4468,7 @@ def analyze_tar(r, fobj, ctx, depth, partial=False):
             _incomplete(r, 'the tar archive is damaged, so not all of it was checked')
     if skipped:
         incomplete(r, f'{skipped:,} more programs or scripts inside were not opened (limit of 200)')
-    if declared > 20 * GB:
+    if declared > 20 * GB and declared > 200 * packed:       # packed: the size of the file it came in
         bomb(r, f'tar archive declares {human(declared)} of contents')
     r['details']['entries'] = f'{n:,}'
     merge_members(r, members)
@@ -3439,6 +4506,11 @@ class _Capped(io.RawIOBase):
 
 # ----------------------------------------------------------------------------- inside installers
 SFX_SIGS = ((b"7z\xbc\xaf'\x1c", '7z'), (b'Rar!\x1a\x07', 'rar'), (b'MSCF\x00\x00\x00\x00', 'cab'))
+# The same marks with the start of the header that must follow, to find an archive in the middle of other bytes: programs
+# that unpack archives hold the bare marks too.
+ARCHIVE_STARTS = (('7z', re.compile(rb"7z\xbc\xaf'\x1c\x00[\x01-\x09]")),
+                  ('rar', re.compile(rb'Rar!\x1a\x07(?:\x00..\x73|\x01\x00.{4}(?:[\x01-\x7f]|[\x80-\xff][\x01-\x7f])[\x01\x04])', re.S)),
+                  ('cab', re.compile(rb'MSCF\x00{4}.{4}\x00{4}.{4}\x00{4}\x03\x01', re.S)))
 
 
 def dotnet_resources(m, dirs, secs):
@@ -3542,10 +4614,11 @@ def chromium_engine(names, size):
     return ''
 
 
-def dotnet_bundle(m, end_img):
+def dotnet_bundle(m, end_img, manifest=None):
     """The files of a .NET single-file app ([(name, offset, size, compressed_size, type)]), or None. The program part
     is Microsoft's .NET host (with the runtime built in) and the app's own files follow it. Valid only if the
-    manifest is consistent: every file lies after the host and inside this file."""
+    manifest is consistent: every file lies after the host and inside this file. manifest: a list that gets where the
+    manifest starts and ends."""
     if not end_img:
         return None
     try:
@@ -3585,18 +4658,25 @@ def dotnet_bundle(m, end_img):
             if off < end_img or sz < 0 or csz < 0 or off + stored > hdr:
                 return None
             out.append((name, off, sz, csz, typ))
+        if manifest is not None:
+            manifest += [hdr, o]
         return out
     except (struct.error, IndexError, ValueError):
         return None
 
 
-def ole_big_streams(b, limit=8, starts=b'', missed=None):
+def ole_big_streams(b, limit=8, starts=b'', missed=None, small=False, want=None, name=''):
     """The contents of the larger streams (4 KB and up) in a Compound File (.msi, old Office), up to `limit` of them;
     only those that begin with `starts`. missed: a list that gets the size of every such stream that was not read.
+    small: the streams under 4 KB as well; those are kept together in one stream of their own (the "mini stream").
+    want: a function that is given a stream's name and first bytes and says whether to read it.
+    name (lower case): only the streams with that name, small ones as well; one that is cut short counts as not read.
     A minimal reader: it follows the sector chains, so a stream split across the file is read whole. A chain that
     comes back to a sector it already had is damaged and ends there, and all streams together are never longer than
     the file, so entries that share their sectors cannot fill the memory."""
-    out, total = [], 0
+    out, total, mini, mini_fat = [], 0, b'', ()
+    if name:
+        small, want = True, lambda n, head: n.lower() == name
     try:
         if b[:8] != b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1':
             return out
@@ -3621,7 +4701,7 @@ def ole_big_streams(b, limit=8, starts=b'', missed=None):
                 break
             fat += struct.unpack_from(f'<{ssz // 4}I', b, sec(f))
 
-        def chain(start, size_cap):
+        def chain(start, size_cap, fat=fat, sec=sec, ssz=ssz, b=b):
             data, cur, been = [], start, set()
             while cur < 0xFFFFFFFA and cur < len(fat) and cur not in been:
                 data.append(bytes(b[sec(cur):sec(cur) + ssz]))
@@ -3630,21 +4710,45 @@ def ole_big_streams(b, limit=8, starts=b'', missed=None):
                     break
                 cur = fat[cur]
             return b''.join(data)[:size_cap]
+
+        def mini_chain(start, size):
+            data, cur, been = [], start, set()
+            while cur < len(mini_fat) and cur not in been and len(been) * 64 < size:
+                data.append(mini[cur * 64:cur * 64 + 64])
+                been.add(cur)
+                cur = mini_fat[cur]
+            return b''.join(data)[:size]
         dirdata = chain(dir_start, 64 * MB)
+        if small and len(dirdata) >= 128:                     # the first entry says where the mini stream is
+            mini = chain(*struct.unpack_from('<IQ', dirdata, 116))
+            table = chain(struct.unpack_from('<I', b, 60)[0], len(mini) // 16 + ssz)
+            mini_fat = struct.unpack(f'<{len(table) // 4}I', table[:len(table) & ~3])
         for i in range(0, len(dirdata) - 127, 128):
             ent = dirdata[i:i + 128]
             if ent[66] != 2:                                  # streams only
                 continue
             start, size = struct.unpack_from('<I', ent, 116)[0], struct.unpack_from('<Q', ent, 120)[0]
-            if size < max(cutoff, 4096) or start >= len(fat) or bytes(b[sec(start):sec(start) + len(starts)]) != starts:
+            read = chain
+            if size < max(cutoff, 4096):
+                read = mini_chain
+                if not size or start >= len(mini_fat) or mini[start * 64:start * 64 + len(starts)] != starts:
+                    continue
+            elif start >= len(fat) or bytes(b[sec(start):sec(start) + len(starts)]) != starts:
+                continue
+            if want and not want(ent[:max(0, struct.unpack_from('<H', ent, 64)[0] - 2)].decode('utf-16-le', 'replace'),
+                                 mini[start * 64:start * 64 + min(size, 64)] if read is mini_chain else bytes(b[sec(start):sec(start) + min(size, 512)])):
                 continue
             if len(out) >= limit or size > 512 * MB or total > len(b):
                 if missed is None:
                     break
                 missed.append(size)
                 continue
-            out.append(chain(start, size))
-            total += len(out[-1])
+            got = read(start, size)
+            if name and missed is not None and len(got) < size:
+                missed.append(size)
+                continue
+            out.append(got)
+            total += len(got)
     except (struct.error, IndexError):
         pass
     return out
@@ -3672,7 +4776,15 @@ def _scan_carved(r, blob, kind, label, ctx, depth):
 
 def dotnet_bundle_members(r, data, files, ctx, depth):
     """Checks the files packed in a .NET single-file app (compressed ones are inflated in memory)."""
-    members, todo = [], [f for f in files if f[4] in (1, 2) or ext_of(f[0]) in INTERESTING_EXT]
+    def looks_wrong(f):                 # a program, a shortcut or an archive under a harmless name
+        _, off, sz, csz, _ = f
+        try:
+            raw = bytes(data[off:off + min(csz or sz, 4 * KB)])
+            head = zlib.decompressobj(-15).decompress(raw, 64) if csz else raw[:64]
+        except zlib.error:
+            return True                 # opening it says that it is damaged
+        return is_program_start(head) or head.startswith((b'PK\x03\x04',) + tuple(sig for sig, _ in SFX_SIGS))
+    members, todo = [], [f for f in files if f[4] in (1, 2) or ext_of(f[0]) in INTERESTING_EXT or looks_wrong(f)]
     if len(todo) > 300:
         incomplete(r, f'{len(todo) - 300:,} files bundled in this app were not checked (limit of 300)')
     for k, (name, off, sz, csz, typ) in enumerate(todo[:300]):
@@ -3690,6 +4802,8 @@ def dotnet_bundle_members(r, data, files, ctx, depth):
             incomplete(r, 'a file bundled in this app gives a false size, so it was not checked')
         sub = new_result(r['path'] + '!' + name, sz)
         sub['name'] = os.path.basename(name)
+        if len(blob) >= sz:
+            listed_hash(sub, blob)
         try:
             analyze_blob(sub, name, blob, ctx, depth + 1, size=sz)
         except Exception as e:
@@ -3699,39 +4813,185 @@ def dotnet_bundle_members(r, data, files, ctx, depth):
     merge_members(r, members)
 
 
+def _archive_end(data, i, kind, end):
+    """Where the archive that starts at i ends (`end` when its start doesn't say), or 0 if it isn't really one."""
+    h = bytes(data[i:min(i + 4 * KB, end)])
+    try:
+        if kind == '7z':
+            if h[6] == 0 and zlib.crc32(h[12:32]) == struct.unpack_from('<I', h, 8)[0]:
+                return min(end, i + 32 + sum(struct.unpack_from('<QQ', h, 12)))
+        elif kind == 'cab':
+            size, zero, _, zero2 = struct.unpack_from('<IIII', h, 8)
+            if size > 36 and not zero and not zero2 and h[25] == 1:
+                return min(end, i + size)
+        elif h[6:8] == b'\x01\x00':                         # RAR 5: checksum, length of the first block, the block
+            n, p, shift = 0, 12, 0
+            while True:
+                n |= (h[p] & 0x7f) << shift
+                p, shift = p + 1, shift + 7
+                if h[p - 1] < 0x80 or shift > 14:
+                    break
+            if n and zlib.crc32(h[12:p + n]) == struct.unpack_from('<I', h, 8)[0]:
+                return end
+        elif h[6] == 0:                                     # RAR 4
+            crc, typ, _, n = struct.unpack_from('<HBHH', h, 7)
+            if typ == 0x73 and n >= 7 and zlib.crc32(h[9:7 + n]) & 0xffff == crc:
+                return end
+    except (struct.error, IndexError):
+        pass
+    return 0
+
+
+GLUED_MAX = 32                  # archives opened in what follows one program
+GLUED_SECONDS = 20.0            # for all of them after the first: a setup can hold the same app three times over
+
+
+def glued_archives(data, lo, hi):
+    """The 7z, RAR and CAB archives between lo and hi, in the order they lie there -> ([(start, end, kind)], True if
+    there are more than are listed). An archive stored inside another one is not listed on its own."""
+    found, more = [], False
+    for sig, kind in SFX_SIGS:
+        i, tries, mine = data.find(sig, lo, hi), 0, 0
+        while i >= 0:
+            tries += 1
+            if tries > 20000 or mine >= (3 if kind == 'rar' else GLUED_MAX):
+                more = more or kind != 'rar' or tries > 20000       # (a RAR's end is not known: the first one covers the rest)
+                break
+            end = _archive_end(data, i, kind, hi)
+            if end or not mine and i < lo + 1 * MB:         # right behind the program: opened even if it looks damaged
+                found.append((i, end or hi, kind))
+                mine += 1
+            i = data.find(sig, max(end, i + 1) if kind != 'rar' else i + 1, hi)
+    out, covered = [], lo
+    for i, end, kind in sorted(found):
+        if i >= covered:
+            out.append((i, end, kind))
+            if kind != 'rar' and _archive_end(data, i, kind, hi):
+                covered = end
+    return out[:GLUED_MAX], more or len(out) > GLUED_MAX
+
+
+def _zip_ranges(raw):
+    """Where the entries of a zip lie in the file it is glued to: [(start, end)]."""
+    try:
+        if zip_entry_count(raw)[0] > 100000:
+            return []
+        with zipfile.ZipFile(raw) as zf:
+            return [(z.header_offset, z.header_offset + 30 + len(z.filename) + z.compress_size) for z in zf.infolist()] \
+                + [(zf.start_dir, raw.seek(0, 2))]
+    except Exception:
+        return []
+
+
+def _gaps(ranges, lo, hi):
+    """The parts of lo..hi that no range covers."""
+    out = []
+    for a, b in sorted(ranges):
+        if min(a, hi) > lo:
+            out.append((lo, min(a, hi)))
+        lo = max(lo, b)
+    return out + ([(lo, hi)] if hi > lo else [])
+
+
+UNOPENED = 'the files packed in this installer could not be opened from here, so they were not checked'
+
+
+def open_glued(r, data, lo, hi, ctx, depth):
+    """Opens the archives that lie between lo and hi, behind a program -> (finished results, [(start, end)] that was
+    opened)."""
+    subs, ranges = [], []
+    archives, more = glued_archives(data, lo, hi)
+    if more:
+        incomplete(r, 'not every archive packed in this installer was opened (limit)')
+    whole = until = ctx['deadline']
+    for n, (i, end, k) in enumerate(archives, 1):
+        r['details'].setdefault('installer', f'self-extracting {k.upper()} archive')
+        if n == 2:
+            until = min(whole, time.time() + GLUED_SECONDS)
+        try:
+            ctx['deadline'] = until
+            sub = _scan_carved(r, data[i:end], k, f'appended {k.upper()} archive' + (f' {n}' if n > 1 else ''), ctx, depth)
+        finally:
+            ctx['deadline'] = whole
+        if sub is None:
+            if n > 1:
+                r.setdefault('packed_unread', []).append(UNOPENED)
+            else:
+                incomplete(r, UNOPENED)
+            continue
+        if n > 1 or i >= lo + 1 * MB:
+            # Ordinary setups carry several archives, and some of a kind tar.exe can't read. That alone is no sign of
+            # anything, so past the one right behind the program it is only said (see finalize), without points.
+            gap = sub['details'].get('not checked', '')
+            if sub['incomplete'] or sub['error']:
+                r.setdefault('packed_unread', []).append(f'could not check all of "{sub["name"]}"')
+                sub['incomplete'], sub['error'] = False, ''
+            if sub['details'].get('entries') in ('0', '0+') and gap.endswith('contents were not checked'):
+                continue
+        subs.append(sub)
+        if sub['details'].get('entries', '0') not in ('0', '0+'):
+            ranges.append((i, end))
+    i = data.find(b'PK\x03\x04', lo, hi)
+    # Four letters are met by chance now and then in packed data, so the rest of the zip has to be there as well.
+    if i >= 0 and (zip_end_record(data) or i < lo + 1 * MB and i + 30 <= hi and data[i + 4] < 64 and data[i + 8] < 100 and not data[i + 9]):
+        r['details'].setdefault('installer', 'self-extracting ZIP archive')
+        if depth >= MAX_NEST or ctx_expired(ctx):
+            incomplete(r, UNOPENED)
+        else:
+            sub = new_result(r['path'] + '!appended ZIP archive', len(data) - lo)
+            sub['name'], sub['kind'] = 'appended ZIP archive', 'zip'
+            raw = io.BytesIO(bytes(data))
+            analyze_zip(sub, raw, 'payload.zip', ctx, depth + 1)
+            finalize(sub)
+            subs.append(sub)
+            ranges += _zip_ranges(raw)
+    return subs, ranges
+
+
+def _blank(data, lo, hi):
+    return all(not data[p:min(p + 1 * MB, hi)].strip(b'\0') for p in range(lo, hi, 1 * MB))
+
+
 def installer_payloads(r, data, kind, ctx, depth, truncated):
-    """Looks inside self-extracting programs (an archive glued after the program) and MSI packages (cabinets stored
-    inside), and scans the files they would install. Nothing is installed or run."""
+    """Looks inside self-extracting programs (an archive glued after the program) and MSI packages (cabinets and
+    programs stored inside), and scans the files they would install. Nothing is installed or run."""
     if truncated:
         return
     subs = []
-    files = dotnet_bundle(data, pe_image_end(data)) if kind == 'pe' else None
+    end = pe_image_end(data) if kind == 'pe' else 0
+    manifest = []
+    files = dotnet_bundle(data, end, manifest) if kind == 'pe' else None
     if files:
         dotnet_bundle_members(r, data, files, ctx, depth)
-        return
-    if kind == 'pe':
-        end = pe_image_end(data)
-        if end and len(data) - end > 4096:
-            head = bytes(data[end:end + 1 * MB])
-            for sig, k in SFX_SIGS:
-                i = head.find(sig)
-                if i >= 0:
-                    r['details']['installer'] = f'self-extracting {k.upper()} archive'
-                    sub = _scan_carved(r, bytes(data[end + i:]), k, f'appended {k.upper()} archive', ctx, depth)
-                    if sub:
-                        subs.append(sub)
-                    break
-            else:
-                if head.find(b'PK\x03\x04') >= 0 and depth < MAX_NEST:
-                    sub = new_result(r['path'] + '!appended ZIP archive', len(data) - end)
-                    sub['name'], sub['kind'] = 'appended ZIP archive', 'zip'
-                    r['details']['installer'] = 'self-extracting ZIP archive'
-                    analyze_zip(sub, io.BytesIO(bytes(data)), 'payload.zip', ctx, depth + 1)
-                    finalize(sub)
-                    subs.append(sub)
+        # Anything the app's own list doesn't name (and that is not empty space, or a signature) was put there by
+        # something else. The 32 bytes that mark such an app can be copied, so the list is not taken at its word.
+        ranges = [(off, off + (csz or sz)) for _, off, sz, csz, _ in files] + [tuple(manifest)]
+        try:
+            e = struct.unpack_from('<I', data, 0x3c)[0] + 24
+            at, size = struct.unpack_from('<II', data, e + (112 if data[e:e + 2] == b'\x0b\x02' else 96) + 32)
+            if at >= manifest[1] and size and not cert_table_extra(data, at, size):
+                ranges.append((at, at + size))
+        except struct.error:
+            pass
+        odd = [(a, b) for a, b in _gaps(ranges, end, len(data)) if not _blank(data, a, b)]
+        left = 0
+        for k, (a, b) in enumerate(odd):
+            more, opened = open_glued(r, data, a, b, ctx, depth) if k < 20 else ([], [])
+            subs += more
+            left += sum(y - x for x, y in _gaps(opened, a, b) if y - x > 4096 or not opened)
+        if left:
+            incomplete(r, f"{human(left)} of data in this app is not in the app's own list of files, so it was not checked")
+    elif kind == 'pe':
+        if end and len(data) > end:
+            subs, ranges = open_glued(r, data, end, len(data), ctx, depth)
+            left = sum(b - a for a, b in _gaps(ranges, end, len(data))
+                       if b - a > 4096 and entropy(sample(data, a, b - a)) > 7.6)
+            if left > 1 * MB:                               # finalize() says so, unless a signature vouches for the file
+                r.setdefault('packed_unread', []).append(
+                    f'{human(left)} of packed data in this program could not be opened, so it was not checked')
     elif kind == 'ole':
         missed = []
-        cabs = ole_big_streams(data, 64, b'MSCF\x00\x00\x00\x00', missed)
+        cabs = [x for x in ole_big_streams(data, 64, b'MSCF\x00\x00\x00\x00', missed, small=True) if len(x) > 60]     # (an empty one is 36 bytes)
         if cabs:
             r['details']['installer'] = f'{len(cabs)} cabinet(s) of files inside'
         if missed:
@@ -3740,11 +5000,112 @@ def installer_payloads(r, data, kind, ctx, depth, truncated):
             sub = _scan_carved(r, cab, 'cab', f'installer files (cabinet {n})', ctx, depth)
             if sub:
                 subs.append(sub)
+            else:
+                incomplete(r, UNOPENED)
+        subs += msi_programs(r, data, ctx, depth)
     if subs:
         merge_members(r, subs)
 
 
+def _msi_script(name, head):
+    """Is this stream of an MSI package plain text that someone put in it? The package's own tables (their names start
+    with one certain letter) hold text too: every sentence of the installer's windows, one after the other."""
+    if name[:1] in ('\u4840', '\x05') or rtf_start(head) or len(head.strip(b'\0')) < 16:
+        return False
+    wide = head[:2] in (b'\xff\xfe', b'\xfe\xff') or len(head) >= 32 and (not any(head[1:32:2]) or not any(head[:32:2]))
+    text = head.replace(b'\0', b'') if wide else head
+    odd = sum(c < 9 or 13 < c < 32 for c in text)
+    # A remark can hold a few odd characters without the script minding, so a few don't make it something else.
+    return not odd or 0 not in text and odd * 20 <= len(text) and sum(c > 126 for c in text) * 10 <= len(text)
+
+
+def msi_programs(r, data, ctx, depth):
+    """The programs and scripts an MSI package carries outside its cabinets: small helpers it runs while it installs.
+    Nearly every package has such programs. They have no file names there, so nothing is said about a name."""
+    subs, missed = [], []
+    progs = list(dict.fromkeys(ole_big_streams(data, 200, b'MZ', missed, small=True)))
+    texts = list(dict.fromkeys(ole_big_streams(data, 50, b'', missed, small=True, want=_msi_script)))
+    todo = [(f'installer helper program {n}', x, None) for n, x in enumerate(progs, 1)] + \
+        [(f'installer script {n}', x, 'script') for n, x in enumerate(texts, 1)]
+    for n, (label, blob, what) in enumerate(todo):
+        if ctx_expired(ctx) or depth >= MAX_NEST:
+            missed += todo[n:]
+            break
+        ctx['budget'] -= len(blob)
+        sub = new_result(r['path'] + '!' + label, len(blob))
+        listed_hash(sub, blob)
+        try:
+            analyze_blob(sub, label, blob[:64 * MB], ctx, depth + 1, size=len(blob), kind=what)
+        except Exception as e:
+            sub['error'] = str(e)[:100]
+        sub['reasons'] = [x for x in sub['reasons'] if not x[1].startswith(('was renamed (', 'is a renamed copy of '))]
+        finalize(sub)
+        subs.append(sub)
+    if missed:
+        incomplete(r, f'{len(missed)} helper program(s) or script(s) inside this installer were not checked (time/size limit)')
+    return subs
+
+
 UNPACK_SECONDS = 60.0
+
+
+def cab_file_list(f):
+    """Installers made with WiX (Node.js, for one) store equal files once and list them several times. tar.exe refuses
+    such a cabinet as damaged, because every entry must start where the one before it ended. Returns (the start of the
+    cabinet with a list that tar.exe takes, {place in that list: other names of the same file}, files left out), or
+    None when the list is fine as it is or cannot be put right. f is at the start of the cabinet and ends up anywhere."""
+    h = f.read(36)
+    if len(h) < 36 or h[:4] != b'MSCF':
+        return None
+    at, folders, count = struct.unpack_from('<I', h, 16)[0], *struct.unpack_from('<HH', h, 26)
+    if not 36 <= at <= 1 * MB or not count:
+        return None
+    b = bytearray(h + f.read(at - 36 + count * 273))    # 16 bytes and a name of up to 256
+    rows, p = [], at
+    for _ in range(count):
+        end = b.find(0, p + 16, p + 16 + 257)
+        if end < 0:
+            return None
+        size, start, folder = struct.unpack_from('<IIH', b, p)
+        if folder >= folders:
+            return None                                 # damaged, or it goes on in another cabinet
+        utf8 = struct.unpack_from('<H', b, p + 14)[0] & 0x80
+        rows.append((folder, start, size, bytes(b[p:end + 1]), bytes(b[p + 16:end]).decode('utf-8' if utf8 else 'cp1252', 'replace')))
+        p = end + 1
+
+    def weight(row):
+        ext = ext_of(row[4])
+        return (ext not in DANGEROUS, ext not in INTERESTING_EXT)
+    kept, others, lost, last, due = [], {}, 0, None, 0
+    for row in sorted(rows, key=lambda x: x[:3] + weight(x)):
+        folder, start, size = row[:3]
+        if folder != last:
+            last, due = folder, 0
+        if start == due:
+            kept.append(row)
+            due += size
+        elif kept and size and row[:3] == kept[-1][:3]:
+            others.setdefault(len(kept), []).append(row[4])
+        elif start < due:
+            lost += size > 0                            # it begins inside another file
+        else:
+            return None
+    if not others and not lost and kept == rows:
+        return None
+    new = b''.join(row[3] for row in kept)
+    b[at:at + len(new)] = new
+    struct.pack_into('<H', b, 28, len(kept))
+    return bytes(b), others, lost
+
+
+def _feed(pipe, start, f):
+    """Gives tar.exe `start` and then the rest of f. Ends when tar.exe ends."""
+    try:
+        with f, pipe:
+            pipe.write(start)
+            shutil.copyfileobj(f, pipe, 1 * MB)
+    except (OSError, ValueError):
+        pass
 
 
 def analyze_libarchive(r, path, kind, ctx, depth):
@@ -3755,13 +5116,26 @@ def analyze_libarchive(r, path, kind, ctx, depth):
     except OSError:
         packed = 1
     cap = max(0, min(ctx['budget'], 1 * GB))
+    start, others, src_file = None, {}, None
     try:
         # Read from its input ("@-"), not by name: tar.exe cannot open a name with letters outside the PC's own language.
-        with open_shared(path) as src_file:
-            p = subprocess.Popen([TAR_EXE, '-cf', '-', '--format', 'pax', '@-'], stdin=src_file,
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                 creationflags=(0x08000000 | 0x00004000) if IS_WINDOWS else 0)   # no window, low priority
+        if kind == 'cab':
+            with open_shared(path) as f:                # opened by itself: tar.exe reads on from where src_file stands
+                start, others, lost = cab_file_list(f) or (None, {}, 0)
+            if lost:
+                incomplete(r, f'{lost:,} entries of this CAB archive lie inside other files and were not opened')
+        src_file = open_shared(path)
+        src_file.seek(len(start or b''))
+        p = subprocess.Popen([TAR_EXE, '-cf', '-', '--format', 'pax', '@-'], stdin=subprocess.PIPE if start else src_file,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             creationflags=(0x08000000 | 0x00004000) if IS_WINDOWS else 0)   # no window, low priority
+        if start:
+            threading.Thread(target=_feed, args=(p.stdin, start, src_file), daemon=True).start()
+        else:
+            src_file.close()
     except OSError as e:
+        if src_file:
+            src_file.close()
         r['details']['note'] = f'{kind.upper()} contents could not be opened ({e.__class__.__name__})'
         _incomplete(r, f'{kind.upper()} contents were not checked')
         return
@@ -3783,7 +5157,7 @@ def analyze_libarchive(r, path, kind, ctx, depth):
             for ti in tf:
                 n += 1
                 if n > 20000:
-                    bomb(r, f'more than 20,000 entries (designed to exhaust programs that list or extract it)')
+                    stopped = 'it holds more than 20,000 files'
                     break
                 if ctx_expired(ctx):
                     stopped = 'the scan ran out of time'
@@ -3800,7 +5174,10 @@ def analyze_libarchive(r, path, kind, ctx, depth):
                     bomb(r, f'"{mname[:60]}" unpacks to {human(ti.size)} from a {human(packed)} archive')
                     break
                 if declared > 20 * GB:
-                    bomb(r, f'archive declares {human(declared)} of contents')
+                    if declared > 200 * packed:
+                        bomb(r, f'archive declares {human(declared)} of contents')
+                    else:
+                        stopped = 'it is larger than Ellis reads in one scan'
                     break
                 if mext in DANGEROUS:
                     dangerous_names.append(mname)
@@ -3827,14 +5204,24 @@ def analyze_libarchive(r, path, kind, ctx, depth):
                 data = head + f.read(min(ti.size, 64 * MB) - len(head))
                 ctx['budget'] -= len(data)
                 analysed += 1
-                sub = new_result(r['path'] + '!' + mname, ti.size)
-                sub['name'] = os.path.basename(mname.replace('\\', '/'))
-                try:
-                    analyze_blob(sub, mname, data, ctx, depth + 1, size=ti.size)
-                except Exception as e:
-                    sub['error'] = str(e)[:100]
-                finalize(sub)
-                members.append(sub)
+                subs, exts = [], {mext}
+                for one in [mname] + others.get(n, []):         # the same file under names that Ellis treats differently
+                    if one is not mname:
+                        name_checks(r, one, 'inside archive: ')
+                        if ext_of(one) in exts or ext_of(one) not in INTERESTING_EXT or len(subs) >= 4:
+                            continue
+                        exts.add(ext_of(one))
+                    sub = new_result(r['path'] + '!' + one, ti.size)
+                    sub['name'] = os.path.basename(one.replace('\\', '/'))
+                    if len(data) >= ti.size:
+                        listed_hash(sub, data)
+                    try:
+                        analyze_blob(sub, one, data, ctx, depth + 1, size=ti.size)
+                    except Exception as e:
+                        sub['error'] = str(e)[:100]
+                    finalize(sub)
+                    subs.append(sub)
+                members.append(worst_of(subs))
     except Exception as e:
         err = e.__class__.__name__
     finally:
@@ -3899,7 +5286,7 @@ def analyze_iso(r, data, ctx, depth, truncated=False):
             add(r, 3, 'disk image contents not inspected (UDF/other format)')
             _incomplete(r, 'this disk image format is not opened, so its contents were not checked')
             return
-        entries, budget, cut = [], {'records': 0}, {'deep': False, 'short': False}
+        entries, budget, cut = [], {'records': 0}, {'deep': False, 'short': False, 'long': False}
 
         def walk_dir(lba, ln, prefix, lvl, enc, seen, out):
             if lba in seen:                         # a folder that lists itself or an earlier folder
@@ -3907,6 +5294,7 @@ def analyze_iso(r, data, ctx, depth, truncated=False):
             seen.add(lba)
             off, end = lba * 2048, lba * 2048 + min(ln, 4 * MB)
             cut['short'] |= end > len(data)
+            cut['long'] |= ln > 4 * MB
             while off < end and off < len(data):
                 budget['records'] += 1
                 if budget['records'] > 50000 or ctx_expired(ctx):
@@ -3946,19 +5334,24 @@ def analyze_iso(r, data, ctx, depth, truncated=False):
             incomplete(r, f'stopped reading the disk image\'s folders after {sum(len(t[1]) for t in trees):,} files (limit)')
         if cut['deep']:
             incomplete(r, 'folders nested more than 16 deep in the disk image were not opened')
+        if cut['long']:
+            incomplete(r, 'a folder in the disk image has too long a list of files to read whole')
         if udf:
             incomplete(r, 'the disk image also has a UDF file list (the one Windows uses), which Ellis does not read')
         # Joliet names first (they are what Windows shows), then anything only the plain list has. Two names may share
         # one piece of data, and what counts is what Windows would do with each: README.TXT must not hide RUN.BAT.
-        # The plain list cuts endings to three letters, so that much of them is compared.
+        # The plain list cuts endings to three letters, so that much of them is compared between the two lists (PAGE.HTM
+        # is page.html); a harmless RUN.BATX does not stand for a RUN.BAT.
         trees.sort(key=lambda t: t[0] != 'utf-16-be')
-        have = set()
+        have, short = set(), set()
         for enc, out in trees:
             for e in out:
-                k = (e[1], e[2], ext_of(e[0])[:3])
-                if k not in have or e[2] == 0:
+                ext = ext_of(e[0])
+                if e[2] == 0 or (e[1], e[2], ext) not in have and (enc == 'utf-16-be' or (e[1], e[2], ext) not in short):
                     entries.append(e)
-                have.add(k)
+                have.add((e[1], e[2], ext))
+                if enc == 'utf-16-be' and (ext in INTERESTING_EXT or ext[:3] not in INTERESTING_EXT):
+                    short.add((e[1], e[2], ext[:3]))
         beyond = sum(1 for e in entries if e[2] and e[1] * 2048 + e[2] > len(data))
         if truncated:
             incomplete(r, f'only the first {human(len(data))} of this disk image was read')
@@ -3969,7 +5362,7 @@ def analyze_iso(r, data, ctx, depth, truncated=False):
             sets = [{(e[1], e[2]) for e in out if e[2]} for _, out in trees]
             # Only lists that were read whole can be compared. A file that lies past the end changes nothing here:
             # one bad entry must not switch this off.
-            if sets[0] != sets[1] and not (lists_cut or cut['deep'] or cut['short']):
+            if sets[0] != sets[1] and not (lists_cut or cut['deep'] or cut['short'] or cut['long']):
                 add(r, 25, 'disk image lists different files to Windows than to other tools - a way to hide what is inside')
     except (struct.error, IndexError):
         add(r, 6, 'disk image is damaged')
@@ -4000,6 +5393,9 @@ def image_files(r, entries, read, ctx, depth, peek=None):
     if 'lnk' in exts and exts & {'dll', 'exe', 'bat', 'cmd', 'vbs', 'js', 'ps1'}:
         add(r, 30, 'disk image with a shortcut plus programs/scripts - the classic malware ISO layout')
     members, unopened = [], []
+    for e in entries:
+        if ext_of(e[0]) in SCRIPT_COMPILED and '__pycache__/' not in e[0].replace('\\', '/'):
+            unread_code(r, e[0])
     todo = [e for e in entries if ext_of(e[0]) in INTERESTING_EXT]
     if peek:
         rest = [e for e in entries if ext_of(e[0]) not in INTERESTING_EXT and e[2] >= 64]
@@ -4016,7 +5412,7 @@ def image_files(r, entries, read, ctx, depth, peek=None):
                 todo.append(e)
         if len(rest) > PEEK_MAX:
             incomplete(r, f'{len(rest) - PEEK_MAX:,} files in the disk image were not looked at (limit of {PEEK_MAX:,})')
-    todo.sort(key=lambda e: ext_of(e[0]) not in DANGEROUS and ext_of(e[0]) in INTERESTING_EXT)
+    todo.sort(key=lambda e: (ext_of(e[0]) not in DANGEROUS and ext_of(e[0]) in INTERESTING_EXT, ext_of(e[0]) in SCRIPT_MORE))
     if len(todo) > 100:
         incomplete(r, f'{len(todo) - 100:,} more files in the disk image were not opened (limit of 100)')
     for k, e in enumerate(todo[:100]):
@@ -4035,11 +5431,16 @@ def image_files(r, entries, read, ctx, depth, peek=None):
             listed_hash(sub, blob)
         analyze_blob(sub, nm, blob, ctx, depth + 1, size=esz)
         finalize(sub)
-        members.append(sub)
+        members.append((e[1] if callable(e[1]) else k, sub))
     if unopened:
         incomplete(r, f'could not open "{unopened[0][:60]}" in the disk image'
                       + (f' and {len(unopened) - 1:,} more' if len(unopened) > 1 else ''))
-    merge_members(r, members)
+    kept = {}                       # a file with several names on a disk is still one file: only its worst name counts
+    for one, sub in sorted(members, key=lambda m: -m[1]['score']):
+        best = kept.setdefault(one, sub)
+        if sub['incomplete'] or sub['error']:
+            best['incomplete'] = True
+    merge_members(r, list(kept.values()))
 
 
 def analyze_disk(r, data, ctx, depth, truncated=False, raw=False):
@@ -4261,14 +5662,22 @@ def _mail_name(part):
 def analyze_eml(r, data, ctx, depth):
     """An e-mail saved as a file (.eml): its attachments, and those of any message forwarded inside it, are decoded
     in memory and checked like the files in an archive."""
-    import email
+    from email.feedparser import BytesFeedParser
     todo, sealed, parts = [], False, 0
     raw = bytes(data[:MAIL_READ])
-    if raw.count(b'\n--') > 20000:              # the mail reader cannot be stopped half-way, so it is not started
+    if raw.count(b'\n--') + raw.count(b'\r--') > 20000:       # each part takes memory, so the mail is not read at all
         incomplete(r, 'this e-mail has too many parts to read, so its attachments were not checked')
         return
     try:
-        msg = email.message_from_bytes(raw)
+        # Fed a piece at a time: the reader compares every line with every part that is still open, so a small mail with
+        # hundreds of parts inside each other could otherwise keep it busy for many minutes, past the time limit and Stop.
+        reader = BytesFeedParser()
+        for pos in range(0, len(raw), 16 * KB):
+            if ctx_expired(ctx):
+                incomplete(r, 'reading this e-mail took too long, so its attachments were not checked')
+                return
+            reader.feed(raw[pos:pos + 16 * KB])
+        msg = reader.close()
         for part in msg.walk():
             parts += 1
             if parts > 5000:
@@ -4472,7 +5881,7 @@ def app_code_reasons(r, code, what):
 def asar_files(data):
     """[(name, offset, size)] of the files packed in an Electron archive, or None when its list cannot be read."""
     try:
-        four, outer, inner, length = struct.unpack_from('<4I', data, 0)
+        four, outer, inner, length = struct.unpack('<4I', bytes(data[:16]))     # a slice of a map can fail safely
         if four != 4 or not 2 <= length <= min(ASAR_HEADER, len(data) - 16) or inner + 4 != outer or length > inner:
             return None
         base, out, todo = 8 + outer, [], [('', json.loads(bytes(data[16:16 + length])))]
@@ -4504,7 +5913,7 @@ def analyze_asar(r, data, size, ctx, depth):
         incomplete(r, 'the list of files in this Electron archive could not be read')
     for name, off, n in files or []:
         ext = ext_of(name)
-        if n < 64 or not (is_program_start(bytes(data[off:off + 20])) or ext in INTERESTING_EXT - WEB - {'js', 'mjs'}):
+        if n < 64 or not (is_program_start(bytes(data[off:off + 20])) or ext in INTERESTING_EXT - WEB - {'js', 'mjs', 'cjs'}):
             continue
         if off + n > len(data):
             if len(data) >= size:
@@ -4516,6 +5925,8 @@ def analyze_asar(r, data, size, ctx, depth):
         body = bytes(data[off:off + min(n, 64 * MB)])
         ctx['budget'] -= len(body)
         sub = new_result(r['path'] + '!' + name, n)
+        if len(body) >= n:
+            listed_hash(sub, body)
         analyze_blob(sub, name, body, ctx, depth + 1, size=n)
         finalize(sub)
         members.append(sub)
@@ -4609,6 +6020,9 @@ def app_code_stamp(exe):
 
 
 _UTF16_MARKS = b'\xff\xfe', b'\xfe\xff'
+# A byte that JavaScript allows only in a comment, a string or a pattern, before anything that could start one of these.
+# Node runs a file with a zero byte in its first comment, whatever the file is called.
+_NOT_SCRIPT = re.compile(rb'[^\x00-\x08\x0e-\x1f\x7f/"\'`<#-]*[\x00-\x08\x0e-\x1f\x7f]')
 
 
 def _as_utf8(data):
@@ -4696,21 +6110,28 @@ def electron_checks(r, path, ctx):
             with open_shared(p) as f:
                 n = os.fstat(f.fileno()).st_size        # (read(64 MB) would set aside 64 MB for every small file)
                 if ext == 'asar' and n:
-                    with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+                    m = file_content(f)
+                    try:
                         packed = asar_files(m)
                         unread += (packed is None) + (not feed_archive(code, m, ctx, packed))
                         for name, off, k in packed or []:
                             if k >= 64 and m[off:off + 2] == b'MZ' and ext_of(name) != 'exe':
                                 addons.look(f'{short}\\{name}', bytes(m[off:off + min(k, 64 * MB)]), k)
+                    finally:
+                        if not isinstance(m, bytes):
+                            m.close()
                 elif ext != 'asar':
                     head = f.read(1024)
+                    script = b'\0' not in head or not _NOT_SCRIPT.match(head) or head[:2] in _UTF16_MARKS
                     if head[:2] == b'MZ':
                         if ext != 'exe':
                             addons.look(short, head + f.read(max(0, min(n, 64 * MB) - len(head))), n, p)
-                        continue
+                            f.seek(len(head))
+                        if not script:
+                            continue
                     if ext == 'jsc' and len(head) == 1024:
                         code.compiled = code.compiled or os.path.basename(p)
-                    if ext not in APP_CODE_EXT and b'\0' in head and head[:2] not in _UTF16_MARKS:
+                    if ext not in APP_CODE_EXT and not script:
                         continue                        # a picture, a font: Node cannot run it as code
                     unread += not code.feed(_as_utf8(head + f.read(max(0, min(n, 64 * MB) - len(head)))), ctx)
                     unread += n > 64 * MB
@@ -4738,7 +6159,8 @@ def allow_id(r):
     return (r or {}).get('allow_id') or (r or {}).get('sha256') or ''
 
 
-DRESSED_EXT = (SCRIPT | WEB | {'url', 'website'}) - {'jar', 'chm'}
+ARCHIVE_KINDS = 'zip', 'gz', 'bz2', 'xz', 'tar', 'iso', '7z', 'rar', 'cab', 'ole'
+DRESSED_EXT = (SCRIPT | SCRIPT_MORE | WEB | {'url', 'website'}) - {'jar', 'chm'}
 READ_CAPS = {'script': SCRIPT_READ, 'urlfile': SCRIPT_READ, 'class': 4 * MB, 'lnk': 2 * MB, 'web': 16 * MB, 'pdf': 16 * MB,
              'chm': 16 * MB, 'ole': 32 * MB, 'onenote': 64 * MB, 'rtf': RTF_READ, 'eml': MAIL_READ}
 
@@ -4751,6 +6173,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         bomb(r, f'archives nested more than {MAX_NEST} levels deep')
         return
     ext = ext_of(name)
+    if ext == 'pdf' and kind == 'other' and _PDF_OBJ.search(bytes(data[:16 * MB])):
+        kind = r['kind'] = 'pdf'                # no mark where it belongs, but some readers open it all the same
     name_checks(r, name)
     if kind == 'pe' and ext and ext not in PE_OK_EXT:
         if ext in LOOKS_HARMLESS:
@@ -4774,7 +6198,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     elif kind == 'tar':
         src = open_shared(path) if path else io.BytesIO(bytes(data))
         with src:
-            analyze_tar(r, src, ctx, depth, partial=truncated)
+            analyze_tar(r, src, ctx, depth, partial=truncated, packed=size)
     elif kind == 'asar':
         analyze_asar(r, data, size, ctx, depth)
     elif kind == 'iso':
@@ -4802,7 +6226,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         if ext_of(name) in ('msi', 'msp'):
             installer_payloads(r, data, kind, ctx, depth, truncated)
     elif kind == 'pdf':
-        analyze_pdf(r, data)
+        analyze_pdf(r, data, ctx)
     elif kind == 'onenote':
         analyze_onenote(r, data)
     elif kind == 'chm':
@@ -4811,6 +6235,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         analyze_web(r, data, name)
     elif kind in ('script', 'urlfile'):
         analyze_script(r, data, name)
+        if ext == 'lua' and bytes(data[:3]) in (b'\x1bLu', b'\x1bLJ'):       # Lua's and LuaJIT's compiled form
+            unread_code(r, name)
     elif kind == 'class':
         b = bytes(data[:4 * MB]).lower()
         for pts, text, needles, need, hard in JAR_RULES:
@@ -4832,7 +6258,18 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     if ext == 'lnk' and kind != 'lnk':
         add(r, 15, f'.{ext} file whose content is dressed up as another kind of file ({kind})')
         analyze_lnk(r, data)
-    if ext in ZIP_EXT and kind not in ('zip', 'pe', 'gz', 'bz2', 'xz', 'tar', 'iso', '7z', 'rar', 'cab', 'ole'):
+    if ext in ZIP_EXT and kind in ARCHIVE_KINDS:
+        if kind != 'zip' and zip_list_at_end(data):
+            # (a tar whose last file is a zip ends like this too: no points for the disguise unless the zip ends the file)
+            if zip_end_record(data, strict=True):
+                add(r, 15, f'.{ext} file whose content is dressed up as another kind of file ({kind})')
+            if depth > MAX_NEST:
+                bomb(r, f'archives nested more than {MAX_NEST} levels deep')
+            else:
+                src = open_shared(path) if path else io.BytesIO(bytes(data))
+                with src:
+                    analyze_zip(r, src, name, ctx, depth)
+    elif ext in ZIP_EXT and kind != 'pe':
         if zip_end_record(data):
             add(r, 15, f'.{ext} file whose content is dressed up as another kind of file ({kind})')
             src = open_shared(path) if path else io.BytesIO(bytes(data))
@@ -4849,6 +6286,32 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
             analyze_disk(r, data, ctx, depth, truncated)
         elif truncated:
             incomplete(r, f'only the first {human(len(data))} of this disk image was read, so its contents were not checked')
+    # The first 32 KB of an .iso belong to nobody, so its mark counts whatever is written there. Some genuine images
+    # that a PC can start from begin like a program.
+    if kind != 'iso' and bytes(data[0x8001:0x8006]) in ISO_MARKS:
+        if ext in ('iso', 'img') and kind != 'pe':
+            add(r, 15, f'.{ext} file whose content is dressed up as another kind of file ({kind})')
+        if depth > MAX_NEST:
+            bomb(r, f'archives nested more than {MAX_NEST} levels deep')
+        else:
+            analyze_iso(r, data, ctx, depth, truncated)
+    elif ext in UNREADABLE_EXT and kind not in ('pe', '7z', 'rar', 'cab', 'disk', 'rawdisk', 'asar') and not (
+            ext in ('vhd', 'vhdx') and diskimage.is_image(data)):       # (that one was opened just above)
+        # Unpackers look for their mark past a few bytes in front, as in a self-extracting program.
+        subs, what = [], 'disk image' if ext in ('iso', 'vhd', 'vhdx') else 'archive'
+        unread = kind not in ARCHIVE_KINDS and (ext != 'tar' or bytes(data[:1 * MB]).strip(b'\0'))    # (only zeros: an empty tar)
+        for k, rx in ARCHIVE_STARTS if ext in ('7z', 'rar', 'cab') and not truncated else ():
+            m = rx.search(bytes(data[:8 * MB]))
+            sub = m and len(data) - m.start() <= 1 * GB and _scan_carved(
+                r, bytes(data[m.start():]), k, f'{k.upper()} archive after {m.start():,} other bytes', ctx, depth)
+            subs += [sub] if sub else []
+            unread = unread or m and not sub
+        if subs:
+            merge_members(r, subs)
+        elif unread:
+            _incomplete(r, f'the {what} could not be opened, so its contents were not checked')
+    if ext == 'pdf' and kind not in ('pdf', 'pe') and b'%PDF-' in bytes(data[:PDF_START]):
+        analyze_pdf(r, data)
     if kind not in ('rtf', 'pe') and rtf_start(data[:64]):
         analyze_rtf(r, data, ctx, depth)
     # These kinds are read up to a fixed size. Anything beyond it was not checked, and the result says so.
@@ -4865,7 +6328,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         _ym = yararules.scan(data, name, _ys)
         if _ys.get('error'):
             r['incomplete'] = True
-            r['details']['named rules'] = 'could not finish on this file'
+            r['details']['named rules'] = _ys.get('why') or 'could not finish on this file'
         for _y in _ym:
             if _y.get('overlaps') and any(t == _y['overlaps'] for p, t, h in r['reasons']):
                 r['details']['also matched'] = _y['rule']    # same finding as an Ellis check: not counted twice
@@ -4885,7 +6348,7 @@ def scanner_failed(r, e):
 def analyze_file(path, ctx=None):
     """Static analysis of one file on disk (no signature/Defender/online yet)."""
     ctx = ctx or new_ctx()
-    r = new_result(path)
+    r = file_result(path)
     try:
         st = os.stat(path)
     except OSError as e:
@@ -4902,7 +6365,7 @@ def analyze_file(path, ctx=None):
             if size == 0:
                 r['kind'] = 'empty'
             else:
-                m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+                m = file_content(f)
                 try:
                     kind = sniff(m, path)
                     if kind != 'other' or ext_of(path) in INTERESTING_EXT or size <= 256 * MB:
@@ -4911,11 +6374,18 @@ def analyze_file(path, ctx=None):
                             r['sha256'], r['sha1'], r['md5'] = hc
                         else:
                             k0 = _cache_key(st, path)           # before reading: see cache_put
-                            hash_all(r, m)
+                            hash_all(r, m, f)
                             cache_put(path, st, 'h', [r['sha256'], r['sha1'], r['md5']], k0)
-                    analyze_blob(r, os.path.basename(path), m, ctx, 0, path=path, size=size, kind=kind)
+                        ctx['hashes'] = r['sha256'], r['sha1'], r['md5']        # see scan_files: kept if the check fails
+                    if own_text(path, m, r['sha256']):
+                        r['kind'] = kind
+                        r['details']['part of Ellis'] = ('unchanged since its release; the rules that read text were not '
+                                                         'used on it, because it contains them')
+                    else:
+                        analyze_blob(r, os.path.basename(path), m, ctx, 0, path=path, size=size, kind=kind)
                 finally:
-                    m.close()
+                    if not isinstance(m, bytes):
+                        m.close()
                 if r.get('engine') == 'Electron':
                     electron_checks(r, path, ctx)
     except PermissionError:
@@ -4930,6 +6400,9 @@ def analyze_file(path, ctx=None):
         add(r, 8, 'is a hidden file')
     location_checks(r, path)
     motw_checks(r, path)
+    code = r.get('unread_code')
+    if code and (r.get('downloaded') or ext_of(code) == 'a3x') and 'not checked' not in r['details']:
+        _incomplete(r, f'"{code}" is compiled code, which Ellis cannot read')
     if not r['error']:
         stream_checks(r, path, ctx)
     ioc_checks(r, path)
@@ -4972,7 +6445,7 @@ def check_signatures(paths):
         except OSError:
             continue
         c = cache_get(p, st, 's')
-        if c and len(c) == 5 and now - c[3] < SIG_CACHE_DAYS * 86400:
+        if c and len(c) == 6 and now - c[3] < SIG_CACHE_DAYS * 86400:       # 5: from before 'o' told unchecked ones apart
             res[p] = (c[0], c[1], c[2], c[4])
         else:
             todo.append((p, st))
@@ -4989,7 +6462,7 @@ def check_signatures(paths):
                 continue
             res[p] = v
             if v[0] != 'UnknownError':
-                cache_put(p, st, 's', [v[0], v[1], v[2], now, v[3]], k0)
+                cache_put(p, st, 's', [v[0], v[1], v[2], now, v[3], 1], k0)
         return res
     return dict(res, **{p: v + (None,) for p, v in _ps_signatures([p for p, _ in todo]).items()})
 
@@ -5025,13 +6498,15 @@ WINDOWS_SIGNERS = {'Microsoft Windows', 'Microsoft Windows Publisher', 'Microsof
 
 
 def apply_signature(r, st, cn, typ='', flags=None):
-    """flags: see wintrust.py ('r' revocation checked, 'm' chain ends in a Microsoft root); None = not known, which
+    """flags: see wintrust.py ('r' revocation checked, 'o' accepted though it could not be, 'm' chain ends in a
+    Microsoft root); None = not known, which
     is treated as checked (the PowerShell fallback, which has no way to tell)."""
     r['sig_status'], r['signer'] = st, cn
     prog = r['kind'] in ('pe', 'ole')
     if st == 'Valid':
         r['signed_valid'] = True
-        revoc_ok = flags is None or 'r' in flags
+        part = flags is not None and 'o' in flags
+        revoc_ok = flags is None or 'r' in flags or part
         # The name on a certificate is whatever its issuer wrote. For Microsoft's names the chain must also end in a
         # Microsoft root, which Windows checks by the root's key and no added root certificate can imitate.
         ms_name = (cn or '').lower().startswith('microsoft')
@@ -5048,12 +6523,13 @@ def apply_signature(r, st, cn, typ='', flags=None):
             r['reasons'] = [x for x in r['reasons'] if not x[1].startswith(SYSTEM_IMPOSTER)]
         r['details']['signed by'] = cn + (' (Windows catalog)' if typ == 'Catalog' else '')
         r['trusted_signer'] = trust and trusted_signer(cn)
-        r['sig_discount'] = trust
+        r['sig_discount'] = 'part' if trust and part else trust
         if trust:
-            add(r, -25 if r['trusted_signer'] else -15, f'digitally signed by {cn}')
-        elif not revoc_ok:
+            add(r, -(20 if part else 25) if r['trusted_signer'] else -(8 if part else 15), f'digitally signed by {cn}')
+        if part or not revoc_ok:
             # Valid as far as this PC can tell, but no revocation list for it is cached here, so a certificate
-            # that was stolen and has since been withdrawn would look the same. Shown, but it lowers nothing.
+            # that was stolen and has since been withdrawn would look the same. When Windows itself accepts that
+            # (nearly half of all signed programs), it lowers the score less; when it does not, nothing.
             r['details']['signed by'] += ' - could not check whether this certificate has been withdrawn'
 
     elif st == 'HashMismatch':
@@ -5066,10 +6542,10 @@ def apply_signature(r, st, cn, typ='', flags=None):
             add(r, 10, 'downloaded from the internet without a digital signature')
     comp = (r.get('company') or '').lower()
     if comp and st != 'Valid' and not r.get('no_code'):
-        for b in ('microsoft', 'google', 'nvidia', 'adobe', 'apple', 'intel', 'valve', 'discord', 'mozilla', 'g.skill'):
-            if b in comp:
-                add(r, 25, f'claims to be made by "{r["company"]}" but has no valid signature')
-                break
+        # The short names only as a word of their own: "Intelligent Systems" and "Pineapple Studios" are other makers.
+        if any(b in comp for b in ('microsoft', 'google', 'nvidia', 'mozilla', 'g.skill')) or \
+                re.search(r'(?<![^\W\d_])(?:adobe|apple|intel|valve|discord)(?![^\W\d_])', comp):
+            add(r, 25, f'claims to be made by "{r["company"]}" but has no valid signature')
 
 
 def find_mpcmdrun():
@@ -5084,6 +6560,27 @@ def find_mpcmdrun():
 
 
 DEFENDER_CACHE_HOURS = 24
+SMALL_SCAN = 5                              # Defender is asked about every risky kind of file in a scan of this many
+DEFENDER_FAILS = 3                          # so many failures in a row: it is switched off (another antivirus) or broken
+
+
+def ask_defender(r, settings, total):
+    """Is this a file that Defender is asked about as well?"""
+    risky_kind = r['kind'] not in ('other', 'empty', 'cloud', '?')
+    # A file named like a program whose content Ellis does not recognise as one has had none of the program
+    # checks. It is rare in a folder of ordinary files, so Defender is asked about it without further reason.
+    odd_program = r['kind'] == 'other' and ext_of(r['path']) in EXEC
+    return bool(settings.get('defender', True) and not r['error'] and
+                (odd_program or risky_kind and (r['score'] >= 20 or r['downloaded'] or (total or 99) <= SMALL_SCAN)))
+
+
+def defender_said_clean(path, hours):
+    """Did Defender find nothing in this file, as it is now, in the last so many hours?"""
+    try:
+        c = cache_get(path, os.stat(path), 'd')
+    except OSError:
+        return False
+    return bool(c and len(c) == 2 and c[0] == 'clean' and time.time() - c[1] < hours * 3600)
 
 
 def defender_scan_cached(path):
@@ -5093,8 +6590,7 @@ def defender_scan_cached(path):
         st = os.stat(path)
     except OSError:
         return defender_scan(path)
-    c = cache_get(path, st, 'd')
-    if c and len(c) == 2 and c[0] == 'clean' and time.time() - c[1] < DEFENDER_CACHE_HOURS * 3600:
+    if defender_said_clean(path, DEFENDER_CACHE_HOURS):
         return ('clean', [])
     k0 = _cache_key(st, path)
     status, names = defender_scan(path)
@@ -5108,8 +6604,9 @@ def defender_scan(path):
     if not exe:
         return ('error', ['Defender command-line tool not found'])
     try:
+        # It writes UTF-8 whatever the system's language. A byte that cannot be read must not cost the whole answer.
         p = subprocess.run([exe, '-Scan', '-ScanType', '3', '-File', path, '-DisableRemediation'],
-                           capture_output=True, text=True, timeout=900, creationflags=NOWIN)
+                           capture_output=True, encoding='utf-8', errors='replace', timeout=900, creationflags=NOWIN)
     except Exception as e:
         return ('error', [str(e)[:100]])
     return defender_answer(p.returncode, (p.stdout or '') + (p.stderr or ''))
@@ -5148,23 +6645,41 @@ def _no_answer(r, who, status):
                          f'no answer (error {status})' if status else 'could not be reached')
 
 
+def _circl_doubt(j):
+    """Why a CIRCL record does not vouch for its file, or ''. CIRCL also lists files that others reported as malware,
+    and gives every record a trust value from 0 to 100, where 50 is neutral."""
+    if j.get('KnownMalicious'):
+        return 'also listed there as malicious'
+    try:
+        low = 'hashlookup:trust' in j and not float(j['hashlookup:trust']) >= 50
+    except (TypeError, ValueError):
+        low = False
+    return 'with low trust' if low else ''
+
+
 def online_checks(r, settings):
     """Sends only the file's hashes, never the file."""
     if not r['sha256']:
         return
     st, j = http_json(f'https://hashlookup.circl.lu/lookup/sha256/{r["sha256"]}')
-    if st == 200 and j:
+    if st == 200 and j and isinstance(j, dict):
         src = j.get('ProductName') or j.get('FileName') or 'public software database'
+        doubt = _circl_doubt(j)
         # "Known" is not "safe": the database also lists remote-control and password tools. It never offsets a
         # definite finding.
-        if not any(h and p > 0 for p, t, h in r['reasons']):
+        if doubt:
+            r['details']['CIRCL hashlookup'] = f'listed ({str(src)[:60]}), but {doubt}: this does not lower the risk'
+        elif not any(h and p > 0 for p, t, h in r['reasons']):
             add(r, -15, f'known file (CIRCL hashlookup: {str(src)[:60]})')
         else:
             r['details']['CIRCL hashlookup'] = f'listed ({str(src)[:60]})'
 
     try:
-        p = subprocess.run([V.sys_exe('nslookup.exe'), '-type=TXT', f'{r["md5"]}.malware.hash.cymru.com'], capture_output=True,
-                           text=True, timeout=10, creationflags=NOWIN)
+        # The final dot makes this the full name. Without it, nslookup first asks for the name with this network's own
+        # domain added, and so shows the fingerprint to that domain's servers. nslookup's own words are in the system's
+        # language and old character set; only the plain digits of the answer are read.
+        p = subprocess.run([V.sys_exe('nslookup.exe'), '-type=TXT', f'{r["md5"]}.malware.hash.cymru.com.'], capture_output=True,
+                           encoding='ascii', errors='replace', timeout=10, creationflags=NOWIN)
         m = re.search(r'"(\d+) (\d+)"', p.stdout)
         if m and int(m.group(2)) >= 5:
             # This answer comes over ordinary DNS, which anyone on the network could fake. It still flags the file, but
@@ -5248,7 +6763,7 @@ def passed_over(name, path, quick):
     name = name.lower()
     if name in PROJECT_DIRS:
         return quick
-    return name in FULL_SKIP_DIRS and (not IS_WINDOWS or windows_owns(path))
+    return IS_WINDOWS and name in FULL_SKIP_DIRS and windows_owns(path)      # elsewhere no such folder is Windows' own
 
 
 def starts_like_program(path):
@@ -5264,12 +6779,14 @@ def starts_like_program(path):
 LNK_MAGIC = b'L\x00\x00\x00\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00F'
 
 
-def iter_files(root, max_depth=99, only_interesting=False, skip_dirs=None, unread=None, picked=False):
+def iter_files(root, max_depth=99, only_interesting=False, skip_dirs=None, unread=None, picked=False, tick=None):
     """The files under root. only_interesting=True keeps the file types that can carry an attack, judged by name.
     only_interesting=BY_CONTENT (a Full scan) also keeps any other file that starts like a program or a shortcut, so
     a program named "photo.jpg" is still checked, and it skips fewer folders. unread: a list that gets every folder
-    that could not be opened. picked: the user chose this folder, so nothing in it is left out but Windows' own folders.
-    skip_dirs: names to leave out instead of the usual ones."""
+    that could not be opened, or not be listed to the end. picked: the user chose this folder, so nothing in it is left
+    out but Windows' own folders. skip_dirs: names to leave out instead of the usual ones. tick(folder): called for every
+    folder and every few files in it, also when none of them is kept (a drive full of photos); when it returns True, the
+    listing ends."""
     by_content = only_interesting == BY_CONTENT
     if os.path.isfile(root):
         yield root
@@ -5281,16 +6798,30 @@ def iter_files(root, max_depth=99, only_interesting=False, skip_dirs=None, unrea
         """Windows drops a dot or space at the end of a name unless the path is written this way; without it, such a
         file or folder is there but cannot be opened."""
         return '\\\\?\\' + p if IS_WINDOWS and p[-1:] in ' .' and p[1:3] == ':\\' else p
+
+    def missed(d):
+        if unread is not None and unread[-1:] != [d]:       # once, also when every file in it fails
+            unread.append(d)
     while stack:
         d, depth = stack.pop()
+        if tick is not None and tick(d):
+            return
         try:
             it = os.scandir(whole(d))
         except OSError:
-            if unread is not None:
-                unread.append(d)
+            missed(d)
             continue
         with it:
-            for e in it:
+            for n in itertools.count(1):
+                try:
+                    e = next(it, None)
+                except OSError:             # a damaged folder, a stick pulled out: the scan goes on with the others
+                    missed(d)
+                    break
+                if e is None:
+                    break
+                if tick is not None and n % 32 == 0 and tick(d):
+                    return
                 try:
                     if e.is_symlink():
                         continue
@@ -5315,8 +6846,10 @@ def iter_files(root, max_depth=99, only_interesting=False, skip_dirs=None, unrea
                         p = whole(e.path)
                         if st.st_size >= 64 and starts_like_program(p) or stream_hides_program(p):
                             yield p
-                except OSError:
-                    pass
+                except FileNotFoundError:
+                    pass                    # deleted a moment ago
+                except OSError:             # listed, but may not be looked at (a Linux folder without the "x" right)
+                    missed(d)
 
 
 _prevalence = None
@@ -5349,19 +6882,76 @@ def spectre_check(r):
         pass             # a bonus signal: never let it stop the scan
 
 
+def signature_wanted(r):
+    """Does a scan ask Windows about this file's signature? For a script other than .ps1 only when its reasons would get
+    it reported: Windows signs its own scripts, and looking up every .js file of a project would take too long. Not when
+    something is hidden in a stream of it: the signature does not cover that, and would take the points for it away."""
+    if r['kind'] == 'cloud':
+        return False                            # asking would fetch the whole file
+    return r['kind'] in ('pe', 'ole') or ext_of(r['path']) in ('ps1', 'msi', 'msix', 'appx') or \
+        r['kind'] == 'script' and sum(p for p, t, h in r['reasons'] if p > 0) >= 20 and \
+        not any('alternate data stream of this file' in t for p, t, h in r['reasons'] if p > 0)
+
+
+def signature_counts(r, sig):
+    """PowerShell files carry their signature inside, and one that no longer fits counts against them. For any other
+    script only Windows' own lists of its files (catalogs) are used, because those cover every byte of the file."""
+    return r['kind'] != 'script' or ext_of(r['path']) in ('ps1', 'psm1', 'psd1') or sig[0] == 'Valid' and sig[2] == 'Catalog'
+
+
 def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40):
     """Yields finished results. `files` is any iterable of paths."""
     batch_items = []
     done = 0
     gen = verdict_gen(settings)
-    stats, keys = {}, {}
+    stats, keys, tool, fails = {}, {}, [], [0]
+
+    def still_to_ask(r):
+        """A remembered result says what Ellis itself found. Was Defender asked as well, as this scan would? In a small
+        scan its answer counts for a day. In a large one any answer since the last weekly check will do, because every
+        question starts a program; but a file it never answered for is asked about again."""
+        if not ask_defender(r, settings, total) or \
+                defender_said_clean(r['path'], DEFENDER_CACHE_HOURS if (total or 99) <= SMALL_SCAN else 7 * 24):
+            return False
+        if fails[0] >= DEFENDER_FAILS:          # not one more useless question for each of thousands of files
+            r['details']['Microsoft Defender'] = 'not asked: it did not answer for other files in this scan'
+            return False
+        if not tool:
+            tool.append(find_mpcmdrun())
+        return bool(tool[0])                    # a PC without Defender's tool: nobody to ask
+
+    def stopped(r):
+        """True after Stop. Each question can take minutes, so none is started any more, and the result says so. No
+        points for it, unlike incomplete(): pressing Stop must not make a file look worse."""
+        if not (cancel and cancel.is_set()):
+            return False
+        r['incomplete'] = True                  # so it does not read "No threats found" and is not remembered
+        r['details']['scan stopped'] = 'before Microsoft Defender or an online service was asked about this file'
+        return True
+
+    def defender_step(r):
+        if not defender_said_clean(r['path'], DEFENDER_CACHE_HOURS) and stopped(r):
+            return
+        status, names = defender_scan_cached(r['path'])
+        fails[0] = fails[0] + 1 if status == 'error' else 0
+        r['details']['Microsoft Defender'] = {'threat': 'DETECTED ' + ', '.join(names), 'clean': 'nothing found',
+                                              'error': 'could not run (' + (names[0] if names else '') + ')'}[status]
+        if status == 'threat':
+            r['known_malware'] = True
+            add(r, 90, 'Microsoft Defender identifies it as ' + ', '.join(names), True)
 
     def flush(items):
         fresh = [r for r in items if not r.get('_cached')]
-        sig_paths = [r['path'] for r in fresh if r['kind'] in ('pe', 'ole') or ext_of(r['path']) in ('ps1', 'msi', 'msix', 'appx')]
+        sig_paths = [r['path'] for r in fresh if signature_wanted(r)]
         sigs = check_signatures(sig_paths) if sig_paths else {}
         for r in items:
             if r.pop('_cached', False):
+                if still_to_ask(r):
+                    defender_step(r)
+                    if r['known_malware']:      # (else the score stays: not all of its reasons were remembered)
+                        finalize(r)
+                    elif r['incomplete']:
+                        r['verdict'] = 'Could not fully scan'
                 apply_allow(r)
                 continue
             # The content was read a moment ago and the signature is checked by path afterwards. Both must be about
@@ -5376,29 +6966,31 @@ def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40
                     same = False
             if not same:
                 incomplete(r, 'this file changed while it was being checked - scan it again')
-            elif r['path'] in sigs:
+            elif r['path'] in sigs and signature_counts(r, sigs[r['path']]):
                 apply_signature(r, *sigs[r['path']])
             if settings.get('prevalence'):
                 spectre_check(r)
             finalize(r)
-            risky_kind = r['kind'] not in ('other', 'empty', 'cloud', '?')
-            # A file named like a program whose content Ellis does not recognise as one has had none of the program
-            # checks. It is rare in a folder of ordinary files, so Defender is asked about it without further reason.
-            odd_program = r['kind'] == 'other' and ext_of(r['path']) in EXEC
-            if settings.get('defender', True) and not r['error'] and \
-                    (odd_program or risky_kind and (r['score'] >= 20 or r['downloaded'] or (total or 99) <= 5)):
-                status, names = defender_scan_cached(r['path'])
-                r['details']['Microsoft Defender'] = {'threat': 'DETECTED ' + ', '.join(names), 'clean': 'nothing found',
-                                                      'error': 'could not run (' + (names[0] if names else '') + ')'}[status]
-                if status == 'threat':
-                    r['known_malware'] = True
-                    add(r, 90, 'Microsoft Defender identifies it as ' + ', '.join(names), True)
-            if settings.get('online') and risky_kind and r['sha256']:
+            if ask_defender(r, settings, total):
+                defender_step(r)
+            if settings.get('online') and r['kind'] not in ('other', 'empty', 'cloud', '?') and r['sha256'] and not stopped(r):
                 online_checks(r, settings)
             finalize(r)
             apply_allow(r)
             remember_clean(r, stats.pop(r['path'], None), gen, k0)
         return items
+
+    def not_finished(r, st, ctx):
+        """The check of this file broke off. Its fingerprint was worked out before that: for the allow list, and to say
+        so when it is a known malware sample."""
+        try:
+            hs = ctx.get('hashes') or st is not None and cache_get(r['path'], st, 'h')
+            if hs and len(hs) == 3:
+                r['sha256'], r['sha1'], r['md5'] = hs
+            ioc_checks(r, r['path'])
+        except Exception:
+            pass                                # still short of memory, or the lists were what failed: the result says
+                                                # "Could not fully scan" as it is, and the scan goes on
 
     for p in files:
         if cancel and cancel.is_set():
@@ -5414,14 +7006,14 @@ def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40
                 keys[p] = _cache_key(st, p) if st is not None else None
                 r = analyze_file(p, ctx)
         except (RecursionError, MemoryError) as e:
-            r = new_result(p)                   # nested or expanded so far the scanner ran out: never "low risk"
+            r = file_result(p)                  # nested or expanded so far the scanner ran out: never "low risk"
             r['error'], r['crashed'] = f'scanner error: {e.__class__.__name__}', True
             bomb(r, 'nests or expands so far that the scanner had to stop')
+            not_finished(r, st, ctx)
         except Exception as e:
-            r = new_result(p)
+            r = file_result(p)
             scanner_failed(r, e)
-            if st is not None:                      # (worked out before the check began, for the allow list)
-                r['sha256'], r['sha1'], r['md5'] = cache_get(p, st, 'h') or ('', '', '')
+            not_finished(r, st, ctx)
         batch_items.append(r)
         done += 1
         if progress:
@@ -5469,16 +7061,82 @@ LINK_DANGEROUS_EXT = ('exe', 'scr', 'msi', 'msix', 'bat', 'cmd', 'ps1', 'vbs', '
                       'iso', 'img', 'vhd', 'zip', 'rar', '7z', 'jar', 'apk', 'dll', 'cpl', 'reg', 'url', 'appx')
 
 
+# Letters of other alphabets that look like plain Latin ones: Cyrillic, Greek, Armenian.
+LATIN_TWINS = set('асԁеһіјӏорԛѕԝхуҽпгѵѡԍ' 'αικνρτυωηοϲϳ' 'օոսհցգզքյ')
+_LATIN_BASE = str.maketrans({'ı': 'i', 'ł': 'l', 'ø': 'o', 'đ': 'd', 'ð': 'd', 'ħ': 'h', 'ŧ': 't', 'ŋ': 'n', 'ĸ': 'k', 'ß': 'ss', 'æ': 'ae', 'œ': 'oe'})
+_EAST_ASIAN = {'CJK', 'IDEOGRAPHIC', 'HIRAGANA', 'KATAKANA', 'HANGUL', 'BOPOMOFO'}
+_OTHER_SCRIPTS = {'CYRILLIC', 'GREEK', 'ARMENIAN', 'ARABIC', 'HEBREW', 'THAI', 'LAO', 'KHMER', 'MYANMAR', 'DEVANAGARI', 'BENGALI',
+                  'TAMIL', 'TELUGU', 'KANNADA', 'MALAYALAM', 'GUJARATI', 'GURMUKHI', 'SINHALA', 'GEORGIAN', 'ETHIOPIC'}
+
+
+def _passes_for_another(label, own_ending, vietnam=False):
+    """Can this part of an address (with letters outside plain ASCII) pass for another name? Names in one alphabet, and
+    ordinary accented ones (münchen), are what such letters are there for. A mix of alphabets, a word made only of letters
+    that look like Latin ones, or a known brand with accents is a trick. own_ending: the address ends in letters of
+    another alphabet too, as in Russian or Greek national addresses. vietnam: it ends in .vn, where letters with two marks or
+    a dot below are everyday spelling."""
+    label = label.replace('l·l', 'll')              # Catalan
+    scripts = set()
+    for c in label:
+        if c.isascii():
+            scripts.update({'LATIN'} if c.isalpha() else ())
+        elif unicodedata.category(c)[0] in 'LN':
+            name = unicodedata.name(c, '?').replace('EXTENDED ARABIC', 'ARABIC')
+            scripts.add(re.split('[ -]', name)[0])
+        elif unicodedata.category(c)[0] != 'M' and c != '・':
+            return True                             # a sign that can pass for a dot, a slash or a hyphen
+    if scripts & _EAST_ASIAN:
+        return bool(scripts - _EAST_ASIAN - {'LATIN'})
+    if '・' in label:
+        return True
+    if scripts == {'LATIN'}:
+        if any(not (c < '\u0180' or c in 'șț' or vietnam and (c in 'ơư' or '\u1ea0' <= c <= '\u1ef9'))
+               for c in unicodedata.normalize('NFC', label)):
+            return True                             # dots below, phonetic letters and the like
+        parts = [''.join(c for c in unicodedata.normalize('NFKD', p) if not unicodedata.combining(c)).translate(_LATIN_BASE)
+                 for p in label.split('-') if not p.isascii()]
+        flat = [p.replace('l', 'i') for p in parts]                     # a dotless i passes for both
+        names = [b.replace('-', '').replace('l', 'i') for b in BRANDS]
+        return any(n == p or len(n) >= 6 and n in p for p in flat for n in names)
+    if len(scripts) != 1 or not scripts <= _OTHER_SCRIPTS:
+        return True
+    return not own_ending and all(c in LATIN_TWINS or c.isascii() for c in label)
+
+
+def foreign_letters(host):
+    """(can it pass for another name, the name as it is shown) for a host name with xn-- parts, else None."""
+    labels = host.split('.')
+    if not any(x.startswith('xn--') for x in labels):
+        return None
+    shown, odd = [], False
+    for x in labels:
+        s = x
+        try:
+            if x.startswith('xn--') and len(x) <= 63:
+                s = x[4:].encode('ascii').decode('punycode')
+        except ValueError:                          # not a real one
+            odd = True
+        if not s.isprintable():                     # a hidden sign could turn round or break up the line it is shown in
+            s, odd = x, True
+        shown.append(s)
+    own = not shown[-1].isascii()
+    odd = odd or any(_passes_for_another(x, own, shown[-1] == 'vn') for x in shown[:-1] if not x.isascii()) or \
+        any(x.startswith('xn--') and s.isascii() for x, s in zip(labels, shown))        # nothing foreign in it: made up
+    return odd, '.'.join(shown)
+
+
 def check_link(url):
     """Judges a web address without visiting it or sending it anywhere."""
     url = (url or '').strip().strip('<>"\'')
     if not url or len(url) > 4096:
         return {'ok': False, 'error': 'Paste a web address to check.'}
-    if not re.match(r'(?i)^[a-z][a-z0-9+.-]*://', url):
+    hidden = re.match(r'(?i)(?>(?:https?:)?[\\/]*)[^\\/?#]+\\[\\/]*([^\\/?#]*)', url)
+    if not re.match(r'(?i)^(?:[a-z][a-z0-9+.-]*://|https?:[\\/]{2})', url):
         url = 'http://' + url
+    url = browser_address(url)
     try:
         parts = urllib.parse.urlsplit(url)
-        host = (parts.hostname or '').lower()
+        host = site_name(parts.hostname or '')
     except ValueError:
         host = ''
     if not host or '.' not in host and not re.fullmatch(r'[\d.]+', host):
@@ -5489,12 +7147,13 @@ def check_link(url):
         add(r, 20, f'uses "{parts.scheme}:", not a normal web link')
     if '@' in parts.netloc:
         add(r, 30, 'hides the real address after an "@" (the part before it is ignored)', True)
-    if any(lbl.startswith('xn--') for lbl in host.split('.')):
-        try:
-            shown = host.encode('ascii').decode('idna')
-        except Exception:
-            shown = host
-        add(r, 25, f'uses look-alike letters from other alphabets ("{shown}")')
+    if hidden and ('@' in hidden.group(1) or re.match(r'\.[^.]+\.', hidden.group(1))):
+        add(r, 30, f'hides the real address with a backslash (browsers open {host} and ignore the name after it)', True)
+    foreign = foreign_letters(host)
+    if foreign and foreign[0]:
+        add(r, 25, f'uses look-alike letters from other alphabets ("{foreign[1]}")')
+    elif foreign:
+        add(r, 3, f'has letters that plain English does not use ("{foreign[1]}"): check that it is exactly the name you expect')
     if host in SHORTENERS:
         add(r, 8, 'is a short link: the real destination is hidden until you open it')
     if host.count('.') >= 4:

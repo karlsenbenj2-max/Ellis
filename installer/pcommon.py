@@ -382,6 +382,29 @@ def installed_version(folder):
     return '?'
 
 
+def is_newer(installed):
+    """True when an installed version is newer than the one this Setup carries (an unknown one is not)."""
+    try:
+        return tuple(map(int, installed.split('.'))) > tuple(map(int, VERSION.split('.')))
+    except (AttributeError, ValueError):
+        return False
+
+
+def other_install(folder):
+    """The folder of the Ellis in the Apps entry when it is not the one about to be installed into, or None. There is one
+    Apps entry, so a second copy would leave the first with no way to remove it: Setup moves Ellis instead."""
+    import uninstall
+    loc = (read_uninstall_entry() or {}).get('InstallLocation')
+    try:
+        if not loc or norm(loc) == norm(folder) or uninstall.refuse_reason(loc) or is_inside(folder, loc) or is_inside(loc, folder):
+            return None
+        if is_inside(sys.executable, loc) or (os.path.isdir(folder) and os.path.samefile(folder, loc)):
+            return None
+        return os.path.normpath(os.path.abspath(loc))
+    except (OSError, ValueError, TypeError):
+        return None
+
+
 # ----------------------------------------------------------------------------- registry (HKCU only)
 def old_install_folder():
     """Folder of this app installed under its previous name, or None. Only trusted when that folder still holds

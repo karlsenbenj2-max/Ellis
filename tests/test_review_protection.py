@@ -211,7 +211,7 @@ class Gatekeeper(GateBase):
         self.assertEqual(len(GK.allowed_list()), 1)                 # a list from before sealing is taken as it is
         with open(GK.STATE_FILE + '.seal', 'w') as f:
             f.write('0' * 64)
-        with mock.patch.object(GK.seal, 'check', lambda p: GK.seal.CHANGED):
+        with mock.patch.object(GK.seal, 'check', lambda p, wait=0: GK.seal.CHANGED):
             self.assertEqual(GK.allowed_list(), [])
 
 

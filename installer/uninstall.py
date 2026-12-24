@@ -111,6 +111,33 @@ def quarantine_count():
         return 0
 
 
+def data_dir_problem(dd):
+    """Why nothing may be deleted in the data folder, or ''."""
+    if not os.path.isdir(dd):
+        return ''
+    if os.path.islink(dd) or _is_junction(dd):
+        return (f'{dd} is a link to another folder, and the uninstaller never deletes through a link. Your settings, logs and '
+                "saved copies are still there: delete that folder yourself if you don't want to keep them.")
+    if C.norm(dd) != C.norm(os.path.join(C.local_appdata(), C.APP_NAME)):
+        return (f'{dd} is not the usual Ellis data folder, so nothing in it was touched. '
+                "Delete it yourself if you don't want to keep it.")
+    return ''
+
+
+def deleted_text(dd):
+    """'Deleted.', or what is still in the data folder."""
+    if not os.path.isdir(dd):
+        return 'Deleted.'
+    try:
+        left = os.listdir(dd)
+    except OSError:
+        return f'Deleted as far as Ellis could, but it could not check what is left in {dd}.'
+    if not left:
+        return 'Deleted.'
+    return (f'Deleted, except what is left in {dd}: ' + ', '.join(left[:6])
+            + (f' and {len(left) - 6} more.' if len(left) > 6 else '.'))
+
+
 def undo_hardening(folder):
     """Runs the undo as administrator from memory: no script file that another program could swap before the
     prompt is accepted. Returns 0 when it finished, 1223 when the prompt was declined."""
@@ -121,6 +148,18 @@ def undo_hardening(folder):
     if state == 'done':
         H.retire_legacy_backup(folder)              # as the user: the elevated script never touches this folder
     return 1223 if state == 'cancelled' else val if state == 'done' else -1
+
+
+def undo_text(rc):
+    """What became of the undo, in words. 1223 is Windows' code for a prompt that was declined."""
+    how = (' Your earlier settings are still saved in Windows: install Ellis again and choose Undo on the '
+           'Harden Windows page.')
+    if rc == 0:
+        return 'Undone. Restart the PC to finish.'
+    if rc == 1223:
+        return 'Not undone: Windows permission was not given.' + how
+    return ('Not undone, or only in part: the undo did not finish'
+            + (f' (code {rc}).' if isinstance(rc, int) and rc > 0 else '.') + how)
 
 
 # ----------------------------------------------------------------------------- removal
@@ -198,7 +237,7 @@ class Uninstaller:
             self.p.update(state='running', error='', tasks=[{'key': k, 'label': l, 'state': 'wait'} for k, l in tasks])
         C.log('uninstall', f, dict(delete_data=delete_data, delete_quarantine=delete_quarantine, undo=do_undo,
                                    files_only=self.files_only))
-        summary, lead = [], 'Thanks for trying it.'
+        summary, lead, stuck, rc = [], 'Thanks for trying it.', [], None
         try:
             why = refuse_reason(f)
             if why:
@@ -231,9 +270,13 @@ class Uninstaller:
                 freed, stuck = release_gatekeeper()
                 C.log('gatekeeper: files allowed to run again', freed, 'not released', stuck)
                 if freed or stuck:
-                    summary.append(('Gatekeeper', f'{freed} file(s) it had stopped from running can be started again.'
-                                    + (f' {len(stuck)} could not be released: ' + '; '.join(stuck[:3]) if stuck else '')))
-                self.task('trip', 'bad' if left else 'ok')
+                    kept = os.path.join(C.data_dir(), 'gatekeeper.json')
+                    summary.append(('Gatekeeper', ' '.join(
+                        ([f'{freed} file(s) it had stopped from running can be started again.'] if freed else [])
+                        + ([f'{len(stuck)} could not be released: ' + '; '.join(stuck[:3]) + '.',
+                            f'The list is kept in {kept}: install Ellis again and unblock them on the Blocked programs page.']
+                           if stuck else []))))
+                self.task('trip', 'bad' if left or stuck else 'ok')
 
                 self.task('lnk', 'run')
                 removed = C.remove_shortcuts_if_ours(f, [C.start_menu_lnk(), C.desktop_lnk()])
@@ -262,27 +305,34 @@ class Uninstaller:
                 self.task('reg', 'ok' if registered else 'skip')
 
                 keep_hard = bool(hard) and not undone
+                dd = C.data_dir()
+                had_data, why_not = os.path.isdir(dd), data_dir_problem(dd)
                 if delete_data or delete_quarantine:
                     self.task('data', 'run')
-                    self._remove_data(delete_data, delete_quarantine, keep_hard)
-                    self.task('data', 'ok')
-                dd = C.data_dir()
+                    failed, links = self._remove_data(delete_data, delete_quarantine, keep_hard, keep_gate=bool(stuck))
+                    self.task('data', 'bad' if failed or links or why_not else 'ok')
+                    if why_not:
+                        summary.append(('Not deleted', why_not))
+                    if links:
+                        summary.append(('Not deleted', '; '.join(links) + ". Delete that yourself if you don't want to keep it."))
+                    if failed:
+                        summary.append(('Not deleted', ', '.join(failed[:6])
+                                        + (f' and {len(failed) - 6} more' if len(failed) > 6 else '')
+                                        + ' (in use, or access was denied).'))
+                if delete_data and had_data and not why_not:
+                    summary.append(('Your data', deleted_text(dd) + ' The setup and uninstall logs stay in your Temp folder.'))
                 if os.path.isdir(dd):
-                    if delete_data:
-                        summary.append(('Your data', 'Deleted' + (', except what is listed below.' if os.listdir(dd) else '.')
-                                        + ' The setup and uninstall logs stay in your Temp folder.'))
-                    else:
+                    if not delete_data:
                         summary.append(('Your data', f'Kept in {dd}'))
                     qn = quarantine_count()
                     if qn:
                         summary.append(('Quarantine', f'Kept, {qn} file(s). They are scrambled and harmless.'))
                 if hard:
-                    if undone:
-                        summary.append(('Hardening', 'Undone. Restart the PC to finish.'))
-                    elif do_undo:
-                        summary.append(('Hardening', f'Not undone (Windows permission was not given). Still in place; the undo script is kept in {hard["folder"]}.'))
+                    if do_undo:
+                        summary.append(('Hardening', undo_text(rc)))
                     else:
-                        summary.append(('Hardening', f'Still in place. The undo script is kept in {hard["folder"]}.'))
+                        summary.append(('Hardening', 'Still in place. Your earlier settings are saved in Windows: to put them '
+                                        'back later, install Ellis again and choose Undo on the Harden Windows page.'))
             with self.lock:
                 self.p.update(state='done', summary=summary, lead=lead)
             C.log('done', summary)
@@ -336,31 +386,50 @@ class Uninstaller:
             C.log('left in install folder (not ours):', left)
             return left
 
-    def _remove_data(self, delete_data, delete_quarantine, keep_hard):
-        dd = C.data_dir()
-        if not os.path.isdir(dd) or os.path.islink(dd) or _is_junction(dd):
-            return
-        if C.norm(dd) != C.norm(os.path.join(C.local_appdata(), C.APP_NAME)):
-            return
+    def _remove_data(self, delete_data, delete_quarantine, keep_hard, keep_gate=False):
+        """Returns the names of what could not be deleted, and the links whose own files stay elsewhere."""
+        dd, failed, links = C.data_dir(), [], []
+        if not os.path.isdir(dd) or data_dir_problem(dd):
+            return failed, links
         for entry in os.listdir(dd):
             p = os.path.join(dd, entry)
             low = entry.lower()
             if low == 'quarantine':
                 if not delete_quarantine:
+                    # the empty folder that stays after the last file was restored; never recursive: one with files stays
+                    if not os.path.islink(p) and not _is_junction(p):
+                        try:
+                            os.rmdir(p)
+                        except OSError:
+                            pass
                     continue
             elif low == 'hardening':
                 if keep_hard or not delete_data:
                     continue
+            elif low.startswith('gatekeeper.json') and keep_gate:
+                continue
             elif not delete_data:
                 continue
-            if os.path.isdir(p) and not os.path.islink(p) and not _is_junction(p):
-                _rm_tree(p, tries=4)
+            link = os.path.islink(p) or _is_junction(p)
+            target = os.path.realpath(p) if link else ''
+            if link and os.path.isdir(p):               # the link itself, never what it points to
+                try:
+                    os.rmdir(p)
+                    gone = True
+                except OSError:
+                    gone = False
             else:
-                _rm_file(p, tries=4)
+                gone = _rm_tree(p, tries=4) if os.path.isdir(p) else _rm_file(p, tries=4)
+            if not gone:
+                failed.append(entry)
+                C.log('could not delete', p)
+            elif target and os.path.exists(target):
+                links.append(f'{entry} was a link; what it pointed to is still in {target}')
         try:
             os.rmdir(dd)
         except OSError:
             pass
+        return failed, links
 
 
 # ----------------------------------------------------------------------------- relaunch from %TEMP%

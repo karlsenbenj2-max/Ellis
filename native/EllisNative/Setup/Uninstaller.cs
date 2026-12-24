@@ -211,19 +211,22 @@ public sealed class Uninstaller
                 Task("reg", registered ? "ok" : "skip");
 
                 bool keepHard = hard != null && !undone;
+                var dd = Inst.DataDirPath;
+                bool hadData = Directory.Exists(dd);
                 if (deleteData || deleteQuarantine)
                 {
                     Task("data", "run");
-                    var kept = RemoveData(deleteData, deleteQuarantine, keepHard, gateLeft);
-                    Task("data", kept.Count > 0 ? "bad" : "ok");
+                    var (kept, links, whyNot) = RemoveData(deleteData, deleteQuarantine, keepHard, gateLeft);
+                    Task("data", kept.Count > 0 || links.Count > 0 || whyNot != "" ? "bad" : "ok");
+                    if (whyNot != "") summary.Add(("Not deleted", whyNot));
+                    if (links.Count > 0) summary.Add(("Not deleted", string.Join("; ", links) + ". Delete that yourself if you don't want to keep it."));
                     if (kept.Count > 0) summary.Add(("Not deleted", string.Join(", ", kept.Take(6)) + (kept.Count > 6 ? $" and {kept.Count - 6} more" : "") + " (in use, or access was denied)."));
                 }
                 else RemoveEngines();
-                var dd = Inst.DataDirPath;
+                if (deleteData && hadData && OwnDataDirProblem() == "") summary.Add(("Your data", Deleted(dd) + " The setup and uninstall logs stay in your Temp folder."));
                 if (Directory.Exists(dd))
                 {
-                    if (deleteData) summary.Add(("Your data", "Deleted" + (Directory.EnumerateFileSystemEntries(dd).Any() ? ", except what is listed below." : ".") + " The setup and uninstall logs stay in your Temp folder."));
-                    else summary.Add(("Your data", $"Kept in {dd}"));
+                    if (!deleteData) summary.Add(("Your data", $"Kept in {dd}"));
                     int qn = QuarantineCount();
                     if (qn > 0) summary.Add(("Quarantine", $"Kept, {qn} file(s). They are scrambled so they can't run by accident."));
                 }
@@ -343,11 +346,27 @@ public sealed class Uninstaller
 
     /// <summary>The data folder, when it is one this may delete in: only the real %LOCALAPPDATA%\Ellis, or the test data
     /// folder a sandboxed run was given.</summary>
-    static string? OwnDataDir()
+    static string? OwnDataDir() => Directory.Exists(Inst.DataDirPath) && OwnDataDirProblem() == "" ? Inst.DataDirPath : null;
+
+    /// <summary>Why nothing may be deleted in the data folder, or "".</summary>
+    static string OwnDataDirProblem()
     {
         var dd = Inst.DataDirPath;
-        if (!Directory.Exists(dd) || Inst.IsLinkOrJunction(dd)) return null;
-        return Inst.Norm(dd) == Inst.Norm(Inst.RealDataDir) || Inst.Sandbox != null ? dd : null;
+        if (!Directory.Exists(dd)) return "";
+        if (Inst.IsLinkOrJunction(dd)) return $"{dd} is a link to another folder, and the uninstaller never deletes through a link. Your settings, logs and saved copies are still there: delete that folder yourself if you don't want to keep them.";
+        if (Inst.Norm(dd) != Inst.Norm(Inst.RealDataDir) && Inst.Sandbox == null) return $"{dd} is not the usual Ellis data folder, so nothing in it was touched. Delete it yourself if you don't want to keep it.";
+        return "";
+    }
+
+    /// <summary>"Deleted.", or what is still in the data folder.</summary>
+    static string Deleted(string dd)
+    {
+        if (!Directory.Exists(dd)) return "Deleted.";
+        List<string> left;
+        try { left = Directory.EnumerateFileSystemEntries(dd).Select(p => System.IO.Path.GetFileName(p)).ToList(); }
+        catch (Exception e) { Inst.Log("could not look into", dd, e.Message); return $"Deleted as far as Ellis could, but it could not check what is left in {dd}."; }
+        if (left.Count == 0) return "Deleted.";
+        return $"Deleted, except what is left in {dd}: " + string.Join(", ", left.Take(6)) + (left.Count > 6 ? $" and {left.Count - 6} more." : ".");
     }
 
     /// <summary>The unpacked engine is program, not data (some 100 MB): it goes also when the data is kept.</summary>
@@ -360,25 +379,49 @@ public sealed class Uninstaller
         foreach (var d in Directory.GetDirectories(native, "engine-*")) if (!Inst.IsLinkOrJunction(d)) RmTree(d, 4);
     }
 
-    /// <summary>Returns the names of what could not be deleted.</summary>
-    static List<string> RemoveData(bool deleteData, bool deleteQuarantine, bool keepHard, bool keepGate)
+    /// <summary>Returns the names of what could not be deleted, the links whose own files stay elsewhere, and why nothing at
+    /// all was deleted (or "").</summary>
+    static (List<string> failed, List<string> links, string why) RemoveData(bool deleteData, bool deleteQuarantine, bool keepHard, bool keepGate)
     {
         var failed = new List<string>();
-        if (OwnDataDir() is not { } dd) return failed;
+        var links = new List<string>();
+        if (OwnDataDir() is not { } dd) return (failed, links, OwnDataDirProblem());
         Inst.EndEngines(dd);
         foreach (var p in Directory.EnumerateFileSystemEntries(dd).ToList())
         {
             var low = System.IO.Path.GetFileName(p).ToLowerInvariant();
-            if (low == "quarantine") { if (!deleteQuarantine) continue; }
+            if (low == "quarantine")
+            {
+                if (!deleteQuarantine)
+                {
+                    // the empty folder that stays after the last file was restored; never recursive: one with files in it stays
+                    if (!Inst.IsLinkOrJunction(p)) try { Directory.Delete(p, false); } catch { }
+                    continue;
+                }
+            }
             else if (low == "hardening") { if (keepHard || !deleteData) continue; }
             else if (low.StartsWith("gatekeeper.json", StringComparison.Ordinal) && keepGate) continue;
             else if (!deleteData) continue;
-            bool gone = Inst.IsLinkOrJunction(p) ? RmLink(p) : Directory.Exists(p) ? RmTree(p, 4) : RmFile(p, 4);
+            bool link = Inst.IsLinkOrJunction(p);
+            var target = link ? LinkTarget(p) : null;
+            bool gone = link ? RmLink(p) : Directory.Exists(p) ? RmTree(p, 4) : RmFile(p, 4);
             if (!gone) { failed.Add(System.IO.Path.GetFileName(p)); Inst.Log("could not delete", p); }
+            else if (target != null) links.Add($"{System.IO.Path.GetFileName(p)} was a link; what it pointed to is still in {target}");
         }
         if (!deleteData) RemoveEngines();
         try { Directory.Delete(dd); } catch { }
-        return failed;
+        return (failed, links, "");
+    }
+
+    /// <summary>Where a link leads, when something is there.</summary>
+    static string? LinkTarget(string p)
+    {
+        try
+        {
+            FileSystemInfo fi = Directory.Exists(p) ? new DirectoryInfo(p) : new FileInfo(p);
+            return fi.ResolveLinkTarget(true) is { Exists: true } t ? t.FullName : null;
+        }
+        catch { return null; }
     }
 
     // ------------------------------------------------------------------ running from %TEMP%

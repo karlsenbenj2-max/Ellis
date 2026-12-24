@@ -90,6 +90,7 @@ public sealed class CheckView : ViewBase
                 new ScCol("title", "Finding", star: 1) { Sort = f => J.Str(f, "title"), Render = f => ScCell.Text(J.Str(f, "title"), tip: J.Str(f, "title")) },
             },
             "risk", -1);
+        _grid.RowGone = f => J.Bool(f, "quarantined");
         _grid.Filter = f => _showOk || Fmt.Rank(J.Str(f, "level")) >= 2;
         _grid.Note = () =>
         {
@@ -239,14 +240,15 @@ public sealed class CheckView : ViewBase
     {
         if ((_ok.IsChecked == true) != _showOk) _ok.IsChecked = _showOk;
         var c = new Dictionary<string, long>();
-        int total = 0;
-        foreach (var f in S.Findings.Values) { var l = J.Str(f, "level"); c[l] = (c.TryGetValue(l, out var n) ? n : 0) + 1; total++; }
+        int total = 0, q = 0;
+        foreach (var f in S.Findings.Values) { if (J.Bool(f, "quarantined")) { q++; total++; continue; } var l = J.Str(f, "level"); c[l] = (c.TryGetValue(l, out var n) ? n : 0) + 1; total++; }
         _tally.Children.Clear();
         long Get(string k) => c.TryGetValue(k, out var n) ? n : 0;
         if (total > 0)
         {
             foreach (var k in new[] { "critical", "high", "medium", "low" })
                 if (Get(k) > 0) _tally.Children.Add(TallyItem(Ui.Risk(k, Fmt.Num(Get(k)) + " " + k)));
+            if (q > 0) _tally.Children.Add(TallyItem(Ui.T(Fmt.Num(q) + " quarantined", size: 13, brush: "Ink2", wrap: false)));
             if (Get("ok") + Get("info") > 0) _tally.Children.Add(TallyItem(Ui.T(Fmt.Num(Get("ok") + Get("info")) + " passed or info", size: 13, brush: "Ink2", wrap: false)));
         }
         else _tally.Children.Add(TallyItem(Ui.T(S.Checking ? "Checking…" : "Findings", size: 13, brush: "Ink2", wrap: false)));
@@ -289,7 +291,7 @@ public sealed class CheckView : ViewBase
         }
         if (sel.Count > 1)
         {
-            var files = sel.Where(f => Fmt.IsFilePath(J.Str(f, "path"))).ToList();
+            var files = sel.Where(f => !J.Bool(f, "quarantined") && Fmt.IsFilePath(J.Str(f, "path"))).ToList();
             pane.Children.Add(ScHelp.Title(Fmt.Plural(sel.Count, "finding") + " selected"));
             var qb = Ui.Btn("Quarantine " + Fmt.Plural(files.Count, "file"), () => _ = Actions.QuarantineFlow(files));
             qb.IsEnabled = files.Count > 0;
@@ -323,13 +325,18 @@ public sealed class CheckView : ViewBase
         var path = J.Str(it, "path");
         if (path != "")
         {
-            bool file = Fmt.IsFilePath(path);
+            bool file = Fmt.IsFilePath(path), quar = J.Bool(it, "quarantined");
             var sec = ScHelp.Section("Location");
             sec.Children.Add(ScHelp.PathText(path));
             var btns = new List<UIElement>();
-            if (file) btns.Add(Ui.Btn("Show in folder", () => Actions.ShowInFolder(path)));
+            if (file && !quar) btns.Add(Ui.Btn("Show in folder", () => Actions.ShowInFolder(path)));
             btns.Add(Actions.CopyButton("Copy", path));
-            if (file && Fmt.Rank(J.Str(it, "level")) >= 3) btns.Add(Ui.Btn("Quarantine the file", () => _ = Actions.QuarantineFlow(new[] { it })));
+            if (file && Fmt.Rank(J.Str(it, "level")) >= 3)
+            {
+                var qb = Ui.Btn(quar ? "Quarantined" : "Quarantine the file", () => _ = Actions.QuarantineFlow(new[] { it }));
+                qb.IsEnabled = !quar;
+                btns.Add(qb);
+            }
             sec.Children.Add(ScHelp.Btns(btns.ToArray()));
             pane.Children.Add(sec);
         }

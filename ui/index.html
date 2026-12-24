@@ -133,7 +133,7 @@
       <div class="scan-pick" id="scan-pick" role="group" aria-label="Start a scan">
         <button type="button" class="sp rec" data-scan="threat"><span class="sp-tag">Recommended</span><b>Threat scan</b><span>Running programs and start-up items first, then Downloads, Desktop and start-up folders.</span></button>
         <button type="button" class="sp" data-scan="quick"><b>Quick scan</b><span>Only Downloads, Desktop and start-up folders, where most malware lands.</span></button>
-        <button type="button" class="sp" data-scan="full"><b>Full scan</b><span>Every drive on this PC, checking the file types malware uses: programs, scripts, shortcuts, archives, documents and web pages, and any program or shortcut saved under another ending. Can take a while.</span></button>
+        <button type="button" class="sp" data-scan="full"><b>Full scan</b><span>Every internal and USB drive of this PC (not discs, mounted ISO images or network drives), checking the file types malware uses: programs, scripts, shortcuts, archives, documents and web pages, and any program or shortcut saved under another ending. Can take a while.</span></button>
         <div class="sp sp-custom"><b>Choose what to scan</b><span>Pick files or a folder. Or right-click anything in File Explorer and choose Scan with Ellis.</span>
           <span class="sp-btns"><button type="button" class="btn small" data-scan="files">Files…</button><button type="button" class="btn small" data-scan="folder">Folder…</button></span></div>
       </div>
@@ -300,7 +300,7 @@
         <div class="form">
           <div class="row" id="weekly-row">
             <div class="row-label"><span class="lbl">Run weekly check</span>
-              <p class="hint">A deeper once-a-week routine in one button: a full scan of every drive, a restore point and a clean-up on top of the daily checks. Start it when the PC can stay on for a while. You can keep using it, and every run is recorded.</p>
+              <p class="hint">A deeper once-a-week routine in one button: a full scan of every internal and USB drive, a restore point and a clean-up on top of the daily checks. Start it when the PC can stay on for a while. You can keep using it, and every run is recorded.</p>
               <p class="hint">Once a week: after a finished run the button opens again on Monday at 12:00 am.</p></div>
             <div class="row-ctl stack daily">
               <span class="btns"><button type="button" class="btn primary" id="weekly-run">Run weekly check</button></span>
@@ -309,7 +309,7 @@
                 <li>Update threat lists <span class="sub">needs the abuse.ch key</span></li>
                 <li>Create a restore point <span class="sub">Windows asks for administrator permission</span></li>
                 <li>Clean temporary files <span class="sub">only old files that aren't in use</span></li>
-                <li>Full scan <span class="sub">every drive, the longest step</span></li>
+                <li>Full scan <span class="sub">every internal and USB drive, the longest step</span></li>
                 <li>System check <span class="sub">start-up entries, Windows protection, connections</span></li>
                 <li>Check for app updates <span class="sub">only checks (accepts the terms of winget's sources for you): installing stays your choice</span></li>
               </ol>
@@ -322,7 +322,7 @@
         <div class="form">
           <div class="row">
             <div class="row-label"><span class="lbl" id="watch-lbl">Folders real-time protection watches</span>
-              <p class="hint">New and changed files here are checked as they appear. Documents and OneDrive are watched at their top level. Start-up folders are always watched.</p></div>
+              <p class="hint">New and changed files here are checked as they appear: in Downloads and the folders directly in it, and at the top level of Desktop, Documents and OneDrive. Files in deeper folders are checked when you scan them. Start-up folders are always watched.</p></div>
             <div class="row-ctl stack" role="group" aria-labelledby="watch-lbl">
               <label class="check"><input type="checkbox" name="watch-folder" value="downloads"><span>Downloads</span></label>
               <label class="check"><input type="checkbox" name="watch-folder" value="desktop"><span>Desktop</span></label>
@@ -332,7 +332,7 @@
           </div>
           <div class="row">
             <div class="row-label"><label for="set-defender">Double-check with Microsoft Defender</label>
-              <p class="hint">Also asks the Microsoft Defender on this PC about files that Ellis rates Medium or higher, that came from the internet or that are part of a small scan. Defender works under your own Windows settings, which may include Microsoft's cloud checks.</p></div>
+              <p class="hint">Also asks the Microsoft Defender on this PC about files that Ellis rates Medium or higher, that came from the internet, that are part of a small scan, or that are named like a program but have content Ellis doesn't recognise. Defender works under your own Windows settings, which may include Microsoft's cloud checks.</p></div>
             <div class="row-ctl"><input type="checkbox" id="set-defender" data-setting="defender"></div>
           </div>
           <div class="row">
@@ -356,10 +356,12 @@
         <div class="form">
           <div class="row">
             <div class="row-label"><label for="set-gatekeeper">Pause risky programs and ask me</label>
-              <p class="hint">Works on every program that starts from a folder outside Windows and Program Files. That is Downloads and Desktop, and also many apps that are installed only for you. A program with a valid signature continues as soon as the signature is checked. <b>Watch only</b> pauses nothing and writes in the log what it would have done. <b>Pause and ask</b> pauses a program as it starts, for 3 seconds at most, while it is scanned. One rated High or Critical, or that can't be checked, stays paused and Ellis asks you, with the reasons: <b>Allow</b> (asked twice) lets it carry on and it is not paused again; <b>Block</b> closes it, so unsaved work in it is lost, and stops the file from being started until you unblock it below. Ellis could be completely wrong about a program, which is why it asks and deletes nothing. Ellis notices a program a moment after it starts, so this is a pause, not a block before launch. Needs real-time protection and its watch on programs.</p>
+              <p class="hint">Works on every program that starts from a folder outside Windows and Program Files. That is Downloads and Desktop, and also many apps that are installed only for you. A program with a valid signature continues as soon as the signature is checked. <b>Watch only</b> pauses nothing and writes in the log what it would have done. <b>Pause and ask</b> pauses a program as it starts, for 3 seconds at most, while it is scanned. One rated High or Critical, or that can't be checked, stays paused and Ellis asks you, with the reasons: <b>Allow</b> (asked twice) lets it carry on and it is not paused again; <b>Block</b> closes it and any other running copy of it, so unsaved work in it is lost, and stops the file from being started until you unblock it below. Ellis could be completely wrong about a program, which is why it asks and deletes nothing. Ellis notices a program a moment after it starts, so this is a pause, not a block before launch. It can't pause a program that was started as administrator, because Ellis runs without administrator rights, or more than 8 programs at once. Ellis still checks such a program and warns you if it is risky, but it keeps running. Programs started from a network share are not looked at. Needs real-time protection and its watch on programs.</p>
               <p class="hint" id="gate-state" role="status">Not checked yet.</p>
               <ul class="rewind-files" id="gate-held" aria-live="polite"></ul>
-              <ul class="rewind-files" id="gate-locked"></ul></div>
+              <ul class="rewind-files" id="gate-locked"></ul>
+              <p class="hint" id="gate-allowed-head" hidden>Allowed by you. Ellis does not pause these programs:</p>
+              <ul class="rewind-files" id="gate-allowed"></ul></div>
             <div class="row-ctl"><select id="set-gatekeeper" data-setting="gatekeeper"><option value="off">Off</option><option value="watch">Watch only</option><option value="block">Pause and ask</option></select></div>
           </div>
         </div>
@@ -368,12 +370,12 @@
         <div class="form">
           <div class="row">
             <div class="row-label"><label for="set-rewind">Keep earlier versions of my documents and pictures</label>
-              <p class="hint">While real-time protection is on, Ellis copies changed files from Documents, Desktop and Pictures into its own folder on this PC about every half hour, so they can be put back after ransomware. Nothing is sent anywhere. The copies are not encrypted and count toward the size below. Files kept only in the cloud and files over 256 MB are left out. Saving stops by itself when the ransomware watch raises an alarm. This is new: keep your backups or OneDrive version history as well.</p></div>
+              <p class="hint">While real-time protection is on, Ellis copies changed files from Documents, Desktop and Pictures into its own folder on this PC about every half hour, so they can be put back after ransomware. Nothing is sent anywhere. The copies are not encrypted and count toward the size below. It saves the usual kinds of documents, pictures, text, music and video files, not every kind. Camera RAW photos, files kept only in the cloud and files over 256 MB are left out. Saving stops by itself when the ransomware watch raises an alarm. This is new: keep your backups or OneDrive version history as well.</p></div>
             <div class="row-ctl"><input type="checkbox" id="set-rewind" data-setting="rewind"></div>
           </div>
           <div class="row">
             <div class="row-label"><label for="set-rewind-cap">Disk space Rewind may use</label>
-              <p class="hint">When it is full, versions replaced more than 7 days ago go first. The newest saved version of a file is never removed to make room.</p></div>
+              <p class="hint">When it is full, versions replaced more than 7 days ago go first, then the copies of files that were deleted or moved away more than 30 days ago. The newest saved version of a file you still have is never removed to make room. The last fifth is kept for files that already have a saved version.</p></div>
             <div class="row-ctl"><select id="set-rewind-cap" data-setting="rewind_cap"><option value="1">1 GB</option><option value="2">2 GB</option><option value="5">5 GB</option><option value="10">10 GB</option><option value="20">20 GB</option></select></div>
           </div>
           <div class="row" id="rewind-row">
@@ -408,7 +410,7 @@
           </div>
           <div class="row">
             <div class="row-label"><label for="set-update">Check automatically</label>
-              <p class="hint">Once a day while Ellis is running. It waits while you are on mobile data or a metered connection, on battery saver, in a full-screen game or video, or while a scan runs. <b>Install automatically</b> updates silently only if you have already agreed to the same rules; if a new version changes them, Setup opens so you can read them first. Before installing, Ellis checks that the download is the file in the official GitHub release (its SHA-256). It cannot check who published that release, because Ellis is not code-signed, so anyone who took over the project's GitHub account could publish an update. <b>Tell me</b> leaves the decision with you.</p></div>
+              <p class="hint">Once a day while Ellis is running, and again after an hour if a check fails. It waits while you are on mobile data or a metered connection, on battery saver, in a full-screen game or video, or while a scan runs. <b>Install automatically</b> updates silently only if you have already agreed to the same rules; if a new version changes them, Setup opens so you can read them first. It does not install by itself while a program that Gatekeeper paused is waiting for your answer. Before installing, Ellis checks that the download is the file in the official GitHub release (its SHA-256). It cannot check who published that release, because Ellis is not code-signed, so anyone who took over the project's GitHub account could publish an update. <b>Tell me</b> leaves the decision with you.</p></div>
             <div class="row-ctl"><select id="set-update" data-setting="update_check"><option value="off">Off</option><option value="notify">Tell me</option><option value="auto">Install automatically</option></select></div>
           </div>
           <details class="update-notes" id="update-notes" hidden><summary>What's new</summary><pre id="update-notes-text"></pre></details>
@@ -613,7 +615,7 @@
         <section class="ot compact" aria-labelledby="ot-tmp-h">
           <div class="ot-title">
             <h2 id="ot-tmp-h">Temporary files</h2>
-            <p class="ot-lede">Installers and apps leave files in your Temp folder and rarely remove them. Cleaning deletes only inside %TEMP% and skips files in use.</p>
+            <p class="ot-lede">Installers and apps leave files in your Temp folder and rarely remove them. Cleaning deletes only inside %TEMP%, and only files that are at least a day old and not in use.</p>
           </div>
           <div class="ot-out">
             <div class="ot-read" id="tmp-out" aria-live="polite"></div>
@@ -692,7 +694,7 @@
     <!-- 1: welcome and the three basics -->
     <div class="w-page" data-step="1">
       <h1 id="w-h" tabindex="-1">Welcome to Ellis</h1>
-      <p class="w-lede">A file scanner, system check and real-time protection for this PC. This short setup picks the recommended settings with you. None of these choices is saved until you press Finish on the last page.</p>
+      <p class="w-lede">A file scanner, system check and real-time protection for this PC. This short setup picks the recommended settings with you. Nothing is saved until you press Finish on the last page, or Skip setup, which saves only what is ticked under The basics on this page.</p>
       <div class="w-cols">
         <ol class="w-points">
           <li><span class="w-n">01</span><div><h2>It looks where trouble lands</h2><p>Quick scan checks Downloads, Desktop and start-up folders. Every result comes with its reasons, so you can judge for yourself.</p></div></li>
@@ -716,8 +718,8 @@
       <p class="w-lede">Real-time protection watches these folders for new and changed files and warns you about anything risky. Ellis reads files to check them and never uploads them. Only files it rates critical and that a threat list, Microsoft Defender, an online look-up or a documented malware family identifies as malware are moved to quarantine on their own, and you can restore them.</p>
       <fieldset class="w-choices w-wide">
         <legend>Recommended: all four</legend>
-        <label class="w-choice"><input type="checkbox" name="w-folder" value="downloads" checked><span><strong>Downloads</strong><small>Where most malware arrives: fake installers, cracked games, "invoice" files.</small></span></label>
-        <label class="w-choice"><input type="checkbox" name="w-folder" value="desktop" checked><span><strong>Desktop</strong><small>Files saved or dragged to the desktop, including the OneDrive desktop.</small></span></label>
+        <label class="w-choice"><input type="checkbox" name="w-folder" value="downloads" checked><span><strong>Downloads</strong><small>Where most malware arrives: fake installers, cracked games, "invoice" files. Folders in it are watched one level deep.</small></span></label>
+        <label class="w-choice"><input type="checkbox" name="w-folder" value="desktop" checked><span><strong>Desktop</strong><small>Files saved or dragged to the desktop itself, including the OneDrive desktop. Folders on it are not watched.</small></span></label>
         <label class="w-choice"><input type="checkbox" name="w-folder" value="documents" checked><span><strong>Documents</strong><small>The top of Documents (and OneDrive Documents), where fake documents and scripts often get saved.</small></span></label>
         <label class="w-choice" id="w-od-row"><input type="checkbox" name="w-folder" value="onedrive" checked><span><strong>OneDrive</strong><small id="w-od-sub">The top of your OneDrive folder. Quick scan also checks risky file types inside it. Files that live only in the cloud are skipped, never downloaded.</small></span></label>
       </fieldset>

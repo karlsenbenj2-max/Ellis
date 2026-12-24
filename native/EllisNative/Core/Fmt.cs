@@ -29,6 +29,7 @@ public static class J
         if (n is JsonValue v)
         {
             if (v.TryGetValue(out long l)) return l;
+            if (v.TryGetValue(out int i)) return i;        // a value made in code keeps its own type: an int is not a long
             if (v.TryGetValue(out double d)) return (long)d;
             try { if (v.TryGetValue(out string? s) && long.TryParse(s, out var p)) return p; } catch (InvalidOperationException) { }
         }
@@ -54,6 +55,7 @@ public static class J
         {
             if (v.TryGetValue(out bool b)) return b;
             if (v.TryGetValue(out long l)) return l != 0;
+            if (v.TryGetValue(out int i)) return i != 0;
             try { if (v.TryGetValue(out string? s)) return !string.IsNullOrEmpty(s); } catch (InvalidOperationException) { return true; }
         }
         return n != null && n is not JsonValue ? true : dflt;
@@ -90,6 +92,43 @@ public static class Fmt
     public static string Num(long n) => n.ToString("N0", GB);
     public static string Num(double n) => Math.Abs(n % 1) < 1e-9 ? ((long)n).ToString("N0", GB) : n.ToString("#,##0.###", GB);
     public static string Plural(long n, string one, string? many = null) => Num(n) + " " + (n == 1 ? one : (many ?? one + "s"));
+
+    /// <summary>How many files a scan got to. "files" is everything it had listed: a scan that was stopped or failed did
+    /// not get through all of that. (Results from before "scanned" existed only have "files".)</summary>
+    public static long ScanReached(JsonNode? d) =>
+        J.Bool(d, "stopped") || J.Bool(d, "failed") ? J.Long(d, "scanned", J.Long(d, "files")) : J.Long(d, "files");
+
+    /// <summary>What a scan that found nothing risky may say.</summary>
+    public static string ScanNothing(JsonNode? d) =>
+        !J.Bool(d, "stopped") && !J.Bool(d, "failed") ? "Nothing risky found" : ScanReached(d) > 0 ? "Nothing risky in what was checked" : "Nothing was checked";
+
+    /// <summary>The line on the Scan page once a scan has ended.</summary>
+    public static string ScanDoneText(string label, JsonNode? d)
+    {
+        bool stopped = J.Bool(d, "stopped"), cut = stopped || J.Bool(d, "failed");
+        long n = ScanReached(d), listed = J.Long(d, "files"), unread = J.Long(d, "errors"), closed = J.Long(d, "folders_unread");
+        var secs = J.Num(d, "seconds");
+        var took = secs != null ? " in " + (secs < 90 ? Math.Round(secs.Value) + " s" : Math.Round(secs.Value / 60) + " min") : "";
+        var parts = CountLine((d as JsonObject)?["counts"]);
+        return (label.Length > 0 ? label : "Scan")
+            + (!cut ? " finished" + took + ": " + Plural(n, "file") + " checked. "
+                : (stopped ? " stopped " : " did not finish (scanner error) ")
+                    + (n == 0 ? "before any file was checked." : "after " + (n < listed ? Num(n) + " of the " + Num(listed) + " files it had listed. " : Plural(n, "file") + ". ")))
+            + (parts.Count > 0 ? (cut && n == 0 ? " " : "") + string.Join(", ", parts) + "." : cut && n == 0 ? "" : ScanNothing(d) + ".")
+            + (unread > 0 ? " " + Plural(unread, "file") + " could not be scanned." : "")
+            + (closed > 0 ? " " + Plural(closed, "folder") + " could not be opened." : "");
+    }
+
+    /// <summary>The same about the last scan, for the Home page: what follows its date.</summary>
+    public static string LastScanText(JsonNode? d)
+    {
+        long unread = J.Long(d, "errors"), closed = J.Long(d, "folders_unread");
+        var parts = CountLine((d as JsonObject)?["counts"]);
+        return Plural(ScanReached(d), "file") + (J.Bool(d, "stopped") ? " (stopped early)" : "") + (J.Bool(d, "failed") ? " (did not finish: scanner error)" : "")
+            + " · " + (parts.Count > 0 ? string.Join(", ", parts) : ScanNothing(d).ToLowerInvariant())
+            + (unread > 0 ? " · " + Plural(unread, "file") + " could not be scanned" : "")
+            + (closed > 0 ? " · " + Plural(closed, "folder") + " could not be opened" : "");
+    }
 
     /// <summary>human(): bytes, KB, MB, GB, TB.</summary>
     public static string Human(double? b0)
@@ -166,7 +205,10 @@ public static class Fmt
         var s = p ?? ""; int i = Math.Max(s.LastIndexOf('\\'), s.LastIndexOf('/'));
         return i >= 0 ? s[(i + 1)..] : s;
     }
-    public static bool IsFilePath(string? p) => p != null && Regex.IsMatch(p.Trim(), @"^[a-z]:\\.+\.[a-z0-9]{1,6}$", RegexOptions.IgnoreCase);
+    // The file types Ellis checks whose ending is longer than 6 characters or has a hyphen (engine.py, INTERESTING_EXT).
+    // They are listed one by one: a looser pattern would take a folder such as "C:\Tools\my.application-data" for a file.
+    const string LongTypes = "msixbundle|appxbundle|appinstaller|search-ms|library-ms|searchconnector-ms|settingcontent-ms|application|appref-ms|diagcab|website";
+    public static bool IsFilePath(string? p) => p != null && Regex.IsMatch(p.Trim(), @"^[a-z]:\\.+\.([a-z0-9]{1,6}|" + LongTypes + ")$", RegexOptions.IgnoreCase);
 
     public static List<string> CountLine(JsonNode? counts, IEnumerable<string>? order = null)
     {

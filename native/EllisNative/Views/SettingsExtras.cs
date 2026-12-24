@@ -23,9 +23,9 @@ public sealed partial class SettingsView
         AutomationProperties.SetLiveSetting(_gateState, AutomationLiveSetting.Polite);
         Row(f, "Pause risky programs and ask me", new[]
         {
-            "Works on every program that starts from a folder outside Windows and Program Files. That is Downloads and Desktop, and also many apps that are installed only for you. A program with a valid signature continues as soon as the signature is checked. **Watch only** pauses nothing and writes in the log what it would have done. **Pause and ask** pauses a program as it starts, for at most 3 seconds, while it is scanned. If it is rated High or Critical, or can't be checked, it stays paused and Ellis asks you, with the reasons: **Allow** (asked twice) lets it carry on and it is not paused again; **Block** closes it, so unsaved work in it is lost, and stops the file from being started until you unblock it on the Blocked programs page.",
+            "Works on every program that starts from a folder outside Windows and Program Files. That is Downloads and Desktop, and also many apps that are installed only for you. A program with a valid signature continues as soon as the signature is checked. **Watch only** pauses nothing and writes in the log what it would have done. **Pause and ask** pauses a program as it starts, for at most 3 seconds, while it is scanned. If it is rated High or Critical, or can't be checked, it stays paused and Ellis asks you, with the reasons: **Allow** (asked twice) lets it carry on and it is not paused again; **Block** closes it and any other running copy of it, so unsaved work in it is lost, and stops the file from being started until you unblock it on the Blocked programs page.",
             "Ellis could be completely wrong about a program: safe programs sometimes look like malware. That is why it asks instead of deciding, and why nothing is deleted.",
-            "The limits: Ellis notices a program a moment after it has started (up to about 0.2 seconds), so this is a pause, not a block before the first instruction. Everything paused continues by itself when real-time protection is turned off.",
+            "The limits: Ellis notices a program a moment after it has started (up to about 0.2 seconds), so this is a pause, not a block before the first instruction. It can't pause a program that was started as administrator, because Ellis runs without administrator rights, or more than 8 programs at once. Ellis still checks such a program and warns you if it is risky, but it keeps running. Programs started from a network share are not looked at. Everything paused continues by itself when real-time protection is turned off.",
         }, Sel("gatekeeper", "Pause risky programs and ask me", ("off", "Off"), ("watch", "Watch only"), ("block", "Pause and ask")),
         _gateState, Small("Open Blocked programs", () => S.Go("blocked")));
     }
@@ -55,6 +55,12 @@ public sealed partial class SettingsView
     async Task RenderGate()
     {
         await S.RefreshGate();
+        DrawGate();
+    }
+
+    /// <summary>The line under the setting, from what is known now. It must not ask the engine: the answer draws it.</summary>
+    void DrawGate()
+    {
         var r = S.Gate;
         if (r == null) return;
         var mode = J.Str(r, "mode");
@@ -67,7 +73,8 @@ public sealed partial class SettingsView
         if (J.Str(r, "error") is { Length: > 0 } err) parts.Add("It has a problem: " + err);
         if (held > 0) parts.Add(held == 1 ? "One program is paused and waiting for your answer." : held + " programs are paused and waiting for your answer.");
         if (locked > 0) parts.Add(locked == 1 ? "One program is blocked." : locked + " programs are blocked.");
-        _gateState.Text = string.Join(" ", parts);
+        var text = string.Join(" ", parts);
+        if (_gateState.Text != text) _gateState.Text = text;        // screen readers read out each change
     }
 
     // ================================================================= Rewind (trial)
@@ -84,11 +91,11 @@ public sealed partial class SettingsView
         var f = Section("Rewind (trial)");
         Row(f, "Keep earlier versions of my documents and pictures", new[]
         {
-            "While real-time protection is on, Ellis copies changed files from Documents, Desktop and Pictures into its own folder on this PC about every half hour, so they can be put back after ransomware. Nothing is sent anywhere. The copies are not encrypted and count toward the size below. Files kept only in the cloud and files over 256 MB are left out. Saving stops by itself when the ransomware watch raises an alarm. This is new: keep your backups or OneDrive version history as well.",
+            "While real-time protection is on, Ellis copies changed files from Documents, Desktop and Pictures into its own folder on this PC about every half hour, so they can be put back after ransomware. Nothing is sent anywhere. The copies are not encrypted and count toward the size below. It saves the usual kinds of documents, pictures, text, music and video files, not every kind. Camera RAW photos, files kept only in the cloud and files over 256 MB are left out. Saving stops by itself when the ransomware watch raises an alarm. This is new: keep your backups or OneDrive version history as well.",
         }, Chk("rewind", "Keep earlier versions of my documents and pictures"));
         Row(f, "Disk space Rewind may use", new[]
         {
-            "When it is full, versions replaced more than 7 days ago go first. The newest saved version of a file is never removed to make room.",
+            "When it is full, versions replaced more than 7 days ago go first, then the copies of files that were deleted or moved away more than 30 days ago. The newest saved version of a file you still have is never removed to make room. The last fifth is kept for files that already have a saved version.",
         }, Sel("rewind_cap", "Disk space Rewind may use", ("1", "1 GB"), ("2", "2 GB"), ("5", "5 GB"), ("10", "10 GB"), ("20", "20 GB")));
 
         _rwState = Hint("Not checked yet.");
@@ -140,7 +147,7 @@ public sealed partial class SettingsView
             var inc = J.Obj(r, "incident");
             parts.Add("Saving stopped when the ransomware watch raised an alarm" + (inc != null ? " at " + SecTime(inc, "at") : "") + ". Time spans below count back from that alarm.");
         }
-        if (J.Long(r, "full") > 0) parts.Add("Full: " + Fmt.Num(J.Long(r, "full")) + " changed files were not saved.");
+        if (J.Long(r, "full") > 0) parts.Add("Full: " + Fmt.Num(J.Long(r, "full")) + " new or changed files were not saved.");
         if (exists && !on) parts.Add("Rewind is off; what was saved is kept until you delete it.");
         _rwState.Text = string.Join(" ", parts);
         var vis = exists ? Visibility.Visible : Visibility.Collapsed;
@@ -161,13 +168,16 @@ public sealed partial class SettingsView
         long restore = J.Long(r, "restore");
         var start = SecTime(r as JsonObject, "start");
         var names = J.Arr(r, "sample").Take(8).Select(p => Fmt.BaseOf(p?.ToString())).ToList();
+        // said in both cases: what is not put back, and why
+        var rest = (J.Long(r, "newer") > 0 ? " For " + Fmt.Num(J.Long(r, "newer")) + " of them a newer version is saved too, but Ellis can't tell whether it is undamaged; you can pick it under Put back one file." : "")
+            + (J.Long(r, "no_version") > 0 ? " " + Fmt.Num(J.Long(r, "no_version")) + " changed files have no version from before then; look under Put back one file for a later one." : "")
+            + (J.Long(r, "whole") > 0 ? " " + Fmt.Num(J.Long(r, "whole")) + " changed files are undamaged and are left alone." : "")
+            + (J.Long(r, "changed_since") > 0 ? " " + Fmt.Num(J.Long(r, "changed_since")) + " files changed after the alarm are left alone." : "");
         ShowPlan(restore > 0
             ? Fmt.Num(restore) + " files changed since " + start + " have an earlier version (" + Fmt.Human(J.Num(r, "bytes")) + "): "
-              + string.Join(", ", names) + (restore > names.Count ? " and " + Fmt.Num(restore - names.Count) + " more" : "") + "."
-              + (J.Long(r, "no_version") > 0 ? " " + Fmt.Num(J.Long(r, "no_version")) + " changed files have no earlier version." : "")
-              + (J.Long(r, "changed_since") > 0 ? " " + Fmt.Num(J.Long(r, "changed_since")) + " files changed after the alarm are left alone." : "")
+              + string.Join(", ", names) + (restore > names.Count ? " and " + Fmt.Num(restore - names.Count) + " more" : "") + "." + rest
               + " Nothing has been changed yet."
-            : "No file changed since " + start + " has an earlier version to put back.");
+            : "There is nothing to put back for files changed since " + start + "." + rest);
         _rwRestore.Visibility = restore > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -229,6 +239,12 @@ public sealed partial class SettingsView
         var r = await S.Call("rewind_clear");
         if (J.IsOk(r)) S.Notice("info", "All saved versions were deleted and Rewind is off.");
         else if (J.Str(r, "error") != "cancelled") S.Notice("medium", J.ErrText(r));
+        if (J.IsOk(r) || J.Str(r, "error") != "cancelled")
+        {
+            // Ellis has switched Rewind off: the box must say so at once, or ticking it again would change nothing
+            await S.RefreshState();
+            if (Pending.Items.ContainsKey("rewind")) Pending.Stage("rewind", Pending.CurBool("rewind"));
+        }
         _ = RenderRewind();
     }
 
@@ -259,7 +275,7 @@ public sealed partial class SettingsView
         }, ctl);
         Row(f, "Check automatically", new[]
         {
-            "Once a day while Ellis is running. It waits while you are on mobile data or a metered connection, on battery saver, in a full-screen game or video, or while a scan runs. **Install automatically** updates silently only if you have already agreed to the same rules; if a new version changes them, Setup opens so you can read them first. Before installing, Ellis checks that the download is the file in the official GitHub release (its SHA-256). It cannot check who published that release, because Ellis is not code-signed, so anyone who took over the project's GitHub account could publish an update. **Tell me** leaves the decision with you.",
+            "Once a day while Ellis is running, and again after an hour if a check fails. It waits while you are on mobile data or a metered connection, on battery saver, in a full-screen game or video, or while a scan runs. **Install automatically** updates silently only if you have already agreed to the same rules; if a new version changes them, Setup opens so you can read them first. It does not install by itself while a program that Gatekeeper paused is waiting for your answer. Before installing, Ellis checks that the download is the file in the official GitHub release (its SHA-256). It cannot check who published that release, because Ellis is not code-signed, so anyone who took over the project's GitHub account could publish an update. **Tell me** leaves the decision with you.",
         }, Sel("update_check", "Check automatically", ("off", "Off"), ("notify", "Tell me"), ("auto", "Install automatically")));
         _updNotesText = new TextBlock { TextWrapping = TextWrapping.Wrap, FontFamily = Ui.Mono, FontSize = 12, Margin = new Thickness(10) };
         _updNotesText.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
@@ -298,13 +314,14 @@ public sealed partial class SettingsView
                 t.Inlines.Add(new Run("."));
             }
         }
-        else if (info != null && J.Bool(info, "ok")) t.Inlines.Add(new Run(" It is up to date."));
+        else if (info != null && J.Bool(info, "ok")) t.Inlines.Add(new Run(J.Str(u, "error") != "" ? " It was up to date at the last check that worked." : " It is up to date."));
         if (J.Str(u, "checked") is { Length: > 0 })
         {
             t.Inlines.Add(new LineBreak());
             t.Inlines.Add(Colored("Last checked " + DayTime(u!["checked"], false) + ".", "Ink3"));
         }
-        if (_updError != "") { t.Inlines.Add(new LineBreak()); t.Inlines.Add(Colored(_updError, "Critical")); }
+        var failed = _updError != "" ? _updError : J.Str(u, "error") != "" && !_updChecking ? "The last try failed: " + J.Str(u, "error") : "";
+        if (failed != "") { t.Inlines.Add(new LineBreak()); t.Inlines.Add(Colored(failed, "Critical")); }
         var notes = J.Str(info, "notes");
         _updNotes.Visibility = newer && notes != "" ? Visibility.Visible : Visibility.Collapsed;
         _updNotesText.Text = notes;
@@ -322,6 +339,7 @@ public sealed partial class SettingsView
         {
             var u = (J.Obj(S.State, "update")?.DeepClone() as JsonObject) ?? new JsonObject();
             u["info"] = r.DeepClone();
+            u["error"] = "";
             u["checked"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
             S.State["update"] = u;
         }
@@ -758,8 +776,6 @@ public sealed partial class SettingsView
         return v?.ToJsonString() ?? "null";
     }
 
-    static readonly Regex Weaker = new("^(realtime|rt_|defender|auto_quarantine|tripwire|notify|auto_intel)");
-
     async void ImportSettings()
     {
         var r = await S.Call("settings_import_pick");
@@ -767,7 +783,9 @@ public sealed partial class SettingsView
         var changes = J.Arr(r, "changes").OfType<JsonArray>().ToList();
         var skipped = J.Arr(r, "skipped");
         if (changes.Count == 0) { S.Notice("info", "That file has the same settings you already use, so nothing was changed."); return; }
-        var weaker = changes.Where(c => c.Count > 2 && c[2] is JsonValue nv && nv.TryGetValue(out bool b) && !b && Weaker.IsMatch(c[0]?.ToString() ?? "")).ToList();
+        var lowered = J.Arr(r, "weaker").Select(x => x?.ToString() ?? "").ToList();
+        bool noStart = lowered.Contains("start_with_windows");
+        int weaker = lowered.Count(k => k != "start_with_windows");
         var list = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
         foreach (var c in changes.Take(40))
         {
@@ -779,10 +797,11 @@ public sealed partial class SettingsView
         }
         var ok = await Ui.Confirm("Change " + Fmt.Plural(changes.Count, "setting") + " from this file?", new object?[]
         {
-            weaker.Count > 0 ? Ui.P("This file switches " + Fmt.Plural(weaker.Count, "protection") + " off. Only go on if that is what you want.", "Critical") : null,
+            weaker > 0 ? Ui.P("This file switches off or weakens " + Fmt.Plural(weaker, "protection") + ". Only go on if that is what you want.", "Critical") : null,
+            noStart ? Ui.P("Ellis will no longer start with Windows: after your next sign-in it protects nothing until you open it.", "Critical") : null,
             list,
             skipped.Count > 0 ? Ui.P(Fmt.Plural(skipped.Count, "entry", "entries") + " in the file will be ignored (not a setting this version knows, or not a valid value).", "Ink3") : null,
-        }, "Change settings", danger: weaker.Count > 0, focusCancel: true);
+        }, "Change settings", danger: lowered.Count > 0, focusCancel: true);
         if (!ok) return;
         var a = await S.Call("settings_import_apply");
         if (J.IsErr(a)) { S.Notice("medium", J.ErrText(a)); return; }

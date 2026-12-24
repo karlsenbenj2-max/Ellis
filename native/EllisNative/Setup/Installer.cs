@@ -18,6 +18,7 @@ public sealed class Progress
     public string File = "", Error = "";
     public List<TaskItem> Tasks = new();
     public List<(string, string)> Summary = new();
+    public List<string> Notes = new();                         // what did not work although Ellis is installed
 }
 
 /// <summary>
@@ -32,6 +33,10 @@ public sealed class Installer
     readonly Progress _p = new();
     public readonly string Payload;
     public readonly long Total;
+    /// <summary>The folder of an Ellis this install closed, and whether the new version is in place already: what the
+    /// wizard needs to know when the rest fails.</summary>
+    public string? ClosedIn { get; private set; }
+    public bool Placed { get; private set; }
 
     public Installer(string? payload = null)
     {
@@ -54,6 +59,28 @@ public sealed class Installer
 
     void Task(string key, string state) { lock (_lock) foreach (var t in _p.Tasks) if (t.Key == key) t.State = state; }
 
+    void Note(string text) { lock (_lock) _p.Notes.Add(text); }
+
+    bool Close(string folder)
+    {
+        if (Inst.FindRunning(folder).Count == 0) return true;
+        ClosedIn ??= folder;
+        return Inst.TerminateRunning(folder);
+    }
+
+    /// <summary>Takes away the copy of Ellis in the folder it was in before: its program files, its shortcuts, its
+    /// right-click entry and its start-up entry. Settings, logs and quarantine are shared, and stay.</summary>
+    public static bool RemoveOther(string folder)
+    {
+        Inst.RemoveRunIfOurs(folder);
+        Inst.RemoveExplorerMenuIfOurs(folder);
+        Inst.RemoveShortcutsIfOurs(folder, new[] { Inst.StartMenuLnk(), Inst.DesktopLnk() });
+        var un = new Uninstaller(folder, filesOnly: true);
+        bool gone = un.Run();
+        Inst.Log("earlier copy in", folder, gone ? "removed" : "NOT removed: " + un.Snapshot().Error);
+        return gone;
+    }
+
     public Progress Snapshot()
     {
         lock (_lock)
@@ -61,22 +88,26 @@ public sealed class Installer
             {
                 State = _p.State, Done = _p.Done, Total = _p.Total, Files = _p.Files, FilesTotal = _p.FilesTotal, File = _p.File,
                 Error = _p.Error, Tasks = _p.Tasks.Select(t => new TaskItem { Key = t.Key, Label = t.Label, State = t.State }).ToList(),
+                Notes = _p.Notes.ToList(),
             };
     }
 
-    public bool Run(string folder, bool startMenu = true, bool desktop = false, bool autostart = false, bool register = true)
+    public bool Run(string folder, bool startMenu = true, bool desktop = false, bool autostart = false, bool register = true, bool startOff = false)
     {
         folder = System.IO.Path.GetFullPath(folder.Trim().Trim('"'));
         var tasks = new List<TaskItem> { new() { Key = "copy", Label = "Copy program files" } };
         var old = register ? Inst.OldInstallFolder() : null;
         if (old != null) tasks.Add(new() { Key = "old", Label = "Remove the old " + Inst.OldName + " version (keeps your data)" });
+        var other = register ? Inst.OtherInstall(folder) : null;       // read before the Apps entry is written over
         if (register)
         {
             tasks.Add(new() { Key = "reg", Label = "Add to Apps in Settings" });
+            if (other != null) tasks.Add(new() { Key = "other", Label = "Remove Ellis from its earlier folder (keeps your data)" });
             tasks.Add(new() { Key = "lnk", Label = "Create shortcuts" });
             tasks.Add(new() { Key = "run", Label = "Start with Windows" });
         }
-        lock (_lock) { _p.State = "running"; _p.Done = 0; _p.Total = Total; _p.Files = 0; _p.FilesTotal = 1; _p.Tasks = tasks; _p.Error = ""; _p.File = ""; }
+        lock (_lock) { _p.State = "running"; _p.Done = 0; _p.Total = Total; _p.Files = 0; _p.FilesTotal = 1; _p.Tasks = tasks; _p.Error = ""; _p.File = ""; _p.Notes.Clear(); }
+        ClosedIn = null; Placed = false;
         Inst.Log("install to", folder, $"start_menu={startMenu} desktop={desktop} autostart={autostart} register={register}");
         bool created = false;
         var staging = System.IO.Path.Combine(folder, Inst.Staging);
@@ -85,7 +116,7 @@ public sealed class Installer
             if (Total <= 0 || !File.Exists(Payload)) throw new SetupError("This copy of Setup is damaged (its program file is missing). Download it again.");
             if (Inst.InstallDirProblem(folder) is { } problem) throw new SetupError(problem);
             if (Inst.FreeBytes(folder) < Total + 16L * 1024 * 1024) throw new SetupError($"Not enough free space. Ellis needs {Inst.FmtSize(Total)}.");
-            if (Inst.FindRunning(folder).Count > 0 && !Inst.TerminateRunning(folder))
+            if (!Close(folder))
                 throw new SetupError("Ellis is still running from this folder and could not be closed. Quit it from its tray icon and try again.");
             Task("copy", "run");
             if (!Directory.Exists(folder)) { Directory.CreateDirectory(folder); created = true; }
@@ -104,9 +135,10 @@ public sealed class Installer
             var rels = Extract(staging);
 
             // 2. swap: the previous version moves aside, the new one moves in, and only then is the old one deleted
-            if (Inst.FindRunning(folder).Count > 0 && !Inst.TerminateRunning(folder))
+            if (!Close(folder))
                 throw new SetupError("Ellis started again and could not be closed. Quit it from its tray icon and try again.");
             SwapIn(folder, staging);
+            Placed = true;
             // From here on the new version is in place: a leftover folder or a scanner holding the file list must not turn
             // that into "the install failed".
             try { Directory.Delete(staging); } catch (Exception x) { Inst.Log("staging folder left behind:", x.Message); }
@@ -131,6 +163,15 @@ public sealed class Installer
                 Inst.WriteUninstallEntry(folder, sizeKb);
                 Task("reg", "ok");
 
+                if (other != null)
+                {
+                    Task("other", "run");
+                    Close(other);
+                    bool gone = RemoveOther(other);             // also when it still runs: then at least nothing starts it again
+                    Task("other", gone ? "ok" : "bad");
+                    if (!gone) Note($"The earlier copy of Ellis in {other} could not be removed. Restart the PC, then delete that folder yourself if nothing of yours is in it.");
+                }
+
                 Task("lnk", "run");
                 var want = new List<string>(); var drop = new List<string>();
                 (startMenu ? want : drop).Add(Inst.StartMenuLnk());
@@ -138,10 +179,16 @@ public sealed class Installer
                 Inst.RemoveShortcutsIfOurs(folder, drop);
                 bool ok = Inst.CreateShortcuts(folder, want);
                 Task("lnk", want.Count == 0 ? "skip" : ok ? "ok" : "bad");
+                if (!ok) Note($"A shortcut could not be made. You can start Ellis from {System.IO.Path.Combine(folder, Inst.ExeName)}.");
 
                 Task("run", "run");
                 if (autostart) { Inst.SetRun(folder); Task("run", "ok"); }
-                else { Inst.RemoveRunIfOurs(folder); Task("run", "skip"); }
+                else
+                {
+                    Inst.RemoveRunIfOurs(folder, any: startOff);
+                    if (startOff) Inst.NoteStartOff();
+                    Task("run", "skip");
+                }
             }
             lock (_lock) { _p.State = "done"; _p.File = ""; _p.Done = Total; }
             Inst.Log("done");

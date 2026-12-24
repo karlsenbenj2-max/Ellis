@@ -32,6 +32,9 @@ if os.environ.get('ELLIS_DATA_DIR'):            # a separate data folder is a se
     A.MUTEX_NAME += '.' + _tag
     A.SHOW_EVENT_NAME += '.' + _tag
 
+# Ellis.exe's list of the engine's own text files; taken out of the environment, so no program started from here gets it
+A.E.set_own_text(os.environ.pop('ELLIS_OWN_TEXT', ''))
+
 UI_EXE = os.environ.get('ELLIS_UI_EXE', '')     # the WPF Ellis.exe, for the Run entry and Explorer's menu
 _out_lock = threading.Lock()
 # The protocol owns standard output: anything else the engine prints goes to standard error instead.
@@ -113,6 +116,7 @@ def build_core(tray_mode):
     core = A.Core(smoke=False, tray_mode=tray_mode)
     api = A.Api(core)
     win = NativeWindow()
+    win.visible = not tray_mode             # started with Windows it is not shown, and the window only reports changes
     core.window = win
     core.start_tray = lambda: None
     core.update_tray = lambda: send({'ui': 'tray'})
@@ -155,9 +159,13 @@ def build_core(tray_mode):
             if win.events.loaded.wait(60):
                 core.take_requests(delay=0.8)
         threading.Thread(target=first_requests, name='scan-request', daemon=True).start()
+        A.setup_start_choice(core)
         if A.P.start_with_windows_value() and not core.settings.get('start_with_windows'):
             core.settings['start_with_windows'] = True
-            core._save_settings()
+            try:
+                core._save_settings()
+            except OSError:
+                A.log_crash('save settings')        # nothing below may depend on it
         if UI_EXE and core.settings.get('start_with_windows') \
                 and A.P.start_with_windows_value() != A.launcher_command():
             try:

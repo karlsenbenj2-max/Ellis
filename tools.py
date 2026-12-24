@@ -22,6 +22,17 @@ DEVICE_PS_TIMEOUT = 60
 DEVICE_CACHE_SECONDS = 60
 TEMP_MIN_AGE = 24 * 3600            # seconds: anything newer may belong to a program or installer that is running right now
 TEMP_KEEP_DOCUMENTS = 30 * 86400    # a document opened from a ZIP or an e-mail is edited in this folder: it may be the only copy
+# What counts as such a document. ransom.PERSONAL_EXTS lists only formats whose contents Ellis can check, so it lacks many.
+# Endings that programs use for their own data (dat, bin, db, tmp) are left out: they are what a clean-up is for.
+TEMP_KEEP_EXTS = ransom.PERSONAL_EXTS | set((
+    'docm dot dotx dotm wbk asd xlsm xlsb xlt xltx xltm xla xlam pptm pot potx potm pps ppsx ppsm pub one onepkg vsd vsdx vsdm mpp '
+    'accdb mdb dbf odt ott ods ots odp otp odg odb pages numbers key wps wpd hwp hwpx xps oxps epub mobi azw3 djvu tsv ipynb mht mhtml '
+    'eml emlx msg pst mbox ics vcf kdbx '
+    'tif tiff webp svg avif heif jfif jpe jp2 jxl dng cr2 cr3 crw nef nrw arw sr2 orf rw2 raf pef srw raw x3f xcf ai eps cdr indd kra '
+    'afphoto afdesign afpub '
+    'wav flac ogg oga opus wma aac aif aiff m4b amr mid midi avi mkv webm wmv mpg mpeg m4v 3gp mts m2ts flv vob '
+    'dwg dxf dwt skp stl step stp 3dm 3mf blend f3d sldprt sldasm slddrw ipt iam').split())
+TEMP_PROGRAM_EXTS = {'exe', 'dll', 'pyd', 'node', 'ocx'}     # held by Windows while a program runs them
 RESTORE_TIMEOUT = 900
 
 RESTORE_DESCRIPTION = 'Ellis restore point'
@@ -225,7 +236,18 @@ def winget_error_text(code):
 
 
 # ============================================================================= device security
-DEVICE_PS = r'''
+# The newest Windows update among some entries of the update history. Titles are translated, KB numbers are not, so an
+# entry needs a KB number, or a Windows version such as 25H2: that leaves out drivers and Store apps. These numbers don't
+# count either, because they arrive all the time, also on a PC that gets no security updates: Defender definitions and
+# platform, the malicious software removal tool, the Windows Security app and the parts of Windows Update itself.
+WU_PICK_PS = r'''
+function Get-GLastUpdate($entries) {
+  $entries | Where-Object { $_.Operation -eq 1 -and $_.ResultCode -eq 2 -and "$($_.Title)" -match '\bKB\d{6,8}\b|\b\d\dH[12]\b' -and
+    "$($_.Title)" -notmatch '\bKB(2267602|915597|2310138|4052623|890830|5007651|5001716|4023057)\b' } |
+    Sort-Object Date -Descending | Select-Object -First 1
+}
+'''
+DEVICE_PS = WU_PICK_PS + r'''
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $o = [ordered]@{}
@@ -269,22 +291,16 @@ if (-not $o.bl) {
   } catch { $o.bl_err2 = "$_" }
 }
 
-# Windows Update: the AutoUpdate results (light); the last 30 history entries only if that has no date
+# Windows Update: the history, newest first, in parts until one has a Windows update. Not LastInstallationSuccessDate:
+# that date also moves without one.
 try {
-  $r = (New-Object -ComObject Microsoft.Update.AutoUpdate).Results
-  $o.wu_install = IsoUtc $r.LastInstallationSuccessDate
-  $o.wu_search = IsoUtc $r.LastSearchSuccessDate
+  $h = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
+  $n = $h.GetTotalHistoryCount()
+  for ($i = 0; $i -lt $n -and -not $o.wu_install; $i += 200) {
+    $e = Get-GLastUpdate @($h.QueryHistory($i, [Math]::Min($n - $i, 200)))
+    if ($e) { $o.wu_install = IsoUtc $e.Date; $o.wu_title = [string]$e.Title }
+  }
 } catch { $o.wu_err = "$_" }
-if (-not $o.wu_install) {
-  try {
-    $h = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
-    $n = $h.GetTotalHistoryCount()
-    if ($n -gt 0) {
-      $e = $h.QueryHistory(0, [Math]::Min($n, 30)) | Where-Object { $_.Operation -eq 1 -and $_.ResultCode -eq 2 } | Sort-Object Date -Descending | Select-Object -First 1
-      if ($e) { $o.wu_install = IsoUtc $e.Date; $o.wu_title = [string]$e.Title }
-    }
-  } catch { $o.wu_err2 = "$_" }
-}
 
 # Defender signatures
 try {
@@ -337,7 +353,7 @@ def _products(lst):
     for a in lst or []:
         name, _, st = str(a).rpartition('=')
         try:
-            on = ((int(st, 16) >> 12) & 0xF) in (1, 3)
+            on = ((int(st, 16) >> 12) & 0xF) == 1       # 0 off, 2 snoozed, 3 expired
         except ValueError:
             on = False
         out.append((name, on))
@@ -553,6 +569,9 @@ def wifi_verdict(text):
         else:
             res.update(state='unknown', detail='Could not read the Wi-Fi state (Windows may not be in English).')
         return res
+    if not any(x.get('state') for x in blocks):         # German Windows says "Name" too, but "Status" instead of "State"
+        res.update(state='unknown', detail='Could not read the Wi-Fi state (Windows may not be in English).')
+        return res
     b = next((x for x in blocks if x.get('state', '').lower() == 'connected'), blocks[0])
     state = b.get('state', '').lower()
     res['adapter'] = b.get('description') or b.get('name', '')
@@ -710,6 +729,44 @@ def _recent(st, cutoff):
     return max(t, bt) >= cutoff
 
 
+def _program_running(folder, cancel=None):
+    """Does a program or library somewhere in this folder run right now? Windows refuses write access to one that does,
+    so this asks for write access and closes the file again; nothing is written. A read-only file refuses it as well,
+    running or not, so that says nothing."""
+    from ctypes import wintypes as W
+    k = ctypes.WinDLL('kernel32', use_last_error=True)
+    k.CreateFileW.restype = W.HANDLE
+    k.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, ctypes.c_void_p, W.DWORD, W.DWORD, W.HANDLE]
+    k.CloseHandle.argtypes = [W.HANDLE]
+    stack = [folder]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for e in entries:
+            if cancel is not None and cancel.is_set():
+                return True
+            try:
+                st = e.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if _is_reparse(st):
+                continue
+            if stat.S_ISDIR(st.st_mode):
+                stack.append(e.path)
+            elif ransom.ext_of(e.name) in TEMP_PROGRAM_EXTS:
+                p = e.path if e.path.startswith('\\\\') or len(e.path) < 240 else '\\\\?\\' + e.path
+                # FILE_WRITE_DATA; share everything; OPEN_EXISTING; OPEN_REPARSE_POINT
+                h = k.CreateFileW(p, 0x2, 7, None, 3, 0x00200000, None)
+                if h is not None and h != W.HANDLE(-1).value:
+                    k.CloseHandle(h)
+                elif ctypes.get_last_error() == 32:                     # ERROR_SHARING_VIOLATION
+                    return True
+    return False
+
+
 def temp_measure(root):
     """(bytes, files) under root, never following links or reparse points."""
     total = files = 0
@@ -739,8 +796,8 @@ def temp_measure(root):
 def temp_delete(root, min_age=TEMP_MIN_AGE, cancel=None):
     """Deletes old files under root (the resolved TEMP folder), then the folders left empty. Never follows a link,
     never enters or removes a reparse point (junction, symlink, mount point), skips anything changed or created in
-    the last min_age seconds and anything locked. Documents, pictures and other personal files stay at least
-    TEMP_KEEP_DOCUMENTS. Returns {'freed', 'deleted', 'skipped', 'folders'}."""
+    the last min_age seconds, anything locked, and whole folders a program is running from. Documents, pictures and other
+    personal files stay at least TEMP_KEEP_DOCUMENTS. Returns {'freed', 'deleted', 'skipped', 'folders'}."""
     root = os.path.realpath(root)
     rootn = _norm(root).rstrip('\\') + '\\'
     cutoff = time.time() - min_age
@@ -789,6 +846,10 @@ def temp_delete(root, min_age=TEMP_MIN_AGE, cancel=None):
                     res['skipped'] += 1                 # resolves outside TEMP after all: leave it
                     empty = False
                     continue
+                if depth == 0 and _program_running(e.path, cancel):
+                    res['skipped'] += 1                 # its other files are not locked, but the program needs them
+                    empty = False
+                    continue
                 if walk(e.path, depth + 1):
                     try:
                         _delete_checked(e.path, rootn, is_dir=True)
@@ -798,7 +859,7 @@ def temp_delete(root, min_age=TEMP_MIN_AGE, cancel=None):
                 else:
                     empty = False
                 continue
-            if _recent(st, keep if ransom.ext_of(e.name) in ransom.PERSONAL_EXTS else cutoff):
+            if _recent(st, keep if ransom.ext_of(e.name) in TEMP_KEEP_EXTS else cutoff):
                 res['skipped'] += 1
                 empty = False
                 continue
@@ -1084,15 +1145,21 @@ class Tools:
             return {'ok': False, 'error': 'ids must be a non-empty list'}
         with self.lock:
             known = dict(self.last_updates)
-        chosen, bad = [], []
+        chosen, bad, unusable = [], [], []
         for i in list(ids)[:200]:
             it = known.get(i.lower()) if isinstance(i, str) else None
-            if not it or not WINGET_ID_RX.match(it['id']) or it['id'].endswith('\u2026'):
+            if not it:
                 bad.append(str(i)[:80])
+            elif not WINGET_ID_RX.match(it['id']) or it['id'].endswith('\u2026'):
+                if it not in unusable:          # listed, but winget would not find it under this id: the others can go on
+                    unusable.append(it)
             elif it not in chosen:
                 chosen.append(it)
         if bad:
             return {'ok': False, 'error': 'Not in the last update scan (scan again): ' + ', '.join(bad)}
+        if not chosen:
+            return {'ok': False, 'error': 'winget did not give the full id of ' + ', '.join(it['name'][:80] for it in unusable)
+                    + '. Update by hand.'}
         wg = find_winget()
         if not wg:
             return {'ok': False, 'error': 'winget (App Installer) is not installed.'}
@@ -1100,12 +1167,16 @@ class Tools:
             if self.updates_busy or self.install_busy:
                 return {'ok': False, 'error': 'Updates are already being checked or installed.'}
             self.install_busy = True
-        threading.Thread(target=self._install_worker, args=(wg, chosen), name='winget-install', daemon=True).start()
+        threading.Thread(target=self._install_worker, args=(wg, chosen, unusable), name='winget-install', daemon=True).start()
         return {'ok': True, 'count': len(chosen)}
 
-    def _install_worker(self, wg, chosen):
+    def _install_worker(self, wg, chosen, unusable=()):
         results = []
         try:
+            for it in unusable:
+                said = {'id': it['id'], 'message': 'winget did not give the full id of this app. Update it by hand.'}
+                self.emit('update_progress', state='failed', **said)
+                results.append(dict(said, name=it['name'], ok=False))
             for it in chosen:
                 pid = it['id']
                 self.emit('update_progress', id=pid, state='running', message=f'Updating {it["name"]}...')

@@ -159,8 +159,8 @@ class ACheckThatCrashed(unittest.TestCase):
                 self.assertTrue(r['crashed'] and r['error'])
                 self.assertEqual(self.judge(r), (True, False))
                 self.assertEqual(r['verdict'] == 'No threats found', False)
-        # a file that is in use is not a crash, and a clean one goes on
-        self.assertEqual(self.judge(dict(E.new_result('x'), error='in use')), (False, True))
+        # a file that could not be read was not checked either; a clean one goes on
+        self.assertEqual(self.judge(dict(E.new_result('x'), error='in use')), (True, False))
         self.assertEqual(self.judge(E.new_result('x')), (False, True))
 
 

@@ -66,7 +66,7 @@ public sealed class ScanView : ViewBase
         _pick = new UniformGrid { Columns = 4, Margin = new Thickness(24, 0, 14, 14) };
         _pick.Children.Add(PickCard("threat", "Threat scan", "Running programs and start-up items first, then Downloads, Desktop and start-up folders.", true));
         _pick.Children.Add(PickCard("quick", "Quick scan", "Only Downloads, Desktop and start-up folders, where most malware lands.", false));
-        _pick.Children.Add(PickCard("full", "Full scan", "Every drive on this PC, checking the file types malware uses: programs, scripts, shortcuts, archives, documents and web pages, and any program or shortcut saved under another ending. Can take a while.", false));
+        _pick.Children.Add(PickCard("full", "Full scan", "Every internal and USB drive of this PC (not discs, mounted ISO images or network drives), checking the file types malware uses: programs, scripts, shortcuts, archives, documents and web pages, and any program or shortcut saved under another ending. Can take a while.", false));
         _pick.Children.Add(CustomCard());
         _pick.SizeChanged += (_, e) => { int c = e.NewSize.Width < 720 ? 2 : 4; if (_pick.Columns != c) _pick.Columns = c; };
 
@@ -215,6 +215,8 @@ public sealed class ScanView : ViewBase
         t.LineHeight = 17;
         sp.Children.Add(t);
         var b = ScHelp.CardButton(sp, rec);
+        System.Windows.Automation.AutomationProperties.SetName(b, title);
+        System.Windows.Automation.AutomationProperties.SetHelpText(b, (rec ? "Recommended. " : "") + text);
         b.Click += (_, _) => Actions.AskScan(kind);
         _pickBtns.Add(b);
         return b;
@@ -298,20 +300,8 @@ public sealed class ScanView : ViewBase
                 break;
             }
             case "scan_done":
-            {
-                var parts = Fmt.CountLine(ev["counts"]);
-                var secsN = J.Num(ev, "seconds");
-                var secs = secsN != null ? " in " + (secsN < 90 ? Math.Round(secsN.Value) + " s" : Math.Round(secsN.Value / 60) + " min") : "";
-                long unread = J.Long(ev, "errors"), closed = J.Long(ev, "folders_unread");
-                bool stopped = J.Bool(ev, "stopped"), failed = J.Bool(ev, "failed");
-                _status.Text = (string.IsNullOrEmpty(S.ScanLabel) ? "Scan" : S.ScanLabel)
-                    + (stopped ? " stopped after " : failed ? " did not finish (scanner error) after " : " finished" + secs + ": ")
-                    + Fmt.Plural(J.Long(ev, "files"), "file") + (stopped || failed ? ". " : " checked. ")
-                    + (parts.Count > 0 ? string.Join(", ", parts) + "." : failed ? "Nothing risky in what was checked." : "Nothing risky found.")
-                    + (unread > 0 ? " " + Fmt.Plural(unread, "file") + " could not be scanned." : "")
-                    + (closed > 0 ? " " + Fmt.Plural(closed, "folder") + " could not be opened." : "");
+                _status.Text = Fmt.ScanDoneText(S.ScanLabel ?? "", ev);
                 break;
-            }
         }
     }
 
@@ -346,7 +336,7 @@ public sealed class ScanView : ViewBase
                 if (c[k] > 0) _tally.Children.Add(TallyItem(Ui.Risk(k, Fmt.Num(c[k]) + " " + k)));
             bool failed = !S.Scanning && S.ScanDone != null && J.Bool(S.ScanDone, "failed");
             if (c["critical"] == 0 && c["high"] == 0 && c["medium"] == 0)
-                _tally.Children.Add(TallyItem(Ui.T(S.Scanning ? "Nothing risky so far" : failed ? "Nothing risky in what was checked" : "Nothing risky found", size: 13, brush: "Ink2", wrap: false)));
+                _tally.Children.Add(TallyItem(Ui.T(S.Scanning ? "Nothing risky so far" : Fmt.ScanNothing(S.ScanDone), size: 13, brush: "Ink2", wrap: false)));
             if (failed) _tally.Children.Add(TallyItem(Ui.Risk("high", "scan did not finish")));
             long errN = Math.Max(err, !S.Scanning && S.ScanDone != null ? J.Long(S.ScanDone, "errors") : 0);
             if (errN > 0) _tally.Children.Add(TallyItem(Ui.T(Fmt.Num(errN) + " could not be scanned", size: 13, brush: "Ink2", wrap: false)));
@@ -500,6 +490,14 @@ public sealed class ScanView : ViewBase
 /// <summary>Bits of the detail pane and page layout shared by the Scan and System check pages.</summary>
 internal static class ScHelp
 {
+    /// <summary>A row in words, for screen readers: the file or the event, then its risk. (Without this they read out the
+    /// name of the class.)</summary>
+    public static string RowName(JsonObject o)
+    {
+        var what = new[] { J.Str(o, "title"), J.Str(o, "name"), Fmt.BaseOf(J.Str(o, "path")) }.FirstOrDefault(x => x.Length > 0) ?? "Unnamed";
+        return what + ", " + Fmt.Label(J.Str(o, "level")) + (J.Bool(o, "quarantined") ? ", quarantined" : "");
+    }
+
     /// <summary>.split: the list on the left, a 340 px detail pane on the right, with a splitter between.</summary>
     public static Grid Split(UIElement main, UIElement detail)
     {
@@ -700,6 +698,8 @@ internal sealed class ScRow : INotifyPropertyChanged
     public int Ver { get; private set; }
     public event PropertyChangedEventHandler? PropertyChanged;
     public void Bump() { Ver++; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Ver))); }
+    /// <summary>What a screen reader calls the row.</summary>
+    public override string ToString() => ScHelp.RowName(O);
 }
 
 /// <summary>An ObservableCollection that can take many rows with one Reset (a scan can add thousands).</summary>

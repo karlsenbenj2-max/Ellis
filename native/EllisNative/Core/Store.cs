@@ -26,7 +26,7 @@ public sealed class Store
     public readonly Dictionary<string, JsonObject> Results = new();   // id -> scan_result item
     public bool Scanning;
     public string ScanLabel = "";
-    public JsonObject? ScanProg;                    // {done,total,path}
+    public JsonObject? ScanProg;                    // {done,total,path,scanned}
     public JsonObject? ScanDone;                    // the scan_done event
     public bool ShowClean;
     // check
@@ -39,6 +39,16 @@ public sealed class Store
     public readonly List<JsonObject> Events = new();
     public long Seq;
     public int UnseenAlerts;
+    /// <summary>The window is on the screen (not in the tray, not minimised), and the Event log is the tab that is open
+    /// on the Real-time page. Only with both, and that page open, does a new alert appear in front of the user.</summary>
+    public bool OnScreen, LogOpen;
+    public bool LogShown => OnScreen && LogOpen && View == "realtime";
+    public void AlertsSeen()
+    {
+        if (UnseenAlerts == 0) return;
+        UnseenAlerts = 0;
+        Mark("navn", "overview");
+    }
     // quarantine
     public List<JsonObject> QItems = new();
     public string QError = "";                      // why the list could not be read, "" when it could
@@ -125,8 +135,13 @@ public sealed class Store
         if (st["streak"] is JsonObject sk) Streak = sk;
         LastStateAt = DateTime.UtcNow;
         if (st["settings"] is JsonObject s && s["show_clean"] is JsonValue sc && sc.TryGetValue(out bool b)) ShowClean = b;
-        Theme.Apply(J.Str(st["settings"], "ui_theme"));
+        if (!Pending.Items.ContainsKey("ui_theme")) Theme.Apply(J.Str(st["settings"], "ui_theme"));    // a look that waits for Apply stays on show
         Mark("overview", "side", "realtime", "settings", "harden", "navn");
+        // Ellis can quarantine by itself while the list is open. Compared with the last count from the engine, not with
+        // the list: that one can stay different (a list that cannot be read), and would then be asked for every time.
+        long held = J.Long(st, "quarantine_count");
+        if (_held >= 0 && held != _held) QuarantineMoved();
+        _held = held;
         StateRefreshed?.Invoke();
         return st;
     }
@@ -149,7 +164,7 @@ public sealed class Store
             // the scan ended with the engine: every page hears that it did not finish, and what it had found by then
             var counts = new JsonObject();
             foreach (var g in Results.Values.GroupBy(r => J.Str(r, "level"))) counts[g.Key] = g.Count();
-            HandleEvent(new JsonObject { ["type"] = "scan_done", ["failed"] = true, ["files"] = J.Long(ScanProg, "done"), ["counts"] = counts });
+            HandleEvent(new JsonObject { ["type"] = "scan_done", ["failed"] = true, ["files"] = J.Long(ScanProg, "done"), ["scanned"] = J.Long(ScanProg, "scanned"), ["counts"] = counts });
         }
         if (Checking) EndCheck(false);
         Buddy.ResetSay();
@@ -177,6 +192,25 @@ public sealed class Store
         else { QError = J.ErrText(r); Mark("quarantine"); }
     }
 
+    long _held = -1;                                // items in quarantine, as the engine last said; -1: not asked yet
+    bool _qBusy, _qAgain;
+    /// <summary>Something went into or out of quarantine by itself. Many at once ask for the list only a few times.</summary>
+    async void QuarantineMoved()
+    {
+        if (_qBusy) { _qAgain = true; return; }
+        _qBusy = true;
+        try
+        {
+            do
+            {
+                await Task.Delay(200);
+                _qAgain = false;
+                await RefreshQuarantine();
+            } while (_qAgain);
+        }
+        finally { _qBusy = false; }
+    }
+
     bool _gateBusy;
     public async Task RefreshGate()
     {
@@ -189,7 +223,7 @@ public sealed class Store
                 Gate = o;
                 GateHeld = J.Arr(o, "held").Count;
                 GateLocked = J.Arr(o, "locked").Count;
-                Mark("blocked", "navn", "settings");
+                Mark("blocked", "navn");        // not "settings": that page asks for this while it is drawn, and would never stop
             }
         }
         finally { _gateBusy = false; }
@@ -207,7 +241,7 @@ public sealed class Store
             return (J.Str(p, "state"), pa.Select(x => x?.ToString() ?? "").ToList());
         if (!rt) return ("off", new() { "Real-time protection is off." });
         var dm = J.Str(st, "defender_mode");
-        if (dm == "off") return ("partial", new() { "No antivirus is active: Microsoft Defender is off and no other antivirus was found." });
+        if (dm == "off") return ("partial", new() { "No antivirus is active: Microsoft Defender is off and Windows names no other antivirus that is on." });
         if (dm != "active" && dm != "passive") return ("partial", new() { "Ellis could not confirm that an antivirus is active." });
         return ("protected", new());
     }
@@ -223,7 +257,7 @@ public sealed class Store
     { ["armed"] = "Protection on", ["partial"] = "Partly protected", ["checking"] = "Checking…", ["off"] = "Protection off" };
 
     public int OpenThreats() => Results.Values.Count(r => !J.Bool(r, "quarantined") && Fmt.Rank(J.Str(r, "level")) >= 4);
-    public int SeriousFindings() => Findings.Values.Count(f => Fmt.Rank(J.Str(f, "level")) >= 4);
+    public int SeriousFindings() => Findings.Values.Count(f => !J.Bool(f, "quarantined") && Fmt.Rank(J.Str(f, "level")) >= 4);
 
     // ---- checks (shared because events start and end them)
     public event Action<bool>? CheckBegan;          // here?
@@ -298,7 +332,7 @@ public sealed class Store
                 break;
             case "scan_progress":
                 if (!Scanning) { Scanning = true; Mark("overview"); Buddy.Tick(); }
-                ScanProg = new JsonObject { ["done"] = J.Long(ev, "done"), ["total"] = J.Long(ev, "total"), ["path"] = J.Str(ev, "path") };
+                ScanProg = new JsonObject { ["done"] = J.Long(ev, "done"), ["total"] = J.Long(ev, "total"), ["path"] = J.Str(ev, "path"), ["scanned"] = J.Long(ev, "scanned") };
                 if (J.Long(ev, "total") > 0) Buddy.Say("scan", "Scanning " + Fmt.Num(J.Long(ev, "done")) + " of " + Fmt.Num(J.Long(ev, "total")));
                 else Buddy.Say("listing", "Listing files");
                 Mark("scanprog");
@@ -314,6 +348,7 @@ public sealed class Store
                     bool fresh = !Results.ContainsKey(id);
                     Results[id] = r;
                     if (fresh && Fmt.Rank(J.Str(r, "level")) >= 4 && !J.Bool(r, "quarantined")) Buddy.Alarm();
+                    if (J.Bool(r, "quarantined")) QuarantineMoved();
                     Mark("scan", "navn");
                 }
                 break;
@@ -321,6 +356,7 @@ public sealed class Store
             {
                 Scanning = false;
                 ScanDone = (JsonObject)ev.DeepClone();
+                ScanLabel = J.Str(ev, "label", ScanLabel);          // more items from File Explorer may have joined it
                 var counts = ev["counts"] as JsonObject;
                 long risky = J.Long(counts, "critical") + J.Long(counts, "high") + J.Long(counts, "medium");
                 long unread = J.Long(ev, "errors"), closed = J.Long(ev, "folders_unread");
@@ -381,14 +417,15 @@ public sealed class Store
                     Events.Add(e);
                     if (Events.Count > 3000) Events.RemoveRange(0, Events.Count - 3000);
                     int rk = Fmt.Rank(J.Str(e, "level"));
-                    if (View != "realtime" && rk >= 4) UnseenAlerts++;
+                    if (rk >= 4 && !LogShown) UnseenAlerts++;
                     if (rk >= 4)
                     {
                         Buddy.Alarm();
                         Buddy.Review(Buddy.BurstMs + Buddy.ReviewMs);
-                        Buddy.Say("rt:" + J.Long(e, "_seq"), J.Str(e, "title").Contains("QUARANTINED automatically") ? "Quarantined something" : "Spotted something");
+                        Buddy.Say("rt:" + J.Long(e, "_seq"), J.Bool(e, "quarantined") ? "Quarantined something" : "Spotted something");
                     }
                     Mark("rtlog", "overview", "navn");
+                    if (J.Bool(e, "quarantined")) QuarantineMoved();
                     if (J.Str(e, "title").Contains("Gatekeeper")) _ = RefreshGate();
                 }
                 break;

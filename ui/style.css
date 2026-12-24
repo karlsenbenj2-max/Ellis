@@ -143,6 +143,7 @@ svg.mark { display: block; overflow: visible; }
 .sq { display: inline-block; width: 8px; height: 8px; background: var(--ink-3); flex: none; }
 .sq.on { background: var(--low); }
 .sq.off { background: var(--critical); }
+.sq.lost { background: var(--high); }
 
 .main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .main:focus { outline: none; }

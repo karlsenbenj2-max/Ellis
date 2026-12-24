@@ -25,8 +25,8 @@
         return { state: f >= 1 ? 'done' : 'running', tasks: tasks(f), summary: [
           ['Program', 'Removed from C:\\Users\\you\\AppData\\Local\\Programs\\Ellis'],
           ['Your data', 'Kept in C:\\Users\\you\\AppData\\Local\\Ellis'],
-          ['Quarantine', 'Kept, 3 files. They are scrambled so they can't run by accident.'],
-          ...(q.get('hardening') ? [['Hardening', 'Still in place. The undo script is in C:\\Users\\you\\AppData\\Local\\Ellis\\hardening.']] : [])] };
+          ['Quarantine', "Kept, 3 files. They are scrambled so they can't run by accident."],
+          ...(q.get('hardening') ? [['Hardening', 'Still in place. Your earlier settings are saved in Windows: to put them back later, install Ellis again and choose Undo on the Harden Windows page.']] : [])] };
       },
       quit: async () => { document.body.style.opacity = .4; },
     };
@@ -103,9 +103,9 @@
     if (!info.quarantine_count) { $('row-quar').classList.add('hide'); }
     if (info.hardening) {
       const parts = [el('b', '', 'Windows hardening stays in place. '),
-        'Ellis changed some Windows security settings at your request. Uninstalling does not change them back.'];
+        'Ellis changed some Windows settings when you asked it to. Removing Ellis does not change them back. '
+        + 'Your earlier settings stay saved in Windows, so you can also undo it later by installing Ellis again.'];
       if (info.hardening.script) $('hard-opts').classList.remove('hide');
-      else parts.push(' The undo script is missing, so they have to be changed back by hand.');
       note($('hard-msg'), 'warn', parts);
     }
     if (info.running) note($('run-msg'), 'note', ['Ellis is running. Uninstall will close it first.']);

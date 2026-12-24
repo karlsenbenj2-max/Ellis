@@ -11,7 +11,9 @@ A daily check counts towards the streak only when all of these hold:
   - the clock wasn't changed by hand. Windows writes every clock change to its System log, with the program that made
     it. Ellis adds up the changes made by anything other than Windows' own time sync; while they add up to more than
     10 minutes, checks don't count. Windows' next time sync clears it, because the clock is right after that.
-When the clock turns out to have been set back, checks done "in the future" stop counting.
+When Windows' time sync puts a clock back that was ahead, checks done "in the future" stop counting. A clock that is only
+behind (an empty battery, another system on the same PC) proves nothing: no check counts until it is right again, and
+the ones already recorded stay as they are.
 
 The record is signed with a key that Windows keeps encrypted for this user account (DPAPI), so editing, copying or
 replacing it by hand is noticed: a record that fails the check is set aside and a new one starts at 0 days.
@@ -98,7 +100,7 @@ def _dpapi(data, protect):
 
 
 def clock_changes(after_id, timeout=15):
-    """Time changes Windows logged after record id after_id: [(record_id, seconds moved, by_sync, process)].
+    """Time changes Windows logged after record id after_id: [(record_id, seconds moved, by_sync, process, new time)].
     Returns (changes, newest id seen, ok). Reads the System log only."""
     try:
         cp = subprocess.run([V.sys_exe('wevtutil.exe'), 'qe', 'System', '/q:' + EVENT_QUERY.format(n=int(after_id)), '/f:xml', '/c:500'],
@@ -128,7 +130,7 @@ def clock_changes(after_id, timeout=15):
             by_sync = None                    # set from the hardware clock at start-up: neither sync nor by hand
         else:
             by_sync = proc.lower().endswith('\\svchost.exe') or bool(sid and sid.group(1) in SYNC_SIDS)
-        out.append((rid, (n - o).total_seconds(), by_sync, proc.rsplit('\\', 1)[-1]))
+        out.append((rid, (n - o).total_seconds(), by_sync, proc.rsplit('\\', 1)[-1], n))
     return out, top, True
 
 
@@ -254,6 +256,8 @@ class Ledger:
             tmp = self.path + '.tmp'
             with open(tmp, 'w', encoding='utf-8') as f:
                 json.dump(self.d, f, indent=0)
+                f.flush()
+                os.fsync(f.fileno())                # a power cut must not leave a damaged record: it starts again from 0
             os.replace(tmp, self.path)
             self.dirty = False
 
@@ -284,15 +288,20 @@ class Ledger:
                     if top != d.get('evt'):
                         d['evt'] = top
                         self.dirty = True
-                for rid, moved, by_sync, proc in changes:
+                for rid, moved, by_sync, proc, new in changes:
                     if by_sync is None:
+                        # a start-up with a clock that is further back: the sync before it says nothing. (Forward is
+                        # what waking from sleep looks like, and a time after a right one still proves "ahead".)
+                        if moved <= -120:
+                            synced = False
                         continue
                     if by_sync:                       # Windows' time sync set the clock: it is right from here on
                         if d.get('skew'):
                             d['skew'] = 0.0
                             self.dirty = True
-                        synced = True
+                        synced = (now - new).total_seconds() >= -SLACK     # else the clock went wrong after it
                     elif abs(moved) >= 120:
+                        synced = False
                         d['skew'] = float(d.get('skew', 0)) + moved
                         self._issue('manual', f'The PC clock was changed by hand ({_span(moved)} '
                                               f'{"ahead" if moved > 0 else "back"}, by {proc or "a program"}).', now)
@@ -312,8 +321,9 @@ class Ledger:
                 if (now - hw).total_seconds() > SLACK:
                     self.dirty = True
                 d['hw'] = iso(now)
-            elif (hw - now).total_seconds() > SLACK:
-                # the clock is behind a time Ellis has already seen: checks recorded "after now" were done ahead
+            elif (hw - now).total_seconds() > SLACK and synced:
+                # Windows' time sync says now is right: checks recorded "after now" were done while the clock was ahead.
+                # Without a sync it may be the clock that is wrong now, so nothing is changed (clock_state() says so).
                 voided = 0
                 for e in d['entries']:
                     end = parse(e.get('end'))
@@ -328,9 +338,8 @@ class Ledger:
                     d['best'] = max((n for _, n in self._chain()), default=0)
                     self._issue('back', f'The PC clock was set back, so {voided} daily check{"s" if voided != 1 else ""} '
                                         'done while it was ahead no longer count.', now)
-                if synced:                            # Windows' time sync says now is right
-                    d['hw'] = iso(now)
-                    self.dirty = True
+                d['hw'] = iso(now)
+                self.dirty = True
             if self.dirty:
                 self.save()
             return self.clock_state(now)
@@ -350,14 +359,17 @@ class Ledger:
         return {'ok': True, 'why': ''}
 
     # -- daily checks
-    def last_done(self):
-        """The latest finished daily check (counted or not), leaving out ones done while the clock was set ahead."""
-        done = [e for e in self.d['entries'] if e.get('finished') and not e.get('ahead')]
-        return done[-1] if done else None
+    def last_done(self, now=None):
+        """The latest finished daily check (counted or not), leaving out ones done while the clock was set ahead and
+        ones that are later than now: the clock is behind then, and they must not keep the daily check shut."""
+        now = now or now_utc()
+        done = [(end, i, e) for i, e in enumerate(self.d['entries']) if e.get('finished') and not e.get('ahead')
+                for end in [parse(e.get('end')) or now] if (end - now).total_seconds() <= SLACK]
+        return max(done, key=lambda x: x[:2])[2] if done else None      # by time: one done with a late clock is no later
 
-    def next_open(self):
+    def next_open(self, now=None):
         """UTC moment the next daily check can start: when the day of the last finished one is over."""
-        e = self.last_done()
+        e = self.last_done(now)
         if not e:
             return None
         try:
@@ -367,7 +379,7 @@ class Ledger:
 
     def can_start(self, now=None):
         now = now or now_utc()
-        nxt = self.next_open()
+        nxt = self.next_open(now)
         if nxt and now < nxt:
             return False, nxt
         return True, nxt
@@ -395,10 +407,10 @@ class Ledger:
             elif not clock['ok']:
                 why = clock['why']
             else:
-                prev = [e for e in self.d['entries'] if e.get('finished') and not e.get('ahead')]
+                prev = self.last_done(now)
                 if prev:
                     try:
-                        if parse(tok['start']) < T.day_end(prev[-1]['day'], prev[-1]['tz']):
+                        if parse(tok['start']) < T.day_end(prev['day'], prev['tz']):
                             why = "today's daily check was already done"
                     except (OSError, KeyError, ValueError):
                         pass
@@ -448,13 +460,14 @@ class Ledger:
                     alive_until = done_until = now
                 if now < alive_until:
                     days = n
-                done_today = now < done_until
+                ended = parse(last.get('end')) or now       # later than now: the clock is behind
+                done_today = now < done_until and (ended - now).total_seconds() <= SLACK
             best = max(int(self.d.get('best', 0)), days, max((n for _, n in chain), default=0))
-            nxt = self.next_open()
+            nxt = self.next_open(now)
             clock = self.clock_state(now)
             issues = self.d.get('issues') or []
             recent = [i for i in issues if (now - (parse(i.get('utc')) or now)).total_seconds() < 7 * 86400]
-            lastrun = self.last_done()
+            lastrun = self.last_done(now)
             return {'days': days, 'done_today': done_today, 'best': best, 'tier': tier(days),
                     'next_tier': next((n for n, _ in reversed(TIERS) if n > days), None),
                     'locked': bool(nxt and now < nxt), 'next_open': iso(nxt) if nxt and now < nxt else None,

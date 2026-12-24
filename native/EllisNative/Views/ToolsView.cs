@@ -35,6 +35,7 @@ public sealed class ToolsView : ViewBase
     UpdUpd? _upd;
     readonly HashSet<string> _updSel = new();
     Dictionary<string, Prog> _updProg = new();
+    HashSet<string> _updRun = new();                    // the ids of the run that is going on: _updProg also keeps those of earlier runs
     bool _updScanning;
     readonly DispatcherTimer _updTimer = new() { Interval = TimeSpan.FromMinutes(4) };
     readonly List<(string id, UpdRow row)> _updRows = new();
@@ -151,7 +152,7 @@ public sealed class ToolsView : ViewBase
         _wifiBtn = Ui.Btn("Check Wi-Fi", () => _ = LoadWifi()); _wifiOut = Read();
         page.Children.Add(Compact("Wi-Fi check", "How the Wi-Fi network you are on is encrypted. On Open, WEP and old WPA networks, people nearby can read traffic that isn't encrypted in another way.", _wifiOut, _wifiBtn));
         _tmpBtn = Ui.Btn("Clean", () => _ = TempCleanFlow()); _tmpBtn.IsEnabled = false; _tmpOut = Read();
-        page.Children.Add(Compact("Temporary files", "Installers and apps leave files in your Temp folder and rarely remove them. Cleaning deletes only inside %TEMP% and skips files in use.", _tmpOut, _tmpBtn));
+        page.Children.Add(Compact("Temporary files", "Installers and apps leave files in your Temp folder and rarely remove them. Cleaning deletes only inside %TEMP%, and only files that are at least a day old and not in use.", _tmpOut, _tmpBtn));
         _rpBtn = Ui.Btn("Create restore point", () => _ = RestorePointFlow()); _rpOut = Read();
         page.Children.Add(Compact("Restore point", "A snapshot of Windows settings and system files to roll back to if an install or update goes wrong. Windows asks for administrator permission and makes at most one every 24 hours.", _rpOut, _rpBtn));
         _wdoBtn = Ui.Btn("Restart and scan…", () => _ = OfflineScanFlow()); _wdoOut = Read();
@@ -209,7 +210,7 @@ public sealed class ToolsView : ViewBase
         {
             case "updates": OnUpdates(ev); break;
             case "update_progress": OnUpdateProgress(ev); break;
-            case "updates_done": OnUpdatesDone(); break;
+            case "updates_done": OnUpdatesDone(ev); break;
             case "restore_point": OnRestorePoint(ev); break;
             case "offline_scan": OnOfflineScan(ev); break;
         }
@@ -567,6 +568,8 @@ public sealed class ToolsView : ViewBase
         if (id == "") return;
         var st0 = J.Str(ev, "state");
         var state = st0 is "queued" or "running" or "done" or "failed" ? st0 : "running";
+        if (!S.UpdInstalling) _updRun = new();
+        _updRun.Add(id);
         _updProg[id] = new Prog { State = state, Message = J.Str(ev, "message") };
         if (state == "done") _updSel.Remove(id);
         if (!S.UpdInstalling) { S.UpdInstalling = true; S.Mark("side"); }
@@ -574,17 +577,19 @@ public sealed class ToolsView : ViewBase
         SyncPending();
     }
 
-    void OnUpdatesDone()
+    void OnUpdatesDone(JsonObject ev)
     {
         S.UpdInstalling = false;
         int done = 0, failed = 0;
         foreach (var id in _updProg.Keys.ToList())
         {
             var p = _updProg[id];
-            if (p.State == "done") done++;
-            else if (p.State == "failed") failed++;
-            else _updProg.Remove(id);                   // queued but never started
+            if (p.State is not ("done" or "failed")) _updProg.Remove(id);      // queued but never started
+            else if (!_updRun.Contains(id)) continue;                         // from an earlier run
+            else if (p.State == "done") done++;
+            else failed++;
         }
+        if (J.Num(ev, "done") is { } dn && J.Num(ev, "failed") is { } fn) { done = (int)dn; failed = (int)fn; }
         if (done > 0 || failed > 0)
             S.Notice(failed > 0 ? "medium" : "low", (done > 0 ? "Updated " + Fmt.Plural(done, "app") + "." : "No apps were updated.") + (failed > 0 ? " " + Fmt.Plural(failed, "update") + " failed; the list says why." : ""));
         RenderUpdates();
@@ -745,7 +750,7 @@ public sealed class ToolsView : ViewBase
         if (_updScanning) Fill(_updStatus, ("Asking winget which apps have updates. This can take a minute.", false));
         else if (S.UpdInstalling)
         {
-            var all = _updProg.Values.ToList();
+            var all = _updRun.Where(_updProg.ContainsKey).Select(id => _updProg[id]).ToList();
             int fin = all.Count(p => p.State is "done" or "failed");
             Fill(_updStatus, ("Updating " + Fmt.Num(Math.Min(fin + 1, all.Count)) + " of " + Fmt.Num(all.Count) + ".", true), (" Approve any Windows prompt that appears.", false));
         }
@@ -799,6 +804,7 @@ public sealed class ToolsView : ViewBase
             one ? "Update" : "Update " + Fmt.Num(list.Count));
         if (!ok) return;
         var want2 = list.Select(it => it.Id).ToList();
+        _updRun = new(want2);
         foreach (var id in want2) _updProg[id] = new Prog { State = "queued" };
         S.UpdInstalling = true;
         RenderUpdates();
@@ -886,10 +892,11 @@ public sealed class ToolsView : ViewBase
         if (J.IsErr(w)) { Fill(_wifiOut, Sub("Could not check Wi-Fi: " + J.Str(w, "error"))); return; }
         if (!J.Bool(w, "connected"))
         {
-            Fill(_wifiOut, ChipEl("unknown", "Not on Wi-Fi"), Sub(J.Str(w, "detail") is { Length: > 0 } d ? d : "This PC is not connected to a Wi-Fi network. It may be on a cable."));
+            bool unread = J.Str(w, "state") is "unknown" or "needs_location";      // Ellis could not tell, so it doesn't say "not on Wi-Fi"
+            Fill(_wifiOut, ChipEl("unknown", unread ? "Unknown" : "Not on Wi-Fi"), Sub(J.Str(w, "detail") is { Length: > 0 } d ? d : "This PC is not connected to a Wi-Fi network. It may be on a cable."));
             return;
         }
-        var s0 = J.Str(w, "state");
+        var s0 = J.Str(w, "level");
         var s = s0 is "ok" or "warn" or "bad" ? s0 : "unknown";
         var word = s switch { "ok" => "Encrypted", "warn" => "Weak", "bad" => "Unsafe", _ => "Unknown" };
         var ssid = J.Str(w, "ssid");
@@ -929,14 +936,14 @@ public sealed class ToolsView : ViewBase
         double bytes = J.Num(t, "bytes") ?? 0;
         if (t == null || bytes == 0 || _cleaning) return;
         var size = Fmt.Human(bytes);
-        var ok = await Ui.Confirm("Delete " + size + " of temporary files?",
+        var ok = await Ui.Confirm("Delete up to " + size + " of temporary files?",
             new object[]
             {
                 SheetP("This can’t be undone.", "Critical", true),
-                "Deletes " + Fmt.Plural(J.Long(t, "files"), "file") + " (" + size + ") inside your Temp folder. Files a program is using are skipped, and nothing outside %TEMP% is touched.",
+                "There " + (J.Long(t, "files") == 1 ? "is " : "are ") + Fmt.Plural(J.Long(t, "files"), "file") + " (" + size + ") in your Temp folder. Ellis deletes those that are at least a day old and not in use. Documents, pictures and other personal files stay for 30 days, and nothing outside %TEMP% is touched.",
                 SheetP("Finish any installer that is still running first.", "Ink2"),
             },
-            "Delete " + size, danger: true, focusCancel: true);
+            "Delete up to " + size, danger: true, focusCancel: true);
         if (!ok) return;
         _cleaning = true;
         RenderTemp();
@@ -945,7 +952,7 @@ public sealed class ToolsView : ViewBase
         if (J.IsOk(r))
         {
             long sk = r is JsonObject ro && ro["skipped"] is JsonArray sa ? sa.Count : J.Long(r, "skipped");
-            S.Notice("low", "Freed " + Fmt.Human(J.Num(r, "freed") ?? 0) + "." + (sk > 0 ? " " + Fmt.Plural(sk, "file") + " in use " + (sk == 1 ? "was" : "were") + " skipped." : ""));
+            S.Notice("low", "Freed " + Fmt.Human(J.Num(r, "freed") ?? 0) + "." + (sk > 0 ? " " + Fmt.Plural(sk, "item") + (sk == 1 ? " was" : " were") + " left: recent, personal or in use." : ""));
         }
         else S.Notice("high", "Could not clean temporary files: " + ErrOf(r));
         await LoadTemp();

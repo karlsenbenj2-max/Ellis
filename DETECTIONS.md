@@ -14,7 +14,7 @@ Ellis rates files with published, behaviour-based rules. It never rates a file a
 4. The label shown with the level ("Suspicious", "High risk", "Very high risk") is **Ellis's automated opinion, based on the reasons shown**. It is not a statement of fact about the file, its author or its publisher. The app tells users so, and lets them Allow any file they trust.
 5. **"Reported as malware"** appears only when a source outside Ellis's own scoring identifies the file, something inside it (such as a file in an archive), or the web address it came from:
    - its fingerprint is on the abuse.ch MalwareBazaar list, on the short list that comes with Ellis, or on a list the user added themselves
-   - it was downloaded from, or contains, an address that URLhaus lists as spreading malware, or a site on the short list or the user's own list
+   - it was downloaded from, or contains, an address on the abuse.ch lists of malware links (URLhaus and ThreatFox), or a site on the short list or the user's own list
    - Microsoft Defender identifies it
    - five or more VirusTotal engines detect it (only with the user's own VirusTotal key)
    - it contains the published indicators of a documented malware family, such as the Fractureiser Minecraft malware
@@ -30,7 +30,7 @@ The rules are in the source code (`engine.py`, `syscheck.py` and `yara_rules/`),
 - Ellis only **moves a file without asking** when it is Critical *and* reported as malware *and* in a folder the user's account can write to: it goes to quarantine. It leaves Windows's own files where they are, and doesn't move a file again after the user restored it. Users can turn this off, and can restore any quarantined file.
 - What happens to a file is otherwise the **user's decision**: quarantine, Allow, or leave the file alone.
 - Ellis **never deletes a scanned file on its own**. Files are only deleted when the user asks, for example when emptying the quarantine.
-- **Gatekeeper pauses, and asks.** It is on by default, and can be set to Watch only or Off in Settings. A program that starts from any folder outside Windows and Program Files, which includes apps installed only for the user, is paused for up to 3 seconds while Ellis checks it. It continues as soon as Ellis finds a valid signature, or a rating of Low or Medium. If it is rated High or Critical, or an error kept Ellis from checking it, it stays paused and Ellis asks: **Allow** or **Block**. If the scan takes longer than 3 seconds the program is let go, and is paused again only if the finished scan rates it High or Critical. The question shows the reasons and says plainly that Ellis can be wrong. Only if the user chooses Block is the program closed and stopped from starting again (Windows then refuses it with "Access is denied"), and Unblock takes that off again. Block adds a permission to the file; what is in it isn't changed, and it isn't moved or deleted.
+- **Gatekeeper pauses, and asks.** It is on by default, and can be set to Watch only or Off in Settings. A program that starts from any folder outside Windows and Program Files, which includes apps installed only for the user, is paused for up to 3 seconds while Ellis checks it. It continues as soon as Ellis finds a valid signature, or a rating of Low or Medium. If it is rated High or Critical, or Ellis could not check it (an error, or a file it may not read), it stays paused and Ellis asks: **Allow** or **Block**. If the scan takes longer than 3 seconds the program is let go, and is paused again only if the finished scan rates it High or Critical. The question shows the reasons and says plainly that Ellis can be wrong. Only if the user chooses Block is the program closed, with any other running copy of it, and stopped from starting again (Windows then refuses it with "Access is denied"), and Unblock takes that off again. Block adds a permission to the file; what is in it isn't changed, and it isn't moved or deleted. It can't pause a program that was started as administrator, because Ellis runs without administrator rights, or more than 8 programs at once. Ellis still checks such a program and warns you if it is risky, but it keeps running. Programs started from a network share are not looked at.
 - Apart from that, Ellis stops a running program only when the user asks it to.
 
 ## Rules Ellis follows
@@ -41,7 +41,7 @@ The rules are in the source code (`engine.py`, `syscheck.py` and `yara_rules/`),
 - **No hidden rules.** Every rule that affects a rating is in the public source code.
 - **Our own rules.** Every detection rule, including the YARA rules in `yara_rules/ellis.yar`, was written for Ellis and is under the same GPL-3.0-or-later licence. Rules from anywhere else would be listed with their source and licence in LICENSES.txt.
 - **Files, not people.** Reasons describe the file: "not signed", "signed by a certificate that was withdrawn", "is on the abuse.ch list of malware samples". They never say a person or company is malicious.
-- **Same rules for everyone.** A rating changes only when a rule changes, and that rule change applies to every file it matches.
+- **Same rules for everyone.** A rating changes only when a rule changes, and that rule change applies to every file it matches. The one exception is Ellis's own program: the rules that read text skip the engine's own files, which contain those rules, as long as each file is exactly the one that came with this copy of Ellis (by its SHA-256), and Aegis skips Ellis's program files. All other checks still apply to them.
 - **A valid signature can only lower a score.** A broken, untrusted or false one raises it, and a program without any gets a few points more. A valid signature that Windows could check for withdrawal takes 15 points off, and the heuristic reasons then count for 60%. For a short list of large publishers it takes 25 points off and they count for 40%. That list is `TRUSTED_SIGNERS` in `engine.py`: the whole certificate name must match, and as with every rule, nobody can pay to be on it. Points from hard evidence are never discounted, and a file "Reported as malware" stays Critical whoever signed it. You can also choose your own trusted command launchers, as below.
 
 ### Trusted command launchers (your choice)
@@ -63,7 +63,7 @@ Some programs aren't malware but do things many people don't want. Ellis labels 
 - a browser policy that force-installs extensions you can't remove
 - several pieces of alarming "errors found, buy now to fix" wording (scareware style)
 
-Each reason adds only 8 or 10 points, so one or two of them stay Low; three or more can make it Medium. A potentially unwanted file is never quarantined by itself. Whether to keep it is your call.
+Each reason adds only 8 or 10 points. One alone stays Low; two can already make a file Medium, for example the two 10-point ones, or two together with a missing signature. A potentially unwanted file is never quarantined by itself. Whether to keep it is your call.
 
 ### Aegis learned check
 

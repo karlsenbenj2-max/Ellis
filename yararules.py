@@ -11,7 +11,8 @@ Design (keeps CPU light, per the app's "stay out of the way" goal):
   * yara-python is optional. If it is missing, this layer silently disables
     itself and Ellis runs exactly as before (same pattern as the WinVerifyTrust
     fallback in engine.py).
-  * Rules are compiled once, lazily, and cached for the process.
+  * Rules are compiled once, lazily, and cached for the process; again when a scan
+    starts and the user's own rule files have changed (refresh()).
   * Only data already being analysed is scanned, and only up to _MAX_SCAN bytes,
     with a match timeout - so a huge or pathological file can't stall a scan.
   * Users can drop extra rules in %LOCALAPPDATA%\\Ellis\\yara\\*.yar.
@@ -42,6 +43,9 @@ _MATCH_TIMEOUT = 15                     # seconds
 _lock = threading.Lock()
 _rules = None
 _loaded = False
+_stamp = None                           # user_rules_stamp() from just before _rules was compiled
+_own_rules = True               # False: the bundled rules file is there but could not be loaded
+_skipped = []                   # the user's own rule files that do not work, so they are not in use
 
 
 def available():
@@ -55,7 +59,12 @@ def status():
         return 'yara-python is not part of this copy of Ellis'
     if not os.path.isfile(_bundled_rules()):
         return 'the rules file yara_rules\\ellis.yar is missing'
-    return '' if _load() is not None else 'the rules file could not be read'
+    return '' if _load() is not None and _own_rules else 'the rules file could not be read'
+
+
+def skipped():
+    """Names of the user's own rule files that are not in use because they contain an error."""
+    return list(_skipped)
 
 
 def _bundled_rules():
@@ -71,17 +80,31 @@ def _user_rules_dir():
 
 
 def _load():
-    global _rules, _loaded
+    global _rules, _loaded, _stamp
     if _loaded:
         return _rules
     with _lock:
         if _loaded:
             return _rules
+        _stamp = user_rules_stamp()
         try:
             _rules = _compile()
         finally:
             _loaded = True          # last: until then other threads wait at the lock instead of finding no rules
         return _rules
+
+
+def refresh():
+    """Called when a scan starts: loads the rules again if the user's own rule files have changed since. Returns the
+    stamp of the rules in use, which remembered clean results depend on."""
+    global _rules, _stamp
+    now = user_rules_stamp()
+    if _loaded and now != _stamp:
+        with _lock:
+            now = user_rules_stamp()
+            if now != _stamp:
+                _rules, _stamp = _compile(), now
+    return now
 
 
 def user_rules_stamp():
@@ -93,34 +116,82 @@ def user_rules_stamp():
         return []
 
 
+def _source(path):
+    """The text of a rules file. YARA cannot open a path with letters outside the PC's own code page (a Windows user
+    name such as José or one in Cyrillic is enough), so the file is read here. In a file that is not UTF-8, bytes
+    above 127 become \\xNN, which means the same bytes to YARA."""
+    with open(path, 'rb') as f:
+        raw = f.read()
+    try:
+        return raw.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        return raw.decode('ascii', 'backslashreplace')
+
+
 def _compile():
+    global _own_rules
+    _own_rules, _skipped[:] = True, []
     if not _AVAILABLE:
         return None
     srcs = {}
     bundled = _bundled_rules()
     if os.path.isfile(bundled):
-        srcs['ellis'] = bundled
+        try:
+            srcs['ellis'] = _source(bundled)
+            yara.compile(sources=srcs, includes=False)
+        except Exception:
+            srcs.clear()
+            _own_rules = False          # scan() then says so, instead of taking "no match" for "clean"
+    own = dict(srcs)
     d = _user_rules_dir()
     if d and os.path.isdir(d):
-        for fn in sorted(os.listdir(d)):
+        try:
+            names = sorted(os.listdir(d))
+        except OSError as e:            # a folder Ellis may not read must not switch the bundled rules off
+            names = []
+            _tell('the folder with your own named rules could not be read, so those rules are not used', e)
+        for fn in names:
             if fn.lower().endswith(('.yar', '.yara')):
-                srcs['user_' + fn] = os.path.join(d, fn)
+                try:                    # each file alone first: a broken user rule must not take the others with it
+                    text = _source(os.path.join(d, fn))
+                    yara.compile(sources={'user_' + fn: text}, includes=False)
+                    srcs['user_' + fn] = text
+                except Exception as e:
+                    _skipped.append(fn)
+                    _tell(f'your own rules file {fn} has an error and is not used', e)
     if not srcs:
         return None
     try:
-        return yara.compile(filepaths=srcs, includes=False)
-    except Exception:                   # a broken user rule must not break scanning
+        return yara.compile(sources=srcs, includes=False)
+    except Exception as e:              # too many rules together, for example: at least the bundled ones
+        if len(srcs) > len(own):
+            _tell('your own rules files could not be loaded together and are not used', e)
+        _skipped.extend(k[5:] for k in srcs if k != 'ellis')
         try:
-            return yara.compile(filepaths={'ellis': bundled}, includes=False) if os.path.isfile(bundled) else None
+            return yara.compile(sources=own, includes=False) if own else None
         except Exception:
+            _own_rules = False
             return None
+
+
+def _tell(what, e):
+    """One line in Ellis's log, when this is the app (protect.py keeps the log)."""
+    try:
+        log = getattr(sys.modules.get('protect'), 'log_event', None)
+        if log:
+            log('warning', f'{what}: {str(e)[:200]}')
+    except Exception:
+        pass
 
 
 def scan(data, name='', status=None):
     """Return a list of match dicts for `data` (bytes-like). Never raises. When the rules could not be run to the end
-    (a time-out or an error inside YARA), status['error'] is set, so the caller does not take "no match" for "clean"."""
+    (a time-out or an error inside YARA) or the bundled rules could not be loaded (status['why']), status['error'] is
+    set, so the caller does not take "no match" for "clean"."""
     try:
         rules = _load()
+        if not _own_rules and status is not None:
+            status['error'], status['why'] = True, 'could not be loaded, so they were not used'
         if rules is None or data is None or not len(data):
             return []
         buf = bytes(data[:_MAX_SCAN])       # cut first: the file may be a map of many gigabytes

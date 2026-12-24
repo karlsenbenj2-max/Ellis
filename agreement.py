@@ -81,13 +81,21 @@ def stamp(product):
             + (f'|terms sha256 {full}' if full else ''))
 
 
-def accepted(data_dir):
-    """True when the current terms version was confirmed on this computer."""
-    try:
-        with open(record_path(data_dir), encoding='utf-8', errors='replace') as f:     # one odd byte must not stop Ellis
-            return any(f'|terms version {TERMS_VERSION}|' in line for line in f)
-    except OSError:
-        return False
+def accepted(data_dir, wait=2.0):
+    """True when the current terms version was confirmed on this computer. A backup or another antivirus may have the
+    record open for a moment, so a reading that fails is repeated for `wait` seconds. One that cannot be read counts as
+    not confirmed."""
+    end = time.monotonic() + wait
+    while True:
+        try:
+            with open(record_path(data_dir), encoding='utf-8', errors='replace') as f:     # one odd byte must not stop Ellis
+                return any(f'|terms version {TERMS_VERSION}|' in line for line in f)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.1)
 
 
 def record(data_dir, product):

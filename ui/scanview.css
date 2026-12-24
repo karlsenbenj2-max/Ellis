@@ -160,6 +160,7 @@
 .sv-root[data-sv-phase="running"] .sv-led { background: var(--sv-accent); animation: sv-pulse 1.6s ease-in-out infinite; }
 .sv-root[data-sv-phase="paused"] .sv-led { background: transparent; box-shadow: inset 0 0 0 1.5px var(--sv-accent); }
 .sv-root[data-sv-phase="done"] .sv-led { background: var(--sv-ok); }
+.sv-root[data-sv-phase="failed"] .sv-led { background: var(--sv-accent); }
 .sv-root[data-sv-alert="1"] .sv-led { background: var(--sv-bad); }
 .sv-root[data-sv-alert="1"][data-sv-phase="paused"] .sv-led { background: transparent; box-shadow: inset 0 0 0 1.5px var(--sv-bad); }
 @keyframes sv-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }

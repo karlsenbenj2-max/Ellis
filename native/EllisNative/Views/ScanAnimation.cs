@@ -32,6 +32,7 @@ public sealed class ScanAnimation : UserControl
     long _unread, _closed;               // files that could not be scanned, folders that could not be opened
     string _label = "", _kind = "";
     DateTime _t0 = DateTime.MinValue;
+    DateTime? _pausedAt;                // set while paused: the clock stands still, as the engine's does
     double? _finalSecs;
     long _scanned, _det, _done, _total;
     string _path = "";
@@ -309,6 +310,7 @@ public sealed class ScanAnimation : UserControl
         _label = J.Str(evt, "label") is { Length: > 0 } l ? l : "Threat scan";
         _kind = J.Str(evt, "kind");
         _t0 = DateTime.UtcNow;
+        _pausedAt = null;
         _finalSecs = null;
         _scanned = 0; _det = 0; _done = 0; _unread = 0; _closed = 0;
         _total = evt != null && J.Num(evt, "total") is double t ? (long)t : 0;
@@ -390,7 +392,8 @@ public sealed class ScanAnimation : UserControl
                 }
                 if (J.Num(evt, "scanned") is double sc) _scanned = (long)sc;
                 else if (J.Num(evt, "files") is double f) _scanned = Math.Max(_scanned, (long)f);
-                _finalSecs = J.Num(evt, "seconds") ?? (_t0 != DateTime.MinValue ? (DateTime.UtcNow - _t0).TotalSeconds : 0);
+                _finalSecs = J.Num(evt, "seconds") ?? ElapsedSecs();
+                _pausedAt = null;
                 if (J.Str(evt, "kind") is { Length: > 0 } k) _kind = k;
                 if (_stages != null)
                 {
@@ -415,6 +418,9 @@ public sealed class ScanAnimation : UserControl
 
     void ApplyPaused(bool p)
     {
+        // each pause and each resume arrives twice: as the answer to the button and as the engine's event
+        if (p) _pausedAt ??= DateTime.UtcNow;
+        else if (_pausedAt is DateTime at) { _t0 += DateTime.UtcNow - at; _pausedAt = null; }
         _phase = p ? "paused" : "running";
         SetScene(p ? "paused" : "run", null);
     }
@@ -474,7 +480,7 @@ public sealed class ScanAnimation : UserControl
     double ElapsedSecs()
     {
         if (_finalSecs != null) return _finalSecs.Value;
-        return _t0 != DateTime.MinValue ? (DateTime.UtcNow - _t0).TotalSeconds : 0;
+        return _t0 != DateTime.MinValue ? ((_pausedAt ?? DateTime.UtcNow) - _t0).TotalSeconds : 0;
     }
 
     static string FmtDur(double sec)

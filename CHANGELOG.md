@@ -2,6 +2,96 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+A search of the whole app for mistakes. About 300 were found and fixed, and nearly all have a test in `tests/`. The list below names what you would notice. What changed in how files are rated is in [DETECTION-CHANGES.md](DETECTION-CHANGES.md#2026-12-241).
+
+**Scanning**
+
+- **One bad file or folder no longer ends a scan.** A damaged folder, or a USB stick pulled out in the middle, ended the whole scan or even stopped Ellis's engine, and real-time protection with it. Ellis now goes on with the rest and says what it could not read.
+- **No more freezes.** A few small, specially made files (a shortcut, a remote desktop file, a PDF, an e-mail, a `.gz`, a web address) could keep Ellis busy for minutes or hours. They are now read in moments or refused, and Stop works everywhere, also while a Full scan goes through folders of photos.
+- **Moved folders are scanned.** Quick, Threat and daily scans skipped Downloads, Desktop or Documents when they had been moved to another drive or into OneDrive, and did not say so.
+- **Quick and Threat scans look deeper into Downloads and Desktop:** up to eight folders deep instead of one or two. They can take a little longer.
+- **"Scan with Ellis"** works on a whole drive, scans every file you select, opens one window instead of several, and says so when something cannot be scanned.
+- **A stopped or failed scan says how far it really came.** It counted every file it had listed, also those it had not checked yet, and could say "Nothing risky found" about the rest.
+- **More is opened, or said to be unopened.** `.bz2` files, small cabinets and helper programs in installers, cabinets as Node.js's installer has them, archives behind other data, FAT32 and compressed NTFS files in disk images, and Office macros over 2 MB were skipped, some without a word. Installers that Ellis cannot open (NSIS, Inno Setup and others) now read "Could not fully scan" instead of "Low risk".
+- **Fewer false alarms.** Some of Windows' own scripts were rated High, and so were saved web pages with pictures. Fillable PDF forms, help pages that mention Win+R, build scripts, unsigned copies of `sqlite3.dll`, large archives of source code were rated too high. In a comparison of 2,062 ordinary files from one PC, none is rated High any more (it was three), and none got a worse rating.
+- **Remembered results.** After a Full scan, scanning one file by itself showed the remembered answer without asking Microsoft Defender. New online keys and new YARA rules of your own only counted a week later or after a restart. A failed Defender check was remembered as clean.
+
+**Signatures and trust**
+
+- **Ellis is honest about signatures it could not fully check.** Since 1.1.1 this list said that a signature lowers a file's score only when Windows could check that its certificate was not withdrawn. In fact Windows also says "valid" when it has no list to look in, which is the case for nearly half of the signed programs. Ellis now sees the difference, says "could not check whether this certificate has been withdrawn", and lowers the score less. None of 607 such programs on one PC got a worse rating.
+- **Lists whose seal was deleted are no longer believed.** A program could add itself to Gatekeeper's allowed list, or change the threat lists, and delete the small file that shows such changes. Ellis takes over the lists you have now, once. After that a missing seal counts as a change.
+- **A seal, key or list that a backup or another antivirus has open** is no longer mistaken for one that was changed. Your allow list stays where it is.
+- **Allowing one exact file** now also works when its folder is already on the allow list and the file is reported as malware.
+
+**Real-time protection and Gatekeeper**
+
+- **Gatekeeper asks when it cannot read a program.** It was let go as if it were clean.
+- **Block closes every running copy,** and Ellis tells you when Windows did not let it block or close something. A program once let go is checked again the next time it starts.
+- **Gatekeeper's limits are written down:** it cannot pause programs that were started as administrator, and it does not look at programs started from a network share.
+- **New libraries next to a program that starts are scanned too,** because a genuine program can be made to load a harmful one.
+- **The ransomware tripwire says when it is not set.** If Windows refused the hidden file in one folder, no folder was watched, and Ellis still showed the tripwire as on.
+- **"Protected" needs an antivirus that is switched on.** One that is switched off, snoozed or expired counted as well.
+- **The USB check says what it did not check,** starts with programs and scripts, and notices cards put into a built-in card reader.
+- **Fewer false warnings** after waking the PC, when many new files are unpacked, and when a folder is added to the watched ones.
+- **Protection starts although the settings file is in use** or the disk is full. The engine could stop, or stay off until the next start.
+- **Notifications reach you** when Ellis started hidden with Windows and its window was never opened.
+
+**Ransomware watch and Rewind**
+
+- **A full Rewind saves your edits again.** Once a large photo folder had filled its space, no edit of any document was saved any more, and deleting the photos did not help. The last fifth is now kept for files that already have a saved version, and the copies of files you deleted more than 30 days ago make room. The newest version of a file you still have is never removed.
+- **Rewind leaves good work alone.** Going back a day also took back undamaged files that you had changed since.
+- **More files are covered:** Office files with macros, Publisher, TIFF and WebP. Camera RAW photos are watched but not saved, because a few dozen of them would fill the space.
+- **Encrypted data written out as letters and digits** is now recognised as damage, and tagging photos with ExifTool no longer raises the alarm.
+- **Long paths** are saved and put back, and Ellis says why when a file could not be put back.
+
+**Quarantine and history**
+
+- **A file is erased from quarantine only when the restored one is there and complete.** If another program removed or blocked it at that moment, both were gone.
+- **Files named in an unusual way** by a start-up entry can be restored. Links are left alone, and Ellis says where the real file is.
+- **"Stop and quarantine" records only what it really stopped.**
+- **The pages agree with each other:** after a restore or a quarantine, the Scan, System check and Quarantine pages show it at once.
+- **The history** keeps entries with odd file names, can always be exported, and is cleared of entries over 30 days old while Ellis runs.
+
+**System check and tools**
+
+- **The security settings check works on every PC.** It stopped with an error where no attack-surface rule had ever been set, and called Defender's absence critical next to another antivirus.
+- **Start-up entries are read correctly:** scripts started through another program, services, tasks with accented letters, folders with a dot in the name, and extensions loaded from a folder.
+- **Undo on the Harden Windows page keeps your saved settings** until everything is really set back.
+- **Local Security Authority protection** was called on where Windows ignores the setting (Windows 10 and the first Windows 11). The score of such a PC can drop a little.
+- **The temporary files clean-up** keeps saved e-mails, drawings, sound, film and Office files with macros for 30 days, and leaves the folder of a running program alone.
+- **"Update all"** no longer stops for every app because of one with a shortened name. The Wi-Fi check shows "Encrypted", "Weak" or "Unsafe" again.
+
+**Links, threat lists and updates**
+
+- **The link checker reads addresses the way browsers do.** Leaving out `https://`, a backslash, a final dot or look-alike letters could hide a listed site.
+- **One listed page no longer marks a whole big site** such as YouTube or Steam Community.
+- **Threat list updates that were cut short** are shown as failed, and the entries you have stay.
+- **A failed update check** no longer says "It is up to date". An automatic update waits while Gatekeeper has a program paused.
+- **Team Cymru look-ups** no longer ask for the file's fingerprint under your own network's name first.
+
+**The window**
+
+- **The Settings page no longer redraws itself without a pause,** which used processor time and swallowed clicks.
+- **Ellis stays on when a shutdown is cancelled.** It had closed itself, and protection stayed off.
+- **It fits small and strongly scaled screens,** and screen readers get names for buttons, choices and rows.
+- **The older web window** says when a scan did not finish, waits with a second question until the first is answered, and shows the programs you allowed past Gatekeeper.
+
+**Setup**
+
+- **Setup starts Ellis again** when an update fails or is cancelled.
+- **Installing into another folder moves Ellis** instead of leaving a second copy behind. Your settings and quarantine stay.
+- **An older Setup file asks first** before it puts an older version in place.
+- **Shortcuts** work with user names in any alphabet, and one you removed is not put back by an update.
+- **"Start with Windows"** stays off when you untick it in Setup.
+
+**ellis-scan (Linux and macOS)**
+
+- **It names folders it was not allowed to look at** and ends with exit code 4 then. It also looks into folders named like Windows' own.
+- **A file that gets shorter while it is read** no longer ends the scan, and every result is printed at once.
+- **`--check-update`** finds the certificates of macOS, Fedora and Arch.
+
 ## 1.7.9
 
 - **No more false crash reports from updates.** Setup closes Ellis's window during an update, and the engine then wrote a report to `crash.log` because it could not send its last answer. It had already finished its work, so nothing was lost.

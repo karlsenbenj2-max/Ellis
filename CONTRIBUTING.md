@@ -36,6 +36,7 @@ You may use AI tools. The sign-off still means you have reviewed the change, you
 
 1. Keep changes small and focused, one topic per pull request.
 2. Run the self-test: `python -c "import selftest; selftest.run()"`. It writes harmless files that look like malware, so your antivirus may react to them. It is not part of the installed app.
+   Scanners, Ellis included, also rate some source files as dangerous (`engine.py`, `yara_rules/ellis.yar` and many files in `tests/`), because they hold the detection rules and harmless samples. Don't let them quarantine those files.
 3. Describe what changed and why, and how you tested it.
 4. User-visible changes go in [CHANGELOG.md](CHANGELOG.md).
 

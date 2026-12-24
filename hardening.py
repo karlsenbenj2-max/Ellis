@@ -62,7 +62,11 @@ HARDEN_ITEMS = [  # key, label, default, PowerShell
      "Set-GReg 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' PromptOnSecureDesktop 1 DWord"),
     ('rdp', 'Turn off Remote Desktop', True,
      "Set-GReg 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server' fDenyTSConnections 1 DWord"),
-    ('lsa', 'Local Security Authority protection (makes stealing passwords from memory harder; needs restart)', False,
+    # Only Windows 11 22H2 (build 22621) and newer act on 2, "on without a firmware lock". Older ones need 1, which Undo
+    # could not take back from the firmware, so there nothing is changed and the step says why.
+    ('lsa', 'Local Security Authority protection (makes stealing passwords from memory harder; needs Windows 11 22H2 or newer and a restart)', False,
+     "if ([int](Get-GRegVal 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion' CurrentBuildNumber) -lt 22621) "
+     "{ throw 'this needs Windows 11 22H2 or newer, so it was not changed' }; "
      "Set-GReg 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa' RunAsPPL 2 DWord"),
     ('cfa', 'Ransomware protection / controlled folder access (games may need allowing)', False,
      'Set-MpPreference -EnableControlledFolderAccess Enabled -ErrorAction Stop'),
@@ -290,13 +294,16 @@ def build_harden_script(choices, folder):
         ours = ','.join(V.ps_quote(i) for i, a, l in ASR_RECOMMENDED)
         L.append('$cur = @{}; if ($mp) { $ids = @($mp.AttackSurfaceReductionRules_Ids); $acts = @($mp.AttackSurfaceReductionRules_Actions); '
                  'for ($i = 0; $i -lt $ids.Count; $i++) { if ($ids[$i]) { $cur[([string]$ids[$i]).ToLower()] = [int]$acts[$i] } } }')
-        L.append(f'foreach ($id in @({ours})) {{ if (-not $bk.asr.ContainsKey($id)) {{ '
-                 'if ($cur.ContainsKey($id)) { $bk.asr[$id] = $cur[$id] } else { $bk.asr[$id] = -1 } } }')
+        # only when Defender answered: otherwise "not set" would be a guess, and Undo would remove rules the owner had
+        L.append(f'if ($mp) {{ foreach ($id in @({ours})) {{ if (-not $bk.asr.ContainsKey($id)) {{ '
+                 'if ($cur.ContainsKey($id)) { $bk.asr[$id] = $cur[$id] } else { $bk.asr[$id] = -1 } } } }')
+    L.append('if ($bk.s.Count -or $bk.asr.Count) {')           # an empty backup would offer an Undo with nothing in it
     L.append("try { if (-not (Test-Path -LiteralPath $K)) { New-Item -Path $K -Force -ErrorAction Stop | Out-Null }; "
              "Set-ItemProperty -LiteralPath $K -Name Backup -Value ($bk | ConvertTo-Json -Depth 6 -Compress) -Type String -ErrorAction Stop } "
              "catch { Write-Host \"Your current settings could not be saved, so nothing was changed: $_\"; Stop-G 2 }")
     L += drop_legacy
     L.append("Write-Host 'Your current settings are saved, so Undo in Ellis can put them back.'")
+    L.append('}')
     L.append('$failed = 0')
     for key, label, default, cmd in HARDEN_ITEMS:
         if not choices.get(key):
@@ -349,12 +356,16 @@ def build_undo_script(folder):
     L.append('if ($mpa.Count) { try { Set-MpPreference @mpa -ErrorAction Stop } catch { '
              'foreach ($i in $mpIds) { $left[$i] = $bk.s[$i] }; Write-Host "   could not restore the Defender settings: $_" } }')
     ours = ','.join(V.ps_quote(i) for i, a, l in ASR_RECOMMENDED)
-    L.append('$cur = @(); try { $cur = @((Get-MpPreference -ErrorAction Stop).AttackSurfaceReductionRules_Ids | '
-             'Where-Object { $_ } | ForEach-Object { ([string]$_).ToLower() }) } catch { }')
+    # $cur stays $null when Defender does not answer: then nobody knows whether a rule is on, so it stays saved
+    L.append('$cur = $null; $silent = $false')
+    L.append('if (@($bk.asr.Values) -contains -1) { foreach ($wait in 0,2,4) { Start-Sleep -Seconds $wait; '
+             'try { $cur = @((Get-MpPreference -ErrorAction Stop).AttackSurfaceReductionRules_Ids | '
+             'Where-Object { $_ } | ForEach-Object { ([string]$_).ToLower() }); break } catch { } } }')
     L.append(f'foreach ($id in @({ours})) {{ if ($bk.asr.ContainsKey($id)) {{ $a = $bk.asr[$id]; try {{ '
-             'if ($a -eq -1) { if ($cur -contains $id) { Remove-MpPreference -AttackSurfaceReductionRules_Ids $id -ErrorAction Stop } } '
+             'if ($a -eq -1) { if ($null -eq $cur) { $asrLeft[$id] = $a; $silent = $true } elseif ($cur -contains $id) { Remove-MpPreference -AttackSurfaceReductionRules_Ids $id -ErrorAction Stop } } '
              'elseif (Test-GInt $a 0 6) { Add-MpPreference -AttackSurfaceReductionRules_Ids $id -AttackSurfaceReductionRules_Actions ([int]$a) -ErrorAction Stop } '
              "} catch { $asrLeft[$id] = $a; Write-Host \"   could not restore attack-surface rule ${id}: $_\" } } }")
+    L.append("if ($silent) { Write-Host '   Defender did not say which attack-surface rules are on, so the rules Ellis added were not removed' }")
     L.append('if ($left.Count -or $asrLeft.Count) {')
     L.append("  try { Set-ItemProperty -LiteralPath $K -Name Backup -Value (@{ s = $left; asr = $asrLeft } | ConvertTo-Json -Depth 6 -Compress) -Type String -ErrorAction Stop } "
              "catch { Write-Host \"   could not update the saved backup: $_\" }")

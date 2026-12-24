@@ -125,6 +125,7 @@
         </div>
       </div>
       <p class="lead" id="fin-text">It's in <span class="path" data-v="dir"></span>.</p>
+      <div id="fin-notes"></div>
       <div class="opts">
         <label class="opt"><input type="checkbox" id="o-launch" checked><div><b>Open Ellis now</b><span>It opens with a short welcome sheet where you pick real-time watch, start-up and the tripwire.</span></div></label>
       </div>
@@ -136,7 +137,7 @@
     <section class="page" id="p-error" aria-labelledby="h-error">
       <h1 id="h-error" tabindex="-1">Setup couldn't finish</h1>
       <div class="msg err"><b id="err-text">Something went wrong.</b></div>
-      <p class="muted gap">Ellis was not installed. Setup kept only the note that you agreed, if you did, and a log of what happened in <span class="path" id="err-log"></span>.</p>
+      <p class="muted gap"><span id="err-state">A log of what happened is in</span> <span class="path" id="err-log"></span>.</p>
     </section>
 
     <footer class="bar" id="bar">

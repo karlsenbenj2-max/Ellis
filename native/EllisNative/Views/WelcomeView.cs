@@ -10,7 +10,7 @@ using System.Windows.Threading;
 namespace Ellis.Views;
 
 /// <summary>The eight-step first-run guide (index.html #welcome; app.js W, showWelcome … setupWelcome).
-/// Nothing is saved until Finish setup (or a double-click on Skip setup).</summary>
+/// Nothing is saved until Finish setup, or a double-click on Skip setup (which saves the three basics of step 1).</summary>
 public sealed class WelcomeView : UserControl
 {
     readonly Action _done;
@@ -76,7 +76,7 @@ public sealed class WelcomeView : UserControl
         _sww = Choice("Start with Windows", "Keeps the watch running after a restart. Starts in the notification area.", true);
         _trip = Choice("Ransomware tripwire", "Places hidden bait files in Documents, Desktop and Pictures, and alerts you if anything changes them.", false);
         AddPage("Welcome to Ellis",
-            "A file scanner, system check and real-time protection for this PC. This short setup picks the recommended settings with you. None of these choices is saved until you press Finish on the last page.",
+            "A file scanner, system check and real-time protection for this PC. This short setup picks the recommended settings with you. Nothing is saved until you press Finish on the last page, or Skip setup, which saves only what is ticked under The basics on this page.",
             Cols(Points(false,
                     ("It looks where trouble lands", "Quick scan checks Downloads, Desktop and start-up folders. Every result comes with its reasons, so you can judge for yourself."),
                     ("It watches quietly", "Real-time protection checks new downloads, programs as they start, new start-up entries and commands pasted into Win+R. It runs at low priority. Each new program that starts from outside Windows and Program Files is paused for up to 3 seconds while Ellis checks it, and a risky one stays paused until you decide."),
@@ -86,8 +86,8 @@ public sealed class WelcomeView : UserControl
         // ---- 2: folders
         var fdefs = new (string v, string t, string sub)[]
         {
-            ("downloads", "Downloads", "Where most malware arrives: fake installers, cracked games, \"invoice\" files."),
-            ("desktop", "Desktop", "Files saved or dragged to the desktop, including the OneDrive desktop."),
+            ("downloads", "Downloads", "Where most malware arrives: fake installers, cracked games, \"invoice\" files. Folders in it are watched one level deep."),
+            ("desktop", "Desktop", "Files saved or dragged to the desktop itself, including the OneDrive desktop. Folders on it are not watched."),
             ("documents", "Documents", "The top of Documents (and OneDrive Documents), where fake documents and scripts often get saved."),
             ("onedrive", "OneDrive", "The top of your OneDrive folder. Quick scan also checks risky file types inside it. Files that live only in the cloud are skipped, never downloaded."),
         };
@@ -331,18 +331,27 @@ public sealed class WelcomeView : UserControl
 
     /// <summary>.w-choice: a tick box with a bold title and a small explanation.</summary>
     static CheckBox Choice(string title, string sub, bool on) =>
-        new() { Content = ChoiceContent(title, sub), IsChecked = on, Margin = new Thickness(0, 6, 0, 6), HorizontalAlignment = HorizontalAlignment.Left };
+        Named(new CheckBox { Content = ChoiceContent(title, sub), IsChecked = on, Margin = new Thickness(0, 6, 0, 6), HorizontalAlignment = HorizontalAlignment.Left }, title, sub);
+
+    /// <summary>What screen readers say: WPF finds a name only in plain text, not in the two lines of a choice.</summary>
+    static T Named<T>(T c, string title, string sub) where T : DependencyObject
+    {
+        System.Windows.Automation.AutomationProperties.SetName(c, title);
+        System.Windows.Automation.AutomationProperties.SetHelpText(c, sub);
+        return c;
+    }
 
     static RadioButton Radio(string title, string sub, bool on, out TextBlock subBlock)
     {
         var c = ChoiceContent(title, sub);
         subBlock = (TextBlock)c.Children[1];
-        return new RadioButton { Content = c, IsChecked = on, GroupName = "w-tz", Margin = new Thickness(0, 6, 0, 6), HorizontalAlignment = HorizontalAlignment.Left };
+        return Named(new RadioButton { Content = c, IsChecked = on, GroupName = "w-tz", Margin = new Thickness(0, 6, 0, 6), HorizontalAlignment = HorizontalAlignment.Left }, title, sub);
     }
 
     static void SetSub(ContentControl c, string text)
     {
         if (c.Content is StackPanel sp && sp.Children.Count > 1 && sp.Children[1] is TextBlock t) t.Text = text;
+        System.Windows.Automation.AutomationProperties.SetHelpText(c, text);
     }
 
     /// <summary>A fieldset with its legend (small capitals).</summary>
@@ -566,7 +575,7 @@ public sealed class WelcomeView : UserControl
     {
         var zones = await Pending.LoadZones();
         var tz = J.Obj(S.State, "tz");
-        _tzAutoSub.Text = "Use the time zone Windows is set to: " + (J.Str(tz, "windows_display") is { Length: > 0 } wd ? wd : "unknown") + ".";
+        SetSub(_tzAuto, "Use the time zone Windows is set to: " + (J.Str(tz, "windows_display") is { Length: > 0 } wd ? wd : "unknown") + ".");
         if (!_zonesFilled && zones.Count > 0)
         {
             _zonesFilled = true;
@@ -626,6 +635,7 @@ public sealed class WelcomeView : UserControl
             }
             dp.Children.Add(new TextBlock { Text = J.Str(x, "label"), TextWrapping = TextWrapping.Wrap });
             var cb = new CheckBox { Content = dp, IsChecked = J.Bool(x, "default"), Margin = new Thickness(0, 4, 0, 4), HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            Named(cb, J.Str(x, "label"), optional ? "Optional" : "");
             _hdItems.Add((J.Str(x, "key"), J.Bool(x, "default"), cb));
             _hdList.Children.Add(cb);
         }
@@ -721,7 +731,8 @@ public sealed class WelcomeView : UserControl
             ["time_zone"] = skipped ? "auto" : TzValue(),
         };
         var r = await S.Call("finish_onboarding", choices);
-        if (J.IsErr(r)) errs.Add(J.ErrText(r));
+        bool saved = J.IsOk(r), startSet = saved && J.Str(r, "warning") == "";
+        if (!saved) errs.Add(J.ErrText(r));
         else if (J.Str(r, "warning") is { Length: > 0 } w) S.Notice("high", w);
         var hd = skipped ? null : HardenChoices();
         _busy = false;
@@ -748,6 +759,19 @@ public sealed class WelcomeView : UserControl
             S.Go("harden");
         }
         else S.Go("overview");
-        if (skipped) S.Notice("info", "Setup skipped. The recommended folders, keys and daily check can be set any time in Settings.");
+        if (skipped) S.Notice("info", SkippedText(_rt.IsChecked == true, _sww.IsChecked == true && startSet, _trip.IsChecked == true, saved));
+    }
+
+    /// <summary>What Skip setup did. The basics of step 1 are saved with it, and two of them start ticked. The tripwire
+    /// is part of real-time protection: without that it is only saved, not running.</summary>
+    static string SkippedText(bool rt, bool sww, bool trip, bool saved)
+    {
+        var on = new List<string>();
+        if (rt) on.Add("real-time protection");
+        if (sww) on.Add("start with Windows");
+        if (trip && rt) on.Add("the ransomware tripwire");
+        return "Setup skipped. "
+            + (!saved ? "" : (on.Count > 0 ? "Switched on: " + ListWords(on) + ". " : "") + (rt ? "" : "Real-time protection is off" + (trip ? ", so the ransomware tripwire is not running either" : "") + ". "))
+            + "The recommended folders, keys and daily check can be set any time in Settings.";
     }
 }

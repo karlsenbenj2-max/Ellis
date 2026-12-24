@@ -283,7 +283,7 @@ public sealed class OverviewView : ViewBase
     {
         var o = new List<Attn>();
         if (J.Str(st, "defender_mode") == "off" && IsDefender(J.Str(st, "av_name")))
-            o.Add(new("critical", "No antivirus is running in real time", "Microsoft Defender is off and no other antivirus was found.", "Run system check", () => { S.Go("check"); Actions.RunCheck("posture"); }));
+            o.Add(new("critical", "No antivirus is running in real time", "Microsoft Defender is off and Windows names no other antivirus that is on.", "Run system check", () => { S.Go("check"); Actions.RunCheck("posture"); }));
         if (!J.Bool(st, "realtime_on"))
             o.Add(new("high", "Real-time protection is off", "New downloads, start-up changes and pasted commands are not being checked.", "Turn on", () => _ = Actions.SetRealtime(true)));
         var prot = S.Protection();
@@ -317,7 +317,7 @@ public sealed class OverviewView : ViewBase
             o.Add(new(J.Str(threats[0], "level"), Fmt.Plural(threats.Count, "file") + " from the last scan " + (threats.Count == 1 ? "needs" : "need") + " a decision",
                 string.Join(", ", threats.Take(2).Select(r => J.Str(r, "name"))) + (threats.Count > 2 ? ", …" : ""), "Review", () => S.Go("scan")));
         }
-        var fs = S.Findings.Values.Where(f => Fmt.Rank(J.Str(f, "level")) >= 3).OrderByDescending(f => Fmt.Rank(J.Str(f, "level"))).ToList();
+        var fs = S.Findings.Values.Where(f => !J.Bool(f, "quarantined") && Fmt.Rank(J.Str(f, "level")) >= 3).OrderByDescending(f => Fmt.Rank(J.Str(f, "level"))).ToList();
         if (fs.Count > 0)
             o.Add(new(J.Str(fs[0], "level"), Fmt.Plural(fs.Count, "system check finding"), J.Str(fs[0], "title"), "Review", () => S.Go("check")));
         if (S.UnseenAlerts > 0)
@@ -422,15 +422,12 @@ public sealed class OverviewView : ViewBase
         _last.Inlines.Clear();
         if (ls != null)
         {
-            var parts = Fmt.CountLine(ls["counts"]);
             var lbl = J.Str(ls, "label");
             _last.Inlines.Add(new Run("Last scan " + (string.IsNullOrEmpty(lbl) ? "" : "(" + lbl + ") ")));
             var w = new Run(Fmt.When(ls["when"])) { FontWeight = FontWeights.SemiBold };
             w.SetResourceReference(TextElement.ForegroundProperty, "Ink");
             _last.Inlines.Add(w);
-            long errors = J.Long(ls, "errors");
-            _last.Inlines.Add(new Run(" · " + Fmt.Plural(J.Long(ls, "files"), "file") + (J.Bool(ls, "stopped") ? " (stopped early)" : "") + (J.Bool(ls, "failed") ? " (did not finish: scanner error)" : "")
-                + " · " + (parts.Count > 0 ? string.Join(", ", parts) : "nothing risky found") + (errors > 0 ? " · " + Fmt.Plural(errors, "file") + " could not be scanned" : "")));
+            _last.Inlines.Add(new Run(" · " + Fmt.LastScanText(ls)));
         }
         _last.Visibility = ls != null ? Visibility.Visible : Visibility.Collapsed;
 

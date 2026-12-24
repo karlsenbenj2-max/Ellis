@@ -10,7 +10,7 @@ and protect.py. The JS bridge is the `Api` class below; see SPEC.md for the cont
   ... --smoketest                        open the window, print SMOKE OK (and write APP_DIR\\smoke.txt), quit after 5 s
   ... --selftest                         (from the source code) build harmless samples, check they are caught, write APP_DIR\\selftest.txt
 """
-import os, sys, io, re, json, time, ctypes, platform, threading, traceback, subprocess, datetime, itertools, collections
+import os, sys, io, re, json, time, ctypes, contextlib, platform, threading, traceback, subprocess, datetime, itertools, collections
 from ctypes import wintypes
 
 VERSION = '1.7.9'
@@ -115,7 +115,7 @@ MAX_POLL = 400
 MAX_CLEAN = 5000            # clean results sent per scan when "Show clean files" is on
 QID_RX = re.compile(r'^\d{8}-\d{6}-[0-9a-f]{6}$')
 SHA_RX = re.compile(r'^[0-9a-fA-F]{64}$')
-ONLINE_REASON_RX = re.compile(r'VirusTotal|MalwareBazaar|Team Cymru')
+ONLINE_REASON_RX = re.compile(r'VirusTotal|MalwareBazaar|Team Cymru|CIRCL hashlookup')
 
 CHECKS = {  # which -> (label, function)
     'posture': ('Security settings', S.posture),
@@ -204,9 +204,14 @@ class _POWER_THROTTLING(ctypes.Structure):
     _fields_ = [('Version', ctypes.c_ulong), ('ControlMask', ctypes.c_ulong), ('StateMask', ctypes.c_ulong)]
 
 
+_speed_lock = threading.Lock()
+_speed = {'gentle': False, 'starting': 0}
+
+
 def be_gentle():
     """Below-normal priority on the last 4 logical CPUs (efficiency cores), plus Windows' Efficiency mode (EcoQoS), so
     scans never heat the PC up. The window itself runs in Edge WebView2's own processes and is not slowed down."""
+    _speed['gentle'] = True
     try:
         k = ctypes.windll.kernel32
         k.GetCurrentProcess.restype = ctypes.c_void_p
@@ -221,6 +226,33 @@ def be_gentle():
         k.SetProcessInformation(h, 4, ctypes.byref(pt), ctypes.sizeof(pt))     # 4 = ProcessPowerThrottling
     except Exception:
         pass
+
+
+@contextlib.contextmanager
+def at_full_speed():
+    """For starting a program that is not Ellis's own work: the browser, Explorer, Setup. Windows passes the processors
+    and the priority of be_gentle() on to every program started from here, and a browser would keep them until it is
+    closed. So Ellis itself runs without those limits for the moment of the start."""
+    with _speed_lock:
+        _speed['starting'] += 1
+        if _speed['gentle'] and _speed['starting'] == 1:
+            try:
+                k = ctypes.windll.kernel32
+                k.GetCurrentProcess.restype = ctypes.c_void_p
+                h = ctypes.c_void_p(k.GetCurrentProcess())
+                k.SetPriorityClass(h, 0x20)                     # normal
+                own, every = ctypes.c_size_t(), ctypes.c_size_t()
+                if k.GetProcessAffinityMask(h, ctypes.byref(own), ctypes.byref(every)) and every.value:
+                    k.SetProcessAffinityMask(h, every)
+            except Exception:
+                pass
+    try:
+        yield
+    finally:
+        with _speed_lock:
+            _speed['starting'] -= 1
+            if _speed['gentle'] and not _speed['starting']:
+                be_gentle()
 
 
 def native_confirm(title, text):
@@ -278,8 +310,16 @@ class _ACTCTX(ctypes.Structure):
 
 GATE_TITLE = 'Ellis Gatekeeper'
 GATE_BUTTONS = ((101, 'allow', 'Allow it to run\nOnly if you know where it came from and trust it. Ellis asks once more.'),
-                (102, 'block', 'Block it\nIt is closed and cannot be started until you unblock it in Ellis > Blocked programs.'),
+                (102, 'block', 'Block it\nIt is closed, with any other running copy of it, and cannot be started until you unblock it in Ellis > Blocked programs.'),
                 (103, None, 'Decide later\nIt stays paused until you choose, in Ellis > Blocked programs.'))
+
+
+def gate_after_allow(info):
+    """What the "are you sure" box says about later starts. A program whose file cannot be read has no SHA-256 to be
+    remembered by."""
+    return ('Ellis will not pause this program again.' if info.get('sha256') else
+            'Ellis will not pause it again until real-time protection is next started. (Ellis could not read its file, so '
+            'it cannot remember it for longer.)')
 
 
 def gate_text(info):
@@ -356,23 +396,30 @@ def gate_question(info):
         try:                                                # plain box: Yes = allow, No = block, Cancel = later
             MB_YESNOCANCEL, MB_WARNING, MB_DEFBUTTON3, MB_TASKMODAL, MB_SETFOREGROUND, MB_TOPMOST = 3, 0x30, 0x200, 0x2000, 0x10000, 0x40000
             got = {6: 101, 7: 102}.get(ctypes.windll.user32.MessageBoxW(
-                None, heading + '\n\n' + body + '\n\nYes = allow it to run.   No = block it.   Cancel = decide later (it stays paused).',
+                None, heading + '\n\n' + body + '\n\nYes = allow it to run.   No = block it (every running copy is closed).   Cancel = decide later (it stays paused).',
                 GATE_TITLE, MB_YESNOCANCEL | MB_WARNING | MB_DEFBUTTON3 | MB_TASKMODAL | MB_SETFOREGROUND | MB_TOPMOST), 103)
         except Exception:
             return None
     return {i: c for i, c, _ in GATE_BUTTONS}.get(got)
 
 
+DEEP = 9                                    # Downloads and Desktop: files up to eight folders down
+
+
 def quick_targets(settings=None):
-    h = E.HOME
     la, ra, pd = os.environ.get('LOCALAPPDATA', ''), os.environ.get('APPDATA', ''), os.environ.get('ProgramData', r'C:\ProgramData')
-    t = [(os.path.join(h, 'Downloads'), 3, False), (os.path.join(h, 'Desktop'), 2, False), (os.path.join(h, 'Documents'), 2, True),
-         (os.environ.get('TEMP', ''), 3, True), (r'C:\Windows\Temp', 2, True), (ra, 3, True), (la, 3, True), (pd, 3, True),
+    # personal_dirs: also where Windows says the folder is now (moved to D:, or into OneDrive by its folder backup)
+    t = [(d, 3, False) for d in E.personal_dirs('Downloads')] + [(d, 2, False) for d in E.personal_dirs('Desktop')]
+    deep = [(d, DEEP, True) for d, _, _ in t]
+    t += [(d, 2, True) for d in E.personal_dirs('Documents')]
+    t += [(os.environ.get('TEMP', ''), 3, True), (r'C:\Windows\Temp', 2, True), (ra, 3, True), (la, 3, True), (pd, 3, True),
          (r'C:\Users\Public', 3, True), (os.path.join(ra, '.minecraft', 'mods'), 2, False)] + [(d, 1, False) for d in S.startup_dirs()]
     od = os.environ.get('OneDrive')
     if od and settings and 'onedrive' in str(settings.get('watch_folders', '')).split(','):
         t.append((od, 3, True))                     # risky file types only; cloud-only files are skipped, never downloaded
-    return [(p, d, o) for p, d, o in t if p and os.path.isdir(p)]
+    # An unpacked archive easily puts its program four or five folders down. Every file type near the top, as listed
+    # above; further down only the types that can carry an attack (gather() leaves out what it already had).
+    return [(p, d, o) for p, d, o in t + deep if p and os.path.isdir(p)]
 
 
 def seconds_since(iso):
@@ -386,10 +433,24 @@ def seconds_since(iso):
     return max(0.0, age) if age > -7200 else 1e9
 
 
-def gather(targets, cancel=None, unread=None, picked=False):
+def lists_not_updated(r):
+    """' (not updated: MalwareBazaar, URLhaus)' for an answer of engine.intel_update() in which some lists failed, else ''."""
+    if r.get('skipped'):                        # nothing was fetched just now: how each list did the last time
+        names = [k for k, f in (r.get('feeds') or {}).items() if f.get('error')]
+    else:
+        names = [str(w).split(':', 1)[0] for w in r.get('warnings') or []]
+    return f' (not updated: {", ".join(names)})' if names else ''
+
+
+def gather(targets, cancel=None, unread=None, picked=False, tick=None):
+    """The files to scan. tick(folder) is called often while Ellis looks through the folders, also when no file is kept."""
+    def step(folder):
+        if tick is not None:
+            tick(folder)
+        return cancel is not None and cancel.is_set()
     seen = set()
     for root, depth, only in targets:
-        for p in E.iter_files(root, depth, only, unread=unread, picked=picked):
+        for p in E.iter_files(root, depth, only, unread=unread, picked=picked, tick=step):
             if cancel is not None and cancel.is_set():
                 return
             if p.lower() not in seen:
@@ -409,7 +470,7 @@ STARTUP_WHERE = ('HKCU Run', 'HKCU RunOnce', 'HKCU Policies Run', 'HKLM Run', 'H
 def reload_iocs():
     """Re-reads iocs.json (the known-bad hash, name, folder, domain and string lists). Offline. Returns the entry count.
     Keys are replaced one by one so a scan or the monitor reading E.IOCS meanwhile never sees it empty."""
-    new = E.load_iocs()
+    new = E.load_iocs(keep=E.IOCS)
     for k, v in new.items():
         E.IOCS[k] = v
     return sum(len(v) for v in new.values()) + E.intel_reload()
@@ -433,12 +494,13 @@ def startup_target_paths():
         if not where.startswith(STARTUP_WHERE):
             continue
         try:
-            path = S.target_of(cmd)
+            paths = S.startup_files(cmd, where)
         except Exception:
             continue
-        if path and os.path.isabs(path) and path.lower() not in seen and os.path.isfile(path):
-            seen.add(path.lower())
-            out.append(os.path.normpath(path))
+        for path in paths:
+            if path and os.path.isabs(path) and path.lower() not in seen and os.path.isfile(path):
+                seen.add(path.lower())
+                out.append(os.path.normpath(path))
     return sorted(out, key=str.lower)
 
 
@@ -475,8 +537,10 @@ REQ_DIR = os.path.join(E.APP_DIR, 'scan-requests')
 
 
 def queue_scan_request(paths):
-    """Hands paths from Explorer's "Scan with Ellis" to the running Ellis (or to this one once it is up)."""
-    paths = [os.path.abspath(p) for p in paths if isinstance(p, str) and p.strip()][:200]
+    """Hands paths from Explorer's "Scan with Ellis" to the running Ellis (or to this one once it is up). For a drive,
+    Explorer writes "D:\\" and Windows reads the \\" at its end as a quotation mark: D:" is what arrives here. No path can
+    hold that mark, so it is turned back, before the path is completed (after that the drive would be lost)."""
+    paths = [os.path.abspath(p[:-1] + '\\' if p.endswith('"') else p) for p in paths if isinstance(p, str) and p.strip()][:200]
     if not paths:
         return
     os.makedirs(REQ_DIR, exist_ok=True)
@@ -486,7 +550,8 @@ def queue_scan_request(paths):
     os.replace(tmp, tmp[:-4] + '.json')
 
 
-def take_scan_requests():
+def take_scan_requests(missing=None):
+    """The files and folders asked for since the last call. missing: a list that gets those that do not exist."""
     out = []
     try:
         names = sorted(n for n in os.listdir(REQ_DIR) if n.endswith('.json'))
@@ -507,9 +572,12 @@ def take_scan_requests():
             pass
     seen, uniq = set(), []
     for x in out:
-        if x.lower() not in seen and os.path.exists(x):
+        if x.lower() not in seen:
             seen.add(x.lower())
-            uniq.append(x)
+            if os.path.exists(x):
+                uniq.append(x)
+            elif missing is not None:
+                missing.append(x)
     return uniq
 
 
@@ -617,6 +685,9 @@ class Core:
         # workers
         self.scan_cancel = None
         self.scan_busy = False
+        self.scan_more = None                   # items that joined a scan from File Explorer; False: it just ends; None: another scan
+        self.scan_more_at = 0.0                 # time.monotonic() when the last of them came
+        self.req_waiting = 0                    # take_requests() calls that are gathering right now
         self.scan_run = threading.Event()       # cleared while a scan is paused (the gate in the progress callback)
         self.scan_run.set()
         self.pause_since = None                 # time.time() when the current pause began
@@ -648,11 +719,13 @@ class Core:
         self.started = datetime.datetime.now().isoformat(timespec='seconds')
         self.auto_stop = threading.Event()
         self.yield_n = 0
+        self._history_pruned = time.monotonic()
         P.QUIET['enabled'] = bool(self.settings.get('quiet_mode', True))
         if not smoke:
             P.register_toast_app(next((p for p in (os.path.join(BUNDLE, 'assets', 'ellis-256.png'),
                                                    os.path.join(HERE, 'assets', 'ellis-256.png')) if os.path.isfile(p)), ''))
             threading.Thread(target=P.history_prune, name='history-prune', daemon=True).start()
+            threading.Thread(target=P.quarantine_tidy, name='quarantine-tidy', daemon=True).start()
         threading.Thread(target=self._observe_clock, name='clock-look', daemon=True).start()
 
     # ------------------------------------------------------------------ persistence
@@ -822,21 +895,21 @@ ConvertTo-Json -Compress -InputObject $o
             for a in d.get('av') or []:
                 name, _, st = str(a).rpartition('=')
                 try:
-                    on = (int(st, 16) >> 12) & 0xF in (1, 3)
+                    on = (int(st, 16) >> 12) & 0xF == 1         # 0 off, 2 snoozed, 3 expired
                 except ValueError:
                     on = False
                 prods.append((name, on))
             others = [n for n, on in prods if on and 'defender' not in n.lower()]
             mode = str(d.get('mode') or '').lower()
-            if 'passive' in mode or 'edr block' in mode:
-                dm = 'passive'
+            if 'passive' in mode or 'edr block' in mode:     # standing back for another one: only fine when that one is on
+                dm = 'passive' if others else 'unknown'
             elif mode == 'normal':
                 dm = 'active' if d.get('rtp') else ('passive' if others else 'off')
             elif mode:                                   # "Not running" and the like
-                dm = 'passive' if others else 'off'
+                dm = 'passive' if others else 'off' if 'av' in d else 'unknown'
             else:
                 dm = 'passive' if others else 'unknown'
-            name = others[0] if others else ('Microsoft Defender Antivirus' if dm == 'active' else (prods[0][0] if prods else ''))
+            name = others[0] if others else ('Microsoft Defender Antivirus' if dm == 'active' else '')
             self.defender = {'mode': dm, 'av_name': name, 'answered': True}
         threading.Thread(target=work, name='defender-query', daemon=True).start()
 
@@ -887,8 +960,14 @@ ConvertTo-Json -Compress -InputObject $o
 
     def _watchdog(self):
         last_av = time.time()
-        while not self.auto_stop.wait(self.WATCH_EVERY):
+        while True:
+            before = time.time()
+            if self.auto_stop.wait(self.WATCH_EVERY):
+                return
+            if time.time() - before > 3 * self.WATCH_EVERY:
+                continue            # the PC was asleep: the monitor gets one round first, or it would look stuck
             try:
+                self.look_again_at_the_rules()
                 self.watch_once()
                 tell_outside_changes(self)
                 if time.time() - last_av >= self.AV_REFRESH_EVERY:
@@ -896,6 +975,12 @@ ConvertTo-Json -Compress -InputObject $o
                     self.refresh_defender()
             except Exception:
                 log_crash('watchdog')
+
+    def look_again_at_the_rules(self):
+        """The record of the agreement could not be read at the start (another program had it open), so everything Ellis
+        does on its own is still waiting, and the window, which could read it a moment later, asks nothing."""
+        if getattr(self, '_after_agreement', None) and self.rules_agreed():
+            self.rules_now_agreed()
 
     def watch_once(self):
         """Restarts real-time protection if it stopped without being asked to, then publishes the status.
@@ -944,6 +1029,9 @@ ConvertTo-Json -Compress -InputObject $o
         secret = key in P.SECRET_SETTINGS
         if secret and not re.fullmatch(r'[!-~]{0,256}', value):
             return {'ok': False, 'error': 'That does not look like an API key (no spaces or special characters).'}
+        if key == 'mb_key' and value and not E.MB_KEY_RX.fullmatch(value):
+            return {'ok': False, 'error': 'That does not look like a whole abuse.ch Auth-Key (16 to 128 letters, digits, "-" or "_"). '
+                                          'Copy it again from your abuse.ch account.'}
         if not P.valid_choice(key, value):
             if key == 'watch_folders':
                 return {'ok': False, 'error': 'watch_folders takes: ' + ', '.join(P.WATCH_CHOICES)}
@@ -1008,12 +1096,14 @@ ConvertTo-Json -Compress -InputObject $o
         def work():
             m = self.monitor if self.realtime_on() else None
             if on:
-                if m:
-                    made = P.tripwire_setup()
-                    m.trip = {p: P.file_sig(p) for p in made}
+                failed = m.set_tripwire() if m else []
+                if failed:
+                    self.notice('high', 'Windows did not let Ellis put a tripwire file in: ' + ', '.join(failed) + '. Ransomware '
+                                        'there would not set it off. If Controlled folder access is on, allow Ellis in '
+                                        'Windows Security, then switch the tripwire off and on again.')
             else:
                 if m:
-                    m.trip = {}
+                    m.trip, m.trip_failed = {}, []
                 P.tripwire_remove()
         threading.Thread(target=work, name='tripwire', daemon=True).start()
 
@@ -1034,14 +1124,15 @@ ConvertTo-Json -Compress -InputObject $o
         with self.lock:
             self.settings.update({'tripwire': tw, 'start_with_windows': sw, 'realtime': rt, 'first_run': False,
                                   'time_zone': tz})
-        self._save_settings()
+        unsaved = save_or_say(self)                     # protection starts or stops all the same
         if rt:
             self.start_monitor()
         elif self.realtime_on():
             self.stop_monitor()
         if err:
             self.notice('high', err)
-        return {'ok': True} if not err else {'ok': True, 'warning': err}
+        warning = '. '.join(x for x in (err, unsaved) if x)
+        return {'ok': True, 'warning': warning} if warning else {'ok': True}
 
     # ------------------------------------------------------------------ real-time watch
     def on_rt_event(self, ev):
@@ -1049,11 +1140,10 @@ ConvertTo-Json -Compress -InputObject $o
             r = ev.get('result')
             rid = None
             if r:
-                if 'QUARANTINED automatically' in ev.get('title', ''):
-                    r['_quarantined'] = True
                 rid = self.register('result', r, 'r')
             item = {'time': ev.get('time', ''), 'level': ev.get('level', 'info'), 'title': ev.get('title', ''),
-                    'detail': ev.get('detail', ''), 'path': ev.get('path', '') or '', 'result_id': rid}
+                    'detail': ev.get('detail', ''), 'path': ev.get('path', '') or '', 'result_id': rid,
+                    'quarantined': bool(r and r.get('_quarantined'))}
             item['id'] = self.register('event', item, 'e')
             self.emit('rt_event', item=item)
             if item['level'] == 'critical' and self.window and not self.smoke:
@@ -1084,14 +1174,18 @@ ConvertTo-Json -Compress -InputObject $o
 
     def set_realtime(self, on):
         on = bool(on)
+        if on and not self.rules_agreed():      # the tray icon is there before the rules are answered
+            return {'ok': False, 'error': 'Open Ellis and agree to the rules first.'}
         self.restarts, self.gave_up = [], False
         with self.lock:
             self.settings['realtime'] = on
-        self._save_settings()
+        unsaved = save_or_say(self)                     # protection starts or stops all the same
         if on:
             self.start_monitor()
         else:
             self.stop_monitor()
+        if unsaved:
+            self.notice('high', f'Real-time protection is {"on" if on else "off"}. {unsaved}')
         return {'ok': True, 'on': self.realtime_on() if on else False}
 
     # ------------------------------------------------------------------ scanning
@@ -1120,10 +1214,12 @@ ConvertTo-Json -Compress -InputObject $o
                 return {'ok': False, 'error': 'A scan is already running.'}
             self.scan_busy = True
         try:
-            if isinstance(show_clean, bool):
+            if isinstance(show_clean, bool) and show_clean != self.settings.get('show_clean'):
                 with self.lock:
                     self.settings['show_clean'] = show_clean
-                self._save_settings()
+                unsaved = save_or_say(self)             # only how the table looks: the scan runs all the same
+                if unsaved:
+                    self.notice('medium', f'The scan table setting has changed. {unsaved}')
             if kind == 'files':
                 ps = self.pick(False)
                 if not ps:
@@ -1148,8 +1244,9 @@ ConvertTo-Json -Compress -InputObject $o
             self.scan_busy = False
             raise
 
-    def start_scan_targets(self, targets, label, kind='folder'):
-        """Starts the scan worker. targets=None means work them out in the worker (quick/full/threat)."""
+    def start_scan_targets(self, targets, label, kind='folder', joins=False):
+        """Starts the scan worker. targets=None means work them out in the worker (quick/full/threat). joins: a scan from
+        File Explorer, which takes in what else was selected there (_late_items)."""
         cancel = threading.Event()
         with self.lock:
             self.scan_cancel = cancel
@@ -1160,11 +1257,16 @@ ConvertTo-Json -Compress -InputObject $o
         st = dict(self.settings)
 
         def work():
+            nonlocal label
             P.background_thread(True)
             t0 = time.time()
             counts = {'critical': 0, 'high': 0, 'medium': 0, 'low': 0}
             files = []
             prog = {'scanned': 0, 'errors': 0, 'failed': False, 'unread': [], 'not_asked': 0}
+
+            def place(p):
+                return os.path.normcase(os.path.normpath(E.plain(p)))
+            asked, looked = {place(x[0]) for x in targets or ()}, set()     # looked: files the user picked that were read
 
             def detections():
                 return counts.get('medium', 0) + counts.get('high', 0) + counts.get('critical', 0)
@@ -1180,6 +1282,8 @@ ConvertTo-Json -Compress -InputObject $o
                     r['_quarantined'] = ok
                     if ok:
                         self.notice('high', f'{r["name"]} was reported as malware and moved into quarantine. You can restore it.')
+                if asked and place(r['path']) in asked and (r.get('_quarantined') or not (r.get('error') or r.get('incomplete'))):
+                    looked.add(place(r['path']))
                 if r['level'] in ('medium', 'high', 'critical'):
                     P.history_add(r['level'], f'{label}: {r["name"]} - {r["verdict"]} ({r["score"]}/100)',
                                   E.report(r), r['path'], 'scan')
@@ -1192,30 +1296,46 @@ ConvertTo-Json -Compress -InputObject $o
                     tg = targets
                     if tg is None:
                         tg = quick_targets(self.settings) if kind == 'quick' else [(d, 99, E.BY_CONTENT) for d in drives()]
-                    last = 0.0
-                    for p in gather(tg, cancel, prog['unread'], picked=targets is not None):
-                        files.append(p)
-                        if time.time() - last > 0.25:
-                            last = time.time()
+                    if not tg:                              # no files then means nothing was checked, not nothing found
+                        prog['failed'] = True
+                        self.notice('high', 'Nothing was checked: Ellis could not find a drive or folder to scan.')
+                    items, old = 0, None                # old: the files of the earlier rounds, None in the first one
+                    while True:
+                        base, items = len(files), items + len(tg)
+                        if targets is not None:
+                            asked.update(place(x[0]) for x in tg)       # the items that joined it as well
+                        for p in gather(tg, cancel, prog['unread'], picked=targets is not None,
+                                        tick=self._listing(cancel, scanned=base, detections=detections())):
+                            if not old or p.lower() not in old:
+                                files.append(p)
+                        if old is None:
+                            self.emit('scan_start', label=label, total=len(files))
+
+                        def progress(i, n, p, base=base):
                             self._scan_gate(cancel)
-                            self.emit('scan_progress', done=0, total=0, path='Listing files: ' + os.path.dirname(p),
-                                      scanned=0, detections=0)
-                    self.emit('scan_start', label=label, total=len(files))
+                            prog['scanned'] = base + i
+                            self.emit('scan_progress', done=base + i, total=n, path=p, scanned=base + i, detections=detections())
 
-                    def progress(i, n, p):
-                        self._scan_gate(cancel)
-                        prog['scanned'] = i
-                        self.emit('scan_progress', done=i, total=n, path=p, scanned=i, detections=detections())
-
-                    for r in E.scan_files(files, st, progress=progress, cancel=cancel, total=len(files)):
-                        handle(r)
-                    for root in ([x[0] for x in tg] if targets is not None else ()):
-                        # what the user asked for was not looked at: that is not a scan that found nothing
-                        gone = not os.path.lexists(root)
-                        if gone or root in prog['unread']:
-                            prog['failed'] = True
-                            self.notice('high', f'{root} was not checked: ' + ('it is not there any more.' if gone else
-                                                'Windows did not let Ellis open it.'))
+                        for r in E.scan_files(files[base:], st, progress=progress, cancel=cancel, total=len(files)):
+                            handle(r)
+                        for root in ([x[0] for x in tg] if targets is not None else ()):
+                            # what the user asked for was not looked at: that is not a scan that found nothing
+                            # (a file this scan read and then moved into quarantine is gone too, but it was looked at)
+                            gone = not os.path.lexists(root) and place(root) not in looked
+                            if gone or root in prog['unread']:
+                                prog['failed'] = True
+                                below = os.path.join(E.plain(root), '').lower()
+                                if not gone and any(E.plain(p).lower().startswith(below) for p in files):
+                                    self.notice('high', f'{root} was not fully checked: Windows reported an error while Ellis '
+                                                        'was listing what is in it.')
+                                    continue
+                                self.notice('high', f'{root} was not checked: ' + ('it is not there any more.' if gone else
+                                                    'Windows did not let Ellis open it.'))
+                        tg = self._late_items(cancel) if joins else None
+                        if not tg:
+                            break
+                        old = {p.lower() for p in files}
+                        label = f'{items + len(tg)} items from File Explorer'
                 if prog['not_asked']:
                     n = prog['not_asked']
                     self.notice('info', f'{n:,} file{"s" if n != 1 else ""} could not be looked up online, most often '
@@ -1226,6 +1346,7 @@ ConvertTo-Json -Compress -InputObject $o
                 prog['failed'] = True
                 self.notice('high', f'The scan stopped because of an error: {e.__class__.__name__}: {e}')
             finally:
+                closed = len({place(d) for d in prog['unread']})    # two targets can both meet the same closed folder
                 with self.lock:
                     was_paused = not self.scan_run.is_set()
                     self.scan_run.set()
@@ -1235,20 +1356,53 @@ ConvertTo-Json -Compress -InputObject $o
                     secs = round(max(0.0, time.time() - t0 - self.pause_total), 1)
                     self.scan_busy = False
                     self.scan_cancel = None
+                    self.scan_more = None
                     self.state['last_scan'] = {'when': now_iso(), 'files': len(files), 'counts': counts, 'label': label,
                                                'stopped': cancel.is_set(), 'errors': prog['errors'],
-                                               'folders_unread': len(prog['unread']),
+                                               'folders_unread': closed,
                                                'failed': prog['failed'], 'scanned': prog['scanned']}
                 self._save_state()
                 if was_paused:
                     self.emit('scan_paused', paused=False)
                 P.background_thread(False)
                 self.emit('scan_done', counts=counts, files=len(files), seconds=secs, stopped=cancel.is_set(),
-                          kind=kind, scanned=prog['scanned'], errors=prog['errors'], failed=prog['failed'],
-                          folders_unread=len(prog['unread']))
+                          kind=kind, label=label, scanned=prog['scanned'], errors=prog['errors'], failed=prog['failed'],
+                          folders_unread=closed)
 
         threading.Thread(target=work, name='scan', daemon=True).start()
         return {'ok': True}
+
+    def _listing(self, cancel, **fields):
+        """For gather(): what keeps Stop, Pause and the folder on the screen alive while files are listed. By the clock,
+        not by the files found: a drive of photos has none to scan, and Stop then did nothing until the next program."""
+        last = [None]
+
+        def tick(folder):
+            if last[0] is None or time.monotonic() - last[0] > 0.25:
+                self._scan_gate(cancel)
+                last[0] = time.monotonic()
+                self.emit('scan_progress', done=0, total=0, path='Listing files: ' + folder, **fields)
+        return tick
+
+    MORE_WAIT = 1.0                             # seconds without a new item before a scan from File Explorer may end
+    SAME_CHOICE = 10.0                          # after this many the next item is a new choice of the user, who is told what happens to it
+
+    def _late_items(self, cancel):
+        """The targets that came for the running scan from File Explorer. Explorer starts one Ellis for each selected
+        item, and those need a second or two to hand it over: what comes later belongs to the same scan and its result.
+        An empty list: that was all, and nothing can join any more."""
+        end = time.monotonic() + 10
+        while not cancel.is_set():
+            with self.lock:
+                now, late = time.monotonic(), self.scan_more
+                self.scan_more = []
+                if late:
+                    return late
+                if now > end or now - self.scan_more_at > self.MORE_WAIT and not self.req_waiting:
+                    self.scan_more = False
+                    return []
+            cancel.wait(0.1)
+        return []
 
     def _threat_stages(self, cancel, st, files, prog, handle, detections):
         """The staged threat scan: threat list, running programs, start-up items, then the quick-scan file set.
@@ -1287,18 +1441,14 @@ ConvertTo-Json -Compress -InputObject $o
                     elif key == 'startup':
                         paths = fresh(startup_target_paths())
                     else:
-                        paths, last = [], 0.0
-                        for p in gather(quick_targets(self.settings), cancel, prog['unread']):
+                        paths = []
+                        for p in gather(quick_targets(self.settings), cancel, prog['unread'],
+                                        tick=self._listing(cancel, scanned=prog['scanned'], detections=detections(), stage=key)):
                             k = os.path.normcase(os.path.normpath(p))
                             if k in seen:
                                 continue
                             seen.add(k)
                             paths.append(p)
-                            if time.time() - last > 0.25:
-                                last = time.time()
-                                self._scan_gate(cancel)
-                                self.emit('scan_progress', done=0, total=0, path='Listing files: ' + os.path.dirname(p),
-                                          scanned=prog['scanned'], detections=detections(), stage=key)
                     files.extend(paths)
                     base = prog['scanned']
 
@@ -1447,9 +1597,10 @@ ConvertTo-Json -Compress -InputObject $o
         return {'ok': True, 'tasks': tasks, 'name': name}
 
     def _daily_wait_until(self, done, limit=6 * 3600):
-        end = time.time() + limit
-        while not done() and not self.quitting and time.time() < end:
+        waited = 0                                          # not by the clock: it runs on while the PC sleeps
+        while not done() and not self.quitting and waited < limit:
             time.sleep(1)
+            waited += 1
 
     # ------------------------------------------------------------------ weekly check
     WEEKLY_LABELS = {'intel': 'Threat list update', 'restore': 'Restore point', 'temp': 'Temporary files clean-up',
@@ -1567,24 +1718,37 @@ ConvertTo-Json -Compress -InputObject $o
                 self.emit(kind, state='running', step=i + 1, steps=len(tasks), name=label, status=status())
                 try:
                     if key in ('threat', 'quick', 'full'):
+                        before = self.state.get('last_scan')
                         r = self.start_scan(key) or {}
                         if not r.get('ok'):
                             lines.append(f'{label}: not run ({r.get("error")})')
                             complete = False
                             continue
                         ran.append(key)
-                        self._daily_wait_until(lambda: not self.scan_busy, 24 * 3600 if key == 'full' else 6 * 3600)
-                        ls = self.state.get('last_scan') or {}
+                        self._daily_wait_until(lambda: not self.scan_busy or self.state.get('last_scan') is not before,
+                                               24 * 3600 if key == 'full' else 6 * 3600)
+                        with self.lock:                             # (a scan clears scan_busy and stores its result in one go)
+                            ls = self.state.get('last_scan')
+                            unfinished = self.scan_busy and ls is before
+                        ls = ls or {}
+                        if unfinished:                              # last_scan would be the result of an earlier scan
+                            lines.append(f'{label}: did not finish')
+                            complete = False
+                            continue
                         c = ls.get('counts') or {}
                         n = sum(c.get(k, 0) for k in ('critical', 'high', 'medium'))
                         problems += n
-                        if ls.get('stopped') or ls.get('failed') or self.scan_busy:
+                        cut = ls.get('stopped') or ls.get('failed')
+                        if cut:
                             complete = False
-                        ne = int(ls.get('errors') or 0)
-                        lines.append(f'{label}: ' + (f'{n} risky file{"s" if n != 1 else ""}' if n else 'nothing risky')
+                        ne, nf = int(ls.get('errors') or 0), int(ls.get('folders_unread') or 0)
+                        lines.append(f'{label}: ' + (f'{n} risky file{"s" if n != 1 else ""}' if n else
+                                                     'nothing was checked' if cut and not ls.get('scanned', ls.get('files')) else
+                                                     'nothing risky in what was checked' if cut else 'nothing risky')
                                      + (' (stopped early)' if ls.get('stopped') else '')
                                      + (' (did not finish: scanner error)' if ls.get('failed') else '')
-                                     + (f', {ne:,} could not be scanned' if ne else ''))
+                                     + (f', {ne:,} could not be scanned' if ne else '')
+                                     + (f', {nf:,} folder{"s" if nf != 1 else ""} could not be opened' if nf else ''))
                     elif key == 'check':
                         r = self.run_check('all') or {}
                         if not r.get('ok'):
@@ -1613,8 +1777,9 @@ ConvertTo-Json -Compress -InputObject $o
                             continue
                         r = E.intel_update(self.settings.get('mb_key')) or {}
                         if r.get('ok'):
-                            lines.append(f'{label}: ' + ('already up to date' if r.get('skipped') else
-                                         f'{r["hashes"]:,} malware fingerprints and {r["urls"]:,} bad links on file'))
+                            missed = lists_not_updated(r)
+                            lines.append(f'{label}: ' + (('fetched a few minutes ago' if missed else 'already up to date') if r.get('skipped') else
+                                         f'{r["hashes"]:,} malware fingerprints and {r["urls"]:,} bad links on file') + missed)
                         else:
                             lines.append(f'{label}: failed ({r.get("error")})')
                     elif key == 'updates':
@@ -1702,11 +1867,12 @@ ConvertTo-Json -Compress -InputObject $o
 
     def _remind(self):
         """One Windows notification a day at most for each check that is due, only while the Ellis window is not open
-        (the window shows the same reminder on Home). Quiet mode holds it while a full-screen app runs."""
+        (the window shows the same reminder on Home). While quiet mode is on for a full-screen app nothing is sent or
+        marked as sent: the next look after that app closed does it."""
         s = self.settings
         if not s.get('check_reminders', True) or not s.get('notify', True) or s.get('first_run', True):
             return
-        if self.daily_running or self.weekly_running or self.scan_busy or self.window_visible():
+        if self.daily_running or self.weekly_running or self.scan_busy or self.window_visible() or P.quiet_now():
             return
         try:
             now = TZ.to_local(SK.now_utc(), self.tz_key())
@@ -1877,8 +2043,12 @@ ConvertTo-Json -Compress -InputObject $o
             running = P.pids_running(path)
             if running:
                 gone = P.stop_pids([pid for pid, _ in running], path)
-                P.log_event('action', f'stopped {os.path.basename(path)} (PID {", ".join(map(str, gone))}) to quarantine it')
-                time.sleep(0.5)
+                left = [pid for pid, _ in running if pid not in gone]
+                if left:
+                    P.log_event('info', f'could not stop {os.path.basename(path)} (PID {", ".join(map(str, left))}), so it may still be running')
+                if gone:
+                    P.log_event('action', f'stopped {os.path.basename(path)} (PID {", ".join(map(str, gone))}) to quarantine it')
+                    time.sleep(0.5)
         return self.quarantine(item_ids)
 
     # ------------------------------------------------------------------ allow list
@@ -1932,10 +2102,14 @@ ConvertTo-Json -Compress -InputObject $o
         if not x:
             return {'ok': False, 'error': 'not on the list'}
         P.log_event('action', f'removed from allow list: {x["path"]}')
+        if self.monitor:
+            self.monitor.forget_checked()                # it was let go because it was allowed: check it again
         return {'ok': True, 'allowed': E.allow_items()}
 
     # ------------------------------------------------------------------ automatic threat-list updates
     AUTO_INTEL_EVERY = 6 * 3600
+    AUTO_INTEL_RETRY = 30 * 60
+    HISTORY_PRUNE_EVERY = 24 * 3600             # Ellis can run for weeks: the start alone is not often enough
 
     def start_auto(self):
         threading.Thread(target=self._auto_worker, name='auto-update', daemon=True).start()
@@ -1959,6 +2133,12 @@ ConvertTo-Json -Compress -InputObject $o
             if time.time() - getattr(self, '_clock_looked', 0) >= self.CLOCK_LOOK_EVERY:
                 self._clock_looked = time.time()
                 self._observe_clock()
+            if time.monotonic() - self._history_pruned >= self.HISTORY_PRUNE_EVERY:
+                self._history_pruned = time.monotonic()
+                try:
+                    P.history_prune()
+                except Exception:
+                    log_crash('history clean-up')
             try:
                 self._remind()
             except Exception:
@@ -1975,6 +2155,9 @@ ConvertTo-Json -Compress -InputObject $o
             return
         if seconds_since(E.intel_status().get('checked')) < self.AUTO_INTEL_EVERY:
             return
+        failed = getattr(self, '_intel_failed', None)            # (key, when) of a try that did not get as far as 'checked'
+        if failed and failed[0] == key and (not E.MB_KEY_RX.fullmatch(key) or time.monotonic() - failed[1] < self.AUTO_INTEL_RETRY):
+            return
         if P.quiet_now() or P.battery_saver_on() or self.scan_busy or self.daily_running or self.weekly_running:
             return                                   # try again in 2 minutes
         net = P.connection_state()
@@ -1984,15 +2167,19 @@ ConvertTo-Json -Compress -InputObject $o
                 self.state['auto_intel_note'] = 'metered'
                 self._save_state()
             return
+        self._intel_failed = (key, time.monotonic())             # before the call: it can also end in an error (a full disk)
         r = E.intel_update(key)
+        if r.get('ok'):
+            self._intel_failed = None
         self.state['auto_intel_note'] = ''
         self._save_state()
         P.log_event('info' if r.get('ok') else 'error', 'automatic threat-list update: ' + (
-            f'{r.get("hashes", 0)} fingerprints, {r.get("urls", 0)} links' if r.get('ok') else r.get('error', '')))
+            f'{r.get("hashes", 0)} fingerprints, {r.get("urls", 0)} links' + lists_not_updated(r) if r.get('ok') else r.get('error', '')))
         self.emit('intel_state', intel=E.intel_status())
 
     # ------------------------------------------------------------------ Ellis updates (official GitHub releases only)
     AUTO_UPDATE_EVERY = 24 * 3600
+    AUTO_UPDATE_RETRY = 3600                    # after a check that failed
     UPDATE_DIR = os.path.join(E.APP_DIR, 'updates')
 
     @staticmethod
@@ -2002,17 +2189,20 @@ ConvertTo-Json -Compress -InputObject $o
         return out
 
     def update_status(self):
+        """checked: the last check that worked. error: why the newest try failed, '' when it worked."""
         info = getattr(self, 'update_info', None)
         return {'checked': self.state.get('update_checked') or '', 'busy': bool(getattr(self, '_update_busy', False)),
+                'error': (getattr(self, '_update_failed', None) or (0, ''))[1],
                 'info': self._update_public(info) if info else None}
 
     def update_check(self):
         """Asks GitHub for the latest release (only when the user clicks, or chose automatic checks)."""
         import updater as U
         r = U.check(VERSION)
-        self.state['update_checked'] = datetime.datetime.now().isoformat(timespec='seconds')
-        self._save_state()
+        self._update_failed = None if r.get('ok') else (time.monotonic(), str(r.get('error') or 'unknown error'))
         if r.get('ok'):
+            self.state['update_checked'] = datetime.datetime.now().isoformat(timespec='seconds')
+            self._save_state()
             self.update_info = r
             self._update_model(r)
         P.log_event('info' if r.get('ok') else 'error', 'update check: ' + (
@@ -2049,6 +2239,8 @@ ConvertTo-Json -Compress -InputObject $o
             return {'ok': False, 'error': 'This copy of Ellis runs from source code: update it with git instead.'}
         if self.scan_busy or self.daily_running or self.weekly_running:
             return {'ok': False, 'error': 'Wait for the scan or check to finish, then update.'}
+        if silent and 'held' in self._gate_states():
+            return self._update_waits_for_answer()
         if getattr(self, '_update_busy', False):
             return {'ok': False, 'error': 'An update is already downloading.'}
         self._update_busy = True
@@ -2063,6 +2255,8 @@ ConvertTo-Json -Compress -InputObject $o
                     self.emit('ellis_update_progress', done=done, total=total)
             path = U.download(info, self.UPDATE_DIR, progress=progress)
             if silent and not self._idle_for_update():
+                if 'held' in self._gate_states():
+                    return self._update_waits_for_answer()
                 return {'ok': False, 'error': 'A scan or check is still running; Ellis tries again later.'}
         except U.UpdateError as e:
             P.log_event('error', f'update download: {e}')
@@ -2074,7 +2268,8 @@ ConvertTo-Json -Compress -InputObject $o
             self.state['update_started'] = info['latest']
             self._save_state()
         try:
-            U.launch(path, info['sha256'], ['--update', '--launch'] if silent else [])
+            with at_full_speed():                    # Setup starts the new Ellis, which would be slowed down as well
+                U.launch(path, info['sha256'], ['--update', '--launch'] if silent else [])
         except U.UpdateError as e:
             P.log_event('error', f'update: {e}')
             return {'ok': False, 'error': str(e)}
@@ -2085,12 +2280,30 @@ ConvertTo-Json -Compress -InputObject $o
         return {'ok': True, 'version': info['latest']}
 
     def _idle_for_update(self, most=3600):
-        """An automatic update closes Ellis, so it waits for a scan or check that began while it was downloading."""
+        """An automatic update closes Ellis, so it waits for a scan or check that began while it was downloading. False
+        at once when Gatekeeper holds a program: closing Ellis would let it go on without the user's answer."""
         end = time.monotonic() + most
-        while self.scan_busy or self.checking or self.daily_running or self.weekly_running:
+        while True:
+            gate = self._gate_states()
+            if 'held' in gate:
+                return False
+            if not (gate or self.scan_busy or self.checking or self.daily_running or self.weekly_running):
+                return True
             if time.monotonic() > end or self.auto_stop.wait(5):
                 return False
-        return True
+
+    def _gate_states(self):
+        """The states ('checking', 'held') of the programs Gatekeeper has paused right now."""
+        g = getattr(getattr(self, 'monitor', None), 'gate', None)
+        if not g:
+            return set()
+        with g.lock:
+            return {it['state'] for it in g.held.values()}
+
+    @staticmethod
+    def _update_waits_for_answer():
+        P.log_event('info', 'automatic update: not installed now, because a program that Gatekeeper paused is waiting for your answer')
+        return {'ok': False, 'paused': True, 'error': 'A program that Gatekeeper paused is waiting for your answer.'}
 
     def tell_update_result(self):
         """After an automatic update: says so when the version it was to install is not the one that runs now."""
@@ -2112,7 +2325,8 @@ ConvertTo-Json -Compress -InputObject $o
         page = (getattr(self, 'update_info', None) or {}).get('page') or ''
         if not page.startswith(U.RELEASE_PAGE):
             return {'ok': False, 'error': 'Check for updates first.'}
-        os.startfile(page)
+        with at_full_speed():
+            os.startfile(page)
         return {'ok': True}
 
     def _auto_update(self):
@@ -2121,6 +2335,9 @@ ConvertTo-Json -Compress -InputObject $o
             return
         if seconds_since(self.state.get('update_checked')) < self.AUTO_UPDATE_EVERY:
             return
+        failed = getattr(self, '_update_failed', None)
+        if failed and time.monotonic() - failed[0] < self.AUTO_UPDATE_RETRY:
+            return
         if P.quiet_now() or P.battery_saver_on() or self.scan_busy or self.daily_running or self.weekly_running:
             return                                   # try again in 2 minutes
         if P.connection_state() != 'ok':
@@ -2128,12 +2345,16 @@ ConvertTo-Json -Compress -InputObject $o
         r = self.update_check()
         if not r.get('ok') or not r.get('newer'):
             return
-        if mode == 'auto' and r.get('can_install') and self.update_install(silent=True).get('ok'):
+        done = self.update_install(silent=True) if mode == 'auto' and r.get('can_install') else {}
+        if done.get('ok'):
             return
         if self.state.get('update_told') != r['latest']:
             self.state['update_told'] = r['latest']
             self._save_state()
-            P.toast(f'Ellis {r["latest"]} is available', 'Open Ellis, then Settings > Updates, to install it.')
+            P.toast(f'Ellis {r["latest"]} is available', (
+                'It was not installed by itself, because a program that Gatekeeper paused is waiting for your answer. Answer that '
+                'first (Blocked programs), then install it from Settings > Updates.') if done.get('paused') else
+                'Open Ellis, then Settings > Updates, to install it.')
 
     # ------------------------------------------------------------------ protection history
     def history_recent(self):
@@ -2162,8 +2383,8 @@ ConvertTo-Json -Compress -InputObject $o
                 return choice
             if native_confirm('Ellis: are you sure you want to allow it?',
                               f'{info.get("path", "")}\n\nEllis rated it: {info.get("verdict", "")}.\n\n'
-                              'If you allow it, it carries on running now, and Ellis will not pause this program '
-                              'again.\n\nChoose Yes only if you know where it came from and trust it.'):
+                              f'If you allow it, it carries on running now, and {gate_after_allow(info)}'
+                              '\n\nChoose Yes only if you know where it came from and trust it.'):
                 return 'allow'
 
     def gate_status(self):
@@ -2189,10 +2410,13 @@ ConvertTo-Json -Compress -InputObject $o
             return {'ok': False, 'error': 'That program is no longer paused.'}
         if not self.confirm('Ellis: are you sure you want to allow it?',
                             f'{it["path"]}\n\nEllis rated it: {it["verdict"]}.\n\nIf you allow it, it carries on running '
-                            'from where it was paused, and Ellis will not pause this program again.\n\nChoose Yes only if '
+                            f'from where it was paused, and {gate_after_allow(it)}\n\nChoose Yes only if '
                             'you asked for this yourself, know where the program came from and trust it.'):
             return {'ok': False, 'error': 'cancelled'}
-        return {'ok': bool(g.allow(pid))}
+        ok = g.allow(pid, it['since'])                   # that program: the PID may belong to another one by now
+        if ok:
+            return {'ok': True}
+        return {'ok': False, 'error': 'That program is no longer paused.' if ok is None else 'Windows did not let it continue.'}
 
     def gate_end(self, pid):
         """Block a paused program (from the app's list): it is closed and its file goes on the blocked list."""
@@ -2200,12 +2424,12 @@ ConvertTo-Json -Compress -InputObject $o
         if not it:
             return {'ok': False, 'error': 'That program is no longer paused.'}
         if not self.confirm('Ellis: block this program?',
-                            f'{it["path"]}\n\nEllis rated it: {it["verdict"]}.\n\nThe program will be closed, and Windows '
-                            'will refuse to start this file until you unblock it in Ellis. Anything it had not saved is '
-                            'lost. The file itself is not deleted.'):
+                            f'{it["path"]}\n\nEllis rated it: {it["verdict"]}.\n\nThe program will be closed, with any '
+                            'other running copy of it, and Windows will refuse to start this file until you unblock it in '
+                            'Ellis. Anything it had not saved is lost. The file itself is not deleted.'):
             return {'ok': False, 'error': 'cancelled'}
-        ok, why = g.block(pid)
-        return {'ok': True} if ok else {'ok': False, 'error': why}
+        ok, why = g.block(pid, it['since'])
+        return {'ok': True} if ok else {'ok': False, 'error': why[0].upper() + why[1:] + '.'}
 
     def gate_unlock(self, path):
         import gatekeeper as GK
@@ -2223,7 +2447,7 @@ ConvertTo-Json -Compress -InputObject $o
             if ok:
                 P.log_event('action', f'Gatekeeper: {os.path.basename(path)} was taken off the blocked list while its '
                                       f'drive was not connected [{path}]')
-            return {'ok': ok, 'error': why} if not ok else {'ok': True}
+            return {'ok': ok, 'error': why} if not ok else {'ok': True, 'forgotten': True}
         if not self.confirm('Ellis: unblock this program?',
                             f'{path}\n\nEllis rated it: {it.get("verdict") or it.get("level") or "High"}.\n\nWindows will be '
                             'able to start it again. Ellis will still pause it and ask when it starts.\n\nChoose Yes only '
@@ -2244,7 +2468,7 @@ ConvertTo-Json -Compress -InputObject $o
             return {'ok': False, 'error': 'That program is not on the allowed list.'}
         g = self._gate()
         if g:
-            g.cleared.clear()
+            g.forget_checked()
         P.log_event('action', f'Gatekeeper: an allowed program will be asked about again ({sha256[:12]}...)')
         return {'ok': True}
 
@@ -2339,7 +2563,8 @@ ConvertTo-Json -Compress -InputObject $o
 
     def settings_read_file(self, path):
         """The settings in an exported file that differ from the current ones: {'ok', 'changes': [[key, old, new]],
-        'skipped': [key]}. Nothing is changed. Unknown keys, keys of the wrong type and API keys are skipped."""
+        'skipped': [key], 'weaker': [key]}. Nothing is changed. Unknown keys, keys of the wrong type and API keys are
+        skipped. weaker: the changes that lower a protection (the window warns about them)."""
         try:
             if os.path.getsize(path) > self.SETTINGS_FILE_MAX:
                 return {'ok': False, 'error': 'That file is too large to be an Ellis settings file.'}
@@ -2357,7 +2582,18 @@ ConvertTo-Json -Compress -InputObject $o
                 skipped.append(str(k)[:60])
             elif cur[k] != v:
                 changes.append([k, cur[k], v])
-        return {'ok': True, 'changes': changes, 'skipped': skipped[:50]}
+        return {'ok': True, 'changes': changes, 'skipped': skipped[:50],
+                'weaker': [k for k, old, new in changes if self._weaker(k, old, new)]}
+
+    @staticmethod
+    def _weaker(key, old, new):
+        if key == 'gatekeeper':
+            return old == 'block'
+        if key == 'watch_folders':
+            return bool(set(old.split(',')) - {''} - set(new.split(',')))
+        if key == 'trusted_launchers':          # alerts about programs of these signers become information only
+            return bool({n.casefold() for n in S.parse_launchers(new) or ()} - {n.casefold() for n in S.parse_launchers(old) or ()})
+        return new is False and (key in PROTECTIVE_SETTINGS or key in ('notify', 'auto_intel', 'start_with_windows'))
 
     def settings_import_pick(self):
         """Asks for a file and reports what it would change. The page shows that and asks before settings_import_apply."""
@@ -2411,7 +2647,8 @@ ConvertTo-Json -Compress -InputObject $o
         try:
             if fmt == 'csv':
                 import csv
-                with open(path, 'w', encoding='utf-8-sig', newline='') as f:     # BOM: Excel opens it as UTF-8
+                # BOM: Excel opens it as UTF-8. backslashreplace: a file name can hold half of a surrogate pair
+                with open(path, 'w', encoding='utf-8-sig', errors='backslashreplace', newline='') as f:
                     w = csv.writer(f)
                     w.writerow(cols)
                     for e in reversed(rows):
@@ -2423,7 +2660,7 @@ ConvertTo-Json -Compress -InputObject $o
                 import html
                 body = ''.join('<tr>' + ''.join(f'<td>{html.escape(str(e.get(c, "")))}</td>' for c in cols[:5]) + '</tr>'
                                for e in reversed(rows))
-                with open(path, 'w', encoding='utf-8') as f:
+                with open(path, 'w', encoding='utf-8', errors='backslashreplace') as f:
                     f.write('<!DOCTYPE html><meta charset="utf-8"><title>Ellis protection history</title>'
                             '<style>body{font:14px system-ui;margin:24px}table{border-collapse:collapse}td,th{border:1px solid #ccc;'
                             'padding:4px 8px;text-align:left;vertical-align:top}</style><h1>Ellis protection history</h1>'
@@ -2437,7 +2674,7 @@ ConvertTo-Json -Compress -InputObject $o
     def intel_update(self):
         r = E.intel_update(self.settings.get('mb_key', ''), force=True)
         P.log_event('info' if r.get('ok') else 'error', 'threat list update: ' + (
-            f'{r.get("hashes", 0)} fingerprints, {r.get("urls", 0)} links' if r.get('ok') else r.get('error', '')))
+            f'{r.get("hashes", 0)} fingerprints, {r.get("urls", 0)} links' + lists_not_updated(r) if r.get('ok') else r.get('error', '')))
         return r
 
     def check_link(self, url):
@@ -2446,20 +2683,28 @@ ConvertTo-Json -Compress -InputObject $o
         return E.check_link(url)
 
     # ------------------------------------------------------------------ Explorer "Scan with Ellis"
-    def scan_paths(self, paths):
+    def scan_paths(self, paths, join=False):
+        """join: from Explorer's menu. Such a scan takes in the items that arrive while it runs (_late_items)."""
         ps = [os.path.normpath(p) for p in paths if isinstance(p, str) and os.path.exists(p)][:200]
         if not ps:
             return {'ok': False, 'error': 'nothing to scan'}
+        targets = [(p, 99 if os.path.isdir(p) else 1, False) for p in ps]
         with self.lock:
             if self.scan_busy:
-                return {'ok': False, 'error': 'A scan is already running. Try again when it has finished.'}
+                more, stopped = self.scan_more, self.scan_cancel and self.scan_cancel.is_set()
+                if join and more is not None and more is not False and not stopped:
+                    more.extend(targets)
+                    before, self.scan_more_at = self.scan_more_at, time.monotonic()
+                    return {'ok': True, 'joined': True, 'later': self.scan_more_at - before > self.SAME_CHOICE}
+                return {'ok': False, 'error': 'A scan is already running. Try again when it has finished.',
+                        'ending': join and more is False}
             self.scan_busy = True
-        targets = [(p, 99 if os.path.isdir(p) else 1, False) for p in ps]
+            self.scan_more, self.scan_more_at = [] if join else None, time.monotonic()
         label = ps[0] if len(ps) == 1 else f'{len(ps)} items from File Explorer'
         try:
-            r = self.start_scan_targets(targets, label, 'files' if all(os.path.isfile(p) for p in ps) else 'folder')
+            r = self.start_scan_targets(targets, label, 'files' if all(os.path.isfile(p) for p in ps) else 'folder', join)
         except Exception:
-            self.scan_busy = False
+            self.scan_busy, self.scan_more = False, None
             raise
         self.emit('goto', view='scan')
         return r
@@ -2468,14 +2713,43 @@ ConvertTo-Json -Compress -InputObject $o
         if not self.rules_agreed():                         # nothing is scanned before that; the request waits for it
             self.show_window()
             return
-        time.sleep(delay)                                   # Explorer starts one process per selected item: gather them
-        paths = take_scan_requests()
-        if not paths:
-            return
-        self.show_window()
-        r = self.scan_paths(paths)
-        if not r.get('ok'):
-            self.notice('medium', 'Could not start the scan: ' + str(r.get('error', '')))
+        with self.lock:
+            self.req_waiting += 1
+        try:
+            time.sleep(delay)                               # Explorer starts one process per selected item: gather them
+            missing = []
+            paths = take_scan_requests(missing)
+            if not paths and not missing:
+                return
+            self.show_window()
+            if missing:
+                self.notice('warning', self._named(missing) + (' was' if len(missing) == 1 else ' were')
+                            + ' not scanned: Ellis could not find ' + ('it.' if len(missing) == 1 else 'them.'))
+            if not paths:
+                return
+            r = self.scan_paths(paths, True)
+            while r.get('ending') and not self.quitting:    # a scan that is just writing down its result
+                time.sleep(0.05)
+                r = self.scan_paths(paths, True)
+            if not r.get('ok'):
+                self.notice('warning', self._named(paths) + (' was' if len(paths) == 1 else ' were') + ' not scanned: '
+                            + str(r.get('error', '')))
+            elif r.get('later'):
+                self.emit('goto', view='scan')
+                self.notice('info', self._named(paths) + (' was' if len(paths) == 1 else ' were')
+                            + ' added to the scan that is running. Ellis checks ' + ('it' if len(paths) == 1 else 'them')
+                            + ' after the rest.')
+        finally:
+            with self.lock:
+                self.req_waiting -= 1
+
+    @staticmethod
+    def _named(paths, most=5):
+        """The names of these files and folders for a notice: the first few, and how many more there are."""
+        names = [os.path.basename(p) or p for p in paths]
+        if len(names) > most:
+            return ', '.join(names[:most]) + f' and {len(names) - most} more'
+        return ', '.join(names[:-1]) + ' and ' + names[-1] if len(names) > 1 else names[0]
 
     def sync_explorer_menu(self):
         try:
@@ -2567,7 +2841,8 @@ ConvertTo-Json -Compress -InputObject $o
         if not isinstance(path, str) or len(path) > 32767 or not re.match(r'^[A-Za-z]:[\\/][^:]*$', E.plain(path)) \
                 or not os.path.exists(path):
             return {'ok': False, 'error': 'That file is no longer there.'}
-        subprocess.Popen([V.sys_exe('explorer.exe'), '/select,', os.path.normpath(E.plain(path))])
+        with at_full_speed():
+            subprocess.Popen([V.sys_exe('explorer.exe'), '/select,', os.path.normpath(E.plain(path))])
         return {'ok': True}
 
     @staticmethod
@@ -2579,10 +2854,12 @@ ConvertTo-Json -Compress -InputObject $o
         if which == 'log':
             if not os.path.isfile(p):
                 P.log_event('info', 'event log created')
-            subprocess.Popen([V.sys_exe('explorer.exe'), '/select,', p])
+            with at_full_speed():
+                subprocess.Popen([V.sys_exe('explorer.exe'), '/select,', p])
         else:
             os.makedirs(p, exist_ok=True)
-            os.startfile(p)
+            with at_full_speed():
+                os.startfile(p)
         return {'ok': True}
 
     def when_rules_agreed(self, fn):
@@ -2593,7 +2870,7 @@ ConvertTo-Json -Compress -InputObject $o
             self._after_agreement = fn
 
     def rules_now_agreed(self):
-        fn, self._after_agreement = getattr(self, '_after_agreement', None), None
+        fn = self.__dict__.pop('_after_agreement', None)        # one step: the window and the watchdog can both come here
         if fn:
             threading.Thread(target=fn, name='after-agreement', daemon=True).start()
 
@@ -2616,14 +2893,16 @@ ConvertTo-Json -Compress -InputObject $o
         if which == 'licence-texts':                        # the folder with the licences of Ellis and what is in it
             for p in (os.path.join(HERE, 'licenses'), os.path.join(BUNDLE, 'licenses')):
                 if os.path.isdir(p):
-                    os.startfile(p)
+                    with at_full_speed():
+                        os.startfile(p)
                     return {'ok': True}
             return {'ok': False, 'error': 'The folder with the licence texts was not found in Ellis\'s program files.'}
         if which not in names:
             return {'ok': False, 'error': f'unknown document: {which}'}
         for p in (os.path.join(HERE, names[which] + '.txt'), os.path.join(HERE, names[which] + '.md')):
             if os.path.isfile(p):
-                os.startfile(p)
+                with at_full_speed():
+                    os.startfile(p)
                 return {'ok': True}
         return {'ok': False, 'error': f'{names[which]}.txt was not found in Ellis\'s program files.'}
 
@@ -2662,14 +2941,16 @@ ConvertTo-Json -Compress -InputObject $o
         url = self.report_wrong_url(sha256, level, reasons)
         if not url:
             return {'ok': False, 'error': 'This file has no SHA-256 fingerprint to report.'}
-        os.startfile(url)
+        with at_full_speed():
+            os.startfile(url)
         return {'ok': True}
 
     @staticmethod
     def lookup_hash(sha256):
         if not isinstance(sha256, str) or not SHA_RX.match(sha256.strip()):
             return {'ok': False, 'error': 'not a SHA-256 hash'}
-        os.startfile('https://www.virustotal.com/gui/file/' + sha256.strip().lower())
+        with at_full_speed():
+            os.startfile('https://www.virustotal.com/gui/file/' + sha256.strip().lower())
         return {'ok': True}
 
     @staticmethod
@@ -2777,7 +3058,8 @@ ConvertTo-Json -Compress -InputObject $o
             return 'Pause protection' if self.realtime_on() else 'Resume protection'
 
         def toggle(icon, item):
-            self.set_realtime(not self.realtime_on())
+            if not self.set_realtime(not self.realtime_on())['ok']:
+                self.show_window()              # the rules wait there for an answer
 
         menu = pystray.Menu(pystray.MenuItem('Open', lambda icon, item: self.show_window(), default=True),
                             pystray.MenuItem(rt_text, toggle),
@@ -3067,13 +3349,15 @@ class Api:
         return self._guard(self._c.tools.restore_point)
 
     def open_settings(self, page):
-        return self._guard(self._c.tools.open_settings, page)
+        with at_full_speed():
+            return self._guard(self._c.tools.open_settings, page)
 
     def security_picks(self):
         return self._guard(self._c.tools.security_picks)
 
     def open_pick(self, key, store=None):
-        return self._guard(self._c.tools.open_pick, key, store)
+        with at_full_speed():
+            return self._guard(self._c.tools.open_pick, key, store)
 
 
 # ============================================================================= single instance
@@ -3296,7 +3580,8 @@ def lock_window(window, html_fallback):
         args.set_Handled(True)
         uri = str(args.get_Uri())
         if uri.lower().startswith('https://') and bool(args.IsUserInitiated):
-            os.startfile(uri)
+            with at_full_speed():
+                os.startfile(uri)
 
     def on_webview_ready(self, sender, args):
         orig_ready(self, sender, args)
@@ -3312,10 +3597,45 @@ def lock_window(window, html_fallback):
     EC.js_bridge_call = guard_bridge(EC.js_bridge_call)
 
 
+def save_or_say(core):
+    """Saves the settings. '' when that worked, otherwise what to tell the user: for a change that takes effect now,
+    whether or not it could be written down."""
+    try:
+        core._save_settings()
+        return ''
+    except OSError as e:
+        log_crash('save settings')
+        return ('Ellis could not save this, so it may be different after a restart. It tries again the next time a setting '
+                f'is saved. ({e.strerror or e})')
+
+
+START_OFF = os.path.join(E.APP_DIR, 'start-with-windows.off')
+
+
+def setup_start_choice(core):
+    """Setup leaves this file when "Start with Windows" was unticked there (Inst.NoteStartOff). Without it the setting,
+    still on, would put the start-up entry back: Ellis repairs one that a cleaner removed. A start-up entry that is
+    there is newer than the file. Read once; kept for the next start while the settings can't be read or written."""
+    if not os.path.isfile(START_OFF) or P._unread['settings']:
+        return
+    try:
+        if core.settings.get('start_with_windows') and not P.start_with_windows_value():
+            with core.lock:
+                core.settings['start_with_windows'] = False
+            # said, because any program can leave such a file: a start-up entry must not go without a word
+            core.notice('info', '"Start with Windows" was turned off in Setup, so Ellis no longer starts by itself. If that '
+                                'was not you, turn it on again in Settings.')
+            core._save_settings()
+        os.remove(START_OFF)
+    except OSError:
+        log_crash('start with Windows, as chosen in Setup')
+
+
 def tell_outside_changes(core):
     """Tells the user, once, about files of Ellis's own that something else changed (seal.py). Also as a Windows
     notification while the window is not on the screen, and in the protection history: Ellis mostly starts hidden."""
     said = []
+    P.seal_settings_late()
 
     def tell(text):
         said.append(text)
@@ -3327,6 +3647,9 @@ def tell_outside_changes(core):
             P.log_event('warning', f'{name} could not be read: another program has it open')
             tell('Another program has Ellis\'s settings file open, so Ellis started with its standard settings. Nothing '
                  'in the file is lost. Close Ellis from the tray and open it again.')
+        elif what == 'settings unchecked':
+            P.log_event('warning', f'{name} is used, but Ellis could not check whether something else changed it: another '
+                                   'program had the file, its seal or .seal-key open')
         elif what.startswith('settings damaged'):
             kept = what.partition('|')[2]
             P.log_event('warning', f'{name} was damaged and could not be used' + (f'; it was moved to {kept}' if kept else ''))
@@ -3359,9 +3682,15 @@ def tell_outside_changes(core):
                  + (f'The changed file was kept as {what}. ' if what else '')
                  + ('Allow again, in Ellis, anything that should stay allowed.' if path == E.ALLOW_FILE
                     else 'Files you restored earlier may be quarantined again if they match known malware.'))
+    note = E.iocs_note()                        # the user's own list, which only the user edits
+    if note:
+        path = os.path.join(E.APP_DIR, 'iocs.json')
+        P.log_event('warning', 'iocs.json could not be used in full')
+        tell(note)
     if said and not core.window_visible():
         try:
-            P.toast('Ellis: a file of its own was changed', said[0] + (f' (and {len(said) - 1} more)' if len(said) > 1 else ''))
+            P.toast('Ellis: ' + ('your own list of bad files could not be used' if note and len(said) == 1 else
+                                 'a file of its own was changed'), said[0] + (f' (and {len(said) - 1} more)' if len(said) > 1 else ''))
         except Exception:
             log_crash('notification')
 
@@ -3377,6 +3706,12 @@ def start_checks(core):
     E.allow_items()                             # read now, so a list changed outside Ellis is reported at start
     P.was_restored('0' * 64)
     P.GK.settle()
+    try:                                        # these were read when engine.py was loaded, before seals were looked at
+        if seal.check(E.INTEL_FILE) != seal.OK:
+            E.intel_reload()
+    except Exception:
+        log_crash('threat lists')
+    seal.take_over_late(E.APP_DIR)
     tell_outside_changes(core)
     cleaned, stuck = P.blank_old_plain_keys()
     for old in cleaned:
@@ -3426,6 +3761,7 @@ def run_app(tray_mode=False, smoke=False):
                 if window.events.loaded.wait(60):
                     core.take_requests(delay=0.8)
             threading.Thread(target=first_requests, name='scan-request', daemon=True).start()
+            setup_start_choice(core)
             if P.start_with_windows_value() and not core.settings.get('start_with_windows'):
                 core.settings['start_with_windows'] = True          # the installer set it: show it as on
                 try:

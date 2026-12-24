@@ -118,7 +118,7 @@ public sealed class RealtimeView : ViewBase
         };
         _grid.SelectionChanged += RtDetail;
         _grid.OnOpen = () => _detailScroll?.Focus();
-        _grid.OnDelete = sel => _ = Actions.QuarantineFlow(sel.Where(e => Fmt.IsFilePath(J.Str(e, "path"))).Select(WithName));
+        _grid.OnDelete = DeleteEvents;
 
         _tally = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         var exportCsv = Ui.Btn("Export CSV…", () => ExportHistory("csv"), "BtnSmall", "Save the last 30 days as a spreadsheet file");
@@ -235,7 +235,9 @@ public sealed class RealtimeView : ViewBase
         _protectPane.Visibility = log ? Visibility.Collapsed : Visibility.Visible;
         _logPane.Visibility = log ? Visibility.Visible : Visibility.Collapsed;
         TabLook();
+        S.LogOpen = log;
         if (log) RenderRtLog();
+        if (log && Visible) S.AlertsSeen();
     }
 
     static void AutomationProps(UIElement e, string name) => System.Windows.Automation.AutomationProperties.SetName(e, name);
@@ -245,6 +247,14 @@ public sealed class RealtimeView : ViewBase
         var c = (JsonObject)e.DeepClone();
         c["name"] = Fmt.BaseOf(J.Str(e, "path"));
         return c;
+    }
+
+    /// <summary>Delete in the event log. The engine has no item for an event from before this start, so it can't quarantine that one.</summary>
+    void DeleteEvents(List<JsonObject> sel)
+    {
+        var (now, old) = CanQuarantine(sel);
+        if (old > 0) S.Notice("info", Fmt.Plural(old, "entry was", "entries were") + " left out, from before Ellis was last started. Scan " + (old == 1 ? "that file" : "those files") + " again first: select one entry and choose Scan this file.");
+        _ = Actions.QuarantineFlow(now.Select(WithName));
     }
 
     public override void Render(HashSet<string> dirty)
@@ -390,6 +400,17 @@ public sealed class RealtimeView : ViewBase
         }
     }
 
+    /// <summary>The event is about a file: the engine scanned one for it, or the path looks like one.</summary>
+    static bool HasFile(JsonObject e) => J.Str(e, "path") != "" && (J.Bool(e, "result_id") || Fmt.IsFilePath(J.Str(e, "path")));
+
+    /// <summary>The selected events the engine can quarantine the file of, and how many are only a line in the history:
+    /// for an entry from before this start the engine has no item, so asking it always failed ("unknown item").</summary>
+    static (List<JsonObject> now, int old) CanQuarantine(IEnumerable<JsonObject> sel)
+    {
+        var files = sel.Where(e => HasFile(e) && !J.Bool(e, "quarantined")).ToList();
+        return (files.Where(e => !J.Bool(e, "past")).ToList(), files.Count(e => J.Bool(e, "past")));
+    }
+
     void RtDetail(List<JsonObject> sel)
     {
         var pane = _detail;
@@ -410,7 +431,7 @@ public sealed class RealtimeView : ViewBase
         var path = J.Str(ev, "path");
         if (!string.IsNullOrEmpty(path))
         {
-            bool file = Fmt.IsFilePath(path);
+            bool file = HasFile(ev);
             var btns = new List<UIElement>();
             if (file) btns.Add(Ui.Btn("Show in folder", () => Actions.ShowInFolder(path), "BtnSmall"));
             btns.Add(Actions.CopyButton("Copy path", path, "BtnSmall"));
@@ -438,6 +459,8 @@ internal sealed class RowA
     public RowA(JsonObject o, string k) { O = o; K = k; }
     public JsonObject O { get; }
     public string K { get; }
+    /// <summary>What a screen reader calls the row.</summary>
+    public override string ToString() => ScHelp.RowName(O);
 }
 
 /// <summary>The grid's rows; many can be swapped in with one Reset.</summary>

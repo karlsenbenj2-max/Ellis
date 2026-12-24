@@ -113,7 +113,23 @@ function midEl(text, opts) {
   return el;
 }
 
-const isFilePath = (p) => typeof p === 'string' && /^[a-z]:\\.+\.[a-z0-9]{1,6}$/i.test(p.trim());
+/* The long and hyphenated endings are the types Ellis checks (engine.py, INTERESTING_EXT), listed one by one: a looser
+   pattern would take a folder such as "C:\Tools\my.application-data" for a file. */
+const isFilePath = (p) => typeof p === 'string' && /^[a-z]:\\.+\.([a-z0-9]{1,6}|msixbundle|appxbundle|appinstaller|search-ms|library-ms|searchconnector-ms|settingcontent-ms|application|appref-ms|diagcab|website)$/i.test(p.trim());
+/* One spelling per file: a start-up entry may say C:/x/y.exe or C:\x\bin\..\y.exe. */
+function samePath(a, b) {
+  const full = (p) => {
+    const out = [];
+    for (const x of String(p || '').replace(/^\\\\\?\\/, '').replace(/\//g, '\\').split('\\')) {
+      if (x === '..' && out.length > 1) out.pop();
+      else if (x !== '.' && (x || out.length < 2)) out.push(x);
+    }
+    return out.join('\\').toLowerCase();
+  };
+  return full(a) !== '' && full(a) === full(b);
+}
+/* An event is about a file when the engine scanned one for it, or the path looks like one. */
+const hasFile = (e) => !!e.path && (!!e.result_id || isFilePath(e.path));
 const parentOf = (p) => { const s = String(p || ''); const i = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/')); return i > 0 ? s.slice(0, i) : s; };
 const baseOf = (p) => { const s = String(p || ''); const i = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/')); return i >= 0 ? s.slice(i + 1) : s; };
 const isOk = (r) => r != null && !(typeof r === 'object' && !Array.isArray(r) && r.ok === false);
@@ -124,6 +140,36 @@ function countLine(counts, order) {
   const parts = [];
   for (const k of order || ['critical', 'high', 'medium']) if (counts && counts[k]) parts.push(num(counts[k]) + ' ' + k);
   return parts;
+}
+
+/* How many files a scan got to. "files" is everything it had listed: a scan that was stopped or failed did not get
+   through all of that. (Results from before "scanned" existed only have "files".) */
+function scanReached(d) {
+  return ((d.stopped || d.failed) && typeof d.scanned === 'number' ? d.scanned : d.files) || 0;
+}
+/* What a scan that found nothing risky may say. */
+function scanNothing(d) {
+  return !d || !(d.stopped || d.failed) ? 'Nothing risky found' : scanReached(d) ? 'Nothing risky in what was checked' : 'Nothing was checked';
+}
+/* The line on the Scan page once a scan has ended. */
+function scanDoneText(label, d) {
+  const n = scanReached(d), listed = d.files || 0, parts = countLine(d.counts);
+  const took = typeof d.seconds === 'number' ? ' in ' + (d.seconds < 90 ? Math.round(d.seconds) + ' s' : Math.round(d.seconds / 60) + ' min') : '';
+  return (label || 'Scan')
+    + (!d.stopped && !d.failed ? ' finished' + took + ': ' + plural(n, 'file') + ' checked. '
+      : (d.stopped ? ' stopped ' : ' did not finish (scanner error) ')
+        + (!n ? 'before any file was checked.' : 'after ' + (n < listed ? num(n) + ' of the ' + num(listed) + ' files it had listed. ' : plural(n, 'file') + '. ')))
+    + (parts.length ? ((d.stopped || d.failed) && !n ? ' ' : '') + parts.join(', ') + '.' : (d.stopped || d.failed) && !n ? '' : scanNothing(d) + '.')
+    + (d.errors ? ' ' + plural(d.errors, 'file') + ' could not be scanned.' : '')
+    + (d.folders_unread ? ' ' + plural(d.folders_unread, 'folder') + ' could not be opened.' : '');
+}
+/* The same about the last scan, for the Overview: what follows its date. */
+function lastScanText(d) {
+  const parts = countLine(d.counts);
+  return plural(scanReached(d), 'file') + (d.stopped ? ' (stopped early)' : '') + (d.failed ? ' (did not finish: scanner error)' : '')
+    + ' · ' + (parts.length ? parts.join(', ') : scanNothing(d).toLowerCase())
+    + (d.errors ? ' · ' + plural(d.errors, 'file') + ' could not be scanned' : '')
+    + (d.folders_unread ? ' · ' + plural(d.folders_unread, 'folder') + ' could not be opened' : '');
 }
 
 /* ======================================================================= app state */
@@ -159,6 +205,7 @@ const S = {
   updScanning: false,
   updInstalling: false,
   updProg: {},          // id -> {state: queued|running|done|failed, message}
+  updRun: new Set(),    // the ids of the update run that is going on: updProg also keeps those of earlier runs
   updSel: new Set(),
   dev: null, devBusy: false,
   wifi: null, wifiBusy: false,
@@ -202,7 +249,17 @@ async function refreshState() {
   if (st.settings && typeof st.settings.show_clean === 'boolean') S.showClean = st.settings.show_clean;
   applyTheme(st.settings && st.settings.ui_theme);
   mark('overview', 'side', 'realtime', 'settings', 'harden', 'navn');
+  // Ellis can quarantine by itself while the list is open. Compared with the last count from the engine, not with the
+  // list: that one can stay different (a list that cannot be read), and would then be asked for every time.
+  const held = st.quarantine_count || 0;
+  if (S.qHeld != null && held !== S.qHeld) quarantineMoved();
+  S.qHeld = held;
   return st;
+}
+
+/* Something went into or out of quarantine by itself. Many at once ask for the list only once. */
+function quarantineMoved() {
+  if (!S.qTimer) S.qTimer = setTimeout(() => { S.qTimer = 0; refreshQuarantine(); }, 200);
 }
 
 async function refreshQuarantine() {
@@ -284,7 +341,7 @@ function protectionOf(st) {
   const p = st.protection;
   if (p && typeof p.state === 'string' && Array.isArray(p.problems) && (p.state === 'off') === !st.realtime_on) return p;
   if (!st.realtime_on) return { state: 'off', problems: ['Real-time protection is off.'] };
-  if (st.defender_mode === 'off') return { state: 'partial', problems: ['No antivirus is active: Microsoft Defender is off and no other antivirus was found.'] };
+  if (st.defender_mode === 'off') return { state: 'partial', problems: ['No antivirus is active: Microsoft Defender is off and Windows names no other antivirus that is on.'] };
   if (st.defender_mode !== 'active' && st.defender_mode !== 'passive') return { state: 'partial', problems: ['Ellis could not confirm that an antivirus is active.'] };
   return { state: 'protected', problems: [] };
 }
@@ -337,8 +394,11 @@ function notice(level, text, sticky) {
 
 /* ======================================================================= confirm sheet */
 
+let sheetAnswer = null;   // gives the sheet that is waiting its answer
 function confirmSheet({ title, body, ok, danger, focusCancel }) {
   const dlg = $('sheet');
+  // A sheet still open is answered No here. One the user has just closed keeps the answer it was given.
+  if (sheetAnswer) sheetAnswer(!dlg.open && dlg.returnValue === 'ok');
   if (dlg.open) dlg.close('cancel');
   $('sheet-h').textContent = title;
   $('sheet-body').replaceChildren(...(body || []).filter(Boolean));
@@ -348,7 +408,10 @@ function confirmSheet({ title, body, ok, danger, focusCancel }) {
   dlg.classList.toggle('danger', !!danger);
   dlg.returnValue = '';
   return new Promise((resolve) => {
-    dlg.addEventListener('close', () => resolve(dlg.returnValue === 'ok'), { once: true });
+    // The browser sends a close event a little later, so the one of the replaced sheet arrives while this one is open.
+    const onClose = () => { if (!dlg.open) sheetAnswer(dlg.returnValue === 'ok'); };
+    sheetAnswer = (yes) => { sheetAnswer = null; dlg.removeEventListener('close', onClose); resolve(yes); };
+    dlg.addEventListener('close', onClose);
     dlg.showModal();
     (focusCancel ? $('sheet-cancel') : okb).focus();
   });
@@ -689,14 +752,15 @@ function go(view, opts) {
 
 function renderSide() {
   const st = S.state;
-  const on = !!st.realtime_on;
+  const lost = !!S.lost;                          // then what was last heard is not known to be true any more
+  const on = !!st.realtime_on && !lost;
   const line = $('side-watch');
-  line.querySelector('.sq').className = 'sq ' + (on ? 'on' : 'off');
-  line.querySelector('span').textContent = (on ? 'Real-time protection on' : 'Real-time protection off') + (on && st.quiet ? ' · quiet mode' : '');
-  line.title = on && st.quiet ? 'A full-screen app is running, so notifications are held until it closes.' : '';
+  line.querySelector('.sq').className = 'sq ' + (lost ? 'lost' : on ? 'on' : 'off');
+  line.querySelector('span').textContent = lost ? 'Ellis is not answering' : (on ? 'Real-time protection on' : 'Real-time protection off') + (on && st.quiet ? ' · quiet mode' : '');
+  line.title = lost ? protectionOf(st).problems.join(' ') : on && st.quiet ? 'A full-screen app is running, so notifications are held until it closes.' : '';
   $('side-ver').textContent = 'Version ' + (st.version || '1.7.9') + (st.is_admin ? ' · administrator' : '');
   $('side-demo').hidden = !S.demo;
-  if (B.sayKey === 'watch' || B.sayKey === 'off' || !B.sayKey) buddyIdleSay();
+  if (B.sayKey === 'watch' || B.sayKey === 'off' || B.sayKey === 'lost' || !B.sayKey) buddyIdleSay();
 }
 
 function openThreats() {
@@ -706,7 +770,7 @@ function openThreats() {
 }
 function seriousFindings() {
   let n = 0;
-  for (const f of S.findings.values()) if (rank(f.level) >= 4) n++;
+  for (const f of S.findings.values()) if (!f.quarantined && rank(f.level) >= 4) n++;
   return n;
 }
 
@@ -739,7 +803,7 @@ function attentionItems() {
   const st = S.state;
   const out = [];
   if (st.defender_mode === 'off' && (!st.av_name || /defender/i.test(st.av_name))) {
-    out.push({ level: 'critical', text: 'No antivirus is running in real time', sub: 'Microsoft Defender is off and no other antivirus was found.', act: 'Run system check', fn: () => { go('check'); runCheck('posture'); } });
+    out.push({ level: 'critical', text: 'No antivirus is running in real time', sub: 'Microsoft Defender is off and Windows names no other antivirus that is on.', act: 'Run system check', fn: () => { go('check'); runCheck('posture'); } });
   }
   if (!st.realtime_on) {
     out.push({ level: 'high', text: 'Real-time protection is off', sub: 'New downloads, start-up changes and pasted commands are not being checked.', act: 'Turn on', fn: () => setRealtime(true) });
@@ -766,7 +830,7 @@ function attentionItems() {
     out.push({ level: threats[0].level, text: plural(threats.length, 'file') + ' from the last scan ' + (threats.length === 1 ? 'needs' : 'need') + ' a decision',
       sub: threats.slice(0, 2).map((r) => r.name).join(', ') + (threats.length > 2 ? ', …' : ''), act: 'Review', fn: () => go('scan') });
   }
-  const fs = [...S.findings.values()].filter((f) => rank(f.level) >= 3);
+  const fs = [...S.findings.values()].filter((f) => !f.quarantined && rank(f.level) >= 3);
   if (fs.length) {
     fs.sort((a, b) => rank(b.level) - rank(a.level));
     out.push({ level: fs[0].level, text: plural(fs.length, 'system check finding'), sub: fs[0].title, act: 'Review', fn: () => go('check') });
@@ -854,8 +918,7 @@ function renderOverview() {
   const last = $('ov-last');
   last.replaceChildren();
   if (ls) {
-    const parts = countLine(ls.counts);
-    last.append('Last scan ' + (ls.label ? '(' + ls.label + ') ' : ''), h('strong', null, fmtWhen(ls.when)), ' · ' + plural(ls.files || 0, 'file') + (ls.stopped ? ' (stopped early)' : '') + (ls.failed ? ' (did not finish: scanner error)' : '') + ' · ' + (parts.length ? parts.join(', ') : 'nothing risky found') + (ls.errors ? ' · ' + plural(ls.errors, 'file') + ' could not be scanned' : ''));
+    last.append('Last scan ' + (ls.label ? '(' + ls.label + ') ' : ''), h('strong', null, fmtWhen(ls.when)), ' · ' + lastScanText(ls));
   }
   last.hidden = !ls;
 
@@ -946,9 +1009,9 @@ function setupScan() {
 /* Scan buttons ask first, so one stray click doesn't start a long scan. File and folder scans
    skip this: the Windows file picker already asks, and Cancel there starts nothing. */
 const SCAN_ASK = {
-  threat: ['Start a threat scan?', 'Ellis checks running programs and start-up items first, then Downloads, Desktop and start-up folders. It usually takes a few minutes.'],
-  quick: ['Start a quick scan?', 'Ellis checks Downloads, Desktop and start-up folders. It usually takes a minute or two.'],
-  full: ['Start a full scan?', 'Ellis checks every drive on this PC, looking at the file types malware uses. This can take a long time. It runs at low priority and slows down while you type, so the PC stays usable.'],
+  threat: ['Start a threat scan?', 'Ellis checks running programs and start-up items first, then Downloads, Desktop and start-up folders. In Downloads and Desktop it looks for the file types malware uses up to eight folders deep; a full scan goes all the way. It usually takes a few minutes.'],
+  quick: ['Start a quick scan?', 'Ellis checks Downloads, Desktop and start-up folders. In Downloads and Desktop it looks for the file types malware uses up to eight folders deep; a full scan goes all the way. It usually takes a minute or two.'],
+  full: ['Start a full scan?', 'Ellis checks every internal and USB drive of this PC, looking at the file types malware uses. Discs, mounted ISO images and network drives are left out: pick those under "Choose what to scan". This can take a long time. It runs at low priority and slows down while you type, so the PC stays usable.'],
 };
 
 async function askScan(kind) {
@@ -999,10 +1062,12 @@ function renderScan() {
   if (S.results.size || S.scanDone) {
     for (const k of ['critical', 'high', 'medium']) if (c[k]) t.append(h('span', null, riskEl(k, num(c[k]) + ' ' + k)));
     const failed = !S.scanning && S.scanDone && S.scanDone.failed;
-    if (!c.critical && !c.high && !c.medium) t.append(h('span', null, S.scanning ? 'Nothing risky so far' : failed ? 'Nothing risky in what was checked' : 'Nothing risky found'));
+    if (!c.critical && !c.high && !c.medium) t.append(h('span', null, S.scanning ? 'Nothing risky so far' : scanNothing(S.scanDone)));
     if (failed) t.append(h('span', null, riskEl('high', 'scan did not finish')));
     const errN = Math.max(err, (!S.scanning && S.scanDone && S.scanDone.errors) || 0);
     if (errN) t.append(h('span', null, num(errN) + ' could not be scanned'));
+    const closed = (!S.scanning && S.scanDone && S.scanDone.folders_unread) || 0;
+    if (closed) t.append(h('span', null, plural(closed, 'folder') + ' could not be opened'));
     if (q) t.append(h('span', null, num(q) + ' quarantined'));
   } else {
     t.textContent = 'Results';
@@ -1212,7 +1277,7 @@ function applyQuarantineResults(res, offerStop) {
   for (const x of res) {
     if (x && x.ok) {
       good++;
-      const r = S.results.get(x.id);
+      const r = S.results.get(x.id) || S.findings.get(x.id);
       if (r) r.quarantined = true;
       for (const e of S.events) if (e.id === x.id) e.quarantined = true;
     } else if (x && offerStop && Array.isArray(x.running) && x.running.length && !x.stop_refused) running.push(x);
@@ -1221,11 +1286,30 @@ function applyQuarantineResults(res, offerStop) {
   if (good) notice('low', 'Moved ' + plural(good, 'file') + ' to quarantine.');
   for (const b of bad.slice(0, 3)) notice('high', 'Could not quarantine ' + (b.name || b.id) + ': ' + (b.info || 'unknown error'));
   if (bad.length > 3) notice('high', (bad.length - 3) + ' more could not be quarantined.');
-  mark('scan', 'rtlog');
-  if (G.scan) G.scan.changed();
+  repaintItems();
   refreshState();
   refreshQuarantine();
   return running;
+}
+
+/* Rows changed in place (quarantined, or back from quarantine). */
+function repaintItems() {
+  mark('scan', 'rtlog', 'check', 'navn', 'overview');
+  for (const g of [G.scan, G.check, G.rt]) if (g) g.changed();
+}
+
+/* A file came back from quarantine to dest: every row about that file is open again. A row whose file came back under
+   another name or in another folder stays as it is, as there is nothing at the path it shows. */
+function markRestored(dest, sha) {
+  let changed = false;
+  for (const r of [...S.results.values(), ...S.events, ...S.findings.values()]) {
+    if (!r.quarantined || !samePath(r.path, dest)) continue;
+    if (r.sha256 && sha && r.sha256.toLowerCase() !== sha.toLowerCase()) continue;
+    r.quarantined = false;
+    if (r.verdict) r.verdict = r.verdict.replace(/ - QUARANTINED$/, '');
+    changed = true;
+  }
+  if (changed) repaintItems();
 }
 
 /* ======================================================================= system check */
@@ -1262,6 +1346,7 @@ function setupCheck() {
       { key: 'area', label: 'Area', width: '190px', cls: 'mut' },
       { key: 'title', label: 'Finding', title: (f) => f.title },
     ],
+    rowClass: (f) => (f.quarantined ? 'gone' : null),
     onSelect: (sel) => checkDetail(sel),
     onOpen: () => focusDetail('check-detail'),
     onDelete: (sel) => quarantineFlow(sel.filter((f) => isFilePath(f.path))),
@@ -1318,12 +1403,13 @@ function endCheck() {
 function renderCheck() {
   $('check-ok').checked = S.showOkFindings;
   const c = {};
-  let total = 0;
-  for (const f of S.findings.values()) { c[f.level] = (c[f.level] || 0) + 1; total++; }
+  let total = 0, q = 0;
+  for (const f of S.findings.values()) { total++; if (f.quarantined) q++; else c[f.level] = (c[f.level] || 0) + 1; }
   const t = $('check-tally');
   t.replaceChildren();
   if (total) {
     for (const k of ['critical', 'high', 'medium', 'low']) if (c[k]) t.append(h('span', null, riskEl(k, num(c[k]) + ' ' + k)));
+    if (q) t.append(h('span', null, num(q) + ' quarantined'));
     if ((c.ok || 0) + (c.info || 0)) t.append(h('span', null, num((c.ok || 0) + (c.info || 0)) + ' passed or info'));
   } else t.textContent = S.checking ? 'Checking…' : 'Findings';
   const rows = [...S.findings.values()].filter((f) => S.showOkFindings || rank(f.level) >= 2);
@@ -1352,7 +1438,7 @@ function checkDetail(sel) {
     return;
   }
   if (sel.length > 1) {
-    const files = sel.filter((f) => isFilePath(f.path));
+    const files = sel.filter((f) => !f.quarantined && isFilePath(f.path));
     pane.append(h('h2', { class: 'd-title' }, plural(sel.length, 'finding') + ' selected'),
       h('div', { class: 'd-btns' }, h('button', { type: 'button', class: 'btn', disabled: !files.length, onclick: () => quarantineFlow(files) }, 'Quarantine ' + plural(files.length, 'file'))),
       h('ul', { class: 'multi-list' }, sel.slice(0, 40).map((f) => h('li', null, riskEl(f.level), h('span', { class: 'nm', title: f.title }, f.title)))));
@@ -1369,9 +1455,9 @@ function checkDetail(sel) {
     const file = isFilePath(f.path);
     pane.append(h('section', { class: 'd-sec' }, h('h3', null, 'Location'), h('p', { class: 'd-path', title: f.path }, f.path),
       h('div', { class: 'd-btns' },
-        file ? h('button', { type: 'button', class: 'btn', onclick: () => showInFolder(f.path) }, 'Show in folder') : null,
+        file && !f.quarantined ? h('button', { type: 'button', class: 'btn', onclick: () => showInFolder(f.path) }, 'Show in folder') : null,
         copyBtn('Copy', f.path),
-        file && rank(f.level) >= 3 ? h('button', { type: 'button', class: 'btn', onclick: () => quarantineFlow([f]) }, 'Quarantine the file') : null)));
+        file && rank(f.level) >= 3 ? h('button', { type: 'button', class: 'btn', disabled: !!f.quarantined, onclick: () => quarantineFlow([f]) }, f.quarantined ? 'Quarantined' : 'Quarantine the file') : null)));
   }
   pane.append(reportBlock(f.id, false));
 }
@@ -1410,6 +1496,7 @@ function setupRealtime() {
   G.rt = new Grid($('rt-grid'), {
     label: 'Real-time event log',
     noun: 'event',
+    key: (e) => (e.id != null ? e.id : 'past' + e._seq),   // events from before this start have no id
     empty: 'No events yet. They appear here as they happen.',
     sort: { key: 'time', dir: -1 },
     keys: 'Ctrl/Shift+click selects several · Enter opens · Delete quarantines the file',
@@ -1421,7 +1508,7 @@ function setupRealtime() {
     rowClass: (e) => (e.quarantined ? 'gone' : null),
     onSelect: (sel) => rtDetail(sel),
     onOpen: () => focusDetail('rt-detail'),
-    onDelete: (sel) => quarantineFlow(sel.filter((e) => isFilePath(e.path)).map((e) => ({ ...e, name: baseOf(e.path) }))),
+    onDelete: quarantineEvents,
   });
   rtDetail([]);
 }
@@ -1525,16 +1612,19 @@ async function importSettings() {
   const changes = Array.isArray(r.changes) ? r.changes : [];
   const skipped = Array.isArray(r.skipped) ? r.skipped : [];
   if (!changes.length) { notice('info', 'That file has the same settings you already use, so nothing was changed.'); return; }
-  const weaker = changes.filter((c) => c[2] === false && /^(realtime|rt_|defender|auto_quarantine|tripwire|notify|auto_intel)/.test(c[0]));
+  const lowered = Array.isArray(r.weaker) ? r.weaker : [];
+  const noStart = lowered.includes('start_with_windows');
+  const weaker = lowered.filter((k) => k !== 'start_with_windows');
   const ok = await confirmSheet({
     title: 'Change ' + plural(changes.length, 'setting') + ' from this file?',
     body: [
-      weaker.length ? h('p', { class: 'warn' }, 'This file switches ' + plural(weaker.length, 'protection') + ' off. Only go on if that is what you want.') : null,
+      weaker.length ? h('p', { class: 'warn' }, 'This file switches off or weakens ' + plural(weaker.length, 'protection') + '. Only go on if that is what you want.') : null,
+      noStart ? h('p', { class: 'warn' }, 'Ellis will no longer start with Windows: after your next sign-in it protects nothing until you open it.') : null,
       h('ul', { class: 'multi-list' }, changes.slice(0, 40).map((c) => h('li', null, h('span', { class: 'nm' }, String(c[0])), h('span', null, ' ' + settingWord(c[1]) + ' \u2192 ' + settingWord(c[2]))))),
       skipped.length ? h('p', { class: 'mut' }, plural(skipped.length, 'entry', 'entries') + ' in the file will be ignored (not a setting this version knows, or not a valid value).') : null,
     ],
     ok: 'Change settings',
-    danger: weaker.length > 0,
+    danger: lowered.length > 0,
     focusCancel: true,
   });
   if (!ok) return;
@@ -1564,6 +1654,18 @@ function renderRtLog() {
   } else t.textContent = 'Event log';
 }
 
+// The engine has no item to quarantine for an event from before this start: it is only a line in the history.
+const PAST_EVENT = 'Events from before Ellis was last started cannot be quarantined from here. Scan the file again on the Scan page.';
+
+/* Delete on the log. An entry from before this start is only a line in the history: the engine has no item for it, so
+   asking it to quarantine that file always failed ("unknown item"). */
+function quarantineEvents(sel) {
+  const files = sel.filter((e) => hasFile(e) && !e.quarantined);
+  const old = files.filter((e) => e.past).length;
+  if (old) notice('info', plural(old, 'entry was', 'entries were') + ' left out, from before Ellis was last started. Scan ' + (old === 1 ? 'that file' : 'those files') + ' again first, with Files… on the Scan page.');
+  return quarantineFlow(files.filter((e) => !e.past).map((e) => ({ ...e, name: baseOf(e.path) })));
+}
+
 function rtDetail(sel) {
   const pane = $('rt-detail');
   pane.replaceChildren();
@@ -1580,13 +1682,14 @@ function rtDetail(sel) {
   );
   if (e.detail) pane.append(h('section', { class: 'd-sec' }, h('h3', null, 'Detail'), h('p', { class: 'd-text' }, e.detail)));
   if (e.path) {
-    const file = isFilePath(e.path);
+    const file = hasFile(e), risky = file && rank(e.level) >= 3 && !e.quarantined;
     pane.append(h('section', { class: 'd-sec' }, h('h3', null, 'Location'), h('p', { class: 'd-path', title: e.path }, e.path),
       h('div', { class: 'd-btns' },
         file ? h('button', { type: 'button', class: 'btn', onclick: () => showInFolder(e.path) }, 'Show in folder') : null,
         copyBtn('Copy path', e.path),
-        file && rank(e.level) >= 3 && !e.quarantined ? h('button', { type: 'button', class: 'btn', onclick: () => quarantineFlow([{ ...e, name: baseOf(e.path) }]) }, 'Quarantine the file') : null,
-        file && e.result_id && rank(e.level) >= 3 && !e.quarantined && !e.allowed ? h('button', { type: 'button', class: 'btn', onclick: () => { e.name = baseOf(e.path); allowFlow(e); } }, 'Allow') : null)));
+        risky && !e.past ? h('button', { type: 'button', class: 'btn', onclick: () => quarantineFlow([{ ...e, name: baseOf(e.path) }]) }, 'Quarantine the file') : null,
+        risky && e.result_id && !e.allowed ? h('button', { type: 'button', class: 'btn', onclick: () => { e.name = baseOf(e.path); allowFlow(e); } }, 'Allow') : null),
+      risky && e.past ? h('p', { class: 'hint' }, PAST_EVENT) : null));
   }
   pane.append(reportBlock(e.result_id || e.id, !!e.result_id));
 }
@@ -1647,7 +1750,7 @@ function qDetail(sel) {
   pane.append(
     h('h2', { class: 'd-title' }, m.name || ''),
     h('p', { class: 'd-path', title: m.original_path }, m.original_path || ''),
-    h('p', { class: 'd-verdict' }, riskEl(m.level, m.damaged ? 'Details lost' : undefined), m.score != null ? h('span', { class: 'score' }, num(m.score) + ' / 100') : null, h('span', null, m.verdict || '')),
+    h('p', { class: 'd-verdict' }, riskEl(m.level, m.damaged ? 'Details lost' : m.level === 'unknown' ? 'Unknown' : undefined), m.score != null ? h('span', { class: 'score' }, num(m.score) + ' / 100') : null, h('span', null, m.verdict || '')),
     h('div', { class: 'd-btns' },
       h('button', { type: 'button', class: 'btn', onclick: () => restoreFlow([m]) }, 'Restore'),
       h('button', { type: 'button', class: 'btn danger', onclick: () => deleteFlow([m]) }, 'Delete permanently'),
@@ -1670,6 +1773,16 @@ function qDetail(sel) {
   pane.append(h('section', { class: 'd-sec' }, h('h3', null, 'File'), facts));
 }
 
+/* Windows asks before it opens a downloaded file, but only one that carries the download mark. A file from a USB drive,
+   or unpacked by a program that drops the mark, has none, and nothing may be promised for it. */
+function safeNote(items) {
+  const marked = items.filter((m) => /^ZoneId\s*=\s*[34]\s*$/m.test(String(m.zone || ''))).length;
+  if (items.length === 1) return 'Only restore it if you are sure it is safe; ' + (marked ? 'Windows will still treat it as downloaded.' : 'Windows will not warn about it as a download, because it had no download mark.');
+  return 'Only restore them if you are sure they are safe; ' + (marked === items.length ? 'Windows will still treat them as downloaded.'
+    : !marked ? 'Windows will not warn about them as downloads, because they had no download mark.'
+      : 'Windows may not warn about all of them, because some had no download mark.');
+}
+
 async function restoreFlow(items) {
   if (!items || !items.length) return;
   const risky = items.filter((m) => rank(m.level) >= 4);
@@ -1683,13 +1796,13 @@ async function restoreFlow(items) {
       if (rs.length) body.push(h('ul', null, rs.map((t) => h('li', null, Array.isArray(t) ? String(t[1]) : String(t)))));
     }
     if (risky.length > 4) body.push(h('p', null, 'and ' + num(risky.length - 4) + ' more.'));
-    body.push(h('p', null, items.length === 1 ? 'It goes back to ' : 'They go back to their original folders, e.g. ', h('code', null, parentOf(items[0].original_path)), '. Only restore it if you are sure it is safe; Windows will still treat it as downloaded.'));
+    body.push(h('p', null, items.length === 1 ? 'It goes back to ' : 'They go back to their original folders, e.g. ', h('code', null, parentOf(items[0].original_path)), '. ' + safeNote(items)));
     const ok = await confirmSheet({ title: items.length === 1 ? 'Restore ' + items[0].name + '?' : 'Restore ' + plural(items.length, 'item') + '?', body, ok: 'Restore anyway', danger: true, focusCancel: true });
     if (!ok) return;
   }
   for (const m of items) {
     const r = await call('quarantine_restore', m.id);
-    if (isOk(r)) notice('low', 'Restored ' + m.name + (r.dest ? ' to ' + r.dest : '') + '.');
+    if (isOk(r)) { notice('low', 'Restored ' + m.name + (r.dest ? ' to ' + r.dest : '') + '.'); markRestored(r.dest, m.sha256); }
     else if (!(r && r.error === 'cancelled')) notice('high', 'Could not restore ' + m.name + ': ' + errText(r));
   }
   G.q.clear();
@@ -1823,7 +1936,7 @@ async function renderRewind() {
   if (r.busy) parts.push('Saving now.');
   else if (r.last && r.exists) parts.push('Last saved ' + fmtTime(r.last * 1000) + '.');
   if (r.frozen) parts.push('Saving stopped when the ransomware watch raised an alarm' + (r.incident ? ' at ' + fmtTime(r.incident.at * 1000) : '') + '. Time spans below count back from that alarm.');
-  if (r.full) parts.push('Full: ' + r.full.toLocaleString() + ' changed files were not saved.');
+  if (r.full) parts.push('Full: ' + r.full.toLocaleString() + ' new or changed files were not saved.');
   if (r.exists && !r.on) parts.push('Rewind is off; what was saved is kept until you delete it.');
   box.textContent = parts.join(' ');
   $('rewind-look').hidden = !r.exists;
@@ -1840,9 +1953,9 @@ async function renderGate() {
   if (!box) return;
   const r = await call('gate_status');
   if (!isOk(r)) { box.textContent = errText(r); return; }
-  const act = async (method, arg, done) => {
+  const act = async (method, arg, done, forgotten) => {
     const res = await call(method, arg);
-    if (isOk(res)) notice('info', done);
+    if (isOk(res)) notice('info', forgotten && res.forgotten ? forgotten : done);
     else if (!res || res.error !== 'cancelled') notice('medium', errText(res));
     renderGate();
   };
@@ -1861,7 +1974,15 @@ async function renderGate() {
     btn('Allow…', () => act('gate_release', p.pid, p.name + ' continues.')),
     btn('Block', () => act('gate_end', p.pid, p.name + ' was closed and is blocked.')))));
   $('gate-locked').replaceChildren(...r.locked.map((f) => row(f.path, (f.name || f.path.split('\\').pop()) + ' (blocked) · ' + (f.verdict || f.level || ''),
-    h('span', null), btn('Unblock…', () => act('gate_unlock', f.path, (f.name || 'The file') + ' can be started again.')))));
+    h('span', null), btn(f.missing ? 'Take off the list…' : 'Unblock…', () => act('gate_unlock', f.path, (f.name || 'The file') + ' can be started again.',
+      (f.name || 'The file') + ' was taken off the list. Windows still refuses to start that file.')))));
+  const allowed = r.allowed || [];
+  $('gate-allowed-head').hidden = !allowed.length;
+  $('gate-allowed').replaceChildren(...allowed.map((a) => {
+    const name = a.name || String(a.path || '').split('\\').pop() || 'A program';
+    return row(a.path || '', name + ' (allowed)' + (a.verdict ? ' · ' + a.verdict : ''),
+      h('span', null), btn('Ask again', () => act('gate_disallow', a.sha256, 'Ellis will ask about ' + name + ' again.')));
+  }));
 }
 
 function setupRewind() {
@@ -1874,13 +1995,16 @@ function setupRewind() {
     const r = await call('rewind_plan', span());
     if (!isOk(r)) { show(errText(r)); $('rewind-restore').hidden = true; return; }
     const names = (r.sample || []).slice(0, 8).map((p) => p.split('\\').pop());
+    // said in both cases: what is not put back, and why
+    const rest = (r.newer ? ' For ' + r.newer.toLocaleString() + ' of them a newer version is saved too, but Ellis can\'t tell whether it is undamaged; you can pick it under Put back one file.' : '')
+      + (r.no_version ? ' ' + r.no_version.toLocaleString() + ' changed files have no version from before then; look under Put back one file for a later one.' : '')
+      + (r.whole ? ' ' + r.whole.toLocaleString() + ' changed files are undamaged and are left alone.' : '')
+      + (r.changed_since ? ' ' + r.changed_since.toLocaleString() + ' files changed after the alarm are left alone.' : '');
     show(r.restore
       ? r.restore.toLocaleString() + ' files changed since ' + fmtTime(r.start * 1000) + ' have an earlier version (' + human(r.bytes) + '): '
-        + names.join(', ') + (r.restore > names.length ? ' and ' + (r.restore - names.length).toLocaleString() + ' more' : '') + '.'
-        + (r.no_version ? ' ' + r.no_version.toLocaleString() + ' changed files have no earlier version.' : '')
-        + (r.changed_since ? ' ' + r.changed_since.toLocaleString() + ' files changed after the alarm are left alone.' : '')
+        + names.join(', ') + (r.restore > names.length ? ' and ' + (r.restore - names.length).toLocaleString() + ' more' : '') + '.' + rest
         + ' Nothing has been changed yet.'
-      : 'No file changed since ' + fmtTime(r.start * 1000) + ' has an earlier version to put back.');
+      : 'There is nothing to put back for files changed since ' + fmtTime(r.start * 1000) + '.' + rest);
     $('rewind-restore').hidden = !r.restore;
   });
   $('rewind-restore').addEventListener('click', async () => {
@@ -1926,6 +2050,11 @@ function setupRewind() {
     const r = await call('rewind_clear');
     if (isOk(r)) notice('info', 'All saved versions were deleted and Rewind is off.');
     else if (!r || r.error !== 'cancelled') notice('medium', errText(r));
+    if (!r || r.error !== 'cancelled') {
+      // Ellis has switched Rewind off: the box must say so at once, or ticking it again would change nothing
+      await refreshState();
+      if (pend().has('rewind')) stage('rewind', curVal('rewind'));
+    }
     renderRewind();
   });
 }
@@ -2158,7 +2287,7 @@ async function runWeekly() {
       h('ul', { class: 'change-list' }, Object.values(WEEKLY_NAMES).map((t) => h('li', null, t))),
       h('p', null, 'Windows asks for administrator permission to make the restore point. If you say no, everything else still runs.'),
       h('p', null, 'The clean-up only deletes temporary files that are at least a day old and not in use. Documents, pictures and other personal files there stay for 30 days. Nothing in your own folders is touched.'),
-      h('p', { class: 'mut' }, 'The full scan checks every drive, so this can take an hour or more. It runs at low priority, so you can keep using the PC.'),
+      h('p', { class: 'mut' }, 'The full scan checks every internal and USB drive, so this can take an hour or more. It runs at low priority, so you can keep using the PC.'),
     ],
     ok: 'Start weekly check',
     focusCancel: true,
@@ -2381,7 +2510,7 @@ function setupOther() {
     if (cb.checked) S.updSel.add(cb.dataset.id); else S.updSel.delete(cb.dataset.id);
     paintUpd();
   });
-  $('dev-check').addEventListener('click', loadDevice);
+  $('dev-check').addEventListener('click', () => loadDevice(true));
   $('wifi-check').addEventListener('click', loadWifi);
   $('tmp-clean').addEventListener('click', tempCleanFlow);
   $('rp-make').addEventListener('click', restorePointFlow);
@@ -2449,6 +2578,8 @@ function onUpdateProgress(ev) {
   if (!ev.id) return;
   const id = String(ev.id);
   const state = ['queued', 'running', 'done', 'failed'].includes(ev.state) ? ev.state : 'running';
+  if (!S.updInstalling) S.updRun = new Set();
+  S.updRun.add(id);
   S.updProg[id] = { state, message: ev.message ? String(ev.message) : '' };
   if (state === 'done') S.updSel.delete(id);
   if (!S.updInstalling) { S.updInstalling = true; mark('side'); }
@@ -2456,15 +2587,17 @@ function onUpdateProgress(ev) {
   mark('navn');
 }
 
-function onUpdatesDone() {
+function onUpdatesDone(ev) {
   S.updInstalling = false;
   let done = 0, failed = 0;
   for (const id of Object.keys(S.updProg)) {
     const p = S.updProg[id];
-    if (p.state === 'done') done++;
-    else if (p.state === 'failed') failed++;
-    else delete S.updProg[id];                     // queued but never started
+    if (p.state !== 'done' && p.state !== 'failed') delete S.updProg[id];      // queued but never started
+    else if (!S.updRun.has(id)) continue;                                      // from an earlier run
+    else if (p.state === 'done') done++;
+    else failed++;
   }
+  if (Number.isInteger(ev.done) && Number.isInteger(ev.failed)) { done = ev.done; failed = ev.failed; }
   if (done || failed) {
     notice(failed ? 'medium' : 'low', (done ? 'Updated ' + plural(done, 'app') + '.' : 'No apps were updated.') + (failed ? ' ' + plural(failed, 'update') + ' failed; the list says why.' : ''));
   }
@@ -2541,7 +2674,7 @@ function renderUpdates() {
   if (S.updScanning) {
     status.append('Asking winget which apps have updates. This can take a minute.');
   } else if (S.updInstalling) {
-    const all = Object.values(S.updProg);
+    const all = [...S.updRun].map((id) => S.updProg[id]).filter(Boolean);
     const fin = all.filter((p) => p.state === 'done' || p.state === 'failed').length;
     status.append(h('strong', null, 'Updating ' + num(Math.min(fin + 1, all.length)) + ' of ' + num(all.length) + '.'), ' Approve any Windows prompt that appears.');
   } else if (!u) {
@@ -2583,6 +2716,7 @@ async function updInstallFlow(ids) {
   });
   if (!ok) return;
   const want2 = list.map((it) => it.id);
+  S.updRun = new Set(want2);
   for (const id of want2) S.updProg[id] = { state: 'queued', message: '' };
   S.updInstalling = true;
   renderUpdates();
@@ -2599,13 +2733,13 @@ async function updInstallFlow(ids) {
 
 /* ---------------------------------------------------- device security */
 
-async function loadDevice() {
+async function loadDevice(refresh) {
   if (S.devBusy) return;
   S.devBusy = true;
   renderDevice();
-  const r = await call('device_security');
+  const r = refresh === true ? await call('device_security', true) : await call('device_security');
   S.devBusy = false;
-  S.dev = isOk(r) && Array.isArray(r.items) ? { items: r.items.filter((x) => x && typeof x === 'object') } : { error: errText(r) };
+  S.dev = isOk(r) && Array.isArray(r.items) ? { items: r.items.filter((x) => x && typeof x === 'object'), warning: r.warning ? String(r.warning) : '' } : { error: errText(r) };
   renderDevice();
 }
 
@@ -2630,8 +2764,9 @@ function renderDevice() {
   const d = S.dev;
   if (!d) { ul.replaceChildren(h('li', { class: 'none' }, S.devBusy ? 'Reading Windows security settings…' : 'Not checked yet.')); return; }
   if (d.error) { ul.replaceChildren(h('li', { class: 'none' }, 'Could not read device security: ' + d.error)); return; }
-  if (!d.items.length) { ul.replaceChildren(h('li', { class: 'none' }, 'Nothing to show.')); return; }
-  ul.replaceChildren(...d.items.map((it) => {
+  const warn = d.warning ? [h('li', { class: 'none' }, d.warning)] : [];
+  if (!d.items.length) { ul.replaceChildren(...warn, h('li', { class: 'none' }, 'Nothing to show.')); return; }
+  ul.replaceChildren(...warn, ...d.items.map((it) => {
     const label = String(it.label || it.key || '');
     return h('li', null,
       chipEl(String(it.state || 'unknown').toLowerCase()),
@@ -2718,10 +2853,11 @@ function renderWifi() {
   if (!w) { out.replaceChildren(h('span', { class: 'sub' }, S.wifiBusy ? 'Checking…' : 'Not checked yet.')); return; }
   if (w.ok === false) { out.replaceChildren(h('span', { class: 'sub' }, 'Could not check Wi-Fi: ' + w.error)); return; }
   if (!w.connected) {
-    out.replaceChildren(chipEl('unknown', 'Not on Wi-Fi'), h('span', { class: 'sub' }, w.detail ? String(w.detail) : 'This PC is not connected to a Wi-Fi network. It may be on a cable.'));
+    const unread = w.state === 'unknown' || w.state === 'needs_location';      // Ellis could not tell, so it doesn't say "not on Wi-Fi"
+    out.replaceChildren(chipEl('unknown', unread ? 'Unknown' : 'Not on Wi-Fi'), h('span', { class: 'sub' }, w.detail ? String(w.detail) : 'This PC is not connected to a Wi-Fi network. It may be on a cable.'));
     return;
   }
-  const s = ['ok', 'warn', 'bad'].includes(w.state) ? w.state : 'unknown';
+  const s = ['ok', 'warn', 'bad'].includes(w.level) ? w.level : 'unknown';
   out.replaceChildren(
     chipEl(s, { ok: 'Encrypted', warn: 'Weak', bad: 'Unsafe' }[s] || 'Unknown'),
     h('span', { class: 'val', title: w.ssid || '' }, w.ssid ? String(w.ssid) : 'Hidden network'),
@@ -2760,13 +2896,13 @@ async function tempCleanFlow() {
   if (!t || !t.bytes || S.cleaning) return;
   const size = human(t.bytes);
   const ok = await confirmSheet({
-    title: 'Delete ' + size + ' of temporary files?',
+    title: 'Delete up to ' + size + ' of temporary files?',
     body: [
       h('p', { class: 'warn' }, 'This can’t be undone.'),
-      h('p', null, 'Deletes ' + plural(t.files || 0, 'file') + ' (' + size + ') inside your Temp folder. Files a program is using are skipped, and nothing outside %TEMP% is touched.'),
+      h('p', null, 'There ' + (t.files === 1 ? 'is ' : 'are ') + plural(t.files || 0, 'file') + ' (' + size + ') in your Temp folder. Ellis deletes those that are at least a day old and not in use. Documents, pictures and other personal files stay for 30 days, and nothing outside %TEMP% is touched.'),
       h('p', { class: 'mut' }, 'Finish any installer that is still running first.'),
     ],
-    ok: 'Delete ' + size,
+    ok: 'Delete up to ' + size,
     danger: true,
     focusCancel: true,
   });
@@ -2777,7 +2913,7 @@ async function tempCleanFlow() {
   S.cleaning = false;
   if (isOk(r)) {
     const sk = Array.isArray(r.skipped) ? r.skipped.length : (+r.skipped || 0);
-    notice('low', 'Freed ' + human(+r.freed || 0) + '.' + (sk ? ' ' + plural(sk, 'file') + ' in use ' + (sk === 1 ? 'was' : 'were') + ' skipped.' : ''));
+    notice('low', 'Freed ' + human(+r.freed || 0) + '.' + (sk ? ' ' + plural(sk, 'item') + (sk === 1 ? ' was' : ' were') + ' left: recent, personal or in use.' : ''));
   } else {
     notice('high', 'Could not clean temporary files: ' + errText(r));
   }
@@ -2931,6 +3067,7 @@ function handleEvent(ev) {
         const fresh = !S.results.has(r.id);
         S.results.set(r.id, r);
         if (fresh && rank(r.level) >= 4 && !r.quarantined) buddyAlarm();
+        if (r.quarantined) quarantineMoved();
         mark('scan');
       }
       break;
@@ -2938,16 +3075,16 @@ function handleEvent(ev) {
     case 'scan_done': {
       S.scanning = false;
       S.scanDone = ev;
-      const parts = countLine(ev.counts);
-      const secs = typeof ev.seconds === 'number' ? ' in ' + (ev.seconds < 90 ? Math.round(ev.seconds) + ' s' : Math.round(ev.seconds / 60) + ' min') : '';
-      const unread = ev.errors || 0;
-      setScanStatus((S.scanLabel || 'Scan') + (ev.stopped ? ' stopped after ' : ev.failed ? ' did not finish (scanner error) after ' : ' finished' + secs + ': ') + plural(ev.files || 0, 'file') + (ev.stopped || ev.failed ? '. ' : ' checked. ') + (parts.length ? parts.join(', ') + '.' : ev.failed ? 'Nothing risky in what was checked.' : 'Nothing risky found.') + (unread ? ' ' + plural(unread, 'file') + ' could not be scanned.' : ''));
+      S.scanLabel = ev.label || S.scanLabel;     // more items from File Explorer may have joined it
+      const unread = ev.errors || 0, closed = ev.folders_unread || 0;
+      setScanStatus(scanDoneText(S.scanLabel, ev));
       mark('scan', 'scanprog', 'overview');
       const risky = (ev.counts && ((ev.counts.critical || 0) + (ev.counts.high || 0) + (ev.counts.medium || 0))) || 0;
       if (ev.stopped) buddySay('result', 'Scan stopped');
       else if (ev.failed) buddySay('result', 'Scan did not finish');
       else if (risky) { buddySay('result', 'Found ' + plural(risky, 'risky file')); buddyReview(2 * AKARI.review); }
       else if (unread) { buddySay('result', plural(unread, 'file') + ' not scanned'); buddyReview(AKARI.review); }
+      else if (closed) { buddySay('result', plural(closed, 'folder') + ' not opened'); buddyReview(AKARI.review); }
       else { buddySay('result', 'No problems found'); buddyHop(); }
       buddyTick();
       refreshState();
@@ -2996,7 +3133,8 @@ function handleEvent(ev) {
       S.events.push(e);
       if (S.events.length > 3000) S.events.splice(0, S.events.length - 3000);
       if (S.view !== 'realtime' && rank(e.level) >= 4) S.unseenAlerts++;
-      if (rank(e.level) >= 4) { buddyAlarm(); buddyReview(AKARI.burst + AKARI.review); buddySay('rt:' + e._seq, /QUARANTINED automatically/.test(String(e.title || '')) ? 'Quarantined something' : 'Spotted something'); }
+      if (rank(e.level) >= 4) { buddyAlarm(); buddyReview(AKARI.burst + AKARI.review); buddySay('rt:' + e._seq, e.quarantined ? 'Quarantined something' : 'Spotted something'); }
+      if (e.quarantined) quarantineMoved();
       mark('rtlog', 'overview', 'navn');
       break;
     }
@@ -3181,7 +3319,8 @@ function buddyIdleSay() {
   if (!st) return;
   if (S.scanning || S.checking) return;
   if (B.sayKey === 'result') return;              // keep "No problems found" / "Found ..." until something else happens
-  if (st.realtime_on) buddySay('watch', 'Watching your downloads');
+  if (S.lost) buddySay('lost', 'Ellis is not answering');
+  else if (st.realtime_on) buddySay('watch', 'Watching your downloads');
   else buddySay('off', 'Real-time protection is off');
 }
 
@@ -3366,7 +3505,8 @@ async function wFinish(skipped) {
   }
   const r = await call('finish_onboarding', { realtime: $('w-rt').checked, start_with_windows: $('w-sww').checked, tripwire: $('w-trip').checked,
     time_zone: skipped ? 'auto' : wTzValue() });
-  if (!isOk(r)) errs.push(errText(r));
+  const saved = isOk(r);
+  if (!saved) errs.push(errText(r));
   else if (r.warning) notice('high', r.warning);
   const hd = skipped ? null : wHardenChoices();
   W.busy = false;
@@ -3392,7 +3532,16 @@ async function wFinish(skipped) {
   } else {
     go('overview');
   }
-  if (skipped) notice('info', 'Setup skipped. The recommended folders, keys and daily check can be set any time in Settings.');
+  if (skipped) notice('info', wSkippedText($('w-rt').checked, $('w-sww').checked && !r.warning, $('w-trip').checked, saved));
+}
+
+/* What Skip setup did. The basics of step 1 are saved with it, and two of them start ticked. The tripwire is part
+   of real-time protection: without that it is only saved, not running. */
+function wSkippedText(rt, sww, trip, saved) {
+  const on = [rt && 'real-time protection', sww && 'start with Windows', trip && rt && 'the ransomware tripwire'].filter(Boolean);
+  return 'Setup skipped. '
+    + (!saved ? '' : (on.length ? 'Switched on: ' + listWords(on) + '. ' : '') + (rt ? '' : 'Real-time protection is off' + (trip ? ', so the ransomware tripwire is not running either' : '') + '. '))
+    + 'The recommended folders, keys and daily check can be set any time in Settings.';
 }
 
 function setupWelcome() {
@@ -3996,7 +4145,7 @@ function makeDemoApi(mode) {
       ['pslog', 'Record PowerShell script activity in the event log', true],
       ['uac', 'UAC: always ask on the secure desktop', true],
       ['rdp', 'Turn off Remote Desktop', true],
-      ['lsa', 'Local Security Authority protection (makes stealing passwords from memory harder; needs restart)', false],
+      ['lsa', 'Local Security Authority protection (makes stealing passwords from memory harder; needs Windows 11 22H2 or newer and a restart)', false],
       ['cfa', 'Ransomware protection / controlled folder access (games may need allowing)', false],
       ['hvci', 'Memory integrity / core isolation (some RGB & anti-cheat drivers refuse it; needs restart)', false],
       ['exploit', 'Exploit protection: keep DEP, SEHOP, CFG and ASLR on for every program (the Windows defaults)', true],
@@ -4043,7 +4192,7 @@ function makeDemoApi(mode) {
       upd.installing = true;
       let k = 0;
       const nextOne = () => {
-        if (k >= todo.length) { upd.installing = false; push({ type: 'updates_done', done: todo.length }); return; }
+        if (k >= todo.length) { upd.installing = false; push({ type: 'updates_done', done: todo.filter((id) => upd.installed.has(id)).length, failed: todo.filter((id) => !upd.installed.has(id)).length }); return; }
         const id = todo[k++];
         push({ type: 'update_progress', id, state: 'running', message: '' });
         setTimeout(() => {
@@ -4063,7 +4212,7 @@ function makeDemoApi(mode) {
       { key: 'firewall', label: 'Firewall', state: 'ok', detail: 'On for domain, private and public networks.' },
       { key: 'defender_signatures', label: 'Defender signatures', state: 'ok', detail: 'Updated 5 hours ago.' },
     ] }), 450),
-    wifi_check: () => later(() => ({ ok: true, connected: true, ssid: 'Home-5G', auth: 'WPA2-Personal', cipher: 'CCMP', state: 'ok', detail: 'WPA2 with AES. Fine for a home network.' }), 380),
+    wifi_check: () => later(() => ({ ok: true, connected: true, ssid: 'Home-5G', auth: 'WPA2-Personal', cipher: 'CCMP', state: 'connected', level: 'ok', detail: 'WPA2 with AES. Fine for a home network.' }), 380),
     temp_size: () => later(() => ({ ok: true, bytes: tmp.bytes, files: tmp.files }), 500),
     temp_clean: () => later(() => {
       const freed = tmp.bytes - 41.3 * 1048576;
@@ -4093,7 +4242,7 @@ function makeDemoApi(mode) {
     gate_end: () => later(() => ({ ok: true })),
     gate_unlock: () => later(() => ({ ok: true })),
     gate_disallow: () => later(() => ({ ok: true })),
-    settings_import_pick: () => later(() => ({ ok: true, changes: [['rt_network', true, false], ['watch_folders', 'downloads,desktop', 'downloads,desktop,documents']], skipped: ['old_option'] })),
+    settings_import_pick: () => later(() => ({ ok: true, changes: [['rt_network', true, false], ['watch_folders', 'downloads,desktop', 'downloads,desktop,documents']], skipped: ['old_option'], weaker: ['rt_network'] })),
     settings_import_apply: () => later(() => { settings.rt_network = false; settings.watch_folders = 'downloads,desktop,documents'; return { ok: true, applied: ['rt_network', 'watch_folders'], failed: [] }; }),
     security_picks: () => later(() => ({ ok: true, browsers: ['Chrome', 'Edge'],
       extensions: [
@@ -4249,7 +4398,7 @@ function setupExtras() {
     const r = await call('update_check');
     S.updateChecking = false;
     if (!isOk(r)) S.updateError = 'Could not check: ' + errText(r);
-    else if (S.state) S.state.update = Object.assign({}, S.state.update, { info: r, checked: new Date().toISOString() });
+    else if (S.state) S.state.update = Object.assign({}, S.state.update, { info: r, checked: new Date().toISOString(), error: '' });
     renderUpdate();
   });
   $('update-install').addEventListener('click', async () => {
@@ -4380,9 +4529,10 @@ function renderUpdate() {
   if (info && info.ok && info.newer) {
     out.push(' Ellis ' + info.latest + ' is available.');
     if (!info.can_install) out.push(' ', h('a', { href: '#', 'data-ext': info.page }, 'Open the release page'), '.');
-  } else if (info && info.ok) out.push(' It is up to date.');
+  } else if (info && info.ok) out.push(u.error ? ' It was up to date at the last check that worked.' : ' It is up to date.');
   if (u.checked) out.push(h('br'), h('span', { class: 'mut' }, 'Last checked ' + fmtDayTime(u.checked) + '.'));
-  if (S.updateError) out.push(h('br'), h('span', { class: 'warn-text' }, S.updateError));
+  const failed = S.updateError || (u.error && !S.updateChecking ? 'The last try failed: ' + u.error : '');
+  if (failed) out.push(h('br'), h('span', { class: 'warn-text' }, failed));
   $('update-status').replaceChildren(...out);
   const notes = $('update-notes');
   notes.hidden = !(info && info.newer && info.notes);

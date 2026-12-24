@@ -21,9 +21,9 @@ public static class Actions
 
     static readonly Dictionary<string, (string title, string body)> ScanAsk = new()
     {
-        ["threat"] = ("Start a threat scan?", "Ellis checks running programs and start-up items first, then Downloads, Desktop and start-up folders. It usually takes a few minutes."),
-        ["quick"] = ("Start a quick scan?", "Ellis checks Downloads, Desktop and start-up folders. It usually takes a minute or two."),
-        ["full"] = ("Start a full scan?", "Ellis checks every drive on this PC, looking at the file types malware uses. This can take a long time. It runs at low priority and slows down while you type, so the PC stays usable."),
+        ["threat"] = ("Start a threat scan?", "Ellis checks running programs and start-up items first, then Downloads, Desktop and start-up folders. In Downloads and Desktop it looks for the file types malware uses up to eight folders deep; a full scan goes all the way. It usually takes a few minutes."),
+        ["quick"] = ("Start a quick scan?", "Ellis checks Downloads, Desktop and start-up folders. In Downloads and Desktop it looks for the file types malware uses up to eight folders deep; a full scan goes all the way. It usually takes a minute or two."),
+        ["full"] = ("Start a full scan?", "Ellis checks every internal and USB drive of this PC, looking at the file types malware uses. Discs, mounted ISO images and network drives are left out: pick those under \"Choose what to scan\". This can take a long time. It runs at low priority and slows down while you type, so the PC stays usable."),
     };
 
     /// <summary>Raised when a scan of this kind starts from here (the Scan page uses it to show its animation).</summary>
@@ -161,12 +161,43 @@ public static class Actions
     public static event Action? ItemsChanged;
     public static void RaiseItemsChanged() => ItemsChanged?.Invoke();
 
-    /// <summary>Marks the one scan result or event with this id as quarantined, and nothing else.</summary>
+    /// <summary>Marks the one scan result, event or finding with this id as quarantined, and nothing else.</summary>
     public static void MarkQuarantined(string id)
     {
         if (id.Length == 0) return;
         if (S.Results.TryGetValue(id, out var r)) r["quarantined"] = true;
+        if (S.Findings.TryGetValue(id, out var f)) f["quarantined"] = true;
         foreach (var e in S.Events) if (J.Str(e, "id") == id) e["quarantined"] = true;
+    }
+
+    /// <summary>A file came back from quarantine to `dest`: every row about that file is open again. A row whose file came
+    /// back under another name or in another folder stays as it is, as there is nothing at the path it shows.</summary>
+    public static void MarkRestored(string dest, string sha)
+    {
+        if (dest.Length == 0) return;
+        const string suffix = " - QUARANTINED";
+        var there = FullPath(dest);
+        bool changed = false;
+        foreach (var r in S.Results.Values.Concat(S.Events).Concat(S.Findings.Values))
+        {
+            if (!J.Bool(r, "quarantined") || !FullPath(J.Str(r, "path")).Equals(there, StringComparison.OrdinalIgnoreCase)) continue;
+            var own = J.Str(r, "sha256");
+            if (own != "" && sha != "" && !own.Equals(sha, StringComparison.OrdinalIgnoreCase)) continue;
+            r["quarantined"] = false;
+            var v = J.Str(r, "verdict");
+            if (v.EndsWith(suffix, StringComparison.Ordinal)) r["verdict"] = v[..^suffix.Length];
+            changed = true;
+        }
+        if (!changed) return;
+        S.Mark("scan", "rtlog", "check", "navn", "overview");
+        ItemsChanged?.Invoke();
+    }
+
+    /// <summary>One spelling per file: a start-up entry may say C:/x/y.exe or C:\x\bin\..\y.exe.</summary>
+    static string FullPath(string p)
+    {
+        if (p.StartsWith(@"\\?\", StringComparison.Ordinal)) return p[4..];
+        try { return System.IO.Path.GetFullPath(p); } catch (Exception) { return p; }
     }
 
     static async Task<List<JsonObject>> ApplyQuarantineResults(JsonNode res, bool offerStop)
@@ -197,7 +228,7 @@ public static class Actions
         if (good > 0) S.Notice("low", "Moved " + Fmt.Plural(good, "file") + " to quarantine.");
         foreach (var b in bad.Take(3)) S.Notice("high", "Could not quarantine " + (J.Str(b, "name") is { Length: > 0 } n ? n : J.Str(b, "id")) + ": " + (J.Str(b, "info") is { Length: > 0 } i ? i : "unknown error"));
         if (bad.Count > 3) S.Notice("high", (bad.Count - 3) + " more could not be quarantined.");
-        S.Mark("scan", "rtlog");
+        S.Mark("scan", "rtlog", "check", "navn", "overview");
         ItemsChanged?.Invoke();
         _ = S.RefreshState();
         await S.RefreshQuarantine();

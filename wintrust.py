@@ -5,13 +5,16 @@
 Replaces one PowerShell Get-AuthenticodeSignature call per batch, which cost about 2-3 s per file mostly because it
 fetched revocation lists online. Here every URL retrieval is cache-only, so nothing leaves the PC: revocation is
 checked against what Windows already has cached, and a file whose revocation status is simply not cached counts as
-validly signed (the same answer Windows gives offline), but the answer says so.
+validly signed (the same answer Windows gives offline), but the answer says so. That is common: Windows seldom has
+the list of a publisher other than Microsoft.
 
 verify(path) -> (status, signer, type, flags) with the statuses Get-AuthenticodeSignature uses:
     'Valid', 'NotSigned', 'HashMismatch', 'NotTrusted', 'UnknownError'; type is 'Authenticode', 'Catalog' or ''.
 flags is a string of letters, for a valid signature only:
-    'r'  revocation was checked: the certificates are not on any revocation list Windows has cached. Without it the
-         signature is valid but nobody can say here whether the certificate has been withdrawn since.
+    'r'  revocation was checked: the certificates are not on any revocation list Windows has cached.
+    'o'  Windows accepted the signature, but it had no revocation list for one of the certificates, so nobody can say
+         here whether it has been withdrawn since. With neither letter, Windows refused it for that reason and
+         accepted it only when revocation was left out.
     'm'  the certificate chain ends in one of Microsoft's own root certificates. The signer's NAME proves nothing by
          itself: a root certificate a program added for the current user can vouch for any name.
 """
@@ -73,6 +76,7 @@ class _PROV_SGNR(ctypes.Structure):                       # CRYPT_PROVIDER_SGNR,
                 ('pChainContext', ctypes.c_void_p)]
 
 
+REVOCATION_NOT_KNOWN = 0x40 | 0x1000000                   # CERT_TRUST_REVOCATION_STATUS_UNKNOWN, .._IS_OFFLINE_REVOCATION
 CERT_CHAIN_POLICY_MICROSOFT_ROOT = 7
 MS_ROOT_CHECK_APPLICATION_ROOT = 0x00020000              # also the roots Microsoft uses for its applications
 
@@ -131,15 +135,25 @@ def _load():
 
 
 def _signer(wt, c32, state):
+    """(name, does the chain end in a Microsoft root?, could revocation be checked for every certificate?)"""
     pd = wt.WTHelperProvDataFromStateData(state)
     sg = wt.WTHelperGetProvSignerFromChain(pd, 0, False, 0) if pd else None
     pc = wt.WTHelperGetProvCertFromChain(sg, 0) if sg else None
     cert = ctypes.c_void_p.from_address(pc + ctypes.sizeof(ctypes.c_void_p)).value if pc else None
     if not cert:
-        return '', False
+        return '', False, False
     buf = ctypes.create_unicode_buffer(512)
     c32.CertGetNameStringW(cert, 4, 0, None, buf, 512)                     # CERT_NAME_SIMPLE_DISPLAY_TYPE
-    return buf.value, _ms_root(c32, sg)
+    return buf.value, _ms_root(c32, sg), _revocation_known(sg)
+
+
+def _revocation_known(sg):
+    """WinVerifyTrust also answers "valid" when Windows had no revocation list to look in (its publisher policy allows
+    that); only the status of the certificate chain (the second field of its context) tells."""
+    s = _PROV_SGNR.from_address(sg)
+    if s.cbStruct < _PROV_SGNR.pChainContext.offset + ctypes.sizeof(ctypes.c_void_p) or not s.pChainContext:
+        return False
+    return not wintypes.DWORD.from_address(s.pChainContext + ctypes.sizeof(wintypes.DWORD)).value & REVOCATION_NOT_KNOWN
 
 
 def _ms_root(c32, sg):
@@ -174,8 +188,8 @@ def _trust(choice, union_ptr):
         name, fl = '', ''
         try:
             if hr == 0:
-                name, ms = _signer(wt, c32, wd.hWVTStateData)
-                fl = ('r' if rnd == 0 else '') + ('m' if ms else '')
+                name, ms, known = _signer(wt, c32, wd.hWVTStateData)
+                fl = ('' if rnd else 'r' if known else 'o') + ('m' if ms else '')
         finally:
             wd.dwStateAction = WTD_STATEACTION_CLOSE
             wt.WinVerifyTrust(None, ctypes.byref(VERIFY_V2), ctypes.byref(wd))

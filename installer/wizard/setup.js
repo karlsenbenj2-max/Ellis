@@ -64,7 +64,7 @@
   function fmt(n) { return Number(n || 0).toLocaleString('en-US'); }
   function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   function mode() { return (check && check.mode) || 'install'; }
-  const VERB = { install: 'Install', upgrade: 'Upgrade', repair: 'Repair' };
+  const VERB = { install: 'Install', upgrade: 'Upgrade', repair: 'Repair', downgrade: 'Replace' };
 
   function msg(box, kind, html) {
     box.textContent = '';
@@ -140,18 +140,23 @@
       facts.append('Needs ', el('b', '', r.need), '. ', el('b', '', r.free), ' free on drive ' + r.drive.replace(':', '') + '.');
     }
     if (!r.ok) { msg(box, 'err', [el('b', '', r.error)]); }
-    else if (r.mode !== 'install') {
+    else if (r.mode !== 'install' || r.other) {
+      const here = r.newer || r.existing_version || r.other_version;
+      const ver = here && here !== '?' ? here + ' ' : '';
       const nodes = [el('span', '', r.mode === 'repair'
         ? `Ellis ${r.existing_version} is already here. Setup will repair it: the program files are replaced, your settings and quarantine are kept.`
-        : `Ellis ${r.existing_version === '?' ? '' : r.existing_version + ' '}is already here. Setup will upgrade it to ${info.version}. Your settings and quarantine are kept.`)];
+        : r.mode === 'downgrade' ? `A newer Ellis is installed: ${ver.trim()}. This Setup would replace it with the older ${info.version}, without the detections and fixes added since. Your settings and quarantine are kept.`
+        : !r.existing_version ? `Ellis ${ver}is installed in another folder. Setup will move it here. Your settings and quarantine are kept.`
+        : `Ellis ${ver}is already here. Setup will upgrade it to ${info.version}. Your settings and quarantine are kept.`)];
+      if (r.other) nodes.push(el('span', '', ` The program files in ${r.other} will be removed.`));
       if (r.running) {
         const b = el('button', 'link', 'Close Ellis');
         b.type = 'button';
         b.onclick = closeRunning;
-        const act = el('div', 'act'); act.append('Ellis is running from this folder and has to close first. ', b);
+        const act = el('div', 'act'); act.append('Ellis is running and has to close first. ', b);
         nodes.push(act);
       }
-      msg(box, r.running ? 'warn' : 'note', nodes);
+      msg(box, r.running || r.mode === 'downgrade' ? 'warn' : 'note', nodes);
     } else { msg(box, null); }
     if (page === 'location') $('next').disabled = !r.ok;
   }
@@ -165,18 +170,23 @@
   }
 
   // ---------------------------------------------------------------- install
+  let olderOk = null;               // the folder where the user chose an older version than the one there
   async function startInstall() {
     if (!accepted()) { show('terms'); return; }       // never install without the user's acceptance
     const r0 = await validate(true);
     if (!r0 || !r0.ok) { show('location'); return; }
+    if (mode() === 'downgrade' && olderOk !== r0.path) {
+      ask(`Replace Ellis ${r0.newer} with the older ${info.version}?`, 'Use the older one', () => { olderOk = r0.path; startInstall(); }, 'Go back');
+      return;
+    }
     if (r0.running) {
-      ask('Ellis is running from this folder. Close it and continue?', 'Close and ' + VERB[mode()].toLowerCase(), async () => {
+      ask('Ellis is running. Close it and continue?', 'Close and ' + VERB[mode()].toLowerCase(), async () => {
         if (await closeRunning()) startInstall();
       });
       return;
     }
     show('install');
-    $('h-install').textContent = { install: 'Installing', upgrade: 'Upgrading', repair: 'Repairing' }[mode()];
+    $('h-install').textContent = { install: 'Installing', upgrade: 'Upgrading', repair: 'Repairing', downgrade: 'Replacing' }[mode()];
     setText('dir', check.path);
     const r = await api.install({ dir: check.path, start_menu: $('o-start').checked, desktop: $('o-desktop').checked,
       autostart: $('o-auto').checked, accepted: accepted() });
@@ -202,7 +212,9 @@
     if (p.state === 'done') {
       clearInterval(polling);
       $('cur-file').textContent = '';
-      $('h-finish').textContent = { install: 'Ellis is installed', upgrade: 'Ellis is upgraded', repair: 'Ellis is repaired' }[mode()];
+      $('h-finish').textContent = { install: 'Ellis is installed', upgrade: 'Ellis is upgraded', repair: 'Ellis is repaired', downgrade: `Ellis ${info.version} is installed` }[mode()];
+      $('fin-notes').textContent = '';
+      (p.notes || []).forEach((n) => $('fin-notes').append(el('div', 'msg warn', n)));
       setTimeout(() => show('finish'), 350);
     } else if (p.state === 'error') {
       clearInterval(polling);
@@ -210,7 +222,8 @@
     }
   }
 
-  function fail(text, log) {
+  async function fail(text, log) {
+    try { if (api.after_failure) $('err-state').textContent = await api.after_failure(); } catch (e) { /* the text in the page stays */ }
     $('err-text').textContent = text || 'Something went wrong.';
     $('err-log').textContent = log || (info && info.log) || '';
     show('error');
@@ -218,9 +231,10 @@
 
   // ---------------------------------------------------------------- bar: ask / navigation
   let askYes = null;
-  function ask(text, yesLabel, onYes) {
+  function ask(text, yesLabel, onYes, noLabel = 'Keep going') {
     $('ask-text').textContent = text;
     $('ask-yes').textContent = yesLabel;
+    $('ask-no').textContent = noLabel;
     askYes = onYes;
     $('bar').classList.add('asking');
     ['back', 'next', 'cancel'].forEach((id) => { $(id).hidden = true; });

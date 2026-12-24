@@ -1,0 +1,358 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Riza Karlsen
+// More tests of the native window, run in a process of their own by tests/test_deep_native_window_more.py:
+//   dotnet UnitTests.dll <python.exe> <more_engine.py> <scratch folder> more
+// No window is shown and no Ellis engine runs (more_engine.py answers in its place).
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text.Json.Nodes;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using Ellis.Core;
+using Ellis.Engine;
+using Ellis.Views;
+using static Program;
+
+static class MoreWindow
+{
+    static Store S => Store.I;
+    static EngineClient _engine;
+    static readonly List<(string level, string text)> Notices = new();
+
+    static T Wait<T>(Task<T> t)
+    {
+        for (int i = 0; i < 100 && !t.IsCompleted; i++) Pump(20);
+        return t.IsCompleted ? t.Result : default;
+    }
+    static void Answer(string name, string json) => Wait(_engine.Call("test_answer", name, JsonNode.Parse(json)));
+    static int Calls(string name) => (int)J.Long(Wait(_engine.Call("test_calls", name)), "n", -1);
+    static MethodInfo Method(object o, string name) => o.GetType().GetMethod(name, Any);
+    static void SetField(object o, string name, object v) => o.GetType().GetField(name, Any).SetValue(o, v);
+
+    static string PeerName(UIElement e) => UIElementAutomationPeer.CreatePeerForElement(e)?.GetName() ?? "";
+    static string PeerHelp(UIElement e) => UIElementAutomationPeer.CreatePeerForElement(e)?.GetHelpText() ?? "";
+
+    public static void Run(Application app, EngineClient client)
+    {
+        _engine = client;
+        S.NoticeRaised += (l, t, _) => Notices.Add((l, t));
+        Numbers();
+        SmallScreen();
+
+        var w = new Ellis.MainWindow(true);
+        w.Boot();
+        Pump(800);
+        object View(string k) => Method(w, "ViewFor").Invoke(w, new object[] { k });
+        Quarantine();
+        SettingsPage(w, (SettingsView)View("settings"));
+        Look();
+        Tray(w);
+        Unseen(w, (RealtimeView)View("realtime"));
+        Names((ScanView)View("scan"), (RealtimeView)View("realtime"));
+        Skip();
+        Clock();
+        Crash((ScanView)View("scan"));
+        SessionEnd(app);
+    }
+
+    /// <summary>A number the window put into its own state is an int, not the long that parsed JSON has.</summary>
+    static void Numbers()
+    {
+        var o = new JsonObject { ["n"] = 3, ["zero"] = 0, ["critical"] = 2 };
+        Check("a count made in the window reads as itself", J.Long(o, "n") == 3, J.Long(o, "n"));
+        Check("... also as yes or no", J.Bool(o, "n") && !J.Bool(o, "zero", true));
+        Check("... and is listed", string.Join(",", Fmt.CountLine(o)) == "2 critical", string.Join(",", Fmt.CountLine(o)));
+        var p = Obj("""{"n":3,"d":2.0,"s":"4"}""");
+        Check("the engine's numbers read as before", J.Long(p, "n") == 3 && J.Long(p, "d") == 2 && J.Long(p, "s") == 4);
+    }
+
+    /// <summary>1920x1080 at 200% leaves 960x492 units: the window has to fit there, or its title bar is off the screen.</summary>
+    static void SmallScreen()
+    {
+        var work = typeof(SystemParameters).GetField("_workArea", BindingFlags.NonPublic | BindingFlags.Static);
+        var real = SystemParameters.WorkArea;
+        if (work == null) { Check("the work area can be set for the test", false); return; }
+        try
+        {
+            foreach (var (name, wide, high) in new[] { ("200%", 960.0, 492.0), ("175%", 1097.0, 569.0), ("a normal screen", 1920.0, 1040.0) })
+            {
+                work.SetValue(null, new Rect(0, 0, wide, high));
+                var w = new Ellis.MainWindow(true);
+                Check("the window fits on the screen at " + name, w.Height <= high && w.Width <= wide && w.MinHeight <= high && w.MinWidth <= wide,
+                    w.Width + "x" + w.Height + " min " + w.MinWidth + "x" + w.MinHeight);
+                if (high > 1000) Check("... and keeps its usual size there", w.Width == 1240 && w.Height == 780 && w.MinWidth == 980 && w.MinHeight == 620, w.Width + "x" + w.Height);
+            }
+            // the buttons of the first pages must still be inside the smallest window (the page above them scrolls)
+            foreach (var page in new FrameworkElement[] { new AgreeView(() => { }), new WelcomeView(() => { }) })
+            {
+                page.Measure(new Size(940, 440));
+                page.Arrange(new Rect(0, 0, 940, 440));
+                var next = (Button)(page is AgreeView ? Field(page, "_yes") : Field(page, "_next"));
+                var at = next.TranslatePoint(new Point(next.ActualWidth, next.ActualHeight), page);
+                Check(page.GetType().Name + "'s button is on the small screen", next.ActualHeight > 0 && at.Y <= 440 && at.X <= 940, at);
+            }
+        }
+        finally { work.SetValue(null, real); }
+    }
+
+    static void Quarantine()
+    {
+        Answer("quarantine_list", """[{"id":"a","name":"x.exe","level":"high"},{"id":"b","name":"y.exe","level":"low"}]""");
+        _ = S.RefreshQuarantine();
+        Pump(300);
+        Check("the quarantine count follows the list", J.Long(S.State, "quarantine_count") == 2, J.Long(S.State, "quarantine_count"));
+    }
+
+    /// <summary>Settings asked Gatekeeper for its state each time it was drawn, and the answer had it drawn again: for
+    /// ever, and the "Remove" buttons were replaced between a press and its release.</summary>
+    static void SettingsPage(Ellis.MainWindow w, SettingsView v)
+    {
+        w.Go("settings");
+        S.Mark("settings");
+        Pump(500);
+        int gate = Calls("gate_status"), rewind = Calls("rewind_status");
+        var row = ((Panel)Field(v, "_allowList")).Children[0];
+        Pump(1500);
+        int g2 = Calls("gate_status") - gate, r2 = Calls("rewind_status") - rewind;
+        Check("the open Settings page does not keep asking", g2 <= 2 && r2 <= 2, g2 + " and " + r2 + " calls in 1.5 s");
+        // (the state is read again once, 5 s after the start, so the rows may be replaced once)
+        if (!ReferenceEquals(row, ((Panel)Field(v, "_allowList")).Children[0])) { row = ((Panel)Field(v, "_allowList")).Children[0]; Pump(700); }
+        Check("... and its buttons stay in place", ReferenceEquals(row, ((Panel)Field(v, "_allowList")).Children[0]));
+        Check("the Gatekeeper line is drawn", Text(v, "_gateState").StartsWith("On:"), Text(v, "_gateState"));
+
+        Answer("gate_status", """{"ok":true,"mode":"block","realtime_on":true,"programs_watch":true,"held":[{"pid":1}],"locked":[],"allowed":[]}""");
+        S.HandleEvent(Obj("""{"type":"gate"}"""));
+        Pump(300);
+        Check("the line follows Gatekeeper's events", Text(v, "_gateState").Contains("One program is paused"), Text(v, "_gateState"));
+        Answer("gate_status", """{"ok":true,"mode":"off","realtime_on":true,"programs_watch":true,"held":[],"locked":[],"allowed":[]}""");
+        S.Mark("settings");
+        Pump(300);
+        Check("... and what was saved", Text(v, "_gateState") == "Off.", Text(v, "_gateState"));
+    }
+
+    static void Look()
+    {
+        Pending.Stage("ui_theme", "legacy");
+        Check("a chosen look shows at once", Theme.Current == "legacy", Theme.Current);
+        Wait(S.RefreshState());
+        Check("it stays while it waits to be applied", Theme.Current == "legacy", Theme.Current);
+        Pending.Discard();
+        Check("discarding it brings the saved one back", Theme.Current == "modern", Theme.Current);
+        Wait(S.RefreshState());
+        Check("... which stays too", Theme.Current == "modern", Theme.Current);
+    }
+
+    static void Tray(Ellis.MainWindow w)
+    {
+        void Click() { ((System.Windows.Forms.ToolStripMenuItem)Field(w, "_niToggle")).PerformClick(); Pump(400); }
+        Answer("set_realtime", """{"ok":false,"error":"cancelled"}""");
+        Notices.Clear();
+        int before = Calls("set_realtime");
+        Click();
+        Check("Pause protection in the tray asks the engine", Calls("set_realtime") == before + 1);
+        Check("answering No to it is not an error", Notices.Count == 0, string.Join(" | ", Notices));
+        Answer("set_realtime", """{"ok":false,"error":"no such thing"}""");
+        Click();
+        Check("a real error is told, with what failed", Notices.Count == 1 && Notices[0].text.Contains("Could not switch real-time protection off") && Notices[0].text.Contains("no such thing"), string.Join(" | ", Notices));
+
+        Answer("set_realtime", """{"ok":true,"on":true}""");
+        var real = S.State.ToJsonString();
+        void State(bool agreed)                        // through the engine: the state is read again from time to time
+        {
+            var st = Obj(real);
+            st["realtime_on"] = false; st["rules_agreed"] = agreed;
+            Answer("get_state", st.ToJsonString());
+            Wait(S.RefreshState());
+        }
+        State(false);
+        before = Calls("set_realtime");
+        Click();
+        Check("Resume protection does not start anything before the rules are agreed", Calls("set_realtime") == before, Calls("set_realtime") - before);
+        State(true);
+        Click();
+        Check("... and does afterwards", Calls("set_realtime") == before + 1, Calls("set_realtime") - before);
+        Answer("get_state", real);
+        Wait(S.RefreshState());
+        Notices.Clear();
+    }
+
+    static void Unseen(Ellis.MainWindow w, RealtimeView v)
+    {
+        void Alert(int i) => S.HandleEvent(Obj($$"""{"type":"rt_event","item":{"id":"u{{i}}","level":"high","title":"alert {{i}}","path":""} }"""));
+        void OnScreen(bool on)
+        {
+            var m = Method(w, "OnScreen");
+            if (m == null) Check("the window tells the store whether it is on screen", false); else m.Invoke(w, new object[] { on });
+        }
+        var log = (RadioButton)Field(v, "_tabLog");
+        w.Go("realtime");
+        Check("going to the page clears the count", S.UnseenAlerts == 0, S.UnseenAlerts);
+        Alert(1);
+        Pump(200);
+        Check("an alert is counted while Ellis is hidden on the Real-time page", S.UnseenAlerts == 1, S.UnseenAlerts);
+        Check("... and shown in the sidebar", ((Dictionary<string, TextBlock>)Field(w, "_navN"))["realtime"].Text == "1");
+        OnScreen(true);
+        Check("opening the window on the Protection tab keeps the count", S.UnseenAlerts == 1, S.UnseenAlerts);
+        log.IsChecked = true;
+        Check("looking at the event log clears it", S.UnseenAlerts == 0, S.UnseenAlerts);
+        Alert(2);
+        Check("an alert the open log shows is not counted", S.UnseenAlerts == 0, S.UnseenAlerts);
+        OnScreen(false);
+        Alert(3);
+        Check("with the log open behind a hidden window it is", S.UnseenAlerts == 1, S.UnseenAlerts);
+        OnScreen(true);
+        Check("and opening the window shows the log, so the count goes", S.UnseenAlerts == 0, S.UnseenAlerts);
+        w.Go("overview");
+        Alert(4);
+        Check("on another page alerts count as before", S.UnseenAlerts == 1, S.UnseenAlerts);
+        OnScreen(false);
+    }
+
+    static void Names(ScanView scan, RealtimeView rt)
+    {
+        foreach (Button b in (IEnumerable<Button>)Field(scan, "_pickBtns"))
+            Check("a scan button has a name", PeerName(b).Length > 0, PeerName(b));
+        var threat = ((IEnumerable<Button>)Field(scan, "_pickBtns")).First();
+        Check("... and its explanation", PeerName(threat).Contains("hreat") && PeerHelp(threat).Length > 20, PeerName(threat) + " / " + PeerHelp(threat));
+
+        var wv = new WelcomeView(() => { });
+        ((Task)Method(wv, "LoadHarden").Invoke(wv, null)).ContinueWith(_ => { });
+        Pump(500);
+        ((Task)Method(wv, "Tz").Invoke(wv, null)).ContinueWith(_ => { });
+        Pump(300);
+        var boxes = new List<ToggleButton>();
+        void Walk(DependencyObject d)
+        {
+            foreach (var c in LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>()) { if (c is ToggleButton t) boxes.Add(t); Walk(c); }
+        }
+        Walk(wv);
+        var none = boxes.Where(b => PeerName(b).Length == 0).ToList();
+        Check("every choice of the first-run pages has a name", boxes.Count >= 16 && none.Count == 0, none.Count + " of " + boxes.Count + " without");
+        var rtBox = (CheckBox)Field(wv, "_rt");
+        Check("... its title", PeerName(rtBox) == "Turn on real-time protection" && PeerHelp(rtBox).StartsWith("Recommended"), PeerName(rtBox) + " / " + PeerHelp(rtBox));
+        var auto = (RadioButton)Field(wv, "_tzAuto");
+        Check("a changed explanation is read out as changed", PeerHelp(auto) == Text(wv, "_tzAutoSub") && PeerHelp(auto).Contains("is set to: "), PeerHelp(auto));
+        var one = (CheckBox)((System.Collections.IEnumerable)Field(wv, "_folders")).Cast<System.Runtime.CompilerServices.ITuple>().Last()[1];
+        Check("... also for the folder that is not there", PeerHelp(one).StartsWith("No OneDrive folder"), PeerHelp(one));
+
+        S.HandleEvent(Obj("""{"type":"scan_start","label":"Scan","total":2}"""));
+        S.HandleEvent(Obj("""{"type":"scan_result","item":{"id":"n1","path":"C:\\x\\invoice.exe","name":"invoice.exe","level":"critical","score":90}}"""));
+        S.HandleEvent(Obj("""{"type":"scan_result","item":{"id":"n2","path":"","level":"medium"}}"""));
+        S.HandleEvent(Obj("""{"type":"scan_done","counts":{"critical":1,"medium":1},"files":2,"seconds":1}"""));
+        scan.Render(new HashSet<string> { "scan" });
+        string Rows(object grid, string field) => string.Join(" | ", ((DataGrid)Field(grid, field)).Items.Cast<object>().Select(x => x.ToString()));
+        var rows = Rows(Field(scan, "_grid"), "G");
+        Check("a scan result is read out as its file and risk", rows.Contains("invoice.exe, Critical") && !rows.Contains("Ellis.Views"), rows);
+        S.State["rt"] = null;
+        Method(rt, "RenderRtLog").Invoke(rt, null);
+        var evs = Rows(Field(rt, "_grid"), "_dg");
+        Check("an event is read out as its title and risk", evs.Contains("alert 4, High") && !evs.Contains("Ellis.Views"), evs);
+    }
+
+    /// <summary>Skip setup keeps the three basics of page 1 (they start ticked), so both the page and the notice say so.</summary>
+    static void Skip()
+    {
+        string Said(bool rt, bool sww, string answer, bool trip = false)
+        {
+            Answer("finish_onboarding", answer);
+            Notices.Clear();
+            var wv = new WelcomeView(() => { });
+            ((CheckBox)Field(wv, "_rt")).IsChecked = rt;
+            ((CheckBox)Field(wv, "_sww")).IsChecked = sww;
+            ((CheckBox)Field(wv, "_trip")).IsChecked = trip;
+            ((Task)Method(wv, "Finish").Invoke(wv, new object[] { true })).ContinueWith(_ => { });
+            Pump(500);
+            return Notices.Select(n => n.text).FirstOrDefault(t => t.StartsWith("Setup skipped")) ?? "";
+        }
+        var all = Said(true, true, """{"ok":true}""");
+        Check("Skip setup says what it switched on", all.Contains("real-time protection") && all.Contains("start with Windows"), all);
+        var not = Said(true, true, """{"ok":true,"warning":"Could not change the start-up setting"}""");
+        Check("... but not what could not be switched on", not.Contains("real-time protection") && !not.Contains("start with Windows"), not);
+        var off = Said(false, false, """{"ok":true}""");
+        Check("... and says when protection is off", off.Contains("Real-time protection is off") && !off.Contains("tripwire"), off);
+        var alone = Said(false, false, """{"ok":true}""", true);
+        Check("... and does not call the tripwire on without it", !alone.Contains("Switched on") && alone.Contains("tripwire is not running"), alone);
+        var three = Said(true, false, """{"ok":true}""", true);
+        Check("... but with it", three.Contains("Switched on: real-time protection and the ransomware tripwire."), three);
+        var failed = Said(true, true, """{"ok":false,"error":"no"}""");
+        Check("... and claims nothing when it could not be saved", failed.Length > 0 && !failed.Contains("on:") && !failed.Contains("protection is"), failed);
+
+        var texts = new List<string>();
+        void Walk(DependencyObject d) { foreach (var c in LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>()) { if (c is TextBlock t) texts.Add(t.Text); Walk(c); } }
+        Walk(new WelcomeView(() => { }));
+        Check("the first page says what Skip setup saves", texts.Any(t => t.Contains("Skip setup") && t.Contains("ticked")));
+        Check("... and does not say that nothing is saved before Finish", !texts.Any(t => t.Contains("None of these choices is saved until")));
+    }
+
+    static void Clock()
+    {
+        var sv = new ScanAnimation(_ => Task.FromResult<JsonNode>(new JsonObject { ["ok"] = true }));
+        double Secs() => (double)Method(sv, "ElapsedSecs").Invoke(sv, null);
+        void Ev(string json) => sv.OnEvent(Obj(json));
+        Ev("""{"type":"scan_start","label":"Threat scan","kind":"threat","total":9}""");
+        Pump(300);
+        double before = Secs();
+        Ev("""{"type":"scan_paused","paused":true}""");
+        Pump(200);
+        Ev("""{"type":"scan_paused","paused":true}""");                      // each pause arrives twice
+        Pump(1500);
+        double held = Secs();
+        Check("the scan clock stands still while paused", held < before + 0.5, before + " then " + held);
+        Ev("""{"type":"scan_paused","paused":false}""");
+        Pump(100);
+        Ev("""{"type":"scan_paused","paused":false}""");
+        Pump(500);
+        double on = Secs();
+        Check("... goes on from there", on > held + 0.3 && on < held + 1.4, held + " then " + on);
+        Ev("""{"type":"scan_paused","paused":true}""");
+        Pump(800);
+        Ev("""{"type":"scan_done","counts":{},"files":3,"stopped":true}""");
+        double end = Secs();
+        Check("... also when it is stopped during a pause", end < on + 0.6, on + " then " + end);
+        Ev("""{"type":"scan_start","label":"Threat scan","kind":"threat","total":9}""");
+        Pump(300);
+        Check("... and the next scan starts at nothing", Secs() < 1.2 && Secs() > 0.1, Secs());
+    }
+
+    /// <summary>An engine that ends during a scan that had already found something.</summary>
+    static void Crash(ScanView scan)
+    {
+        S.HandleEvent(Obj("""{"type":"scan_start","label":"Quick scan","kind":"quick","total":10}"""));
+        S.HandleEvent(Obj("""{"type":"scan_result","item":{"id":"c1","path":"C:\\x\\a.exe","name":"a.exe","level":"critical","score":90}}"""));
+        S.HandleEvent(Obj("""{"type":"scan_progress","done":4,"total":10,"path":""}"""));
+        typeof(Store).GetMethod("EngineStopped", Any).Invoke(S, null);
+        var said = Text(scan, "_status");
+        Check("a scan cut short still says what it had found", said.Contains("did not finish") && said.Contains("1 critical") && !said.Contains("Nothing risky"), said);
+    }
+
+    [DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr h, uint msg, IntPtr w, IntPtr l);
+
+    /// <summary>Windows first asks every program whether the session may end. WPF took the question for the end itself, so
+    /// after a cancelled shutdown Windows went on without Ellis. Last, because the old window is gone after it.</summary>
+    static void SessionEnd(Application app)
+    {
+        typeof(Application).GetMethod("EnsureHwndSource", Any).Invoke(app, null);
+        var parking = typeof(Application).GetField("_parkingHwnd", Any).GetValue(app);
+        var h = (IntPtr)parking.GetType().GetProperty("Handle", Any).GetValue(parking);
+        int ended = 0;
+        typeof(Store).Assembly.GetType("Ellis.Core.SessionEnd")?.GetMethod("Watch", Any)?.Invoke(null, new object[] { (Action)(() => ended++) });
+        bool Closing() => (bool)typeof(Application).GetProperty("IsShuttingDown", Any).GetValue(null);
+        const uint Query = 0x11, End = 0x16;
+        Check("Ellis does not stand in the way of a shutdown", SendMessageW(h, Query, IntPtr.Zero, IntPtr.Zero) == (IntPtr)1);
+        Check("it stays when Windows only asks", !Closing() && ended == 0);
+        SendMessageW(h, End, IntPtr.Zero, IntPtr.Zero);
+        Pump(200);
+        Check("... and when the shutdown is cancelled", !Closing() && ended == 0);
+        SendMessageW(h, Query, IntPtr.Zero, IntPtr.Zero);
+        SendMessageW(h, End, (IntPtr)1, IntPtr.Zero);
+        SendMessageW(h, End, (IntPtr)1, IntPtr.Zero);
+        Check("it closes, once, when the session really ends", ended == 1, ended);
+    }
+}

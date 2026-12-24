@@ -8,13 +8,12 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import unittest
 from unittest import mock
 
-from tests import _env  # noqa: F401
+from tests import _env
 import gatekeeper as GK
 import protect as P
 import app as A
@@ -73,8 +72,8 @@ class FakeWin:
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix='ellis-gk-')
-        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tmp = _env.work_dir('ellis-gk')
+        self.addCleanup(_env.remove_tree, self.tmp)
         for target, name, value in ((GK, 'signed_valid', lambda path: False),        # the test files are not signed
                                     (GK, 'STATE_FILE', os.path.join(self.tmp, 'data', 'gatekeeper.json')),
                                     (GK.E, 'APP_DIR', os.path.join(self.tmp, 'data'))):
@@ -227,8 +226,8 @@ class RealPause(unittest.TestCase):
     """The real Windows calls, on a Python process that only counts."""
 
     def test_pause_and_continue(self):
-        tmp = tempfile.mkdtemp(prefix='ellis-gk-')
-        self.addCleanup(shutil.rmtree, tmp, True)
+        tmp = _env.work_dir('ellis-gk')
+        self.addCleanup(_env.remove_tree, tmp)
         out = os.path.join(tmp, 'count.txt')
         code = ("import sys, time\nn = 0\nwhile True:\n    n += 1\n    open(sys.argv[1], 'w').write(str(n))\n    time.sleep(0.03)\n")
         p = subprocess.Popen([sys.executable, '-I', '-c', code, out], creationflags=0x08000000)

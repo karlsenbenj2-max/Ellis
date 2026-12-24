@@ -508,8 +508,13 @@ def _exports(m, dirs, off_of, sec_of):
     return out
 
 
+RICH_MAX = 64 * 1024
+
+
 def _rich(m, opt):
-    end = min(opt, len(m))
+    # A real one is a few hundred bytes right after 0x80. The file chooses where `opt` is, so without a limit of its
+    # own a crafted program could have megabytes in between turned into lists of numbers.
+    end = min(opt, len(m), 0x80 + RICH_MAX)
     i = m.find(b'Rich', 0x80, end)
     if i == -1:
         return []
@@ -861,10 +866,12 @@ def use_downloaded(models_dir):
     except (OSError, ValueError):
         return False
     import seal
-    if seal.active() and (not os.path.exists(path + '.seal') or seal.check(path) != seal.OK):
-        if os.path.exists(path + '.seal'):
+    if seal.active():
+        state = seal.check(path, 2.0) if os.path.exists(path + '.seal') else seal.UNSEALED
+        if state == seal.CHANGED:
             seal.note(path, 'model')
-        return False
+        if state != seal.OK:                    # also while it cannot be checked (seal.BUSY)
+            return False
     mdl = load_model(path, expect_sha256=sha) if len(sha) == 64 else None
     if mdl is None or _released(mdl) <= _released(load_model()):
         return False

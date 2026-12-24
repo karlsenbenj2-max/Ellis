@@ -130,7 +130,7 @@ class Hardening(unittest.TestCase):
         lines = [x for x in script[script.index('$failed = 0'):].splitlines() if x.startswith('try {')]
         self.assertEqual(len(lines), 5)
         cur = '; '.join(f"{V} = {n}" for V, n in ((f"'{k}'", v) for k, v in (asr or {}).items()))
-        regs = '; '.join(f"'{k}' = '{v}'" for k, v in current.items())
+        regs = '; '.join(f"'{k}' = '{v}'" for k, v in dict({'CurrentBuildNumber': 26200}, **current).items())
         stub = ("$ErrorActionPreference = 'Stop'; $failed = 0; $mp = @{ CloudBlockLevel = %d }; $cur = @{ %s }; $regs = @{ %s }\n"
                 "function Get-GRegVal($k, $n) { $regs[$n] }\n"
                 "function Set-GReg($k, $n, $v, $t) { [Console]::Out.WriteLine(\"REG $n=$v\") }\n"
@@ -210,7 +210,7 @@ class HonestRoutines(unittest.TestCase):
         c.tz_key.return_value = A.TZ.AUTO
         c.daily_status.return_value, c.weekly_status.return_value = {'last': None}, {'due': False}
         c.streak_status.return_value = {'days': 0}
-        with mock.patch.object(P, 'toast') as toast:
+        with mock.patch.object(P, 'toast') as toast, mock.patch.object(P, 'quiet_now', return_value=False):
             A.Core._remind(c)
             toast.assert_called_once()
             c._save_state.assert_called_once()

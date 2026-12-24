@@ -101,10 +101,12 @@ def unprotect_secret(value):
 def own_program(path):
     """True if path is the program file this Ellis is running from, so a second process of the same installed Ellis
     (a right-click scan, an update check from the window while the tray copy watches) counts as Ellis itself.
-    Only in the built app: from source the program is python.exe, which is not Ellis."""
-    if not path or not getattr(sys, 'frozen', False):
+    The window (Ellis.exe) and the engine are two programs, and both count. Only in the built app: from source the
+    program is python.exe, which is not Ellis."""
+    if not path:
         return False
-    return os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(sys.executable))
+    p = os.path.normcase(os.path.abspath(path))
+    return bool(E.OWN_UI and p == E.OWN_UI) or E.built() and p == os.path.normcase(os.path.abspath(sys.executable))
 
 
 _unread = {'settings': False}               # True: the file is there, but Ellis could not read it and knows only defaults
@@ -127,10 +129,12 @@ def load_settings():
         seal.note(SETTINGS_FILE, 'settings damaged' + '|' + (seal.set_aside(SETTINGS_FILE) or ''))
     else:
         s.update(d)
-    state = seal.OK if _unread['settings'] or damaged else seal.check(SETTINGS_FILE)
+    state = seal.OK if _unread['settings'] or damaged else seal.check(SETTINGS_FILE, 2.0)
     if state == seal.CHANGED:                   # still used (it holds the keys and every choice), but the user is told
         seal.note(SETTINGS_FILE, 'settings')
-    if state != seal.OK:
+    elif state == seal.BUSY:                    # used too, but nobody can say now whether something else changed it
+        seal.note(SETTINGS_FILE, 'settings unchecked')
+    if state in (seal.CHANGED, seal.UNSEALED):
         seal.seal_now(SETTINGS_FILE)
     plain = [k for k in SECRET_SETTINGS if isinstance(s.get(k), str) and s[k] and not s[k].startswith(SECRET_PREFIX)]
     for k in SECRET_SETTINGS:
@@ -152,6 +156,9 @@ def load_settings():
 OFFICE_LOCK_EXT = frozenset(('doc', 'docx', 'docm', 'dot', 'dotx', 'dotm', 'xls', 'xlsx', 'xlsm', 'xlsb', 'xlt', 'xltx',
                              'xltm', 'ppt', 'pptx', 'pptm', 'pps', 'ppsx', 'pot', 'potx', 'rtf', 'odt', 'ods', 'odp',
                              'vsd', 'vsdx'))
+
+
+OFFICE_LOCK_MAX = 1024          # bytes; a real one has about 165
 
 
 def office_lock_file(path):
@@ -262,7 +269,26 @@ def save_settings(s):
                                      'key, so it was not saved. It works until Ellis closes; add it again after that.')
     # written whole and then swapped in: a crash or a full disk mid-write must not leave half a file, which would
     # read back as "no settings" and lose both keys along with everything else
-    _write_synced(SETTINGS_FILE, json.dumps(out, indent=1), sealed=True)
+    with _settings_lock:
+        text = json.dumps(out, indent=1)
+        # A choice the user made is saved also while another program has the seal open; the seal follows then.
+        _late_seal['text'] = None if _write_synced(SETTINGS_FILE, text, sealed=True, seal_later=True) else text
+
+
+_settings_lock = threading.Lock()
+_late_seal = {'text': None}                 # what Ellis saved as the settings while their seal could not be written
+
+
+def seal_settings_late():
+    """Writes the seal that could not be written when the settings were saved. It is made from what Ellis saved, not
+    from what is in the file now, so a change made by something else meanwhile is still noticed."""
+    with _settings_lock:
+        if _late_seal['text'] is not None:
+            try:
+                seal.about_to_write(SETTINGS_FILE, _late_seal['text'], 0)
+                _late_seal['text'] = None
+            except OSError:
+                pass                                # still open elsewhere: tried again at the next look
 
 
 LOG_MAX = 2 * 1024 * 1024                      # events.log is renamed to events.old.log past 2 MB, so it never grows forever
@@ -314,7 +340,7 @@ def _history_rows(days=HISTORY_DAYS, before=None):
     cutoff = (datetime.datetime.now() - datetime.timedelta(days=days)).isoformat(timespec='seconds')
     try:
         with open(HISTORY_FILE, encoding='utf-8', errors='replace') as f:
-            lines = f.read().splitlines()
+            lines = f.read().split('\n')        # not splitlines(): a file name may hold U+2028, U+2029 or U+0085
     except OSError:
         return None
     out = []
@@ -507,7 +533,7 @@ def quarantine_refused(path):
         if p.startswith(win + os.sep):
             rest = p[len(win) + 1:]
             if any(rest.startswith(d + os.sep) for d in WINDOWS_DROP_DIRS):
-                return ''
+                continue                        # but look at the other form too: a link in there can lead to System32
             return ('it is part of Windows, and moving it could stop drivers loading or Windows starting. '
                     'Run the Microsoft Defender Offline scan (Tools), which can repair or remove infected system files safely')
     return ''
@@ -541,7 +567,11 @@ def _restored_load(writing=False):
         if writing:
             raise
         return {}
-    state = seal.check(_restored_path())
+    state = seal.check(_restored_path(), 2.0 if writing else 0.5)
+    if state == seal.BUSY:                      # not known now whether it is Ellis's own: not used, and not moved away
+        if writing:
+            raise OSError('another program has the list, its seal or the seal key open')
+        return {}
     if state == seal.CHANGED:                   # an entry here stops automatic quarantine of that file: not believed
         seal.note(_restored_path(), seal.set_aside(_restored_path()))
         return {}
@@ -554,28 +584,41 @@ def _restored_load(writing=False):
         return {}
 
 
+def _patiently(do, wait=1.5):
+    """do(), repeated for a moment while Windows refuses it: a backup or antivirus may have the file open."""
+    end = time.monotonic() + wait
+    while True:
+        try:
+            return do()
+        except PermissionError:
+            if time.monotonic() >= end:
+                raise
+            time.sleep(0.1)
+
+
 def _restored_save(d):
+    """Raises OSError when the list cannot be saved."""
     keep = dict(sorted(d.items(), key=lambda kv: str(kv[1]))[-RESTORED_MAX:])
-    try:
-        os.makedirs(E.APP_DIR, exist_ok=True)
-        _write_synced(_restored_path(), json.dumps(keep), sealed=True)
-    except OSError:
-        pass
+    os.makedirs(E.APP_DIR, exist_ok=True)
+    _write_synced(_restored_path(), json.dumps(keep), sealed=True)
 
 
 def was_restored(sha256):
-    return isinstance(sha256, str) and len(sha256) == 64 and sha256.lower() in _restored_load()
+    if not isinstance(sha256, str) or len(sha256) != 64:
+        return False
+    with _restored_lock:                        # reading the list and its seal must not get in the way of saving them
+        return sha256.lower() in _restored_load()
 
 
 def restored_add(sha256):
     with _restored_lock:
         try:
             d = _restored_load(writing=True)
+            d[sha256.lower()] = datetime.datetime.now().isoformat(timespec='seconds')
+            _restored_save(d)
         except OSError as e:
-            log_event('error', f'could not note that a file was restored: {e.strerror or e}')
-            return
-        d[sha256.lower()] = datetime.datetime.now().isoformat(timespec='seconds')
-        _restored_save(d)
+            log_event('error', f'could not note that a file was restored: {e.strerror or e}. If it was reported as malware, '
+                               'automatic quarantine may move it again')
 
 
 def restored_discard(sha256):
@@ -583,10 +626,10 @@ def restored_discard(sha256):
     with _restored_lock:
         try:
             d = _restored_load(writing=True)
-        except OSError:
-            return
-        if d.pop(str(sha256).lower(), None) is not None:
-            _restored_save(d)
+            if d.pop(str(sha256).lower(), None) is not None:
+                _restored_save(d)
+        except OSError as e:
+            log_event('error', f'could not take a file off the list of restored files: {e.strerror or e}')
 
 
 class _Changed(Exception):
@@ -596,24 +639,71 @@ class _Changed(Exception):
 CHANGED_MSG = ('the file changed after it was scanned, so Ellis left it where it is. Scan it again, then decide.')
 
 
-def _write_synced(path, data, sealed=False):
+def _write_synced(path, data, sealed=False, seal_later=False):
     """Writes a small file so that it is really on the disk before the caller goes on (a power cut right after
     quarantine removes the original must not leave an empty copy behind). sealed=True also records its fingerprint
-    (seal.py), for the files Ellis checks were not changed by something else."""
-    tmp = path + '.tmp'
+    (seal.py), for the files Ellis checks were not changed by something else. When that cannot be done the file is not
+    written either (OSError), except with seal_later=True. Returns False when the fingerprint is still to be made."""
+    tmp, done = path + '.tmp', True
     if sealed:
         raw = data.encode('utf-8')
         with open(tmp, 'wb') as f:
             f.write(raw)
             f.flush()
             os.fsync(f.fileno())
-        seal.about_to_write(path, raw)
+        try:
+            seal.about_to_write(path, raw)
+        except OSError:
+            if not seal_later:
+                raise
+            done = False
     else:
         with open(tmp, 'w', encoding='utf-8') as f:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-    os.replace(tmp, path)
+    end = time.monotonic() + 2.0
+    while True:
+        try:
+            os.replace(tmp, path)
+            return done
+        except PermissionError:         # another program has the old file open for a moment; a read-only file stays refused
+            if time.monotonic() >= end or not os.access(path, os.W_OK):
+                raise
+            time.sleep(0.1)
+
+
+UNFINISHED = 'unfinished-payload.bin'           # the copy while it is being made; only a complete one is called payload.bin
+
+
+def _full_path(path):
+    """The same file by its ordinary full path. A start-up entry may name it as C:/x/y.exe or C:\\x\\bin\\..\\y.exe; saved like
+    that, the way back out of quarantine would be refused. A \\\\?\\ path is left alone: Windows takes it literally."""
+    path = re.sub(r'::\$DATA$', '', path, flags=re.I)       # the long name for the file's own contents, not a hidden part
+    if path.startswith('\\\\?\\'):
+        short = '\\\\' + path[8:] if path[:8].upper() == '\\\\?\\UNC\\' else path
+        try:
+            return short if short != path and os.path.samefile(short, path) else path
+        except OSError:
+            return path
+    path = os.path.abspath(path)
+    return path[4:] if path.startswith('\\\\.\\') and path[5:7] == ':\\' else path
+
+
+def _not_movable(path):
+    """Why this path (from _full_path) is not a file Ellis can move and later put back, or ''."""
+    if ':' in os.path.splitdrive(path)[1]:
+        host = path[:path.index(':', len(os.path.splitdrive(path)[0]))]
+        return (f'this is a hidden part (a data stream) of the file {host}, and Ellis can only move whole files. '
+                'Look at that file, and delete it yourself if you do not need it')
+    if os.path.islink(path):                    # opening it reads the real file, but removing it removes only the link
+        return (f'this is only a link. The file itself is {E.plain(os.path.realpath(path))}. '
+                'Scan that file, then quarantine it there')
+    try:
+        _restore_target({'original_path': path, 'name': os.path.basename(path)})
+    except ValueError as e:
+        return f'Ellis could not put it back later ({e}), so it was left where it is'
+    return ''
 
 
 def quarantine(path, r=None):
@@ -624,9 +714,14 @@ def quarantine(path, r=None):
     wrong before the last step (disk full, Ellis closed, power cut) leaves the original untouched."""
     if not os.path.isfile(path):
         return False, 'file not found'
+    path = _full_path(path)
     why = quarantine_refused(path)
     if why:
         log_event('info', f'did not quarantine {path}: part of Windows')
+        return False, why
+    why = _not_movable(path)
+    if why:
+        log_event('info', f'did not quarantine {path}: {why}')
         return False, why
     try:
         st = os.stat(path)
@@ -639,7 +734,8 @@ def quarantine(path, r=None):
     payload = os.path.join(d, 'payload.bin')
     try:
         os.makedirs(d, exist_ok=True)
-        with open(path, 'rb') as fi, open(payload, 'wb') as fo:
+        part = os.path.join(d, UNFINISHED)
+        with open(path, 'rb') as fi, open(part, 'wb') as fo:
             while True:
                 c = fi.read(4 * E.MB)
                 if not c:
@@ -650,6 +746,7 @@ def quarantine(path, r=None):
             os.fsync(fo.fileno())
         if len(want) == 64 and h.hexdigest() != want:
             raise _Changed()
+        _patiently(lambda: os.rename(part, payload))
         zone = ''
         try:
             with open(path + ':Zone.Identifier', encoding='utf-8', errors='replace') as f:
@@ -686,14 +783,32 @@ QID_RX = re.compile(r'^\d{8}-\d{6}-[0-9a-f]{6}$')
 RECOVERED_DIR = 'Ellis recovered'
 
 
-def _read_meta(qid):
-    """The saved details of one item, or None if they are missing or unreadable."""
-    try:
-        with open(os.path.join(E.QDIR, qid, 'meta.json'), encoding='utf-8') as f:
-            m = json.load(f)
-        return m if isinstance(m, dict) and m.get('id') == qid else None
-    except (OSError, ValueError):
+def _read_meta(qid, wait=2.0):
+    """The saved details of one item, or None if they are missing or damaged. PermissionError: they are there, but
+    another program still had them open after `wait` seconds. That is not damage, so nothing may be given up for it."""
+    p = os.path.join(E.QDIR, qid, 'meta.json')
+    if not os.path.isfile(p):
         return None
+    try:
+        m = json.loads(seal.read_own(p, wait))
+        return m if isinstance(m, dict) and m.get('id') == qid else None
+    except PermissionError:
+        raise
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+def _busy_item(qid):
+    """An entry for an item whose details another program has open right now."""
+    try:
+        size = os.path.getsize(os.path.join(E.QDIR, qid, 'payload.bin'))
+    except OSError:
+        size = 0
+    return {'id': qid, 'name': f'Item {qid}', 'original_path': '', 'size': size, 'sha256': '',
+            'quarantined_at': '', 'level': 'unknown', 'score': None,
+            'verdict': 'The details of this item (its name and where it came from) cannot be read right now, most likely '
+                       'because another program has them open. Open this page again in a moment.',
+            'reasons': [], 'zone': ''}
 
 
 def _damaged_item(qid):
@@ -709,9 +824,9 @@ def _damaged_item(qid):
         when = ''
     return {'id': qid, 'damaged': True, 'name': f'Damaged item {qid}', 'original_path': '', 'size': size, 'sha256': '',
             'quarantined_at': when, 'level': 'unknown', 'score': None,
-            'verdict': 'The details of this item (its name and where it came from) could not be read. The file itself '
-                       f'is still here. Restore saves it in Documents\\{RECOVERED_DIR} with the ending .quarantined, '
-                       'so it cannot run by accident.',
+            'verdict': 'The details of this item (its name and where it came from) could not be read. What was '
+                       f'stored is still here, but it may be incomplete. Restore saves it in Documents\\{RECOVERED_DIR} with '
+                       'the ending .quarantined, so it cannot run by accident.',
             'reasons': [], 'zone': ''}
 
 
@@ -721,10 +836,14 @@ def quarantine_list():
         names = sorted(os.listdir(E.QDIR), reverse=True)
     except FileNotFoundError:
         return items                                # nothing was ever quarantined
+    wait = 0.3                                      # for all items together, so locked ones cannot hold up the list
     for qid in names:
         if not QID_RX.match(qid):
             continue
-        m = _read_meta(qid) or _damaged_item(qid)
+        try:
+            m = _read_meta(qid, wait) or _damaged_item(qid)
+        except PermissionError:
+            m, wait = _busy_item(qid), 0.0
         if m:
             items.append(m)
     return items
@@ -747,6 +866,8 @@ def _restore_target(meta):
     """Where a restored file may go: the full path it came from, with the same file name. Never into Windows's own
     folders; the ones ordinary programs write to (Windows\\Temp and the like) are allowed, as quarantine takes files from there."""
     dest = meta.get('original_path')
+    if isinstance(dest, str):
+        dest = dest.replace('/', '\\')          # saved like that by versions up to 1.7.9
     bare = E.plain(dest) if isinstance(dest, str) else ''        # a name ending in a dot or space is kept with \\\\?\\ in front
     if not (re.match(r'^[A-Za-z]:\\', bare) or re.match(r'^\\\\(?!\.+\\)[^\\/:*?"<>|]+\\[^\\/:*?"<>|]+\\', bare)) \
             or ':' in bare[2:] or '..' in bare.replace('/', '\\').split('\\'):
@@ -755,7 +876,7 @@ def _restore_target(meta):
         raise ValueError('the saved original location does not match the file name')
     if quarantine_refused(dest):
         raise ValueError('the saved original location is inside Windows')
-    return dest
+    return dest if dest.startswith('\\\\?\\') else os.path.normpath(dest)      # C:\\x\\.\\y.exe is C:\\x\\y.exe
 
 
 def _free_name(dest):
@@ -790,16 +911,70 @@ def _restore_folder(dest):
         return other
 
 
+def _erase_item(d):
+    """Deletes one item: the contents first, its details only once that worked. Another program may have the contents
+    open; deleting the details first then left contents nobody could name. Raises OSError if they stay open."""
+    try:
+        _patiently(lambda: os.remove(os.path.join(d, 'payload.bin')))
+    except FileNotFoundError:
+        pass
+    _patiently(lambda: shutil.rmtree(d))
+
+
+def _reads_back(path, sha256, size):
+    """True if the file on the disk holds exactly these bytes. An antivirus may keep it closed for a moment."""
+    end = time.monotonic() + 3
+    while True:
+        h, n = hashlib.sha256(), 0
+        try:
+            with open(path, 'rb') as f:
+                for c in iter(lambda: f.read(4 * E.MB), b''):
+                    h.update(c)
+                    n += len(c)
+            return n == size and h.hexdigest() == sha256
+        except FileNotFoundError:
+            return False
+        except OSError:
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.1)
+
+
+def quarantine_tidy(age=600):
+    """Clears what an interrupted quarantine left behind: a folder with only an unfinished copy in it, or nothing. The
+    file it was made from was never touched. One being made right now is left alone: it is recent, and open."""
+    try:
+        names = [q for q in os.listdir(E.QDIR) if QID_RX.match(q)]
+    except OSError:
+        return
+    for qid in names:
+        d = os.path.join(E.QDIR, qid)
+        try:
+            inside = os.listdir(d)
+            if inside not in ([], [UNFINISHED]) \
+                    or time.time() - max(os.stat(os.path.join(d, x)).st_mtime for x in ['', *inside]) < age:
+                continue
+            for x in inside:
+                os.remove(os.path.join(d, x))
+            os.rmdir(d)
+        except OSError:
+            pass
+
+
 def quarantine_restore(qid):
     """Puts a quarantined file back and returns where it went. Never overwrites a file: if the name is taken, the
     restored copy gets "(restored)" added. The copy is written under a temporary name, forced to disk and checked
-    against the fingerprint taken when it was quarantined; only then does it get its real name, and only after that
-    is it removed from quarantine. A failure on the way leaves the item in quarantine and nothing half-written."""
+    against the fingerprint taken when it was quarantined; only then does it get its real name, and only after it was
+    read back under that name is it removed from quarantine. A failure on the way leaves the item in quarantine and nothing half-written."""
     d = _qdir(qid)
-    meta = _read_meta(qid)
+    if not os.path.isfile(os.path.join(d, 'payload.bin')):
+        raise ValueError('nothing is left of this item in quarantine')
+    try:
+        meta = _read_meta(qid)
+    except PermissionError:
+        raise ValueError('another program has the details of this item open. It is still in quarantine; try again in a '
+                         'moment') from None
     if meta is None:                    # details lost: the contents go to a fixed, harmless place and name
-        if not os.path.isfile(os.path.join(d, 'payload.bin')):
-            raise ValueError('nothing is left of this item in quarantine')
         meta = {}
         dest = os.path.join(E.HOME, 'Documents', RECOVERED_DIR, f'recovered-{qid}.quarantined')
     else:
@@ -825,6 +1000,12 @@ def quarantine_restore(qid):
                 or (isinstance(size, int) and not isinstance(size, bool) and size != n):
             raise ValueError('the copy in quarantine is damaged (it no longer matches the file that was quarantined), '
                              'so it was not restored. It is still in quarantine')
+        if meta.get('zone'):                    # before the rename, which takes it along: done afterwards, it would
+            try:                                # make a new, empty file if something had removed the restored one
+                with open(tmp + ':Zone.Identifier', 'w', encoding='utf-8') as f:
+                    f.write(meta['zone'])       # keep Windows' "downloaded from the internet" warning
+            except OSError:
+                pass
         for _ in range(50):
             final = _free_name(long)
             try:
@@ -840,21 +1021,24 @@ def quarantine_restore(qid):
         except OSError:
             pass
         raise
-    if meta.get('zone'):
-        try:
-            with open(final + ':Zone.Identifier', 'w', encoding='utf-8') as f:
-                f.write(meta['zone'])     # keep Windows' "downloaded from the internet" warning
-        except OSError:
-            pass
-    shutil.rmtree(d, ignore_errors=True)
-    restored_add(h.hexdigest())
+    restored_add(h.hexdigest())                 # before the check, or real-time protection could take the file meanwhile
+    there = _reads_back(final, h.hexdigest(), n)
     final = os.path.join(os.path.dirname(dest), os.path.basename(final))
+    if not there:
+        restored_discard(h.hexdigest())
+        log_event('error', f'restored {qid} -> {final}, but the file was gone, changed or blocked right after')
+        raise ValueError('another program, such as your antivirus, removed, changed or blocked the file as soon as it was '
+                         f'back in {os.path.dirname(final)}. Ellis kept its copy in quarantine')
     log_event('action', f'restored {qid} -> {final}')
+    try:
+        _erase_item(d)
+    except OSError as e:
+        log_event('error', f'{qid} was restored, but its copy could not be removed from quarantine: {e.strerror or e}')
     return final
 
 
 def quarantine_delete(qid):
-    shutil.rmtree(_qdir(qid))
+    _erase_item(_qdir(qid))
     log_event('action', f'permanently deleted quarantined item {qid}')
 
 
@@ -867,7 +1051,8 @@ REWIND_DIR = os.path.join(E.APP_DIR, 'Rewind')
 REWIND_EVERY = 30 * 60              # seconds between snapshots while real-time protection is on
 REWIND_QUIET = 120                  # a file the folder watch saw change is saved once it has been left alone this long
 REWIND_WINDOWS = (10, 60, 24 * 60, 7 * 24 * 60)     # minutes before the alarm that "put back" may reach
-_rewind = {'vault': None, 'cap': None, 'thread': None, 'last': 0.0, 'stored': 0, 'error': '', 'fails': 0}
+_rewind = {'vault': None, 'cap': None, 'thread': None, 'last': 0.0, 'saved': 0.0, 'stored': 0, 'error': '',
+           'fails': 0}                      # last: when a run was last tried; saved: when one last did its work
 _rewind_lock = threading.Lock()
 
 
@@ -924,11 +1109,15 @@ def rewind_snapshot(settings, stop=lambda: False):
     """One snapshot run, on the calling thread. Returns how many versions were stored."""
     v = rewind_vault(settings)
     n = v.snapshot(rewind_folders(), stop=stop)
+    if v.closed:                                        # deleted meanwhile: the first run of a new store is due at once
+        return 0
     _rewind.update(last=time.time(), stored=n, error='', fails=0)
+    if not v.frozen():                                  # after an alarm nothing is saved, so the time stays
+        _rewind['saved'] = time.time()
     if n:
         log_event('info', f'Rewind saved {n:,} changed file{"s" if n != 1 else ""}')
     if v.full:
-        log_event('info', f'Rewind is full: {v.full:,} changed files were not saved (raise its size in Settings)')
+        log_event('info', f'Rewind is full: {v.full:,} new or changed files were not saved (raise its size in Settings)')
     return n
 
 
@@ -936,7 +1125,7 @@ def rewind_status(settings):
     on = bool(settings.get('rewind'))
     out = {'ok': True, 'on': on, 'exists': os.path.isdir(REWIND_DIR), 'files': 0, 'versions': 0, 'used': 0,
            'cap': int(settings.get('rewind_cap') if settings.get('rewind_cap') in REWIND_CAPS else '2') * 2 ** 30,
-           'frozen': False, 'full': 0, 'last': _rewind['last'], 'incident': None, 'folders': rewind_folders(),
+           'frozen': False, 'full': 0, 'last': _rewind['saved'], 'incident': None, 'folders': rewind_folders(),
            'busy': bool(_rewind['thread'] and _rewind['thread'].is_alive())}
     if out['exists']:
         v = rewind_vault(settings)
@@ -963,7 +1152,8 @@ def rewind_plan(settings, minutes):
     start, end = _rewind_span(minutes)
     plan = rewind_vault(settings).plan(start, end)
     return {'ok': True, 'start': start, 'restore': len(plan['restore']), 'no_version': len(plan['no_version']),
-            'changed_since': len(plan['changed_since']), 'bytes': sum(it['size'] for it in plan['restore']),
+            'changed_since': len(plan['changed_since']), 'whole': len(plan['whole']),
+            'newer': sum(1 for it in plan['restore'] if it['newer']), 'bytes': sum(it['size'] for it in plan['restore']),
             'sample': [it['path'] for it in plan['restore'][:200]], 'no_version_sample': plan['no_version'][:50],
             '_items': plan['restore']}
 
@@ -1015,13 +1205,25 @@ def rewind_resume(settings):
 
 
 def rewind_clear():
-    """Deletes every saved version. Only ever the Rewind folder inside Ellis's own data folder."""
-    with _rewind_lock:
-        _rewind.update(vault=None, last=0.0, stored=0)
-        if os.path.isdir(REWIND_DIR) and os.path.dirname(os.path.abspath(REWIND_DIR)) == os.path.abspath(E.APP_DIR):
-            shutil.rmtree(REWIND_DIR, ignore_errors=True)
+    """Deletes every saved version. Only ever the Rewind folder inside Ellis's own data folder. A run under way is ended
+    first (Vault.end), or it would write its list of files back, naming copies that are gone. The wait for it is outside
+    _rewind_lock: the status and an alarm need that lock."""
+    while True:
+        with _rewind_lock:
+            v = _rewind['vault']
+            if v is None or v.closed:
+                _rewind.update(vault=None, last=0.0, saved=0.0, stored=0)
+                if os.path.isdir(REWIND_DIR) and os.path.dirname(os.path.abspath(REWIND_DIR)) == os.path.abspath(E.APP_DIR):
+                    shutil.rmtree(REWIND_DIR, ignore_errors=True)
+                left = os.path.isdir(REWIND_DIR)        # asked here: whoever waits for the lock may make a new, empty store
+                break
+        v.end()
+    if left:
+        log_event('error', 'Rewind: not all saved versions could be deleted')
+        return {'ok': False, 'error': 'Not all saved versions could be deleted: another program may have one of them open. '
+                                      'Rewind is off. Please try again.'}
     log_event('action', 'Rewind: all saved versions were deleted')
-    return {'ok': not os.path.isdir(REWIND_DIR)}
+    return {'ok': True}
 
 
 # ----------------------------------------------------------------------------- ransomware tripwire
@@ -1052,18 +1254,34 @@ def remove_old_tripwires():
             pass
 
 
-def tripwire_setup():
+def tripwire_setup(dirs=None):
+    """Makes the bait files, in all folders or only in `dirs`. Returns (bait files, folders that refused one): a folder
+    Ellis may not write to must not cost the others their bait."""
     import ctypes
-    remove_old_tripwires()
-    made = []
-    for p in tripwire_paths():
+    if dirs is None:
+        remove_old_tripwires()
+    made, failed = [], []
+    for d in tripwire_dirs() if dirs is None else [d for d in dirs if os.path.isdir(d)]:
+        p = os.path.join(d, TRIP_NAME)
         if not os.path.exists(p):
             body = b'PK\x03\x04' + b'Ellis ransomware tripwire. If this file changes, something is encrypting your files.\n' * 40
-            with open(p, 'wb') as f:
-                f.write(body)
+            opened = False
+            try:
+                with open(p, 'wb') as f:
+                    opened = True
+                    f.write(body)
+            except OSError as e:
+                log_event('error', f'tripwire: no bait file in {d}: {e.__class__.__name__}: {e}')
+                failed.append(d)
+                if opened:                                        # half written (disk full): not a bait
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
+                continue
             ctypes.windll.kernel32.SetFileAttributesW(p, 0x2)     # hidden
         made.append(p)
-    return made
+    return made, failed
 
 
 def tripwire_remove():
@@ -1315,21 +1533,27 @@ class DirWatcher(threading.Thread):
 CHAIN_EXTS = {'exe', 'scr', 'com', 'msi', 'dll', 'ps1', 'bat', 'cmd', 'vbs', 'js', 'jse', 'hta', 'lnk', 'jar'}
 
 
+# productState: its fourth hex digit from the right says 0 off, 1 on, 2 snoozed, 3 expired. Only 1 protects.
 DEFENDER_WATCH_PS = (
     '$s = Get-MpComputerStatus; '
-    '$o = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue '
-    '| Where-Object { $_.displayName -notmatch "Defender" -and (($_.productState -shr 12) -band 15) -in 1,3 }).Count; '
+    '$o = try { @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction Stop '
+    '| Where-Object { $_.displayName -notmatch "Defender" -and (($_.productState -shr 12) -band 15) -eq 1 }).Count } catch { "" }; '
     '"$($s.RealTimeProtectionEnabled)|$($s.AntivirusEnabled)|$($s.IsTamperProtected)|$($s.AMRunningMode)|$o"')
 
 
 def defender_off(answer):
     """Is Defender off with nothing in its place? None when Windows gave no usable answer. With another antivirus active
-    Windows switches Defender off itself ("Not running") or to passive mode, and that is as it should be."""
+    Windows switches Defender off itself ("Not running") or to passive mode, and that is as it should be. In passive mode
+    with no other antivirus on, the status says that nothing is confirmed; that is no reason for this alarm."""
     parts = answer.strip().split('|')
     if len(parts) != 5 or parts[0] not in ('True', 'False'):
         return None
-    others = parts[4].strip()
-    return parts[0] == 'False' and 'passive' not in parts[3].lower() and (not others.isdigit() or int(others) == 0)
+    others, mode = parts[4].strip(), parts[3].lower()
+    if parts[0] == 'True' or 'passive' in mode or 'edr block' in mode:
+        return False
+    if not others.isdigit():                    # Windows did not say which other antivirus is on
+        return True if mode.strip() == 'normal' else None
+    return int(others) == 0
 
 
 class Monitor(threading.Thread):
@@ -1349,6 +1573,8 @@ class Monitor(threading.Thread):
     RETRY_DELAYS = (5, 15, 45, 120)         # seconds between tries for a file that could not be read (still locked)
     FAILS_TO_REPORT = 3                     # failures in a row before a check counts as not working
     NET_SEEN_MAX = 20000
+    STANDSTILL = 60                         # seconds without anyone asking for the status (asked for every 20 s)
+    TRIP_RETRY = 3600                       # seconds until a refused bait file is tried again; Windows shows a notice each time
     commands = None                         # CommandWatch, once started
     judged = frozenset()                    # process numbers it handed over in the last round
 
@@ -1356,7 +1582,8 @@ class Monitor(threading.Thread):
         super().__init__(daemon=True, name='monitor')
         self.settings, self.emit = settings, emit
         self.stop_ev = threading.Event()
-        self.started_at = self.beat = time.time()
+        self.started_at = time.time()
+        self.beat = self.looked = self.awake_from = time.monotonic()
         self.health = {}                    # check name -> {'ok_at': time, 'fails': in a row, 'error': last error}
         self.breaker = SG.Breaker()          # pauses a check that keeps failing (safety rule A4)
         self.dedup = SG.Dedup()              # one finding about one thing is reported once (A8)
@@ -1368,14 +1595,18 @@ class Monitor(threading.Thread):
         self.retries, self.retry_due = {}, {}       # path key -> tries so far; path key -> (when, path, why)
         self.scan_thread = None
         self.seen_files, self.pending = {}, {}
+        self.file_roots, self.not_new = None, set()     # folders of the last listing; pending files that came with a new one
         self.known_pids, self.checked_exes, self.net_seen = set(), {}, set()
         self.auto, self.mru, self.trip = {}, {}, {}
+        self.trip_failed, self.trip_tried = [], 0.0     # folders that refused a bait file, and when that was last tried
         self.recent_changes = []
         self.ransom_alarms = []
         self.ransom = None
         self.gate = None
+        self.rated_with = None              # E.verdict_gen when programs were last let go for their rating
         self.gate_ask = None                # set by the app: asks the user Allow / Block about a paused program
-        self.drives_seen = None
+        self.drives_seen = None             # {drive: serial number of the stick or card in it}
+        self.drive_look, self.drive_look_at = None, 0.0
         self.defender_was_off = False
         self.watchers, self.dirty, self.last_listing = {}, threading.Event(), 0.0
 
@@ -1417,7 +1648,10 @@ class Monitor(threading.Thread):
         """What is working right now: {'alive', 'beat_age' (seconds since the loop last went round), 'start_error',
         'queued', 'checks': {name: {'enabled', 'ok', 'error'}}}. A check is not ok after FAILS_TO_REPORT failures in
         a row."""
-        now = time.time()
+        now = time.monotonic()
+        if now - self.looked > self.STANDSTILL:         # the PC slept: the loop needs a moment too, so count from here
+            self.awake_from = now
+        self.looked = now
         checks = {}
         paused = self.breaker.paused()
         for name, key, every in self.CHECKS:
@@ -1429,7 +1663,7 @@ class Monitor(threading.Thread):
         if self.scan_thread is not None and not self.scan_thread.is_alive() and not self.stop_ev.is_set():
             for name in ('files', 'processes'):         # both hand their files to that thread
                 checks[name].update(ok=False, error='the scan thread stopped')
-        return {'alive': self.is_alive() and not self.stop_ev.is_set(), 'beat_age': now - self.beat,
+        return {'alive': self.is_alive() and not self.stop_ev.is_set(), 'beat_age': now - max(self.beat, self.awake_from),
                 'start_error': self.start_error, 'queued': len(self.scan_q), 'checks': checks, 'paused': paused}
 
     # --- the file-scan queue
@@ -1439,6 +1673,11 @@ class Monitor(threading.Thread):
         key = path.lower()
         with self.scan_cv:
             if key in self.scan_keys:
+                if why != self.BESIDE:                  # a new file that is also a library beside a program: a new file
+                    for i, (p, w) in enumerate(self.scan_q):    # alarms from Medium on, so that reason must win
+                        if w == self.BESIDE and p.lower() == key:
+                            self.scan_q[i] = (p, why)
+                            break
                 return True
             if len(self.scan_q) >= self.SCAN_QUEUE_MAX and not urgent:
                 return False
@@ -1461,7 +1700,7 @@ class Monitor(threading.Thread):
                 path, why = self.scan_q.popleft()
                 self.scan_keys.discard(path.lower())
             try:
-                self.scan_one(path, why)
+                self.scan_beside(path) if why == self.DLL_FOLDER else self.scan_one(path, why)
             except Exception as e:
                 try:                                    # whatever is wrong with this file, the next one is scanned
                     log_event('error', f'file scan: {e.__class__.__name__}: {e} [{path}]')
@@ -1545,11 +1784,49 @@ class Monitor(threading.Thread):
                        'title': f'{why}: {r["name"]} - {r["verdict"]}', 'detail': '', 'path': path, 'result': r})
             return r
         msg = f'{why}: {r["name"]} - {r["verdict"]} ({r["score"]}/100)'
+        if why == self.BESIDE and r['level'] != 'critical':     # mod loaders and unsigned parts of ordinary programs rate
+            self.say('info', msg, E.report(r), path, r)         # like this too: listed with its reasons, but no alarm
+            return r
         if should_auto_quarantine(r, self.settings):
             ok, info = quarantine(path, r)
+            r['_quarantined'] = bool(ok)
             msg += ' - QUARANTINED automatically' if ok else f' - could not quarantine: {info}'
         self.say(r['level'], msg, E.report(r), path, r)
         return r
+
+    BESIDE = 'Library beside a program that started'
+    DLL_FOLDER = 'libraries beside a started program'       # in the scan queue: look through this folder
+    BESIDE_MAX, BESIDE_NEW = 50, 7 * 86400
+
+    def scan_beside(self, folder):
+        """Queues the libraries next to a program that started. A genuine, signed program can be made to load a harmful
+        DLL that was put beside it, and checking only the program would say nothing about that. Looked at: DLLs that came
+        here in the last days, and any with the name of a Windows library. Nothing is paused for it, and only a Critical
+        one is an alarm."""
+        now, rows = time.time(), []
+        try:
+            it = os.scandir(folder)
+        except FileNotFoundError:               # an installer's own temporary folder, gone again
+            return
+        with it:
+            for e in it:
+                if E.ext_of(e.name) != 'dll':
+                    continue
+                try:
+                    st = e.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                key = f'dll:{e.path.lower()}|{st.st_size}|{st.st_mtime_ns}'
+                known = os.path.splitext(e.name.lower())[0] in E.SIDELOAD_NAMES
+                born = getattr(st, 'st_birthtime', st.st_ctime)
+                if key not in self.checked_exes and (known or now - born < self.BESIDE_NEW):
+                    rows.append((not known, -born, e.path, key))
+        rows.sort()
+        for _, _, path, key in rows[:self.BESIDE_MAX]:
+            if self.queue_scan(path, self.BESIDE):
+                self.checked_exes[key] = True
+        if len(rows) > self.BESIDE_MAX:
+            log_event('info', f'{len(rows) - self.BESIDE_MAX} more libraries beside a started program were not checked [{folder}]')
 
     # --- Gatekeeper (gatekeeper.py): pause a starting program while it is scanned; the user decides about a risky one
     def gate_mode(self):
@@ -1566,6 +1843,22 @@ class Monitor(threading.Thread):
         self.checked_exes[key] = True
         return True
 
+    def forget_checked(self):
+        """Programs that were checked when they started are checked again the next time they start."""
+        for k in list(self.checked_exes):
+            if not k.startswith('net:'):
+                self.checked_exes.pop(k, None)
+        if self.gate:
+            self.gate.forget_checked()
+
+    def look_for_new_rules(self):
+        """A program that was rated Low before a threat list, the rules, the model or a scan setting changed is not
+        left alone because of that old rating."""
+        gen = E.verdict_gen(self.settings)
+        old, self.rated_with = self.rated_with, gen
+        if old not in (None, gen):
+            self.forget_checked()
+
     def snapshot_files(self, roots=None):
         """Size and time of every watched file, read from the folder listings. No file is opened, so this stays
         cheap (opening each file every 2 s also makes the antivirus look at it each time)."""
@@ -1578,20 +1871,25 @@ class Monitor(threading.Thread):
         s = self.settings
         background_thread(True)
         try:
-            self.seen_files = self.snapshot_files()
+            roots = watch_folders(s.get('watch_folders'))
+            self.seen_files, self.file_roots = self.snapshot_files(roots), {r for r, _ in roots}
             self.known_pids = set(S.list_processes(want_cmd=False, want_path=False))
             self.auto = None                                    # until Windows has answered: not "there are none"
             self.auto = S.autostart_entries()
             self.mru = S.reg_values(S.HKCU, r'Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU')
             self.net_seen = {(c['pid'], c['remote']) for c in S.tcp_table()}
-            self.drives_seen = set(removable_drives())          # drives already plugged in are not re-checked
+            self.poll_drives()                                  # drives already plugged in are not re-checked
             if s.get('tripwire'):
-                self.trip = {p: file_sig(p) for p in tripwire_setup()}
+                self.set_tripwire()
         except Exception as e:
             self.start_error = f'{e.__class__.__name__}: {e}'
             self.say('info', f'monitor start-up problem: {e}')
         self.keep_scanning()
         self.keep_watching_commands()
+        try:
+            self.look_for_new_rules()
+        except Exception as e:
+            log_event('error', f'monitor: {e.__class__.__name__}: {e}')
         self.gate = GK.Gate(self.gate_mode, self.scan_one, self.say, log_event, self.gate_claim,
                             ask=lambda info: self.gate_ask(info) if self.gate_ask else None)
         self.gate.start()
@@ -1600,7 +1898,7 @@ class Monitor(threading.Thread):
         try:
             while not self.stop_ev.wait(2.0):
                 tick += 1
-                self.beat = time.time()
+                self.beat = time.monotonic()
                 for name, key, every in self.CHECKS:
                     if tick % every or not s.get(key, True) or not self.breaker.allowed(name):
                         continue
@@ -1618,6 +1916,8 @@ class Monitor(threading.Thread):
                     self.keep_scanning()
                     self.keep_watching_commands()
                     self.poll_retries()
+                    if tick % 30 == 0:                  # once a minute
+                        self.look_for_new_rules()
                     if tick % 5 == 0 and TOAST['held']:
                         flush_held_toasts()
                 except Exception as e:
@@ -1653,30 +1953,54 @@ class Monitor(threading.Thread):
 
     # --- USB sticks and other removable drives
     def poll_drives(self):
-        now = set(removable_drives())
-        if self.drives_seen is None:
-            self.drives_seen = now
+        """The look runs on its own thread, because a card reader can take seconds to answer."""
+        t = self.drive_look
+        if t is not None and t.is_alive():
+            if time.monotonic() - self.drive_look_at > 60:
+                raise PartlyWorking('a removable drive does not answer, so new ones are not noticed')
             return
-        new, self.drives_seen = now - self.drives_seen, now
-        for d in sorted(new):
+        self.drive_look_at = time.monotonic()
+        self.drive_look = threading.Thread(target=self.look_at_drives, name='usb-look', daemon=True)
+        self.drive_look.start()
+        self.drive_look.join(0.5)
+
+    def look_at_drives(self):
+        """Checks a stick or card that was not there at the last look. A built-in card reader keeps its letter also
+        when it is empty, so the letter alone says nothing."""
+        now = removable_media()
+        was, self.drives_seen = self.drives_seen, now
+        if was is None:
+            return
+        for d in sorted(d for d in now if was.get(d) != now[d]):
             threading.Thread(target=self.check_drive, args=(d,), name='usb-check', daemon=True).start()
 
     def check_drive(self, d):
         time.sleep(1.5)                                     # let Windows finish mounting it
-        found, files = usb_quick_look(d)
+        found, files, more, shut = usb_quick_look(d)
         if found is None:
-            return                                          # card reader with no card, or not readable
+            return                                          # taken out again, or not readable
         for level, title, detail, path in found:
             self.say(level, title, detail, path)
-        risky = 0
+        risky, unread = 0, []
         for r in E.scan_files(files, self.settings, total=len(files)):
-            if r.get('allowed') or r['level'] not in ('medium', 'high', 'critical'):
+            if r.get('allowed'):
+                continue
+            if r['level'] not in ('medium', 'high', 'critical'):
+                if r.get('error') or r.get('incomplete'):
+                    unread.append(r['name'])
                 continue
             risky += 1
             self.say(r['level'], f'USB drive {d[:2]}: {r["name"]} - {r["verdict"]} ({r["score"]}/100)', E.report(r), r['path'], r)
-        n = len(found) + risky
-        self.say('info', f'USB drive {d[:2]} plugged in: checked {len(files)} file{"s" if len(files) != 1 else ""} at the top of it, '
-                         + ('nothing risky' if not n else f'{n} thing{"s" if n != 1 else ""} to look at'),
+        n, done = len(found) + risky, len(files) - len(unread)
+        gaps = [f'{k} {word}{"s" if k != 1 else ""} {what}' for k, word, what in (
+            (len(unread), 'file', 'could not be fully checked'), (more, 'more file', 'not checked'),
+            (shut, 'hidden folder', 'not looked into')) if k]
+        self.say('info', f'USB drive {d[:2]} plugged in: checked {done} file{"s" if done != 1 else ""} at the top of it, '
+                         + (f'{n} thing{"s" if n != 1 else ""} to look at' if n else
+                            'nothing risky' + (' in those' if gaps else ''))
+                         + ('. But: ' + ', '.join(gaps) if gaps else ''),
+                 ('Could not be fully checked: ' + ', '.join(unread[:10]) + (f' and {len(unread) - 10} more' if len(unread) > 10 else '')
+                  + '. They may be in use, password-protected or damaged.\n\n' if unread else '') +
                  'Only the top of the drive and hidden folders there are checked, where USB malware hides. To check everything on it, '
                  'right-click the drive in File Explorer and choose "Scan with Ellis" (under "Show more options" on Windows 11).')
 
@@ -1691,22 +2015,34 @@ class Monitor(threading.Thread):
         self.dirty.clear()
         self.last_listing = t
         now = self.snapshot_files(roots)
-        changed = 0
+        here = {r for r, _ in roots}
+        came = tuple(os.path.join(r, '') for r in here - (here if self.file_roots is None else self.file_roots))
+        self.file_roots = here
+        new = edited = gone = 0
         for p, sig in now.items():
-            if p.lower().endswith(E.TEMP_DL) or office_lock_file(p):
+            if p.lower().endswith(E.TEMP_DL) or office_lock_file(p) and sig[0] <= OFFICE_LOCK_MAX:
                 continue
             if self.seen_files.get(p) != sig or p in self.pending:
                 # the folder listing can lag while a file is still open for writing, so ask the file itself
                 real = file_sig(p)
                 if real is None:
                     continue
-                changed += self.seen_files.get(p) != sig
+                if p not in self.pending:               # each change is counted once, when it is first seen
+                    if p in self.seen_files:
+                        edited += 1
+                    elif came and p.startswith(came):   # was there before the folder was watched: scanned, not a change
+                        self.not_new.add(p)
+                    else:
+                        new += 1
                 if self.pending.get(p) == real:         # unchanged for one full poll: download finished
-                    where = 'Start-up folder' if '\\startup\\' in p.lower() else 'New file'
-                    if E.ext_of(p) in CHAIN_EXTS and p not in self.seen_files:
+                    startup = '\\startup\\' in p.lower()
+                    old = p in self.not_new and not startup
+                    where = 'Start-up folder' if startup else 'Newly watched folder' if old else 'New file'
+                    if E.ext_of(p) in CHAIN_EXTS and p not in self.seen_files and not old:
                         self.chains.downloaded(p)
                     if self.queue_scan(p, where):
                         self.pending.pop(p, None)
+                        self.not_new.discard(p)
                         self.seen_files[p] = sig
                     # queue full: it stays pending and is offered again at the next listing
                 else:
@@ -1714,14 +2050,18 @@ class Monitor(threading.Thread):
         for p in list(self.seen_files):
             if p not in now:
                 del self.seen_files[p]
+                gone += p.startswith(tuple(os.path.join(r, '') for r in here))     # not when its folder went
         for p in list(self.pending):
             if p not in now:
                 del self.pending[p]
+                self.not_new.discard(p)
         # mass-change detection (ransomware renaming/encrypting many files at once)
         t = time.time()
-        self.recent_changes = [x for x in self.recent_changes if t - x < 20] + [t] * changed
-        if len(self.recent_changes) > 150:
-            self.say('high', f'{len(self.recent_changes)} files changed in 20 seconds in your watched folders',
+        self.recent_changes = [x for x in self.recent_changes if t - x[0] < 20] + [(t, new, edited, gone)]
+        new, edited, gone = (sum(x[i] for x in self.recent_changes) for i in (1, 2, 3))
+        # files that were there before and are now different, or gone with another in their place, weigh more than new ones
+        if new + edited > 150 or edited + min(new, gone) > 75:
+            self.say('high', f'{new + edited} files changed in 20 seconds in your watched folders',
                      'This can be a big download/unzip - or ransomware encrypting files. Check what is running.')
             self.recent_changes = []
 
@@ -1780,34 +2120,55 @@ class Monitor(threading.Thread):
         walk = time.time() - _rewind['last'] >= REWIND_EVERY
         # between walks: the files the ransomware watch's folder watch saw change, once each has been left alone
         soon = [] if walk or not self.ransom else self.ransom.settled(REWIND_QUIET)
+        if soon:                            # that one also watches Music, Videos and the folders a walk skips
+            import rewind
+            soon = rewind.walked(soon, rewind_folders())
         if not walk and not soon:
             return
 
         def work():
             background_thread(True)
             try:
+                if stop():                  # switched off in the meantime: don't make a new, empty store
+                    return
                 if walk:
                     rewind_snapshot(self.settings, stop=stop)
                 else:
                     n = rewind_vault(self.settings).save_paths(soon, stop=stop)
                     _rewind.update(error='', fails=0)
                     if n:
+                        _rewind['saved'] = time.time()
                         log_event('info', f'Rewind saved {n:,} changed file{"s" if n != 1 else ""}')
             except Exception as e:
                 _rewind.update(last=time.time(), error=f'{e.__class__.__name__}: {e}'[:200], fails=_rewind['fails'] + 1)
         _rewind['thread'] = threading.Thread(target=work, name='rewind', daemon=True)
         _rewind['thread'].start()
 
+    def set_tripwire(self):
+        """Makes the bait files and starts watching them. Returns the folders that refused one."""
+        self.trip_tried = time.monotonic()
+        made, self.trip_failed = tripwire_setup()
+        self.trip = {p: file_sig(p) for p in made}
+        return self.trip_failed
+
     def poll_tripwire(self):
         for p, sig in list(self.trip.items()):
             now = file_sig(p)
-            if now != sig:
+            if now != sig and p in self.trip:           # (not when it was switched off a moment ago)
                 procs = S.list_processes(want_cmd=False)
                 sus = [f'{x["name"]} ({x["path"]})' for x in procs.values() if x['path'] and E.user_writable(x['path'])]
                 self.say('critical', 'RANSOMWARE TRIPWIRE: a hidden bait file was changed or deleted',
                          f'{p}\n\nSomething modified a file that nothing should ever touch. If you did not do it, '
                          f'unplug from the internet and shut down now.\n\nPrograms running from user folders:\n' + '\n'.join(sus[:40]), p)
                 self.trip[p] = now
+        if self.trip_failed and time.monotonic() - self.trip_tried >= self.TRIP_RETRY:
+            self.trip_tried = time.monotonic()
+            made, self.trip_failed = tripwire_setup(self.trip_failed)       # only those: a deleted bait stays deleted
+            self.trip.update((p, file_sig(p)) for p in made)
+        if self.trip_failed:
+            raise PartlyWorking('Windows did not let Ellis put a bait file in ' + ', '.join(self.trip_failed)[:110])
+        if not self.trip:
+            raise PartlyWorking('there is no bait file to watch')
 
     # --- every new process
     def poll_processes(self):
@@ -1836,9 +2197,18 @@ class Monitor(threading.Thread):
         finally:
             if path and E.user_writable(path):
                 self.chains.ran(p['pid'], p.get('ppid'), path)
-                if program_key(path) not in self.checked_exes:
-                    self.checked_exes[program_key(path)] = True
+                key = program_key(path)
+                if key not in self.checked_exes:
+                    self.checked_exes[key] = True
                     self.queue_scan(path, f'Program started (PID {p["pid"]})', urgent=True)
+                folder = os.path.dirname(path)          # also when Gatekeeper took the program, and again when the folder changed:
+                try:                                    # a library can be put beside a program that ran here before
+                    stamp = os.stat(folder).st_mtime_ns
+                except OSError:
+                    stamp = 0
+                if self.checked_exes.get('dlls:' + folder.lower()) != stamp and not own_program(path):
+                    if self.queue_scan(folder, self.DLL_FOLDER):
+                        self.checked_exes['dlls:' + folder.lower()] = stamp
 
     def judge_commands(self, procs):
         """Checks what CommandWatch noted since the last round, most of it already ended."""
@@ -1928,15 +2298,19 @@ class Monitor(threading.Thread):
 
     def judge_entry(self, verb, where, name, cmd):
         """Reports a start-up entry that is new or different, also when its command or file could not be looked at."""
-        r, tp, odd, tool = None, '', None, True
+        r, tp, odd, tool, others = None, '', None, True, []
         try:
             tool = S.lolbin_cmd(cmd)
-            tp = cmd if where == 'Startup folder' else S.target_of(cmd)
-            if tp and E.user_writable(tp):
-                self.chains.persisted(tp, where)
-            if tp and os.path.isfile(tp):
-                rs = list(E.scan_files([tp], self.settings, total=1))
-                r = rs[0] if rs else None
+            files = S.startup_files(cmd, where)
+            tp = files[0] if files else ''
+            for f in files:
+                if E.user_writable(f):
+                    self.chains.persisted(f, where)
+            for x in E.scan_files([f for f in files if os.path.isfile(f)], self.settings, total=1):
+                if x['path'] == tp:
+                    r = x
+                else:                                   # the script that a runtime is told to run
+                    others.append(x)
         except Exception as e:
             odd = e
         lvl = r['level'] if r else 'medium'
@@ -1944,8 +2318,11 @@ class Monitor(threading.Thread):
             lvl = 'medium'
         if where.startswith(('Winlogon', 'Image File', 'Silent', 'AppInit')) or 'force-installed' in where:
             lvl = 'high' if lvl in ('low', 'medium') else lvl
+        for x in others:                                # a script counts only when it is worse than what is known already
+            if x['level'] in E.LEVELS[1:] and (lvl not in E.LEVELS or E.LEVELS.index(x['level']) > E.LEVELS.index(lvl)):
+                lvl, r, tp = x['level'], x, x['path']
         self.say(lvl if lvl != 'low' else 'info', f'Start-up entry {verb}: {where} "{name}"',
-                 f'Command: {cmd}' + ('\n\n' + E.report(r) if r else ''), tp, r)
+                 f'Command: {cmd}' + ('\n\n' + E.report(r) if r else ''), tp, r, what=str(cmd))
         if odd:
             raise odd
 
@@ -1963,7 +2340,7 @@ class Monitor(threading.Thread):
                      cmd[:1000] + (f'\n\nWhy it was flagged: {why}' if why else '')
                      + '\n\nFake "I am not a robot" pages trick people into doing this (ClickFix). '
                      'If a website told you to press Win+R and paste, you were tricked: disconnect from the '
-                     'internet, run a full scan, and change passwords from your phone.')
+                     'internet, run a full scan, and change passwords from your phone.', what=cmd)
 
     def poll_defender(self):
         txt = E.run_ps_file(DEFENDER_WATCH_PS, timeout=60)
@@ -2012,7 +2389,7 @@ def protection_summary(rt_on, mon, av_mode, av_pending=False):
     if mon.get('start_error'):
         problems.append('Real-time protection started with a problem: ' + mon['start_error'])
     if av_mode == 'off':
-        problems.append('No antivirus is active: Microsoft Defender is off and no other antivirus was found.')
+        problems.append('No antivirus is active: Microsoft Defender is off and Windows names no other antivirus that is on.')
     elif av_mode not in ('active', 'passive'):
         if av_pending and not problems:
             return {'state': 'checking', 'problems': ['Checking which antivirus is active.']}
@@ -2110,12 +2487,40 @@ def removable_drives():
     return out
 
 
-def usb_quick_look(root, limit=300):
-    """Checks the top of a drive for the usual USB-malware tricks. Returns (findings, files to scan), or (None, [])."""
+def drive_serial(root):
+    """The serial number of the stick or card in this drive, or None when there is none (or it is locked)."""
+    k32 = ctypes.windll.kernel32
+    was, n = wintypes.DWORD(), wintypes.DWORD()
+    k32.SetThreadErrorMode(1, ctypes.byref(was))            # no "please insert a disk" window
     try:
-        entries = list(os.scandir(root))[:2000]
+        ok = k32.GetVolumeInformationW(ctypes.c_wchar_p(root), None, 0, ctypes.byref(n), None, None, None, 0)
+    finally:
+        k32.SetThreadErrorMode(was, None)
+    return n.value if ok else None
+
+
+def removable_media():
+    """{drive: serial number} of the removable drives with something in them. A floppy drive (A:, B:) would start turning
+    at every look, so there the letter has to do."""
+    out = {}
+    for d in removable_drives():
+        s = 0 if d[0] in 'AB' else drive_serial(d)
+        if s is not None:
+            out[d] = s
+    return out
+
+
+USB_FIRST = E.EXEC | E.SCRIPT | E.SCRIPT_MORE | E.SHORTCUT | E.LAUNCHER
+
+
+def usb_quick_look(root, limit=300):
+    """Checks the top of a drive for the usual USB-malware tricks. Returns (findings, files to scan, how many more files
+    there are, how many hidden folders were not looked into), or (None, [], 0, 0). What can run comes first, then the
+    rest of the hidden folders, so ordinary files can't push it out."""
+    try:
+        entries = list(os.scandir(root))
     except OSError:
-        return None, []
+        return None, [], 0, 0
     found, files, hidden_dirs = [], [], {}
     for e in entries:
         try:
@@ -2145,9 +2550,7 @@ def usb_quick_look(root, limit=300):
         else:
             found.append(('low', f'USB drive {root[:2]} has an autorun.inf file', 'It does not start anything. Usually harmless '
                           '(some drives set an icon or name this way).', names['autorun.inf']))
-    for nm, path in names.items():
-        if not nm.endswith('.lnk'):
-            continue
+    for nm, path in [x for x in names.items() if x[0].endswith('.lnk')][:2000]:
         stem = nm[:-4]
         try:
             with open(path, 'rb') as f:
@@ -2163,14 +2566,15 @@ def usb_quick_look(root, limit=300):
         elif bad:
             found.append(('medium', f'USB drive {root[:2]}: the shortcut "{os.path.basename(path)}" runs {bad}',
                           'A shortcut on a USB drive that starts a command tool is a common way USB malware spreads.', path))
-    for d in list(hidden_dirs.values())[:5]:                              # payloads often sit in a hidden folder
+    inside, shut = [], max(0, len(hidden_dirs) - 50)
+    for d in list(hidden_dirs.values())[:50]:                             # payloads often sit in a hidden folder
         try:
-            for e in list(os.scandir(d))[:200]:
-                if e.is_file(follow_symlinks=False):
-                    files.append(e.path)
+            inside += [e.path for e in os.scandir(d) if e.is_file(follow_symlinks=False)]
         except OSError:
-            pass
-    return found, files[:limit]
+            shut += 1
+    files = ([f for f in files + inside if E.ext_of(f) in USB_FIRST]
+             + [f for f in inside + files if E.ext_of(f) not in USB_FIRST])
+    return found, files[:limit], max(0, len(files) - limit), shut
 
 
 # ============================================================================= Explorer right-click "Scan with Ellis"
@@ -2216,10 +2620,9 @@ def pids_running(path):
 
 def stop_refused(path):
     """Why a program must not be stopped by Ellis, or ''."""
-    pl = os.path.normcase(os.path.normpath(E.plain(path)))
-    win = os.path.normcase(os.environ.get('SystemRoot', r'C:\Windows'))
-    if pl.startswith(win + os.sep):
+    if quarantine_refused(path):                # not Windows\Temp and the like: no part of Windows is there
         return 'it is part of Windows'
+    pl = os.path.normcase(os.path.normpath(E.plain(path)))
     import sys
     if pl == os.path.normcase(os.path.normpath(sys.executable)):
         return 'it is Ellis itself'

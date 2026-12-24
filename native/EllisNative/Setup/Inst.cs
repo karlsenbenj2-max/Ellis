@@ -320,6 +320,39 @@ public static class Inst
         catch { return null; }
     }
 
+    /// <summary>True when an installed version is newer than the one this Setup carries (an unknown one is not).</summary>
+    public static bool IsNewer(string? installed) =>
+        System.Version.TryParse(installed, out var a) && System.Version.TryParse(Version, out var b) && a > b;
+
+    /// <summary>The folder of the Ellis in the Apps entry when it is not the one about to be installed into, or null. There
+    /// is one Apps entry, so a second copy would leave the first with no way to remove it: Setup moves Ellis instead.</summary>
+    public static string? OtherInstall(string folder) =>
+        OtherInstall(folder, ReadUninstallEntry() is { } e && e.TryGetValue("InstallLocation", out var loc) ? loc as string : null);
+
+    public static string? OtherInstall(string folder, string? location)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(location) || Norm(location) == Norm(folder)) return null;
+            if (Uninstaller.RefuseReason(location) != null || IsInside(folder, location) || IsInside(location, folder)) return null;
+            if (Environment.ProcessPath is { } me && IsInside(me, location)) return null;       // Setup itself runs from there
+            return SameFolder(folder, location) ? null : System.IO.Path.GetFullPath(location);
+        }
+        catch { return null; }
+    }
+
+    /// <summary>One folder under two names (a link further up, a mapped drive letter, a short 8.3 name)? A file made in one
+    /// shows up in the other. When it can't be tried, the answer is yes: then nothing is removed.</summary>
+    static bool SameFolder(string a, string b)
+    {
+        if (!Directory.Exists(a)) return false;
+        var name = ".ellis-same-folder-" + Guid.NewGuid().ToString("N")[..12];
+        var probe = System.IO.Path.Combine(a, name);
+        try { File.WriteAllText(probe, "x"); return File.Exists(System.IO.Path.Combine(b, name)); }
+        catch { return true; }
+        finally { try { File.Delete(probe); } catch { } }
+    }
+
     // ------------------------------------------------------------------ registry (HKCU only)
     /// <summary>Folder of this app installed under its previous name, or null. Only trusted when that folder still
     /// holds the old exe and its uninstaller.</summary>
@@ -418,13 +451,36 @@ public static class Inst
     public static bool RunIsOurs(string folder) =>
         GetRunValue() is { } v && v.ToLowerInvariant().Replace('/', '\\').Contains(Norm(System.IO.Path.Combine(folder, ExeName)));
 
-    /// <summary>Removes the Run value only when it points at this install's Ellis.exe.</summary>
-    public static bool RemoveRunIfOurs(string folder)
+    /// <summary>Removes the Run value only when it points at this install's Ellis.exe, or at any Ellis (any: the user
+    /// unticked "Start with Windows" while installing to another folder than before).</summary>
+    public static bool RemoveRunIfOurs(string folder, bool any = false)
     {
         var v = GetRunValue();
         if (v == null) return false;
-        if (!RunIsOurs(folder)) { Log("Run value points elsewhere, left alone:", v); return false; }
+        if (!any && !RunIsOurs(folder)) { Log("Run value points elsewhere, left alone:", v); return false; }
         try { using var k = Registry.CurrentUser.OpenSubKey(K(RunKey), true); k?.DeleteValue(RunValue, false); return true; }
+        catch { return false; }
+    }
+
+    /// <summary>Tells Ellis, once, that "Start with Windows" was unticked here (app.py's setup_start_choice reads and
+    /// removes the file). Without it Ellis, whose own setting is still on, would put the start-up entry back.</summary>
+    public static void NoteStartOff()
+    {
+        try
+        {
+            Directory.CreateDirectory(DataDirPath);
+            File.WriteAllText(StartOffNote, "\"Start with Windows\" was unticked in Setup.\r\n");
+        }
+        catch (Exception e) { Log("could not note the start-up choice:", e.Message); }
+    }
+
+    static string StartOffNote => System.IO.Path.Combine(DataDirPath, "start-with-windows.off");
+
+    /// <summary>True when the settings already on this computer say that Ellis starts with Windows.</summary>
+    public static bool SavedStart()
+    {
+        if (File.Exists(StartOffNote)) return false;            // unticked in Setup, and Ellis has not been open since
+        try { return JsonNode.Parse(File.ReadAllText(System.IO.Path.Combine(DataDirPath, "settings.json")))?["start_with_windows"] is JsonValue v && v.TryGetValue(out bool on) && on; }
         catch { return false; }
     }
 
@@ -454,48 +510,74 @@ public static class Inst
     }
 
     // ------------------------------------------------------------------ shortcuts
-    /// <summary>Creates .lnk files for folder\Ellis.exe (Windows Script Host's shortcut object, as before).</summary>
+    // Windows' own shortcut object. Windows Script Host's can't store a path with letters outside the PC's code page, and
+    // is not there at all when Script Host is switched off (which Ellis's own hardening offers).
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")] class ShellLink { }
+
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellLinkW
+    {
+        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder file, int max, IntPtr findData, uint flags);
+        void GetIDList(out IntPtr pidl);
+        void SetIDList(IntPtr pidl);
+        void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder name, int max);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string name);
+        void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder dir, int max);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string dir);
+        void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder args, int max);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string args);
+        void GetHotkey(out ushort key);
+        void SetHotkey(ushort key);
+        void GetShowCmd(out int cmd);
+        void SetShowCmd(int cmd);
+        void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int max, out int index);
+        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int index);
+        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, uint reserved);
+        void Resolve(IntPtr hwnd, uint flags);
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string file);
+    }
+
+    /// <summary>Creates .lnk files for folder\Ellis.exe. One that fails does not stop the others; true when all were made.</summary>
     public static bool CreateShortcuts(string folder, IEnumerable<string> lnks)
     {
         var list = lnks.ToList();
         if (list.Count == 0) return true;
         var exe = System.IO.Path.Combine(folder, ExeName);
-        try
+        bool all = true;
+        foreach (var p in list)
         {
-            var t = Type.GetTypeFromProgID("WScript.Shell") ?? throw new InvalidOperationException("WScript.Shell is missing");
-            dynamic sh = Activator.CreateInstance(t)!;
+            object? l = null;
             try
             {
-                foreach (var p in list)
-                {
-                    Directory.CreateDirectory(System.IO.Path.GetDirectoryName(p)!);
-                    dynamic l = sh.CreateShortcut(p);
-                    l.TargetPath = exe;
-                    l.WorkingDirectory = folder;
-                    l.IconLocation = exe + ",0";
-                    l.Description = "Scan files, check Windows and watch for threats";
-                    l.Save();
-                    Marshal.FinalReleaseComObject(l);
-                    Log("made", p);
-                }
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(p)!);
+                l = new ShellLink();
+                var s = (IShellLinkW)l;
+                s.SetPath(exe);
+                s.SetWorkingDirectory(folder);
+                s.SetIconLocation(exe, 0);
+                s.SetDescription("Scan files, check Windows and watch for threats");
+                ((System.Runtime.InteropServices.ComTypes.IPersistFile)l).Save(p, true);
+                Log("made", p);
             }
-            finally { Marshal.FinalReleaseComObject(sh); }
-            return true;
+            catch (Exception e) { all = false; Log("shortcut failed", p, e.Message); }
+            finally { if (l != null) Marshal.FinalReleaseComObject(l); }
         }
-        catch (Exception e) { Log("shortcuts failed", e.Message); return false; }
+        return all;
     }
 
     static string? ShortcutTarget(string lnk)
     {
+        object? l = null;
         try
         {
-            var t = Type.GetTypeFromProgID("WScript.Shell");
-            if (t == null) return null;
-            dynamic sh = Activator.CreateInstance(t)!;
-            try { dynamic l = sh.CreateShortcut(lnk); string target = l.TargetPath; Marshal.FinalReleaseComObject(l); return target; }
-            finally { Marshal.FinalReleaseComObject(sh); }
+            l = new ShellLink();
+            ((System.Runtime.InteropServices.ComTypes.IPersistFile)l).Load(lnk, 0);                // to read, never to repair
+            var sb = new StringBuilder(4096);
+            ((IShellLinkW)l).GetPath(sb, sb.Capacity, IntPtr.Zero, 0);
+            return sb.ToString();
         }
         catch { return null; }
+        finally { if (l != null) Marshal.FinalReleaseComObject(l); }
     }
 
     /// <summary>Deletes .lnk files only when their target is inside this install folder.</summary>

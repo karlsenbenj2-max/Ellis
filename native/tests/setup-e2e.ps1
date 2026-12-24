@@ -55,6 +55,22 @@ Check 'update exits 0' ((RunExe $setup @('--update')) -eq 0)
 Check 'update kept the desktop shortcut' (Test-Path "$sb\Desktop\Ellis.lnk")
 Check 'update kept the Run value' ([bool](Get-ItemProperty "$root\Run" -ErrorAction SilentlyContinue).Ellis)
 
+# 3b. ... and does not put back a Start menu shortcut the user took away
+Remove-Item -LiteralPath "$sb\StartMenu\Ellis.lnk"
+Check 'a second update exits 0' ((RunExe $setup @('--update')) -eq 0)
+Check 'update left the Start menu alone' (-not (Test-Path "$sb\StartMenu\Ellis.lnk"))
+
+# 3c. another folder: Ellis moves there, and the copy in the first folder does not stay behind; then back again
+$moved = "$sb\Moved\Ellis"
+foreach ($to in $moved, $inst) {
+    $from = if ($to -eq $moved) { $inst } else { $moved }
+    Check "install into $to exits 0" ((RunExe $setup @('--silent', '--accept-terms', '--desktop-shortcut', '--autostart', '--dir', $to)) -eq 0)
+    Check '... Ellis is there, and gone from the other folder' ((Test-Path "$to\Ellis.exe") -and -not (Test-Path $from))
+    Check '... the Apps entry and the Run value name the new folder' (((Get-ItemProperty "$root\Uninstall\Ellis").InstallLocation -eq $to) -and ((Get-ItemProperty "$root\Run").Ellis -eq "`"$to\Ellis.exe`" --tray"))
+    Check '... and so do the shortcuts' (($sh.CreateShortcut("$sb\StartMenu\Ellis.lnk").TargetPath -eq "$to\Ellis.exe") -and ($sh.CreateShortcut("$sb\Desktop\Ellis.lnk").TargetPath -eq "$to\Ellis.exe"))
+    Check '... the data stays' (Test-Path "$dd\agreement.txt")
+}
+
 # 4. upgrade over a web-version (1.6.0) install: its _internal folder and uninstall.exe go, nothing else does
 $old = "$sb\Old\Ellis"
 New-Item -ItemType Directory "$old\_internal\sub" -Force | Out-Null

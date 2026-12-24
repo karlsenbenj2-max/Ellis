@@ -30,6 +30,7 @@ import time
 import zipfile
 
 import pcommon as C
+import uninstall as UN
 try:                                            # the rules Setup shows; agreeing here counts for the app too
     import agreement
 except ImportError:                             # running from installer/ without the repository root on the path
@@ -65,6 +66,7 @@ class Installer:
         self.p = {'state': 'idle', 'done': 0, 'total': 0, 'files': 0, 'files_total': 0, 'file': '',
                   'tasks': [], 'error': '', 'log': os.path.join(os.environ.get('TEMP', ''), LOG_NAME)}
         self.total, self.files_total = 0, 0
+        self.closed_in, self.placed = None, False           # the folder of an Ellis this closed; the new version is in place
         try:
             with zipfile.ZipFile(payload) as z:
                 infos = [i for i in z.infolist() if not i.is_dir()]
@@ -84,7 +86,30 @@ class Installer:
         with self.lock:
             d = dict(self.p)
             d['tasks'] = [dict(t) for t in self.p['tasks']]
+            d['notes'] = list(self.p.get('notes', []))
             return d
+
+    def note(self, text):
+        with self.lock:
+            self.p['notes'].append(text)
+
+    def close(self, folder):
+        if not C.find_running(folder):
+            return True
+        self.closed_in = self.closed_in or folder
+        return C.terminate_running(folder)
+
+    @staticmethod
+    def remove_other(folder):
+        """Takes away the copy of Ellis in the folder it was in before: its program files, its shortcuts, its right-click
+        entry and its start-up entry. Settings, logs and quarantine are shared, and stay."""
+        C.remove_run_if_ours(folder)
+        C.remove_explorer_menu_if_ours(folder)
+        C.remove_shortcuts_if_ours(folder, [C.start_menu_lnk(), C.desktop_lnk()])
+        un = UN.Uninstaller(folder, files_only=True)
+        gone = un.run()
+        C.log('earlier copy in', folder, 'removed' if gone else 'NOT removed: ' + un.p['error'])
+        return gone
 
     # main -------------------------------------------------------------------
     def run(self, folder, start_menu=True, desktop=False, autostart=False, register=True):
@@ -93,13 +118,17 @@ class Installer:
         old = C.old_install_folder() if register else None
         if old:
             tasks += [{'key': 'old', 'label': 'Remove the old ' + C.OLD_NAME + ' version (keeps your data)', 'state': 'wait'}]
+        other = C.other_install(folder) if register else None        # read before the Apps entry is written over
         if register:
-            tasks += [{'key': 'reg', 'label': 'Add to Apps in Settings', 'state': 'wait'},
-                      {'key': 'lnk', 'label': 'Create shortcuts', 'state': 'wait'},
+            tasks += [{'key': 'reg', 'label': 'Add to Apps in Settings', 'state': 'wait'}]
+            if other:
+                tasks += [{'key': 'other', 'label': 'Remove Ellis from its earlier folder (keeps your data)', 'state': 'wait'}]
+            tasks += [{'key': 'lnk', 'label': 'Create shortcuts', 'state': 'wait'},
                       {'key': 'run', 'label': 'Start with Windows', 'state': 'wait'}]
         with self.lock:
             self.p.update(state='running', done=0, total=self.total, files=0, files_total=self.files_total,
-                          tasks=tasks, error='', file='')
+                          tasks=tasks, error='', file='', notes=[])
+        self.closed_in, self.placed = None, False
         C.log('install to', folder, dict(start_menu=start_menu, desktop=desktop, autostart=autostart, register=register))
         created = False
         staging = os.path.join(folder, C.STAGING)
@@ -111,7 +140,7 @@ class Installer:
                 raise RuntimeError(problem)
             if C.free_bytes(folder) < self.total + 16 * 1024 * 1024:
                 raise RuntimeError(f'Not enough free space. Ellis needs {C.fmt_size(self.total)}.')
-            if C.find_running(folder) and not C.terminate_running(folder):
+            if not self.close(folder):
                 raise RuntimeError('Ellis is still running from this folder and could not be closed. Quit it from its tray icon and try again.')
             self.task('copy', 'run')
             if not os.path.isdir(folder):
@@ -134,9 +163,10 @@ class Installer:
             rels = self._extract(staging)
 
             # 2. swap: the previous version is moved aside, the new one moved in, and only then is the old one deleted
-            if C.find_running(folder) and not C.terminate_running(folder):      # it may have been started again meanwhile
+            if not self.close(folder):                                          # it may have been started again meanwhile
                 raise RuntimeError('Ellis started again and could not be closed. Quit it from its tray icon and try again.')
             swap_in(folder, staging)
+            self.placed = True
             os.rmdir(staging)
             C.write_manifest(folder, rels)
             size_kb = sum(_size(os.path.join(folder, r)) for r in rels) // 1024
@@ -156,12 +186,23 @@ class Installer:
                 C.write_uninstall_entry(folder, size_kb)
                 self.task('reg', 'ok')
 
+                if other:
+                    self.task('other', 'run')
+                    self.close(other)
+                    gone = self.remove_other(other)         # also when it still runs: then at least nothing starts it again
+                    self.task('other', 'ok' if gone else 'bad')
+                    if not gone:
+                        self.note(f'The earlier copy of Ellis in {other} could not be removed. Restart the PC, then delete '
+                                  'that folder yourself if nothing of yours is in it.')
+
                 self.task('lnk', 'run')
                 want = [p for p, on in ((C.start_menu_lnk(), start_menu), (C.desktop_lnk(), desktop)) if on]
                 drop = [p for p, on in ((C.start_menu_lnk(), start_menu), (C.desktop_lnk(), desktop)) if not on]
                 C.remove_shortcuts_if_ours(folder, drop)
                 ok = C.create_shortcuts(folder, want)
                 self.task('lnk', ('ok' if ok else 'bad') if want else 'skip')
+                if not ok:
+                    self.note(f'A shortcut could not be made. You can start Ellis from {os.path.join(folder, C.EXE_NAME)}.')
 
                 self.task('run', 'run')
                 if autostart:
@@ -338,6 +379,7 @@ class Api:
         self._inst = inst
         self._window = None
         self._thread = None
+        self._folder, self._closed_in, self._again = '', None, False
 
     def info(self):
         e = C.read_uninstall_entry() or {}
@@ -352,7 +394,7 @@ class Api:
         run = C.get_run_value() or ''
         return {'version': C.VERSION, 'dir': d, 'need': C.fmt_size(self._inst.total),
                 'data_dir': C.data_dir(), 'existing': existing,
-                'start_menu': True,
+                'start_menu': not existing or os.path.isfile(C.start_menu_lnk()),
                 'desktop': bool(existing) and os.path.isfile(C.desktop_lnk()),
                 'autostart': bool(existing) and C.norm(os.path.join(d, C.EXE_NAME)) in run.lower(),
                 'log': self._inst.p['log']}
@@ -369,9 +411,13 @@ class Api:
                 return {'ok': False, 'path': path, 'error': 'Setup cannot write there. Choose a folder in your own user profile.'}
             free = C.free_bytes(path)
             ver = C.installed_version(path)
-            mode = 'install' if not ver else ('repair' if ver == C.VERSION else 'upgrade')
+            other = C.other_install(path)
+            other_ver = C.installed_version(other) if other else None
+            newer = next((v for v in (ver, other_ver) if C.is_newer(v)), None)
+            mode = 'downgrade' if newer else 'install' if not ver else ('repair' if ver == C.VERSION else 'upgrade')
             out = {'ok': True, 'path': path, 'mode': mode, 'existing_version': ver,
-                   'running': len(C.find_running(path)) if ver else 0,
+                   'other': other, 'other_version': other_ver, 'newer': newer,
+                   'running': sum(len(C.find_running(p)) for p in (path if ver else None, other) if p),
                    'need': C.fmt_size(self._inst.total), 'free': C.fmt_size(free),
                    'drive': os.path.splitdrive(path)[0].upper()}
             if free < self._inst.total + 16 * 1024 * 1024:
@@ -399,7 +445,10 @@ class Api:
 
     def close_running(self, path):
         try:
-            ok = C.terminate_running(os.path.normpath(path))
+            path = os.path.normpath(os.path.expandvars(path.strip().strip('"')))
+            folders = [p for p in (path, C.other_install(path)) if p]
+            self._closed_in = self._closed_in or next((p for p in folders if C.find_running(p)), None)
+            ok = all([C.terminate_running(p) for p in folders])
             return {'ok': ok, 'error': '' if ok else 'Ellis could not be closed. Quit it from its tray icon, then try again.'}
         except Exception as e:  # noqa: BLE001
             return {'ok': False, 'error': str(e)}
@@ -418,12 +467,47 @@ class Api:
         self._thread = threading.Thread(target=self._inst.run, daemon=True, kwargs=dict(
             folder=opts.get('dir', ''), start_menu=bool(opts.get('start_menu')), desktop=bool(opts.get('desktop')),
             autostart=bool(opts.get('autostart')), register=True))
-        self._thread.start()
         self._folder = os.path.normpath(opts.get('dir', ''))
+        self._thread.start()
         return {'ok': True}
 
     def progress(self):
         return self._inst.snapshot()
+
+    def start_again(self):
+        """Starts the Ellis that was closed for this install, when the install came to nothing: until it runs again nothing
+        is watched. True when it runs."""
+        was = self._closed_in or self._inst.closed_in
+        if not was or self._again:
+            return self._again
+        folder = self._folder if self._inst.placed else was
+        try:
+            exe = os.path.join(folder, C.EXE_NAME)
+            if os.path.isfile(exe):
+                if not C.find_running(folder):
+                    C.launch_detached([exe], cwd=folder)
+                self._again = True
+        except OSError as e:
+            C.log('launch failed', e)
+        C.log('Ellis was closed for this install; started again:', self._again)
+        return self._again
+
+    def after_failure(self):
+        """What is true after a failed install, in words."""
+        was = self._closed_in or self._inst.closed_in
+        folder = self._folder if self._inst.placed else was or self._folder
+        if not (folder and os.path.isfile(os.path.join(folder, C.EXE_NAME))):
+            return (('Ellis was closed, and its program file is gone: nothing is being watched now. Open Setup again to install it.'
+                     if was else 'Ellis was not installed.')
+                    + ' Setup kept only the note that you agreed, if you did, and a log of what happened in')
+        s = ('The new program files are in place, but Setup could not do the rest. Open Setup again to repair it.'
+             if self._inst.placed else 'Nothing was changed: the Ellis you had is still there.')
+        if C.find_running(folder):                          # it could not be closed, or was started again
+            s += ' It is running.'
+        elif was:
+            s += (' Setup had closed it, and started it again.' if self.start_again() else
+                  ' Setup had closed it and could not start it again, so nothing is being watched now: start it from the Start menu.')
+        return s + ' A log of what happened is in'
 
     def finish(self, launch):
         if launch and self._inst.p['state'] == 'done':
@@ -465,6 +549,8 @@ def run_wizard(inst):
     if dark:
         win.events.shown += lambda: C.dark_title_bar(win)
     webview.start(gui='edgechromium', private_mode=True)
+    if inst.p['state'] != 'done':
+        api.start_again()
     return 0 if inst.p['state'] in ('done', 'idle') else 1
 
 
@@ -561,7 +647,11 @@ def main(argv=None):
         e = C.read_uninstall_entry() or {}
         if e.get('InstallLocation') and os.path.isfile(os.path.join(e['InstallLocation'], C.EXE_NAME)):
             folder = e['InstallLocation']
-    ok = inst.run(folder, start_menu=not a.no_shortcuts, desktop=a.desktop_shortcut and not a.no_shortcuts,
+    # an update does not put back a Start menu shortcut the user took away
+    start_menu = not a.no_shortcuts and not (a.update and C.installed_version(folder) and not os.path.isfile(C.start_menu_lnk()))
+    if C.is_newer(C.installed_version(folder)):
+        C.log('this Setup is older than the installed Ellis', C.installed_version(folder), '- replacing it with', C.VERSION)
+    ok = inst.run(folder, start_menu=start_menu, desktop=a.desktop_shortcut and not a.no_shortcuts,
                   autostart=a.autostart, register=not a.no_register)
     if ok and a.launch:
         C.launch_detached([os.path.join(folder, C.EXE_NAME)], cwd=folder)

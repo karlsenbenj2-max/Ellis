@@ -12,6 +12,7 @@ were not confirmed, 4 nothing rated Medium or above, but something could not be 
 import argparse
 import json
 import os
+import re
 import sys
 
 import agreement
@@ -27,6 +28,13 @@ def out(s=''):
 
 def err(s=''):
     print(s, file=sys.stderr, flush=True)
+
+
+def shown(s):
+    """Text with a file name in it, safe to print: a name may hold line breaks and codes that make a terminal hide or
+    change what is shown. Those are written out (\\n, \\x1b); every other character, whatever the language, stays."""
+    return re.sub('[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff]',
+                  lambda m: m.group().encode('unicode_escape').decode('ascii'), str(s))
 
 
 def ask_agreement(data_dir, assume_yes, interactive):
@@ -78,7 +86,7 @@ def main(argv=None):
         err('Stopped.')
         return 2
     except Exception as e:                          # e.g. the data folder can't be created: an error, never "found"
-        err(f'{PRODUCT}: error: {e.__class__.__name__}: {e}')
+        err(f'{PRODUCT}: error: {e.__class__.__name__}: {shown(e)}')
         return 2
 
 
@@ -125,13 +133,21 @@ def _main(argv=None):
     import engine as E                              # after argument errors, so --help stays quick
     if not ask_agreement(E.APP_DIR, a.accept_terms, sys.stdin.isatty()):
         return 3
+    note = E.iocs_note()
+    if note:
+        err(f'{PRODUCT}: {note}')
 
     missing = [x for x in a.paths if not os.path.exists(x)]
     for x in missing:
-        err(f'{PRODUCT}: not found: {x}')
+        err(f'{PRODUCT}: not found: {shown(x)}')
     roots = [os.path.abspath(x) for x in a.paths if os.path.exists(x)]
     if not roots:
         return 2
+
+    import yararules
+    why = yararules.status()
+    if why:                                         # said, not hidden: the release build also looks for this line
+        err(f'{PRODUCT}: named rules (YARA) are not in use: {why}')
 
     unread = []
     files = (f for r in roots for f in E.iter_files(r, unread=unread, picked=True))
@@ -139,7 +155,7 @@ def _main(argv=None):
     flagged = errors = count = partly = 0
     show_progress = sys.stderr.isatty() and not a.json
     try:
-        for r in E.scan_files(files, settings):
+        for r in E.scan_files(files, settings, batch=1):        # every result is shown before the next file is read
             count += 1
             lvl = r.get('level') or 'low'
             risky = lvl in E.LEVELS and E.LEVELS.index(lvl) >= 1      # 'clean' (a file you allowed) is not a level
@@ -160,19 +176,19 @@ def _main(argv=None):
             if risky or a.all or gap or r.get('error'):
                 if show_progress:
                     sys.stderr.write('\r\x1b[K')
-                out(f'{LEVEL_NAMES[lvl]:<8} {r.get("score", 0):>3}  {r.get("path")}')
+                out(f'{LEVEL_NAMES[lvl]:<8} {r.get("score", 0):>3}  {shown(r.get("path"))}')
                 for pts, t, h in sorted(r.get('reasons') or [], key=lambda x: -x[0])[:6]:
                     if pts > 0:
-                        out(f'               - {t}')
+                        out(f'               - {shown(t)}')
                 if r.get('error'):
-                    out(f'               ! {r["error"]}')
+                    out(f'               ! {shown(r["error"])}')
                 elif gap:
                     out('               ! not everything in this file could be checked')
     except KeyboardInterrupt:
         err('\nStopped.')
         return 2
     for d in unread:
-        err(f'{PRODUCT}: could not open this folder: {d}')
+        err(f'{PRODUCT}: could not check everything in this folder: {shown(d)}')
     if not a.json:
         if show_progress:
             sys.stderr.write('\r\x1b[K')

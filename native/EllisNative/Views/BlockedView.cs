@@ -63,7 +63,8 @@ public sealed class BlockedView : ViewBase
             var name = J.Str(p, "name");
             _body.Children.Add(Card(p, "Paused " + Fmt.When(p["since"]),
                 "Why Ellis paused it",
-                Ui.Btn("Allow…", () => Act("gate_release", pid?.DeepClone(), name + " continues. Ellis will not pause it again."), "BtnSmall"),
+                Ui.Btn("Allow…", () => Act("gate_release", pid?.DeepClone(), name + (J.Str(p, "sha256") != "" ? " continues. Ellis will not pause it again."
+                    : " continues. Ellis will not pause it again until real-time protection is next started.")), "BtnSmall"),
                 Ui.Btn("Block", () => Act("gate_end", pid?.DeepClone(), name + " was closed and is blocked."), "BtnSmall")));
         }
 
@@ -76,7 +77,8 @@ public sealed class BlockedView : ViewBase
             var name = J.Str(f, "name") is { Length: > 0 } n ? n : Fmt.BaseOf(path);
             _body.Children.Add(Card(f, "Blocked " + Fmt.When(f["at"]),
                 "Why it was blocked",
-                Ui.Btn("Unblock…", () => Act("gate_unlock", JsonValue.Create(path), name + " can be started again."), "BtnSmall")));
+                Ui.Btn(J.Bool(f, "missing") ? "Take off the list…" : "Unblock…", () => Act("gate_unlock", JsonValue.Create(path),
+                    name + " can be started again.", name + " was taken off the list. Windows still refuses to start that file."), "BtnSmall")));
         }
 
         _body.Children.Add(Ui.HSec("Allowed by you", new Thickness(0, 18, 0, 6)));
@@ -92,10 +94,11 @@ public sealed class BlockedView : ViewBase
         }
     }
 
-    async void Act(string method, JsonNode? arg, string done)
+    /// <summary>forgotten: said instead of "done" when the engine only took a file it cannot reach off the list.</summary>
+    async void Act(string method, JsonNode? arg, string done, string? forgotten = null)
     {
         var res = await S.Call(method, arg);
-        if (J.IsOk(res)) S.Notice("info", done);
+        if (J.IsOk(res)) S.Notice("info", forgotten != null && J.Bool(res, "forgotten") ? forgotten : done);
         else if (J.Str(res, "error") != "cancelled") S.Notice("medium", J.ErrText(res));
         await S.RefreshGate();
     }

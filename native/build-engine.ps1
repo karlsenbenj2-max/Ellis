@@ -70,8 +70,10 @@ foreach ($doc in 'PRIVACY', 'DETECTIONS', 'TRADEMARKS', 'SUPPORT') {
     Copy-Item -LiteralPath (Join-Path $Guardian "$doc.md") -Destination (Join-Path $App "$doc.txt")
 }
 
-# 5. byte-compile once here, so the first start does not have to
-& (Join-Path $Out 'ellis-engine.exe') -m compileall -q -j 0 (Join-Path $Out 'Lib') $App | Out-Null
+# 5. byte-compile once here, so that no start has to. "checked-hash": Python then compares the source itself with the
+#    compiled file. By default it compares dates, and those are never the same after unpacking on a PC in another time
+#    zone (a zip holds local times), so every start of Ellis compiled everything again.
+& (Join-Path $Out 'ellis-engine.exe') -m compileall -q -j 0 --invalidation-mode checked-hash (Join-Path $Out 'Lib') $App | Out-Null
 
 # 6. zip it
 $res = Join-Path $Here 'EllisNative\Resources'
