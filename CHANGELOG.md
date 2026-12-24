@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.8.1
 
 - **No more stream of warnings about encoded commands.** Coding assistants, build tools and others start PowerShell with encoded commands all day, and Ellis warned about every one without reading it. It now reads what the command says and judges that, whoever started it and whoever signed that program. One it finds no harm in but cannot judge is told once, not at every start (once a day if it hides its window). When a program starts many different ones, they are summed up in one notification, up to four hours later. All of them are listed in the Event log. Ellis also warned about its own helpers; that is fixed too.
 - **Ellis reads the code PowerShell really runs.** A command can fetch its code from a file, a variable or the internet after it has started, so its command line shows nothing. Ellis now also reads Windows' own record of the code that PowerShell runs, and warns when that code does harm. How much Windows records depends on a setting: turn on "Record PowerShell script activity in the event log" in Harden Windows, or Ellis only sees what Windows itself finds suspicious.
