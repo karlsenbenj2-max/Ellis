@@ -17,7 +17,10 @@ lock.
 Off unless a program switches it on (ENABLED): the app and ellis-scan do, on Windows only. The seal file keeps the
 fingerprints of the new version and of the one still on disk, and is written before the file is swapped in, so another Ellis process reading
 at that moment, or a crash between the two writes, does not look like a change. A key or a seal that another program
-has open says nothing about the file: that is BUSY, never CHANGED, and nothing is moved, replaced or saved over."""
+has open says nothing about the file: that is BUSY, never CHANGED, and nothing is moved, replaced or saved over.
+
+told.json (protect.told_add) is sealed too, but is in neither list below: files in those are taken over as they stand when there
+is no seal yet, and a list of what Ellis need not say again must never be. Without a good seal it counts as empty."""
 import base64
 import hashlib
 import hmac

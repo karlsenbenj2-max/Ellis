@@ -22,7 +22,7 @@ To find signs of malware, Ellis reads some things that can be personal. It reads
 
 Almost everything Ellis keeps is in `%LOCALAPPDATA%\Ellis`, inside your own Windows user profile:
 - your settings
-- the activity log (`events.log`) and the 30-day protection history. **They can hold file and folder names, web and network addresses, and the command lines of programs, which sometimes contain a password.** The log has no time limit: a new one is started at about 2 MB, and one older copy is kept
+- the activity log (`events.log`) and the 30-day protection history. **They can hold file and folder names, web and network addresses, and the command lines of programs (encoded PowerShell commands also decoded), which sometimes contain a password.** The log has no time limit: a new one is started at about 2 MB, and one older copy is kept
 - error reports for when Ellis itself crashes. They stay on your PC
 - your allow list, the list of files you restored, and the threat lists
 - copies of a list or of the settings, when the file was damaged or changed by something else
@@ -33,7 +33,8 @@ Almost everything Ellis keeps is in `%LOCALAPPDATA%\Ellis`, inside your own Wind
 - Gatekeeper's lists of the programs you blocked, the programs you allowed and the programs it has paused (paths, SHA-256, verdicts, reasons and times), in `%LOCALAPPDATA%\Ellis\gatekeeper.json`
 - if you turn Rewind on (it is off unless you do): copies of the usual kinds of documents, pictures and other personal files in your Documents, Desktop and Pictures folders, and earlier versions of them, in `%LOCALAPPDATA%\Ellis\Rewind`. They are not encrypted, they are readable by anything running as you, and they stay until Rewind makes room, you press Delete saved versions in Settings, or you delete the folder. Files that exist only in the cloud are not downloaded for this
 - a record of when you confirmed the terms (`agreement.txt`: date, version, and fingerprints of the main points and the full terms)
-- a keyed fingerprint beside the allow list, the settings, the restored list, the scan cache, Gatekeeper's list, the threat lists and a downloaded Aegis model (`.seal` files), and the key for them (`.seal-key`, encrypted by Windows for your account). Ellis uses these to notice when one of those files was changed by something other than Ellis. They never leave your PC.
+- a list of the encoded commands you were already told about (`told.json`): a fingerprint of each and a date, not the command. It holds at most 1,000
+- a keyed fingerprint beside the allow list, the settings, the restored list, that list of commands, the scan cache, Gatekeeper's list, the threat lists and a downloaded Aegis model (`.seal` files), and the key for them (`.seal-key`, encrypted by Windows for your account). Ellis uses these to notice when one of those files was changed by something other than Ellis. They never leave your PC.
 - the unpacked parts of the program itself, and downloaded updates
 
 Outside that folder, Ellis keeps:

@@ -7,8 +7,11 @@ moment it is written and the moment the admin prompt is accepted. Here the scrip
 the elevated PowerShell (compressed and Base64-encoded), which Ellis fixes before Windows shows the prompt, so there is
 nothing on disk to swap. No path or user name is put into the command either, so a ' in a user name cannot break it.
 """
+import io
 import os
+import re
 import gzip
+import zlib
 import time
 import base64
 import ctypes
@@ -80,16 +83,13 @@ def powershell_exe():
 STOP_FN = "function Stop-G($n) { $global:EllisCode = $n; throw 'ellis-stop' };"
 
 
-def encoded_command(script, keep_open=False):
-    """-EncodedCommand text that unpacks the script in memory and runs it. Arguments, if any, come in as JSON in the
-    ELLIS_ARGS environment variable (they are data, never code)."""
-    packed = base64.b64encode(gzip.compress(script.encode('utf-8'), 9)).decode('ascii')
+def _stub(packed, keep_open=False):
     # First statement, before any command runs: load modules only from PowerShell's own folder under System32, which
     # needs administrator rights to change. The default search path starts in the user's Documents folder, where any
     # program could leave a module that replaces a command these scripts call, and it would then run with the
     # script's rights. $PSHOME is worked out by PowerShell from where it is installed; no environment variable is
     # used here, because a program can set one for the user (HKCU\Environment) and an elevated process may inherit it.
-    stub = ("$env:PSModulePath=\"$PSHOME\\Modules\";"
+    return ("$env:PSModulePath=\"$PSHOME\\Modules\";"
             "$global:EllisCode=0;$ProgressPreference='SilentlyContinue';" + STOP_FN +
             "$z=New-Object IO.Compression.GZipStream((New-Object IO.MemoryStream(,[Convert]::FromBase64String('"
             + packed + "'))),([IO.Compression.CompressionMode]::Decompress));"
@@ -98,6 +98,26 @@ def encoded_command(script, keep_open=False):
             "try{& ([scriptblock]::Create($t)) @a}catch{if(\"$_\" -ne 'ellis-stop'){Write-Host \"Error: $_\";"
             "if(-not $global:EllisCode){$global:EllisCode=1}}}"
             + ("" if keep_open else ";exit $global:EllisCode"))
+
+
+def unpacked(text, limit=1 << 16):
+    """The script in a text that is exactly the wrapper of encoded_command, or '' for any other text. Of a script longer than
+    limit bytes (none of Ellis's is) only the start, and then, as for a damaged letter, the sign for an unreadable one."""
+    m = re.search(r"FromBase64String\('([A-Za-z0-9+/=]+)'\)", text or '')
+    if not m or text not in (_stub(m.group(1)), _stub(m.group(1), True)):
+        return ''
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(base64.b64decode(m.group(1), validate=True))) as f:
+            raw = f.read(limit + 1)
+        return raw[:limit].decode('utf-8', 'replace') + ('\ufffd' if len(raw) > limit else '')
+    except (ValueError, OSError, EOFError, zlib.error):
+        return ''
+
+
+def encoded_command(script, keep_open=False):
+    """-EncodedCommand text that unpacks the script in memory and runs it. Arguments, if any, come in as JSON in the
+    ELLIS_ARGS environment variable (they are data, never code)."""
+    stub = _stub(base64.b64encode(gzip.compress(script.encode('utf-8'), 9)).decode('ascii'), keep_open)
     return base64.b64encode(stub.encode('utf-16-le')).decode('ascii')
 
 

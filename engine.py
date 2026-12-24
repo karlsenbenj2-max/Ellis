@@ -1638,7 +1638,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-24.1'          # bump whenever detection rules change
+RULES_REV = '2026-12-24.2'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -3208,7 +3208,7 @@ def analyze_script_text(r, t, prefix='', ctx=None):
         else:
             add(r, *TOOLS_EVERYDAY[:2])
     if ps_hidden_encoded(built):
-        add(r, 20, prefix + 'starts PowerShell hidden with an encoded command, so what it does cannot be read')
+        add(r, 20, prefix + HIDDEN_ENCODED)
     obfuscation_checks(r, t, prefix)
     # Disguise is not harmful by itself (minified and packed code is everywhere), and neither is a download or
     # starting a program. Words that only appear once the disguise is undone, and that download or run something,
@@ -3232,10 +3232,11 @@ _INNER_QUOTES = re.compile(r'(?<=[\w./:\\-])"+(?=[\w./:\\-])')
 _SLASHED_PATH = re.compile(r'(?:\b[a-z]:|%\w+%)[\\/][^\s"\'<>|]*')
 
 
-def analyze_command(r, cmd):
+def analyze_command(r, cmd, deep=0):
     """Rates the command line of a running program or a start-up entry. A tool started with its whole path in quotes
     ("C:\\Windows\\System32\\mshta.exe" ...) is rated like its plain name, which is how the rules are written. The
-    same for what Windows reads the same way: quotes in the middle of a word, and C:/folder/file."""
+    same for what Windows reads the same way: quotes in the middle of a word, and C:/folder/file. What an encoded PowerShell
+    command says is rated with the same rules, also when it holds another one."""
     t = str(cmd or '').lower()
     plain = _QUOTED_EXE.sub(r'\1.exe', t)
     same = _SLASHED_PATH.sub(lambda m: m.group(0).replace('/', '\\'), _INNER_QUOTES.sub('', plain))
@@ -3244,6 +3245,117 @@ def analyze_command(r, cmd):
             if rule_hit(rx, x):                                         # get the points of its everyday use as well
                 add(r, pts, why)
         analyze_script_text(r, x)
+    texts = encoded_texts(cmd, not deep) if deep < 3 else []
+    if any(len(x) >= 15 for x in texts):                                # also when quotes or blanks hid it from the rules above
+        add(r, *SCRIPT_RULES[1][:2])
+        if _HIDDEN_WORDS.search(re.sub('["\']', '', same)):
+            add(r, 20, HIDDEN_ENCODED)
+    if any(len(x) >= 563 for x in texts):                               # 1,500 letters of base64
+        add(r, 12, ENCODED_BLOCK)
+    if texts:
+        analyze_command(r, '\n'.join(said(cmd, not deep)[0]), deep + 1)
+
+
+ENCODED_BLOCK = 'heavily disguised code (large hidden base64 block)'
+HIDDEN_ENCODED = 'starts PowerShell hidden with an encoded command'
+# What these say is how a command was handed over, not what it does
+FORM_ONLY = {SCRIPT_RULES[1][1], ENCODED_BLOCK, HIDDEN_ENCODED}
+_SAID_MAX = 128 * KB                                                    # rated of what one line says, in each layer
+_LINE_WORDS = re.compile(r'(?:\\\\|\\"|[^ \t"]|"(?:\\\\|\\"|[^"])*+"?+)++')         # the words of a program's own line, as Windows splits it
+_TEXT_WORDS = re.compile(r'(?:[^\s"\',;|&<>(){}]++|"[^"]*+"?+)++')      # the words of a text, as cmd and PowerShell split it
+_ENC_WORD = re.compile(_DASH + '?' + _ENC_ARG, re.I)                    # (a second dash is dropped by PowerShell)
+_VALUE = re.compile(r'(?:[\s\'"\\^]*+[A-Za-z0-9+/=])*+')
+_HIDDEN_WORDS = re.compile(_WIN_ARG + r'\s++(?:h[a-z]{0,20}|1)\b')
+_QUOTE = '["\'\u2018-\u201f]'                                            # PowerShell takes the typographic ones as well
+# A value in quotes in a script, whatever quotes stand before it; and one that is only put together when the script runs
+_ENC_QUOTED = re.compile(r'(?<!\w)' + _ENC_ARG + _QUOTE + r'?[\s,]++' + _QUOTE + r'([A-Za-z0-9+/=\s]++)', re.I)
+_ENC_COMPUTED = re.compile(r'(?:powershell|pwsh)[^\n|;]{0,200}?\s' + _ENC_ARG + r'''["']?\s++["']?[$(]''', re.I)
+
+
+def _encoded_values(cmd, line=True, deep=0):
+    """{what it says: the word that says it} for each -EncodedCommand (base64 of UTF-16) in a program's own command line
+    (line) or in the text of a script, read as PowerShell reads it: blanks and quotes in the value do not count, and
+    neither does a damaged letter. Nothing is run."""
+    import base64
+    out, s = {}, str(cmd or '')[:_SAID_MAX]
+    plain = s.replace('^', '').replace('`', '')                         # cmd and PowerShell drop these
+    for raw in ([_LINE_WORDS.findall(s)] if line else []) + [_TEXT_WORDS.findall(plain)] + [
+            ['-enc', m[1]] for m in _ENC_QUOTED.finditer(plain)]:
+        words = [w.replace('\\"', '').replace('"', '') for w in raw]
+        for i, w in enumerate(words):
+            if _ENC_WORD.fullmatch(w.strip(' \t\r\n\'').replace('^', '')) and i + 1 < len(words):
+                v = re.match(r'[A-Za-z0-9+/]*+={0,2}', re.sub(r'[\s\'\\^]+', '', words[i + 1])).group()
+                v = v[:-1] if len(v) % 4 == 1 else v
+                try:
+                    b = base64.b64decode(v + '=' * (-len(v) % 4), validate=True)
+                except ValueError:
+                    continue
+                if len(b) >= 16:                                        # (less is a word after another tool's /e)
+                    out.setdefault(b.decode('utf-16-le', 'replace'), _VALUE.match(raw[i + 1]).group())
+            elif deep < 2 and len(w) > 12 and re.search(r'\s', w):      # cmd /c "powershell -enc ..."
+                for t, x in _encoded_values(w, False, deep + 1).items():
+                    out.setdefault(t, x)
+    # the ways of splitting can find one value whole and cut short: in this order the whole one comes right after
+    bare = {t: t.rstrip('\ufffd') for t in out}
+    row = sorted(out, key=lambda t: (bare[t], len(t)))
+    short = {t for t, u in zip(row, row[1:]) if bare[t] and len(u) > len(t) and u.startswith(bare[t])}
+    return {t: x for t, x in out.items() if t not in short}
+
+
+def encoded_texts(cmd, line=True):
+    """What stands behind each -EncodedCommand of a command line, or of the text of a script (line=False)."""
+    return list(_encoded_values(cmd, line))
+
+
+def said(cmd, line=True):
+    """(what the encoded commands say, those in Ellis's own wrapper unpacked, and whether that is all of it)."""
+    out, room, whole = [], _SAID_MAX, True
+    for t in encoded_texts(cmd, line):
+        if room <= 0:
+            return out, False
+        x = V.unpacked(t)
+        if not x and ('frombase64string' in t.lower() and re.search('(?:gzip|deflate)stream', t, re.I) or _ENC_COMPUTED.search(t)):
+            whole = False                                               # packed, and not by Ellis
+        x = x or t
+        out.append(x[:room])
+        whole, room = whole and len(x) <= room, room - len(x)
+    return out, whole
+
+
+def beside(cmd, line=True):
+    """The rest of a command line: all but the encoded values."""
+    s = str(cmd or '')
+    for x in _encoded_values(cmd, line).values():
+        s = s.replace(x, ' ')
+    return s
+
+
+_NUMBERS = re.compile(r'(?:(?:0x[0-9a-f]{1,2}|\d{1,3})\s*+,\s*+)++')
+_DECODED = re.compile(r'''frombase64string\([\s(]*+['"][a-z0-9+/]{16}|=\s*+['"][a-z0-9+/]{32,}+={0,2}['"]''')
+
+
+def _holds_data(t):
+    """True for a text with data in it that Ellis did not read: a large block, also cut in pieces or written as numbers, or any
+    base64 that the text itself decodes."""
+    t = unbuild_strings(t.lower())
+    if 'frombase64string' in t and (longest_b64_run(t) >= 100 or _DECODED.search(t)):
+        return True
+    return (sum(n for n in map(len, _B64_GAPS.split(t)) if n >= 200) >= 1500
+            or sum(n for n in map(len, _NUMBERS.findall(t)) if n >= 40) >= 1500)
+
+
+def read_in_full(cmd, deep=0):
+    """True for an encoded PowerShell command that Ellis could read from the first letter to the last, in every layer, with
+    no large block of data in it or beside it."""
+    texts, whole = said(cmd, not deep)
+    return bool(texts) and whole and deep < 3 and not _holds_data(beside(cmd, not deep)) and all(
+        t.strip() and '\ufffd' not in t and all(c.isprintable() or c in '\r\n\t' for c in t)
+        and (read_in_full(t, deep + 1) if encoded_texts(t, False) else not _holds_data(t)) for t in texts)
+
+
+def only_form(r):
+    """True when a command would not be reported for what it does, only for being encoded or hidden."""
+    return sum(x[0] for x in r['reasons'] if x[0] > 0 and x[1] not in FORM_ONLY) < 20
 
 
 def plain_task_command(r, cmd):
@@ -6243,7 +6355,7 @@ class AppCode:
             if any(rule_hit(rx, x) for x in texts):
                 out.append((pts, name))
         if any(map(ps_hidden_encoded, texts)):
-            out.append((20, 'starts PowerShell hidden with an encoded command, so what it does cannot be read'))
+            out.append((20, HIDDEN_ENCODED))
         if any(rule_hit(_APP_FETCH_RUN, x) for x in texts):
             out.append((20, 'has PowerShell download something from the internet and run it'))
         if self.scrambled >= 200 and len(self.names) >= 30:

@@ -94,21 +94,66 @@ class Breaker:
 class Dedup:
     """seen(key) is True when the same key was reported within DEDUP_WINDOW."""
 
-    def __init__(self, clock=time.monotonic, limit=5000):
-        self.clock, self.limit = clock, limit
+    def __init__(self, clock=time.monotonic, limit=5000, window=None):
+        self.clock, self.limit, self.window = clock, limit, window
         self.last = {}
         self.lock = threading.Lock()
 
     def seen(self, key):
-        now = self.clock()
+        now, window = self.clock(), self.window or DEDUP_WINDOW
         with self.lock:
             t = self.last.get(key)
-            if t is not None and now - t <= DEDUP_WINDOW:
+            if t is not None and now - t <= window:
                 return True                     # the time stays that of the report, or steady repeats would silence it for good
             self.last[key] = now
             if len(self.last) > self.limit:
-                self.last = {k: v for k, v in self.last.items() if now - v <= DEDUP_WINDOW}
+                self.last = {k: v for k, v in self.last.items() if now - v <= window}
             return False
+
+
+class Waiting:
+    """Notifications that wait for their turn, by the program they are about. A program gets FREE a day at once; what else it
+    starts is told together, every LATER seconds. One notification can be about several programs. (Of more than MAX commands of
+    one program waiting at once, the notification counts only the first MAX; the Event log has them all.)"""
+    FREE, DAY, LATER, GAP, MAX = 3, 86400, 4 * 3600, 60, 5000
+
+    def __init__(self, clock=time.monotonic):
+        self.clock, self.groups, self.told, self.last, self.again = clock, {}, {}, None, 0.0
+        self.lock = threading.Lock()                    # findings come from several threads
+
+    def add(self, who, key, level, title, after=None):
+        """after: seconds to wait, whatever this program had so far."""
+        now = self.clock()
+        with self.lock:
+            t = [x for x in self.told.get(who, ()) if now - x < self.DAY]
+            at = now + after if after is not None else now if len(t) < self.FREE else t[-1] + self.LATER
+            items = self.groups.setdefault(who, (at, {}))[1]
+            if len(items) < self.MAX:
+                items[key] = (level, title)
+
+    def due(self):
+        """(programs, {key: (level, title)}) to tell about now, in one notification."""
+        now = self.clock()
+        with self.lock:
+            who = [w for w, (at, _) in self.groups.items() if at <= now]
+            items = {k: v for w in who for k, v in self.groups[w][1].items()}
+        soon = self.last is not None and now - self.last < self.GAP and all(v[0] == 'medium' for v in items.values())
+        return ([], {}) if soon else (who, items)
+
+    def done(self, who, items):
+        """These were told. One that came in meanwhile stays, for the next time."""
+        with self.lock:
+            self.last = now = self.clock()
+            self.told = {w: t for w, t in self.told.items() if now - t[-1] < self.DAY}
+            for w in who:
+                self.told.setdefault(w, []).append(now)
+                left = {k: v for k, v in self.groups.pop(w, (0, {}))[1].items() if k not in items}
+                if left:
+                    self.groups[w] = (now if len(self.told[w]) < self.FREE else now + self.LATER, left)
+
+    def forget(self):
+        with self.lock:
+            self.groups.clear()
 
 
 def event_key(level, title, path=''):

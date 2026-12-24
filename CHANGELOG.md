@@ -2,6 +2,12 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **No more stream of warnings about encoded commands.** Coding assistants, build tools and others start PowerShell with encoded commands all day, and Ellis warned about every one without reading it. It now reads what the command says and judges that, whoever started it and whoever signed that program. One it finds no harm in but cannot judge is told once, not at every start (once a day if it hides its window). When a program starts many different ones, they are summed up in one notification, up to four hours later. All of them are listed in the Event log. Ellis also warned about its own helpers; that is fixed too.
+- **Encoded commands that do harm are recognised,** also short ones, ones encoded twice, and ones with blanks or quotes put in to hide them. The same goes for start-up entries, scheduled tasks, services and the Run box.
+- **High findings are no longer dropped when there are many.** After five about the same tool within two minutes the others got no notification. They now come together in one, about two minutes later, unless Ellis is closed before that.
+
 ## 1.8.0
 
 A search of the whole app for mistakes. About 350 were found and fixed, and nearly all have a test in `tests/`. The list below names what you would notice. What changed in how files are rated is in [DETECTION-CHANGES.md](DETECTION-CHANGES.md#2026-12-241).

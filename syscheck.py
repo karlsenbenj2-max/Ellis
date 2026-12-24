@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Riza Karlsen
 """Ellis system checks: what is running, what is talking to the internet, what starts automatically,
 browser extensions, drivers, ClickFix traces and Windows security settings. Read-only."""
-import os, re, json, glob, ctypes, socket, struct, subprocess, winreg
+import os, re, json, glob, time, ctypes, hashlib, socket, struct, subprocess, winreg
 from ctypes import wintypes
 from itertools import islice
 import engine as E
@@ -534,6 +534,32 @@ def launcher(p, procs):
     return first, text
 
 
+def starter(who):
+    """The program that started a command, for remembering it: its path, or its name when Windows does not show the path.
+    Numbers do not count, as many programs have their version, or a new temporary number, in their folder."""
+    *folder, name = os.path.normcase((who or {}).get('path') or (who or {}).get('name') or '').split('\\')
+    return '\\'.join(['#' if re.search(r'\d', x) else x for x in folder] + [re.sub(r'\d+', '#', name)])
+
+
+# The shells a command line begins with: "cmd /c powershell X" and the "powershell X" it starts are one command
+_SHELL_START = re.compile(r'[\s"]*(?:"(?![^"]*\.\w+\s)[a-z]:\\[^"<>|&,;=]*\\(?:cmd|powershell|pwsh)(?:\.exe)?"'
+                          r'|(?:[^\s"<>|&,;=]*\\)?(?:cmd|powershell|pwsh)(?:\.exe)?(?=[\s"]|$)|/[a-z](?::\w+)?(?=[\s"]|$))', re.I)
+
+
+def command_kind(cmd, who, day=''):
+    """What a command is remembered by: a fingerprint of the exact text PowerShell runs, of what else is on the line (or of the
+    whole line as it stands, when Ellis could not read all of it) and of the program that started it. day: for one that is to be
+    told again the next day."""
+    if E.read_in_full(cmd):
+        rest = E.beside(cmd)
+        while m := _SHELL_START.match(rest):
+            rest = rest[m.end():]
+        texts = E.said(cmd)[0] + [' '.join(rest.replace('"', ' ').split())]
+    else:
+        texts = [cmd]
+    return hashlib.sha256('\0'.join([day, starter(who)] + texts).encode('utf-8', 'surrogatepass')).hexdigest()[:32]
+
+
 def check_process(p, procs):
     """Fast, rule-based check of one running process (no file reading)."""
     out = []
@@ -553,6 +579,7 @@ def check_process(p, procs):
     if name in SCRIPT_HOSTS and par.get('name', '').lower() in OFFICE_APPS:
         out.append(finding('Programs running', 'high', f'{par.get("name")} started {p["name"]}',
                            'Office/PDF apps starting command tools is a classic sign of a malicious document.\n' + cmd[:500], p['path']))
+        out[-1]['what'] = cmd
     if name in SCRIPT_HOSTS and cmd:
         t = E.new_result('process')
         E.analyze_command(t, cmd)
@@ -561,14 +588,30 @@ def check_process(p, procs):
             if E.V.own_child(p['pid'], p.get('born')):
                 return out                                  # a helper Ellis started itself (its Windows notifications)
             who, chain = launcher(p, procs)
-            level, title = t['level'], f'{p["name"]} is running a suspicious command (PID {p["pid"]})'
-            trusted = bool(who and who['signer'] and who['signer'].casefold() in TRUSTED_LAUNCH_SIGNERS)
-            serious = any(x[1].startswith(NEVER_LOWERED) for x in t['reasons'])
-            if trusted and level == 'medium' and not serious:
-                level, title = 'info', f'{p["name"]} command from {who["name"]} (signed by {who["signer"]}, a launcher you trust)'
+            level, title, kind = t['level'], f'{p["name"]} is running a suspicious command (PID {p["pid"]})', ''
+            read, says = E.read_in_full(cmd), E.said(cmd)[0]
+            serious = any(x[1].startswith(NEVER_LOWERED) and not (x[1] == E.ENCODED_BLOCK and read) for x in t['reasons'])
+            harm = not E.only_form(t) or any(x[1].startswith(NEVER_LOWERED + (E.SCRIPT_RULES[14][1],)) and x[1] != E.ENCODED_BLOCK
+                                             for x in t['reasons'])
+            if not harm and any(len(x) >= 15 for x in says):
+                signs = [x for x in t['reasons'] if x[0] > 0 and x[1] not in E.FORM_ONLY]
+                if level == 'high' and read and all(x[0] < 12 for x in signs):      # hidden and long, but not hidden from Ellis
+                    level = 'medium'
+                if level == 'medium':
+                    hidden = any(x[1] == E.HIDDEN_ENCODED for x in t['reasons'])
+                    kind = command_kind(cmd, who, time.strftime('%Y-%m-%d') if hidden else '')
+                    title = (f'{who["name"] if who else "A program"} started {p["name"]} with an encoded command. '
+                             + ('Ellis could not read all of it' if not read else f'Something to look at: it {signs[0][1]}' if signs
+                                else 'Ellis found no sign of harm in it, but cannot be sure'))
+            if who and who['signer'] and who['signer'].casefold() in TRUSTED_LAUNCH_SIGNERS and level == 'medium' and not serious:
+                level, title, kind = 'info', f'{p["name"]} command from {who["name"]} (signed by {who["signer"]}, a launcher you trust)', ''
+            says = '\n\n'.join(x for x in says if re.search('[!-~]', x))     # (not a word after another tool's /e)
             out.append(finding('Programs running', level, title,
-                               f'Launch chain: {chain}\n\nCommand: {cmd[:800]}\n\nWhy it was flagged: '
-                               + '; '.join(x[1] for x in t['reasons'] if x[0] > 0), p['path']))
+                               f'Launch chain: {chain}\n\nCommand: {cmd[:300 if says else 800]}'
+                               + (f'\n\nWhat it says ({len(says)} letters): {says[:1500]}' if says else '')
+                               + '\n\nWhy it was flagged: ' + '; '.join(x[1] for x in t['reasons'] if x[0] > 0), p['path']))
+            # for the monitor: what makes this finding another one than the last
+            out[-1].update(what=f'{starter(who)}\0{cmd}', kind=kind)
     return out
 
 
@@ -874,7 +917,7 @@ def audit_persistence(progress=None):
                     if E.user_writable(f) and f.lower() != os.path.normpath(tp or '.').lower():
                         targets.setdefault(f, []).append((where, name, cmd))
                 t = E.new_result('cmd')
-                E.analyze_command(t, low)
+                E.analyze_command(t, cmd)
                 E.finalize(t)
                 if t['score'] >= 20:
                     out.append(finding('Start-up & persistence', 'high', f'Service "{name}" starts a suspicious command',
@@ -889,7 +932,7 @@ def audit_persistence(progress=None):
         tp = files[0] if files else ''
         if lolbin_cmd(cmd):
             t = E.new_result('cmd')
-            E.analyze_command(t, low)
+            E.analyze_command(t, cmd)
             E.finalize(t)
             lvl = 'high' if t['score'] >= 20 else 'medium'
             out.append(finding('Start-up & persistence', lvl, f'{where} "{name}" starts a command tool',
@@ -1271,7 +1314,7 @@ def runbox_risk(cmd):
     E.finalize(t)
     why = '; '.join(x[1] for x in sorted(t['reasons'], key=lambda x: -x[0]) if x[0] > 0)
     # fetches code from the internet or a share (\\server@80\ and \\server@SSL\ are web servers opened as a share)
-    if t['score'] >= 45 or re.search(r'https?://|\\\\[\w.@-]+\\', c, re.I):
+    if t['score'] >= 45 or re.search(r'https?://|\\\\[\w.@-]+\\', '\n'.join([c] + E.encoded_texts(c)), re.I):
         return 'critical', why
     return ('high' if t['score'] >= 20 else 'medium'), why
 

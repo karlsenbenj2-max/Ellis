@@ -498,10 +498,11 @@ def flush_held_toasts():
 
 
 def toast(title, text, urgent=False):
+    """True when Windows was asked to show it; False when it is held back or could not be."""
     if not urgent and quiet_now():
         TOAST['held'].append(title + ': ' + text)
         del TOAST['held'][:-50]
-        return
+        return False
     ps = ("[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null;"
           "$t = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
           "$x = $t.GetElementsByTagName('text'); $x.Item(0).AppendChild($t.CreateTextNode($env:G_T)) > $null;"
@@ -511,8 +512,9 @@ def toast(title, text, urgent=False):
         V.OWN_CHILDREN.add(subprocess.Popen(
             [V.powershell_exe(), '-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps],
             env=dict(os.environ, G_T=title[:120], G_M=text[:240], G_A=TOAST['aumid']), creationflags=E.NOWIN))
+        return True
     except OSError:
-        pass
+        return False
 
 
 # ----------------------------------------------------------------------------- quarantine
@@ -639,6 +641,93 @@ def restored_discard(sha256):
                 _restored_save(d)
         except OSError as e:
             log_event('error', f'could not take a file off the list of restored files: {e.strerror or e}')
+
+
+# Commands Ellis found no harm in but cannot judge, and has told the user about (S.command_kind), so that they do not come back
+# after every restart. Only fingerprints. Anything wrong with this file counts as "nothing told yet": it can make Ellis say
+# something twice, never keep it quiet. So it is not in seal.FILES or LATE, whose files are taken over as they stand.
+TOLD_MAX = 1000
+_told = {}                                  # {} until read; the list in memory decides from then on
+_told_lock = threading.Lock()
+
+
+def _told_path():
+    return os.path.join(E.APP_DIR, 'told.json')
+
+
+def _told_list():
+    new = _told.setdefault('list', {})
+    if not _told.get('read'):
+        wait = 0 if 'read' in _told else 1.0
+        _told['read'] = False                   # while another program has it open: tried again next time, not saved over
+        try:
+            text = seal.read_own(_told_path(), wait)
+            state = seal.check(_told_path(), wait)
+            if state == seal.BUSY:
+                return new
+            if state == seal.OK:
+                old = {k: v for k, v in json.loads(text).items() if len(k) == 32 and isinstance(v, str) and k not in new}
+                _told['list'] = {**old, **new}
+            else:
+                log_event('warning', 'told.json was not written by Ellis, so it is not used')
+        except (FileNotFoundError, ValueError, AttributeError, RecursionError):
+            pass
+        except OSError:
+            return new
+        _told['read'] = True
+    return _told['list']
+
+
+def was_told(kind):
+    with _told_lock:
+        day = _told_list().get(kind)
+    if day and day != datetime.date.today().isoformat():
+        told_add([kind])                    # still in use: the last to be dropped
+    return bool(day)
+
+
+def told_add(kinds):
+    with _told_lock:
+        d = _told_list()
+        for k in kinds:
+            d.pop(k, None)
+            d[k] = datetime.date.today().isoformat()
+        for k in list(d)[:-TOLD_MAX]:
+            del d[k]
+        if not _told['read']:
+            return
+        try:
+            _write_synced(_told_path(), json.dumps(d), sealed=True)
+        except OSError as e:
+            log_event('error', f'could not save which commands were already reported: {e.strerror or e}')
+
+
+WAITING = SG.Waiting()                      # what waits outlives the monitor, as TOAST['held'] does
+_telling = threading.Lock()
+
+
+def tell_waiting(w, settings):
+    """One notification about everything whose turn it is. What nobody was shown stays, and is not remembered as told."""
+    if not w or not w.groups:
+        return
+    if not settings.get('notify'):
+        w.forget()
+        return
+    with _telling:
+        if quiet_now() or w.clock() < w.again:
+            return
+        who, items = w.due()
+        if not items:
+            return
+        worst = max((v[0] for v in items.values()), key=E.LEVELS.index)
+        text = next(iter(items.values()))[1] if len(items) == 1 else (
+            f'{len(items)} different commands' + (f' of {len(who)} programs' if len(who) > 1 else '')
+            + ' to look at. Open Ellis > Real-time protection > Event log.')
+        if toast(f'Ellis: {worst.upper()} risk', text, urgent=True):
+            w.done(who, items)
+            told_add([k for k in items if isinstance(k, str)])
+        else:
+            w.again = w.clock() + 60
 
 
 class _Changed(Exception):
@@ -1621,6 +1710,7 @@ class Monitor(threading.Thread):
         self.beat = self.looked = self.awake_from = time.monotonic()
         self.health = {}                    # check name -> {'ok_at': time, 'fails': in a row, 'error': last error}
         self.breaker = SG.Breaker()          # pauses a check that keeps failing (safety rule A4)
+        self.waiting = WAITING
         self.dedup = SG.Dedup()              # one finding about one thing is reported once (A8)
         self.chain_alarms = []
         self.chains = CH.Tracker(lambda title, detail, path: self.chain_alarms.append((title, detail, path)))
@@ -1788,22 +1878,40 @@ class Monitor(threading.Thread):
 
     MANY = 5                                # notifications about different commands of one tool in DEDUP_WINDOW
 
-    def say(self, level, title, detail='', path='', result=None, what=''):
-        """what: the command it is about. The same tool with another command is another finding."""
-        many = False
-        if level in ('medium', 'high', 'critical'):
-            key = SG.event_key(level, title, path)
-            if self.dedup.seen((*key, hash(what))):
+    listed = waiting = None                 # made on first use, by the first of several threads
+    _first = threading.Lock()
+
+    def say(self, level, title, detail='', path='', result=None, what='', kind=''):
+        """what: the command it is about. The same tool with another command is another finding. kind: S.command_kind of a
+        command Ellis found no harm in but cannot judge: listed once a day, notified about once."""
+        many, key = False, SG.event_key(level, title, path)
+        if kind or level in ('medium', 'high', 'critical'):
+            with self._first:
+                self.listed = self.listed or SG.Dedup(self.dedup.clock, window=86400)
+                self.waiting = self.waiting or SG.Waiting(self.dedup.clock)
+            if self.listed.seen(kind) if kind else self.dedup.seen((*key, hash(what))):
                 log_event('info', 'repeat, not shown again: ' + title + (f' [{path}]' if path else ''))
+                if kind and self.settings.get('notify') and not was_told(kind):     # listed while notifications were off
+                    self.waiting.add(what.split('\0')[0].lower(), kind, level, title)
                 return
-            many = bool(what) and all(self.dedup.seen((*key, 'shown', i)) for i in range(self.MANY))
+            many = bool(what) and not kind and all(self.dedup.seen((*key, 'shown', i)) for i in range(self.MANY))
         self.emit({'time': datetime.datetime.now().strftime('%H:%M:%S'), 'level': level, 'title': title,
                    'detail': detail, 'path': path, 'result': result})
         log_event(level, title + (f' [{path}]' if path else ''))
         if level in ('medium', 'high', 'critical'):
             history_add(level, title, detail, path, 'real-time')
-        if self.settings.get('notify') and level in ('medium', 'high', 'critical') and not many:
+        if not self.settings.get('notify') or level not in ('medium', 'high', 'critical'):
+            return
+        if not many and not kind:
             toast(f'Ellis: {level.upper()} risk', title, urgent=level == 'critical')
+        elif not (kind and was_told(kind)):
+            if kind:
+                self.waiting.add(what.split('\0')[0].lower(), kind, level, title)
+            else:
+                self.waiting.add(key, (key, hash(what)), level, title, after=SG.DEDUP_WINDOW)
+
+    def tell_waiting(self):
+        tell_waiting(self.waiting, self.settings)
 
     def scan_one(self, path, why):
         rs = list(E.scan_files([path], self.settings, total=1))
@@ -1953,6 +2061,7 @@ class Monitor(threading.Thread):
                     self.keep_scanning()
                     self.keep_watching_commands()
                     self.poll_retries()
+                    self.tell_waiting()
                     if tick % 30 == 0:                  # once a minute
                         self.look_for_new_rules()
                     if tick % 5 == 0 and TOAST['held']:
@@ -2230,7 +2339,7 @@ class Monitor(threading.Thread):
                 p['path'] = path = path or p['path']
                 p['cmd'] = cmd
                 for f in S.check_process(p, full):
-                    self.say(f['level'], f['title'], f['detail'], f['path'], what=cmd if cmd and cmd[:500] in f['detail'] else '')
+                    self.say(f['level'], f['title'], f['detail'], f['path'], what=f.get('what', ''), kind=f.get('kind', ''))
         finally:
             if path and E.user_writable(path):
                 self.chains.ran(p['pid'], p.get('ppid'), path)
@@ -2267,8 +2376,7 @@ class Monitor(threading.Thread):
             if not p['cmd'] and p['name'].lower() in S.SCRIPT_HOSTS:
                 log_event('info', f'the command of {p["name"]} (PID {p["pid"]}) could not be read, so it was not checked')
             for f in S.check_process(p, {**procs, **parents}):
-                self.say(f['level'], f['title'], f['detail'], f['path'],
-                         what=p['cmd'] if p['cmd'] and p['cmd'][:500] in f['detail'] else '')
+                self.say(f['level'], f['title'], f['detail'], f['path'], what=f.get('what', ''), kind=f.get('kind', ''))
         try:
             E.each(self.commands.take(), one)
         finally:

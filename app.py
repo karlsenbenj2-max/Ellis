@@ -2178,6 +2178,8 @@ ConvertTo-Json -Compress -InputObject $o
                 log_crash('check reminder')
             if P.TOAST['held']:
                 P.flush_held_toasts()
+            if not self.realtime_on():
+                P.tell_waiting(P.WAITING, self.settings)
             if self.auto_stop.wait(120):
                 return
 

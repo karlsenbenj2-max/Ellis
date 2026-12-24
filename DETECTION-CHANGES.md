@@ -4,6 +4,18 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-24.2
+
+**Encoded PowerShell commands are read, not only noticed.** Many programs hand PowerShell its command encoded (`-EncodedCommand`), because that avoids trouble with quotes. Ellis rated every long one Medium for that alone, and never looked at what it says.
+
+- Ellis now decodes the command, runs nothing, and applies all its command rules to the text, up to three layers deep. It reads the line as PowerShell does: blanks, quotes or a damaged letter in the encoded part do not hide it. An encoded command that downloads and runs something, switches off antivirus or deletes backups gets the points for that, and can now reach High, short ones included.
+- Encoded commands in start-up entries, services, scheduled tasks and the Run box are read in the same way.
+- An encoded command with no harm found in it keeps the rating it had (Medium when it is long or hides its window). A running one that is both was High because "what it does cannot be read". It is now Medium when Ellis could read all of it and found nothing or only a weak sign, which is then named. It stays High when it holds a stronger sign (sets up automatic start, weakens security settings, loads a program straight into memory), data that it decodes itself, a large block of data, a fourth layer, or anything else Ellis could not read. In start-up entries and the Run box it keeps the rating it had.
+- An encoded command that Ellis finds no harm in but cannot judge gives one notification, not one at every start (once a day if it hides its window), because the same few helpers gave hundreds. A program gets three of these a day at once; what else it starts comes together in one, up to four hours later. What still waits when Ellis is closed gets none, unless the command runs again. The Event log has them all at once.
+- A command that loads a program straight into memory is now told at every start, also when it does not hide its window.
+- The program that started the command, and its signature, do not change the rating. Most programs that are misused to start harmful commands are signed.
+- Ellis's own helpers are packed as well as encoded. They are unpacked and rated for the script inside.
+
 ## 2026-12-24.1
 
 **The whole set of checks was gone through for misses and false alarms.** 2,062 ordinary files from one PC were rated before and after: High went from 3 to 0, Medium from 15 to 14, and no file got a worse rating.

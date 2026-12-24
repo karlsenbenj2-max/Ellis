@@ -46,11 +46,11 @@ The rules are in the source code (`engine.py`, `syscheck.py` and `yara_rules/`),
 
 ### Trusted command launchers (your choice)
 
-Programs such as coding assistants and build tools often run hidden or encoded PowerShell commands. Ellis rates those Medium. If you use such a program, you can list its signer name in **Settings > Allowed files and folders > Trusted command launchers**, exactly as Windows shows it (separate names with `;`). The list is empty unless you fill it in.
+Programs such as coding assistants and build tools often run hidden or encoded PowerShell commands. Ellis decodes them and rates what they say. One it finds no harm in but cannot judge is Medium when it is long or hides its window, and you are told about it once (once a day if it hides its window), however often it is started. After three a day from one program, the rest come together in one notification, up to four hours later. One that is long, hides its window and could not be read in full is High, and you are told every time. If a program you know keeps starting new ones and you do not want to be told, you can list its signer name in **Settings > Allowed files and folders > Trusted command launchers**, exactly as Windows shows it (separate names with `;`). The list is empty unless you fill it in.
 
 When a command was started by a program signed by a name on your list:
 - A Medium "suspicious command" alert is shown as Info, with the launcher and its signer named.
-- Commands that download with `certutil`, run script code through `rundll32`, tamper with antivirus, delete backups or restore points, read saved logins or sessions, send data to a chat bot, add a user, clear event logs, or are heavily disguised are always shown at their real level.
+- Commands that download with `certutil`, run script code through `rundll32`, tamper with antivirus, delete backups or restore points, read saved logins or sessions, send data to a chat bot, add a user, clear event logs, or are heavily disguised (more than an encoded command that Ellis could read in full) are always shown at their real level.
 - Alerts rated High or Critical, and alerts about where a program runs from or a look-alike name, are never lowered.
 
 The launcher is found by walking the process's parent chain and checking the signature of the first program that isn't a shell. A parent can be faked, which is why the list only lowers Medium alerts.
