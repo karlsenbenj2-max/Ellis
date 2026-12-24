@@ -464,7 +464,8 @@ class TerminalText(Base):
         self.patch(E, 'iter_files', walk)
         _, o, e = self.cli(self.d, os.path.join(self.d, 'x\x1b[2K\ny'))
         self.assertEqual(self.bad(o + e), [])
-        self.assertEqual(len(e.splitlines()), 2, e)
+        said = [x for x in e.splitlines() if 'named rules (YARA) are not in use' not in x]      # where yara-python is missing
+        self.assertEqual(len(said), 2, e)
         self.patch(agreement, 'accepted', side_effect=OSError(5, 'broken', self.NAME))
         code, o, e = self.cli(self.d)
         self.assertEqual((code, self.bad(o + e), len(e.splitlines())), (2, [], 1), e)

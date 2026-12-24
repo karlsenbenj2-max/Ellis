@@ -116,11 +116,11 @@ class Paths(Base):
             put(link, BODY)
             islink, realpath = os.path.islink, os.path.realpath
             fake = mock.patch.multiple(P.os.path, islink=lambda p: p == link or islink(p),
-                                       realpath=lambda p, **k: real if p == link else realpath(p, **k))
+                                       realpath=lambda p, **k: realpath(real if p == link else p, **k))
         with fake:
             ok, info = P.quarantine(link, {'level': 'high'})
         self.assertFalse(ok, info)
-        self.assertIn(real, info)
+        self.assertIn(os.path.realpath(real), info)             # its full name, also where %TEMP% is a short 8.3 one
         self.assertTrue(os.path.lexists(link) and os.path.exists(real))
         self.assertEqual(items(), {})
 
