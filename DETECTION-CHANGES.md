@@ -4,6 +4,18 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-26.2
+
+**Programs packed with PyInstaller are opened.** Such a program is a starter with a package behind it: the program's own code, compiled, often Python itself, and other files. Ellis reads the package in memory. It runs nothing and writes nothing to disk.
+
+- The texts and names in the compiled code are checked with the same rules as a script. Two rules are new. Code that unpacks a hidden block of data and runs it gets 25 points. Code that downloads a program and starts it gets 20.
+- Programs, scripts and archives in the package are checked like files in any other archive.
+- The Aegis points and the points for packed data are taken back only when all of this is true: the starter is one that PyInstaller 6.22.3 brings along, compared by fingerprint without its icon, version details and time stamps; every part of the package was read; no other data lies in or behind it; and nothing in it was rated 12 to 22, or 45 and more. A part rated 23 to 44 counts by itself, and the starter does not raise the total to High. Starters of other PyInstaller versions are not on the list yet, so their points stay.
+- Code encrypted with PyArmor, modules that can't be read, and data that the package doesn't list are named in the result, and the file is never remembered as clean.
+- Ellis's own setups up to 1.6.1 were made this way and hold Ellis's detection patterns. They are recognised by the SHA-256 published on GitHub.
+
+**More small files in a ZIP.** Files up to 256 KB with a harmless name no longer use up the limit of 400 files; they have one of 2,000. Tcl, which comes with Python's window toolkit, has over 800 of them.
+
 ## 2026-12-26.1
 
 **A first start is not a change.** Ellis checks that a file did not change between reading it and asking for its signature. On Windows it also compares the file's change number, which a program cannot put back. But Windows raises that number itself when a program starts for the first time. Ellis then said "this file changed while it was being checked", added 8 points and left the signature out.

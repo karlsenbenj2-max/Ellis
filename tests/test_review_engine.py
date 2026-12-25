@@ -512,7 +512,7 @@ class Gaps(Folder):
         p = os.path.join(self.d, 'app.zip')
         with zipfile.ZipFile(p, 'w') as z:
             z.writestr('App/App.exe', big)
-            for i in range(500):
+            for i in range(2100):                       # (small files have a limit of 2,000)
                 z.writestr(f'App/res/f{i}.json', '{"a":%d}' % i)
         r = scan(p)
         self.assertTrue(r['incomplete'])

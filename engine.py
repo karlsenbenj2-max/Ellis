@@ -11,6 +11,7 @@ import collections, itertools, ipaddress, subprocess, datetime, tempfile, thread
 from concurrent.futures import ThreadPoolExecutor
 import elevate as V
 import diskimage
+import pypack
 import seal
 IS_WINDOWS = os.name == 'nt'
 try:
@@ -1622,7 +1623,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-26.1'          # bump whenever detection rules change
+RULES_REV = '2026-12-26.2'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4553,10 +4554,17 @@ def analyze_zip(r, src, name, ctx, depth):
             unopened.append((zi.filename, e.__class__.__name__))
     todo.sort(key=lambda zi: (ext_of(zi.filename) not in DANGEROUS and zi.filename not in really,
                               ext_of(zi.filename) not in INTERESTING_EXT - SCRIPT_MORE))
+    over = 0
     for k, zi in enumerate(todo):
-        if k >= 400 or ctx_expired(ctx):
-            incomplete(r, f'{len(todo) - k:,} of {len(todo):,} files inside were not opened ' + ('(limit of 400)' if k >= 400 else '(time/size limit)'))
+        if ctx_expired(ctx):
+            incomplete(r, f'{len(todo) - k + over:,} of {len(todo):,} files inside were not opened (time/size limit)')
+            over = 0
             break
+        # Small files with a harmless name take next to no time, and some programs bring hundreds (the time zones of
+        # Tcl, which comes with Python's own window toolkit), so they have a limit of their own.
+        if k >= 400 and (k >= 2000 or zi.file_size > 256 * KB or zi.filename in really or ext_of(zi.filename) in INTERESTING_EXT):
+            over += 1
+            continue
         mname = zi.filename.rstrip('/')
         try:
             with zf.open(zi) as fh:
@@ -4583,6 +4591,8 @@ def analyze_zip(r, src, name, ctx, depth):
             finalize(sub)
             subs.append(sub)
         members.append(worst_of(subs))
+    if over:
+        incomplete(r, f'{over:,} of {len(todo):,} files inside were not opened (limit of 400)')
     if unopened:
         # Said once, however many files it covers: "not checked" is a gap to report, not evidence that adds up. A
         # pack of pictures in a packing Ellis cannot undo is not a risk; programs nobody could check are.
@@ -5239,6 +5249,207 @@ def dotnet_bundle_members(r, data, files, ctx, depth):
     merge_members(r, members)
 
 
+# What compiled Python code calls, by name. A name that is looked up while the program runs stands among its texts instead.
+_PY_RUN = {'exec', 'eval', 'FunctionType', 'exec_module'}
+_PY_UNDO = {'b64decode', 'b85decode', 'a85decode', 'b32decode', 'unhexlify', 'fromhex', 'decompress', 'decrypt', 'loads'}
+_PY_FETCH = {'urlopen', 'urlretrieve', 'requests', 'httpx', 'URLDownloadToFileW', 'URLDownloadToFileA'}
+_PY_START = {'startfile', 'Popen', 'system', 'check_call', 'check_output', 'CreateProcessW', 'CreateProcessA', 'ShellExecuteW',
+             'ShellExecuteA', 'ShellExecuteExW', 'WinExec'}
+_PY_PROG = re.compile(r'https?://[^\s"\'<>]{1,300}\.(?:exe|scr|bat|cmd|ps1|vbs|msi|hta|dll)(?:[?#]\S{0,200})?\Z', re.I)
+_PY_LOCKED = re.compile(r'(?:pyarmor_runtime|pytransform)(?:_|\.|\Z)')
+_PY_SEEN = collections.OrderedDict()            # fingerprint of a module's code: what was found in it (speed only)
+
+
+def python_code(raw, version, name, ctx):
+    """What the compiled code of one Python module gives away -> [(points, text, hard)]. Raises pypack.Bad for code that
+    can't be read. Most programs bring the same few hundred modules of Python itself, so these are remembered."""
+    key = (hashlib.sha256(raw).digest(), version, RULES_REV, len(IOCS['strings']), len(IOCS['domains']))
+    known = _PY_SEEN.get(key)
+    if known:
+        return known
+    parts = pypack.read_code(raw, version).parts()
+    sub = new_result(name + '.py')
+    words, packed, prog = set(), False, False
+    for c, texts in parts:
+        words.update(c.names)
+        for x in texts:
+            if isinstance(x, str) and len(x) < 24:
+                words.add(x)
+            packed = packed or pypack.is_packed_text(x)
+            prog = prog or isinstance(x, str) and bool(_PY_PROG.match(x))
+    if packed and words & _PY_RUN and words & _PY_UNDO:
+        add(sub, 25, 'unpacks hidden code and runs it')
+    if prog and words & _PY_FETCH and (words & _PY_START or 'subprocess' in words and words & {'run', 'call'}):
+        add(sub, 20, 'downloads a program and starts it')
+    if '__pyarmor__' in words:
+        add(sub, 5, 'its code is encrypted (PyArmor), so it could not be checked')
+        _incomplete(sub, 'its code is encrypted')
+    t = pypack.as_text(parts).lower()
+    for i in range(0, max(1, len(t)), 4 * MB - 8 * KB):
+        analyze_script_text(sub, t[i:i + 4 * MB], ctx=ctx)
+    # (a picture kept in the code as text is everyday; hidden code that is also run was looked for above)
+    found = [x for x in sub['reasons'] if x[1] != 'heavily disguised code (large hidden base64 block)'], sub['incomplete']
+    if not out_of_time(ctx):
+        _PY_SEEN[key] = found
+        while len(_PY_SEEN) > 6000:
+            _PY_SEEN.popitem(last=False)
+    return found
+
+
+# The setups of Ellis up to 1.6.1 were made with PyInstaller. They are full of the very words that Ellis looks for, and they
+# never change any more: {size: SHA-256, as published on GitHub}
+OWN_OLD_SETUPS = {
+    49246509: 'ba75737eee7b3f16f387a4a3d0b491199ec8c839057d138881a32d11d1eceeb9',      # 1.1.0
+    49268938: '8774f86f80854a173a16a45691075e81b54094ead4dd66a3eac3bfdb0a306dc9',      # 1.1.1
+    49271608: 'e18dfca805bb9c49665187f2a9be39dbb11aa340da2c0139c7009cab57ce2360',      # 1.1.2
+    49274759: '191ce1dedc595b5989f3032b4304ce28315fcc259f1629d4777a0145eeed659a',      # 1.1.3
+    49281906: '58589d804c716b53aefcd10f05ef36e7608b48f3cc920d2df4ed5ea51a041f3c',      # 1.2.0
+    49285308: '0edda89487fcd04e5841defe0b4f88c5c7f6f2bb077237ffbf78fb2c28502fc6',      # 1.2.1
+    49286186: '68b01b9db7feb401558e172014f404c896bf29ee98cb69533e84c82ef47873b3',      # 1.2.2
+    50699005: '1a0cde714a80c911e96c6134aefd3db8f2e2846c69f4d1ad5bf55cdd917bea7d',      # 1.3.0
+    50815710: '62a6f9d4749d28a844973f55efc970de09f19075c9034178c6fc30ea23b09326',      # 1.4.0
+    50816534: '3b9f2bd13563a9736f766401002b25d3176f5b897e7088ef214ff08bb6d6fde7',      # 1.4.1
+    50823448: 'd4f6932ca0de1bb6ba61ffa9ef7eaabbdb6932a98fb6e2b2648dfe135a2568fa',      # 1.4.2
+    50828708: '5fbada46dadab8c83b7ad889e427a7f75c8539a13a5e6c3b0586aa2a3cd5dd0c',      # 1.4.3
+    50851369: 'd915252c904082901d0ae33a8ed65aeaa399ee72dde12d79f09a5603d0b32c7e',      # 1.5.0
+    50854734: 'ecde28e3b022581dd689869ef06a716759df35832417457781fc267d54961c28',      # 1.5.1
+    51860668: 'c36d4be822e79401f2823d1d04a145c12a509c844dfd03f7a5b9b2d60795d17b',      # 1.5.2
+    54187092: '45cc9762dd2eb2793b49146392e728eee08a65c3c28bbe2fb4bb51e07e7821a4',      # 1.6.0
+    54065467: '94d17f45f9b611906afea739002f7ac4cb70308b080d1c2b98f88c16e09a7e15',      # 1.6.1
+}
+
+
+def python_package(r, data, lo, hi, ctx, depth):
+    """Looks inside a program that PyInstaller packed: its Python code, and the programs and files that it brings along.
+    -> (finished results, [(start, end)] that was opened). Nothing is unpacked to disk or run."""
+    try:
+        k = pypack.find_package(data, lo, hi)
+    except (pypack.Bad, struct.error):
+        r.setdefault('packed_unread', []).append('the Python program packed in this file could not be opened, so it was not checked')
+        return [], []
+    if not k:
+        return [], []
+    r['details'].setdefault('installer', 'Python program packed with PyInstaller')
+    if len(data) in OWN_OLD_SETUPS and hashlib.sha256(data).hexdigest() == OWN_OLD_SETUPS[len(data)]:
+        r['details']['installer'] = 'an earlier version of Ellis, as published'
+        r['python_read'] = True
+        return [], [(k.start, k.end)]
+    subs, code, files, unread, late = [], [], [], [], 0
+    for e in k.entries:
+        kind, name = e[0], e[1]
+        if kind in 'smM':
+            code.append((name, e, None))
+        elif kind in 'zZ':
+            if e[4] > min(256 * MB, max(0, ctx['budget'])) or depth >= MAX_NEST:
+                unread.append(name)
+                continue
+            try:
+                blob, whole = pypack.content(data, e, e[4] + 1)
+                ctx['budget'] -= len(blob)
+                rows = pypack.modules(blob, k.version)
+            except (pypack.Bad, struct.error):
+                unread.append(name)
+                continue
+            if not whole:
+                unread.append(name)
+            code += [(n, (at, size), blob) for n, at, size in rows]
+        elif kind not in 'od':                  # (options for the starter; names of files in another program)
+            files.append(e)
+    # What everybody uses comes last: should the time run out, it is not the program's own code that was left out.
+    std = sys.stdlib_module_names
+    code.sort(key=lambda c: (c[2] is not None, c[0].split('.')[0] in std))
+    names = {c[0].split('.')[0] for c in code}
+    for n, (name, e, blob) in enumerate(code):
+        if ctx_expired(ctx):
+            late += len(code) - n
+            break
+        try:
+            if blob is None:
+                raw, whole = pypack.content(data, e, pypack.CODE_MAX)
+            else:
+                raw, whole = pypack.unpack(blob[e[0]:e[0] + e[1]], pypack.CODE_MAX)
+            ctx['budget'] -= len(raw)
+            if not raw and whole:               # a folder of modules without code of its own
+                continue
+            found, gap = python_code(raw, k.version, name, ctx) if whole else ([], True)
+        except (pypack.Bad, struct.error):
+            found, gap = [], True
+        if gap:
+            unread.append(name)
+        if found:
+            sub = new_result(r['path'] + '!' + name + '.py', len(raw))
+            sub['name'], sub['kind'], sub['reasons'] = name.rsplit('.', 1)[-1] + '.py', 'script', list(found)
+            finalize(sub)
+            subs.append(sub)
+    if any(_PY_LOCKED.match(n) for n in names) and not any('PyArmor' in t for s in subs for _, t, _ in s['reasons']):
+        unread.append('PyArmor')
+    todo = []
+    for e in files:
+        try:
+            head, _ = pypack.content(data, e, 64) if e[5] else (bytes(data[e[2]:e[2] + min(64, e[3])]), True)
+        except pypack.Bad:
+            unread.append(e[1])
+            continue
+        if ext_of(e[1]) in INTERESTING_EXT or is_program_start(head) or head.startswith((b'PK\x03\x04',) + tuple(s for s, _ in SFX_SIGS)):
+            todo.append(e)
+    for n, e in enumerate(todo):
+        if ctx_expired(ctx) or depth >= MAX_NEST or n >= 300:
+            late += len(todo) - n
+            break
+        try:
+            blob, whole = pypack.content(data, e, 64 * MB)
+        except pypack.Bad:
+            unread.append(e[1])
+            continue
+        ctx['budget'] -= len(blob)
+        size = len(blob) if whole else max(e[4], len(blob) + 1)
+        sub = new_result(r['path'] + '!' + e[1], size)
+        sub['name'] = os.path.basename(e[1].replace('\\', '/'))
+        if whole:
+            listed_hash(sub, blob)
+        try:
+            analyze_blob(sub, sub['name'], blob, ctx, depth + 1, size=size)
+        except Exception as x:
+            sub['error'] = str(x)[:100]
+        finalize(sub)
+        subs.append(sub)
+    if late:
+        incomplete(r, f'{late:,} Python modules or files packed in this program were not checked (time/size limit)')
+    if unread:
+        r.setdefault('packed_unread', []).append(
+            f'{len(unread):,} of {len(k.entries) + len(code):,} parts of this Python program could not be read ("{unread[0][:60]}")')
+    # The list has to name everything there is: what lies between the files was put there by something else.
+    gaps = [(a, b) for a, b in _gaps([(e[2], e[2] + e[3]) for e in k.entries] + [(k.list_at, k.end)], k.start, k.end)
+            if b - a > 64 and not _blank(data, a, b)]
+    if gaps:
+        incomplete(r, f"{human(sum(b - a for a, b in gaps))} of data in this Python program is not in its own list of files, so it was not checked")
+    r['python_read'] = not (late or unread or gaps)
+    return subs, [(k.start, k.end)]
+
+
+def _only_a_starter(r, data, subs, ranges, end):
+    """A program that PyInstaller packed is a starter, the same in thousands of programs, with a package behind it. When
+    the starter is PyInstaller's own, byte for byte, everything behind it was read, and nothing in there looks like
+    harm, then what the starter looks like says nothing about this program: the points for that are taken back. The same
+    when a part of it is Suspicious: that speaks for itself, and the starter must not make it High."""
+    if not r.pop('python_read', False) or r['incomplete'] or r.get('packed_unread') or len(ranges) != 1 or ranges[0][0] - end > 512:
+        return
+    worst = max((m['score'] for m in subs), default=0)
+    if not (worst < 12 or 23 <= worst < 45) or any(m['incomplete'] or m['error'] or m['known_malware'] or m['bomb'] for m in subs):
+        return
+    tail = len(data) - ranges[0][1]
+    pe = struct.unpack_from('<I', data, 0x3c)[0] + 24
+    at, size = struct.unpack_from('<II', data, pe + (112 if data[pe:pe + 2] == b'\x0b\x02' else 96) + 32)
+    if tail and not (size and 0 <= at - ranges[0][1] <= 8 and at + size == len(data) and not cert_table_extra(data, at, size)):
+        return
+    which = pypack.STARTERS.get(pypack.starter_id(data))
+    if not which:
+        return
+    r['reasons'] = [x for x in r['reasons'] if x[2] or not x[1].startswith(('Aegis model: ', 'carries '))]
+    if 'Aegis' in r['details']:
+        r['details']['Aegis'] += f' (not counted: that is about the starter, which is PyInstaller\'s own ({which}); what it starts was checked)'
+
+
 def _archive_end(data, i, kind, end):
     """Where the archive that starts at i ends (`end` when its start doesn't say), or 0 if it isn't really one."""
     h = bytes(data[i:min(i + 4 * KB, end)])
@@ -5433,7 +5644,14 @@ def installer_payloads(r, data, kind, ctx, depth, truncated):
             incomplete(r, f"{human(left)} of data in this app is not in the app's own list of files, so it was not checked")
     elif kind == 'pe':
         if end and len(data) > end:
-            subs, ranges = open_glued(r, data, end, len(data), ctx, depth)
+            subs, ranges = python_package(r, data, end, len(data), ctx, depth)
+            if ranges:
+                _only_a_starter(r, data, subs, ranges, end)
+                for a, b in _gaps(ranges, end, len(data)):
+                    more, opened = open_glued(r, data, a, b, ctx, depth) if b - a > 64 else ([], [])
+                    subs, ranges = subs + more, ranges + opened
+            else:
+                subs, ranges = open_glued(r, data, end, len(data), ctx, depth)
             left = sum(b - a for a, b in _gaps(ranges, end, len(data))
                        if b - a > 4096 and entropy(sample(data, a, b - a)) > 7.6)
             if left > 1 * MB:                               # finalize() says so, unless a signature vouches for the file
