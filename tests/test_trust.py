@@ -210,6 +210,76 @@ class SameFileThroughout(unittest.TestCase):
         self.assertIn('changed while it was being checked', ' '.join(t for _, t, _ in r['reasons']))
         self.assertIsNone(E.cache_get(p, os.stat(p), 'v'))
 
+    def touch(self, p):
+        """Moves the change number and nothing else."""
+        before, st = E.file_usn(p), os.stat(p)
+        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + 10 ** 9))
+        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+        self.assertNotEqual(E.file_usn(p), before)
+        self.assertEqual(E._stat_key(os.stat(p)), E._stat_key(st))
+
+    def touched(self, name, change, text=b'Write-Output "hello"\r\n'):
+        """Scans a signed file; `change` is run once, between reading it and asking for its signature."""
+        d = _env.work_dir('touched')
+        p = write(os.path.join(d, name), text)
+        if not E.file_usn(p):
+            self.skipTest('this drive has no change numbers')
+        asked = []
+
+        def answer(paths):
+            asked.append(paths)
+            if len(asked) == 1:
+                change(p)
+            return {x: ('Valid', 'Good Software Ltd', 'Authenticode', 'r') for x in paths}
+        with mock.patch.object(E, 'check_signatures', answer):
+            return list(E.scan_files([p], SETTINGS))[0], asked, p
+
+    def test_a_first_start_does_not_count_as_a_change(self):
+        """Windows raises the change number of every program that starts for the first time. Ellis then said that the
+        file had changed and left its signature out: Roblox Studio, signed, was told as High."""
+        r, asked, p = self.touched('tool.ps1', self.touch)
+        self.assertNotIn('changed while', ' '.join(t for _, t, _ in r['reasons']))
+        self.assertTrue(r['signed_valid'])
+        self.assertFalse(r.get('incomplete'))
+        self.assertEqual(asked, [[p], [p]])                         # the first answer is not trusted
+        self.assertIsNotNone(E.cache_get(p, os.stat(p), 'v'))
+
+    def test_a_file_that_keeps_changing_or_reads_differently_counts_as_changed(self):
+        def rewrite(p):
+            st = os.stat(p)
+            write(p, b'Write-Output "other"\r\n')
+            os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+        def longer(p):
+            write(p, b'Write-Output "hello"\r\n# more\r\n')
+        for change in (rewrite, longer):
+            with self.subTest(change.__name__):
+                r, asked, p = self.touched(change.__name__ + '.ps1', change)
+                self.assertIn('changed while it was being checked', ' '.join(t for _, t, _ in r['reasons']))
+                self.assertFalse(r['signed_valid'])
+        touch, real, n = self.touch, E.analyze_file, []
+
+        def analyze(p, ctx=None):
+            r = real(p, ctx)
+            n.append(p)
+            touch(p)
+            return r
+        with mock.patch.object(E, 'analyze_file', analyze):         # touched at every reading: told, and no endless loop
+            r, asked, p = self.touched('busy.ps1', touch)
+        self.assertEqual(len(n), 2)
+        self.assertFalse(r['signed_valid'])
+
+        def other(p, ctx=None):                                     # the second reading finds less: the first one stays
+            r = real(p, ctx)
+            n.append(p)
+            if len(n) == 3:
+                E.add(r, 30, 'only the first reading saw this')
+            return r
+        with mock.patch.object(E, 'analyze_file', other):
+            r, asked, p = self.touched('less.ps1', touch)
+        self.assertIn('only the first reading saw this', ' '.join(t for _, t, _ in r['reasons']))
+        self.assertIn('changed while', ' '.join(t for _, t, _ in r['reasons']))
+
     def test_unchanged_file_keeps_its_signature_and_is_remembered(self):
         d = _env.work_dir('same')
         p = write(os.path.join(d, 'job.ps1'), b'Write-Output "hello"\r\n')

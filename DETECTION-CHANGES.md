@@ -4,6 +4,13 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-26.1
+
+**A first start is not a change.** Ellis checks that a file did not change between reading it and asking for its signature. On Windows it also compares the file's change number, which a program cannot put back. But Windows raises that number itself when a program starts for the first time. Ellis then said "this file changed while it was being checked", added 8 points and left the signature out.
+
+- When nothing but that number moved, Ellis now reads and rates the file once more from the start, and asks for the signature again. Only when both readings found the same content for the same reasons, and nothing moved since, does the signature count.
+- In every other case the file still counts as changed, and what the first reading found stays.
+
 ## 2026-12-25.1
 
 **Code is rated when it runs, wherever it came from.** Ellis saw the command line of a program, but not the code that a command gets from a file, a variable or the internet after it has started.

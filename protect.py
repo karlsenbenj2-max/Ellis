@@ -2188,9 +2188,10 @@ class Monitor(threading.Thread):
     listed = waiting = None                 # made on first use, by the first of several threads
     _first = threading.Lock()
 
-    def say(self, level, title, detail='', path='', result=None, what='', kind=''):
+    def say(self, level, title, detail='', path='', result=None, what='', kind='', once=None):
         """what: the command it is about. The same tool with another command is another finding. kind: S.command_kind of a
-        command Ellis found no harm in but cannot judge: listed once a day, notified about once."""
+        command Ellis found no harm in but cannot judge: listed once a day, notified about once. once: the file it is about, by
+        its content and rating: listed every time, notified about once a day."""
         many, key = False, SG.event_key(level, title, path)
         if kind or level in ('medium', 'high', 'critical'):
             with self._first:
@@ -2209,6 +2210,8 @@ class Monitor(threading.Thread):
         if level in ('medium', 'high', 'critical'):
             history_add(level, title, detail, path, 'real-time')
         if not self.settings.get('notify') or level not in ('medium', 'high', 'critical'):
+            return
+        if once and self.listed.seen((*key, once)):
             return
         if not many and not kind:
             toast(f'Ellis: {level.upper()} risk', title, urgent=level == 'critical')
@@ -2492,7 +2495,10 @@ class Monitor(threading.Thread):
             ok, info = quarantine(path, r)
             r['_quarantined'] = bool(ok)
             msg += ' - QUARANTINED automatically' if ok else f' - could not quarantine: {info}'
-        self.say(r['level'], msg, E.report(r), path, r)
+        # A program that is merely Suspicious is one that somebody uses every day, more often than not. Gatekeeper rates it at
+        # every start, and the same words each time only teach people to click warnings away.
+        once = (r['sha256'], r['score']) if r['level'] == 'medium' and r['sha256'] and not r['known_malware'] else None
+        self.say(r['level'], msg, E.report(r), path, r, once=once)
         for about in (('file', path.lower()), ('file', path.lower(), r.get('sha256'))):
             self.note_said(about, {x[1] for x in r.get('reasons', ()) if x[0] > 0}, r['level'])
         return r

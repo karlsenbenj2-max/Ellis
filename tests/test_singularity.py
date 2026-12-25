@@ -48,6 +48,38 @@ class BreakerTest(unittest.TestCase):
         self.assertFalse(b.record('files', False))
 
 
+class SameProgramAgain(unittest.TestCase):
+    def test_a_suspicious_program_that_is_used_every_day_pops_up_once_a_day(self):
+        """Gatekeeper rates a program at every start. The same unchanged tool gave a notification each time."""
+        import engine as E
+        import protect as P
+        c, shown, logged, kept = Clock(), [], [], []
+        c.t = 1000.0
+        m = P.Monitor(dict(P.DEFAULTS, notify=True), lambda e: None)
+        m.dedup = SG.Dedup(c)
+
+        def start(sha='a' * 64, score=35, level='medium', name='tool.exe', known=False):
+            c.t += SG.DEDUP_WINDOW + 1
+            r = E.new_result('C:\\t\\' + name, 10)
+            r.update(name=name, sha256=sha, score=score, level=level, verdict='Suspicious', known_malware=known)
+            n = len(shown)
+            with mock.patch.object(E, 'scan_files', lambda *a, **k: [r]), mock.patch.object(P, 'should_auto_quarantine', lambda *a: False), \
+                    mock.patch.object(P, 'toast', lambda *a, **k: shown.append(a) or True), \
+                    mock.patch.object(P, 'log_event', lambda *a: logged.append(a)), mock.patch.object(P, 'history_add', lambda *a: kept.append(a)):
+                m.scan_one(r['path'], f'Program started (PID {int(c.t)})')
+            return len(shown) - n
+        self.assertEqual([start() for _ in range(6)], [1, 0, 0, 0, 0, 0])
+        self.assertEqual((len(logged), len(kept)), (6, 6))          # the Event log and the history have every start
+        self.assertEqual(start(sha='b' * 64), 1)                    # another program at the same place
+        self.assertEqual(start(score=44), 1)                        # rated worse than before
+        self.assertEqual(start(name='other.exe'), 1)
+        self.assertEqual([start(level='high', score=60) for _ in range(3)], [1, 1, 1])
+        self.assertEqual([start(known=True, name='bad.exe') for _ in range(2)], [1, 1])
+        self.assertEqual([start(sha='', name='unread.exe') for _ in range(2)], [1, 1])
+        c.t += 86400
+        self.assertEqual(start(), 1)
+
+
 class DedupTest(unittest.TestCase):
     def test_same_finding_once(self):
         c = Clock()

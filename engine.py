@@ -1622,7 +1622,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-25.1'          # bump whenever detection rules change
+RULES_REV = '2026-12-26.1'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -7449,6 +7449,30 @@ def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40
             r['known_malware'] = True
             add(r, 90, 'Microsoft Defender identifies it as ' + ', '.join(names), True)
 
+    def unchanged(path, key):
+        try:
+            return _cache_key(os.stat(path), path) == key
+        except OSError:
+            return False
+
+    def only_touched(r, key):
+        """Windows raises a file's change number when a program is started for the first time, though nothing in the file
+        changes (it notes the signature it saw beside it). So when nothing but that number moved, the file is read once
+        more, from the start. The new key, when that gives the same content for the same reasons, or None: then it counts
+        as changed, and what the first reading found stays."""
+        p = r['path']
+        try:
+            now = _cache_key(os.stat(p), p)
+            if now[:4] != key[:4] or not r['sha256'] or r.get('incomplete') or cancel and cancel.is_set():
+                return None
+            ctx = new_ctx()
+            ctx['cancel'], ctx['aegis'] = cancel, bool(settings.get('aegis', True))
+            x = analyze_file(p, ctx)
+        except Exception:
+            return None
+        same = not x['error'] and x['sha256'] == r['sha256'] and sorted(x['reasons']) == sorted(r['reasons'])
+        return now if same and not x.get('incomplete') else None
+
     def flush(items):
         fresh = [r for r in items if not r.get('_cached')]
         sig_paths = [r['path'] for r in fresh if signature_wanted(r)]
@@ -7467,12 +7491,14 @@ def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40
             # the same, unchanged file: otherwise a harmful file could be read, then replaced with a signed one before
             # the signature check, and the two answers merged. The key was taken before the file was read.
             k0 = keys.pop(r['path'], None)
-            same = True
-            if k0 is not None and not r['error'] and r['kind'] != 'cloud':
-                try:
-                    same = _cache_key(os.stat(r['path']), r['path']) == k0
-                except OSError:
-                    same = False
+            same = k0 is None or bool(r['error']) or r['kind'] == 'cloud' or unchanged(r['path'], k0)
+            if not same:
+                k1 = only_touched(r, k0)
+                if k1:                          # asked again: the first answer may be about something else
+                    if r['path'] in sigs:
+                        sigs.update(check_signatures([r['path']]))
+                    same = unchanged(r['path'], k1)
+                    k0 = k1 if same else k0
             if not same:
                 incomplete(r, 'this file changed while it was being checked - scan it again')
             elif r['path'] in sigs and signature_counts(r, sigs[r['path']]):
