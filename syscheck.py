@@ -245,6 +245,9 @@ _ONLY_READ = _BUILT_IN | frozenset(
     'get-help compress-archive expand-archive start-bitstransfer invoke-webrequest iwr invoke-restmethod irm '
     'git gh svn hg curl wget bitsadmin tar 7z zip unzip scp sftp rsync grep egrep fgrep rg sed awk head tail wc touch chmod stat file '
     'sha256sum md5sum cmp patch jq code notepad++ vim nvim nano eslint prettier tsc black ruff flake8 mypy pylint npm npx pnpm yarn'.split())
+# PowerShell's own commands that run the file they are given
+_STARTERS = frozenset('start-process saps start invoke-item ii start-job sajb start-threadjob register-scheduledjob invoke-command icm import-module ipmo '
+                      'using set-alias sal new-alias nal invoke-pester invoke-build invoke-expression'.split())
 _READ_CALL = re.compile(r'[.:](?:(?:read|write|append|copy|move)\w*|open(?:read|text|write)|exists|delete|parsefile|getlastwrite\w*)\s*\(', re.I)
 _JOINS = re.compile(r'(?:\bjoin-path\s+(?:-path\s+)?|\[(?:system\.)?io\.path\]::combine\(\s*)("[^"]*"|\'[^\']*\'|[^\s"\'(),;]+)'
                     r'(?:\s+(?:-childpath\s+)?|\s*,\s*)("[^"]*"|\'[^\']*\'|[^\s"\'(),;]+)', re.I)
@@ -353,7 +356,9 @@ class _Line:
         self.env = dict(_usual(_USUAL) if env is None else env, cd=cwd, pwd=cwd, __cd__=cwd + '\\')
         self.where = (cwd,)                             # the folders the line is in and was in, the last one first
         self.read, self.used, self.guesses, self.held, self.loop = set(), set(), set(), [], ''
-        self.first = set()                              # names that stand where a command does
+        # A name counts when the shell itself runs it (it stands where a command does, or is given to one of _STARTERS) or when a
+        # runtime is given it as its script. What another program does with the names it is given is that program's own line.
+        self.maybe, self.sure, self.called, self.whole, self.ran = [], False, False, None, []
         self.steps = 0                                  # commands so far: one of them can make the folder that a later one runs from
         shell = self.stem in ('cmd', 'powershell', 'pwsh')
         self.fed = 'ps1' if shell and _RUNS_TEXT.search(cmd) else None      # what it reads can then be the code
@@ -367,16 +372,42 @@ class _Line:
             as_ = self.program(self.stem, args[:args.index('<')] if '<' in args else args, 0)
             if as_ and '<' in args[:-1]:
                 self.note(args[args.index('<') + 1], as_)
-        if self.held:                                   # names put into a variable: what is done with that decides
-            read, used = (set(_LOOP_VAR.findall(' '.join(x).lower())) for x in (self.read, self.used))
-            for var, words, where in self.held:
-                if not {*_LOOP_VAR.findall(var.lower())} & (read - used):
-                    self.names += [(w, where, self.fed, (), 0) for w in words]
+        self.variables()
         if self.stem in _RUN_AS and '"' not in rest:    # a path with blanks, where Windows' record of the line lost the quotes
             for m in islice(_FILE_ARG.finditer(rest), 64):
                 first = m.group().split(None, 1)
                 if len(first) > 1 and (first[0] not in self.read or first[0] in self.used):
                     self.note(m.group())
+
+    def variables(self):
+        """The names that were put into a variable, or handed on: they count when the variable is run."""
+        if not self.held and not self.maybe:
+            return
+        of = lambda words: {x or y for x, y in _LOOP_VAR.findall(' '.join(words).lower())} - {'env', 'pwd'}
+        first = {}                                      # (a runtime runs one script: what comes after it is only given to that)
+        for word, _, _, _, group in self.names:
+            if word is not self.whole:
+                first.setdefault(group or len(first) + 1j, word)
+        ran, put = of([*first.values(), *self.ran]), [(of([var]), words, where) for var, words, where in self.held]
+        for _ in range(3):                              # $b = $a; & $b
+            for var, words, _ in put:
+                if var & ran:
+                    ran |= of(words)
+        known = set().union(*(var for var, _, _ in put))
+        other = bool(ran - known)                       # & $_, or something that is not on the line
+        read, used = of(self.read), of(self.used)
+        for var, words, where in put:
+            if var & ran or other and not var & (read - used) or self.fed and not var & (read - used):
+                self.names += [(w, where, self.fed, (), 0) for w in words]
+        if other:
+            self.names += [(w, where, None, (), 0) for w, where in self.maybe]
+
+    def given(self, word):
+        """A name that a command is given."""
+        if self.sure or self.fed:
+            self.note(word)
+        else:
+            self.maybe.append((word, self.where))
 
     def note(self, word, as_=None, tries=(), group=0):
         self.names.append((word, self.where, as_ or self.fed, tries, group))
@@ -404,6 +435,7 @@ class _Line:
             elif text[-1] == '"':
                 text = text[1:-1]
                 self.note(text)
+                self.whole = text
         self.shell(text, False, 0)
 
     def shell(self, text, ps, deep):
@@ -419,9 +451,9 @@ class _Line:
         tokens = (_PS_WORDS if ps else _CMD_WORDS).findall(re.sub(r'\d?>&\d', ' ', text))
         if len(tokens) > 1600:                          # nobody writes that. Of the middle only what looks like a script
             for w in dict.fromkeys(_NAMED.findall(' '.join(w for w, _ in tokens[800:-800]))):
-                self.note(w)
+                self.given(w)
             del tokens[800:-800]
-        words, given, piped, to, last = [], [], [], '', ''
+        words, given, piped, to, last, called = [], [], [], '', '', False
         for w, mark in (*tokens, ('', '\n')):
             if w:
                 if to == '>':
@@ -433,13 +465,15 @@ class _Line:
                 to = mark
             else:
                 to = ''
+                self.called = called
                 as_ = self.command(words, ps, deep) if words else None
+                called = mark == '&'
                 if as_:                                 # type a.txt | cmd, and cmd < a.txt
                     for x in piped + given:
                         self.note(self.plain(x, ps), as_)
                 if as_ or mark not in '|()' or not words and last == '|':
                     piped = []
-                piped += words
+                piped += words if mark in '|()' else []         # (a & b: a gives b nothing)
                 words, given = [], []
             last = mark
 
@@ -458,7 +492,7 @@ class _Line:
         if ps and raw[0][0] == '$' and (var or raw[1:2] and raw[1][0] in '+='):         # $a = 'b.ps1'
             loop, value = (var[1], var[2]) if var else (raw[0], raw[1].lstrip('+='))
             raw = [value] * bool(value) + raw[1 if var else 2:]
-            if not raw or raw[0][0] not in '"\'':
+            if not raw or raw[0][0] not in '"\'$':                                       # (what a command returns is not known here)
                 loop = ''
         elif ps and raw[0][0] == '$' and raw[1:2] == ['in']:                            # foreach ($a in 'b.ps1', 'c.ps1')
             loop, raw = raw[0], raw[2:]
@@ -468,9 +502,12 @@ class _Line:
             return None
         if ps:
             raw = _not_compared(raw)
-        words = [self.plain(w, ps) for w in raw]
+        words, sure = [self.plain(w, ps) for w in raw], self.sure
         if loop:
             self.held.append((loop, words, self.where))
+        elif ps and raw[0][0] in '"\'' and not self.called:                              # 'a.ps1', 'b.ps1' | ... is only a text
+            for w in words:
+                self.given(w)
         else:
             words = self.start_of(words, raw)
             if not words:
@@ -478,8 +515,6 @@ class _Line:
             first, args, verb = words[0], words[1:], _stem(words[0])
             script = E.ext_of(first) in _TEXT_EXT       # type.bat, python.cmd: a file, not the command of that name
             if script:
-                if not (ps and raw[0][0] in '"\''):      # (in quotes it is only a text for PowerShell)
-                    self.first.add(first)
                 self.note(first)
                 verb = verb if runs_files(verb) else first.lower()
             elif not ps and (m := _GLUED_VERB.match(first)):                            # cd.. and del/q
@@ -505,16 +540,19 @@ class _Line:
                 return self.program(verb, args, deep + 1)
             self.used.update(words)
             if not ps or re.search(r'[\\/]', first):    # (PowerShell runs nothing out of its folder without .\)
-                self.first.add(first)
                 self.note(first, tries=_TRIES['powershell' if ps else 'cmd'])
+            if ps and '$' in first and (self.called or raw[0] == '.'):                    # & $f
+                self.ran.append(first)
+            self.sure = sure or verb in _STARTERS
             for w in args:
-                self.note(w)
+                self.given(w)
         for w in raw if deep < 3 else ():               # (not in a value: a blank there belongs to a folder)
             w = _QUOTED.sub(lambda m: m[1] or m[2] or '', w) if ps else w.replace('"', '')
             if _VARS.fullmatch(w):                      # set x=call a.bat& !x!
                 w = self.fill(w)
             if _SPLITS.search(w):
                 self.shell(w, ps, deep + 1)
+        self.sure = sure
         return None
 
     def start_of(self, words, raw):
@@ -599,11 +637,7 @@ class _Line:
         code = ' '.join(args[i:])
         if code in ('', '-'):
             return None if coded else 'ps1'
-        held, names = len(self.held), len(self.names)
         self.shell(code, True, deep)
-        if not _PS_RUNS.search(code):                   # only what stands where a command does
-            del self.held[held:]
-            self.names[names:] = [x for x in self.names[names:] if x[0] in self.first]
         return None
 
     def runtime(self, stem, args):
@@ -660,12 +694,6 @@ class _Line:
         return None if script else as_
 
 
-# What PowerShell code needs to run a file that it names (iex, & and . before a name, Start-Process, a runtime, ...). Without any of
-# it the names in it are only read, listed or compared. (Code that runs is in Windows' record, too, and a runtime is a program.)
-_PS_RUNS = re.compile(r"""(?:^|[\s;{}(|=,"'])(?:&(?!&)|\.[\s"'$({])|(?<![\w.$-])(?:i~~ex|in~~voke-\w+|start-\w+|saps|start|ii|icm|icim|iwmi|sajb|sal|nal|set-alias|new-alias|import-module|ipmo|using|scriptb~~lock|add-type|
-    register-\w+|new-object|cmd|powershell|pwsh|python\w*|pyw?|node|deno|bun|npm|npx|uvx?|ruby|perl|php|java\w*|lua\w*|wscript|cscript|mshta|bash|wsl|
-    rundll32|regsvr32|msiexec|msbuild|dotnet|pypy\w*|autoit\w*|autohotkey\w*|electron|forfiles|schtasks|wmic|conhost|explorer)(?:\.exe)?(?![\w-])|\.\s*(?:in~~voke\w*|start|run|shellex~~ecute|create|exec\w*|load\w*)\s*\(|
-    \]\s*::\s*(?:start|create|load\w*)""".replace('~~', '').replace('\n    ', ''), re.I)
 _COMPARES = re.compile(r'-(?:[ci]?(?:not)?(?:like|match|contains|in)|[ci]?(?:eq|ne|replace|split)|filter|include|exclude|pattern)', re.I)
 
 
