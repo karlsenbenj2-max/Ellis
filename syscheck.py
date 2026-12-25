@@ -247,7 +247,7 @@ _ONLY_READ = _BUILT_IN | frozenset(
     'sha256sum md5sum cmp patch jq code notepad++ vim nvim nano eslint prettier tsc black ruff flake8 mypy pylint npm npx pnpm yarn'.split())
 # PowerShell's own commands that run the file they are given
 _STARTERS = frozenset('start-process saps start invoke-item ii start-job sajb start-threadjob register-scheduledjob invoke-command icm import-module ipmo '
-                      'using set-alias sal new-alias nal invoke-pester invoke-build invoke-expression'.split())
+                      'using set-alias sal new-alias nal invoke-pester invoke-build'.split())
 _READ_CALL = re.compile(r'[.:](?:(?:read|write|append|copy|move)\w*|open(?:read|text|write)|exists|delete|parsefile|getlastwrite\w*)\s*\(', re.I)
 _JOINS = re.compile(r'(?:\bjoin-path\s+(?:-path\s+)?|\[(?:system\.)?io\.path\]::combine\(\s*)("[^"]*"|\'[^\']*\'|[^\s"\'(),;]+)'
                     r'(?:\s+(?:-childpath\s+)?|\s*,\s*)("[^"]*"|\'[^\']*\'|[^\s"\'(),;]+)', re.I)
@@ -359,6 +359,7 @@ class _Line:
         # A name counts when the shell itself runs it (it stands where a command does, or is given to one of _STARTERS) or when a
         # runtime is given it as its script. What another program does with the names it is given is that program's own line.
         self.maybe, self.sure, self.called, self.whole, self.ran = [], False, False, None, []
+        self.text, self.said = None, []                 # inside a quoted text: the variable it is put into, or ''; the names in such texts
         self.steps = 0                                  # commands so far: one of them can make the folder that a later one runs from
         shell = self.stem in ('cmd', 'powershell', 'pwsh')
         self.fed = 'ps1' if shell and _RUNS_TEXT.search(cmd) else None      # what it reads can then be the code
@@ -381,26 +382,27 @@ class _Line:
 
     def variables(self):
         """The names that were put into a variable, or handed on: they count when the variable is run."""
-        if not self.held and not self.maybe:
+        if not self.held and not self.maybe and not self.said:
             return
         of = lambda words: {x or y for x, y in _LOOP_VAR.findall(' '.join(words).lower())} - {'env', 'pwd'}
         first = {}                                      # (a runtime runs one script: what comes after it is only given to that)
         for word, _, _, _, group in self.names:
             if word is not self.whole:
                 first.setdefault(group or len(first) + 1j, word)
-        ran, put = of([*first.values(), *self.ran]), [(of([var]), words, where) for var, words, where in self.held]
+        ran, put = of([*first.values(), *self.ran]), [(of([var]), words, where, fed) for var, words, where, fed in self.held]
         for _ in range(3):                              # $b = $a; & $b
-            for var, words, _ in put:
-                if var & ran:
-                    ran |= of(words)
-        known = set().union(*(var for var, _, _ in put))
+            for var, words, _, _ in put:
+                if var & ran:                           # (not the variables in a whole script that is kept in one)
+                    ran |= of(w for w in words if not _SPLITS.search(w))
+        known = set().union(*(var for var, *_ in put))
         other = bool(ran - known)                       # & $_, or something that is not on the line
         read, used = of(self.read), of(self.used)
-        for var, words, where in put:
-            if var & ran or other and not var & (read - used) or self.fed and not var & (read - used):
-                self.names += [(w, where, self.fed, (), 0) for w in words]
+        for var, words, where, fed in put:
+            if var & ran or (other or fed) and not var & (read - used):
+                self.names += [(w, where, fed, (), 0) for w in words]
         if other:
             self.names += [(w, where, None, (), 0) for w, where in self.maybe]
+        self.names += [name for var, name in self.said if of([var]) & ran]                  # $c = 'call a.bat'; cmd /c $c
 
     def given(self, word):
         """A name that a command is given."""
@@ -410,10 +412,16 @@ class _Line:
             self.maybe.append((word, self.where))
 
     def note(self, word, as_=None, tries=(), group=0):
-        self.names.append((word, self.where, as_ or self.fed, tries, group))
+        name = (word, self.where, as_ or self.fed, tries, group)
+        if self.text is None:
+            self.names.append(name)
+        else:
+            self.said.append((self.text, name))
 
-    def fill(self, word, early=False):
+    def fill(self, word, early=False, ps=True):
         def value(m):
+            if not ps and (m[5] or m[6] or m[7]):       # $env:x means nothing to cmd: PowerShell fills that in later
+                return m[0]
             v = self.env.get((m[1] or not early and (m[3] or m[5] or m[6] or m[7]) or '').lower())
             if v is None or len(v) > self.room:         # (a line can name a long variable ten thousand times)
                 return m[0]
@@ -480,7 +488,7 @@ class _Line:
     def plain(self, word, ps):
         if '"' in word or ps and "'" in word:
             word = _QUOTED.sub(lambda m: m[1] or m[2] or '', word) if ps else word.replace('"', '')
-        return self.fill(word).replace('\1', ' ')
+        return self.fill(word, ps=ps).replace('\1', ' ')
 
     def command(self, raw, ps, deep):
         """One command. Returns what it takes its input for when that is code (a cmd without /c), else None."""
@@ -504,7 +512,7 @@ class _Line:
             raw = _not_compared(raw)
         words, sure = [self.plain(w, ps) for w in raw], self.sure
         if loop:
-            self.held.append((loop, words, self.where))
+            self.held.append((loop, words, self.where, self.fed))
         elif ps and raw[0][0] in '"\'' and not self.called:                              # 'a.ps1', 'b.ps1' | ... is only a text
             for w in words:
                 self.given(w)
@@ -538,7 +546,8 @@ class _Line:
                 return None
             if verb in _RUN_AS or _RUNTIMES.match(verb):
                 return self.program(verb, args, deep + 1)
-            self.used.update(words)
+            if self.text is None:
+                self.used.update(words)
             if not ps or re.search(r'[\\/]', first):    # (PowerShell runs nothing out of its folder without .\)
                 self.note(first, tries=_TRIES['powershell' if ps else 'cmd'])
             if ps and '$' in first and (self.called or raw[0] == '.'):                    # & $f
@@ -547,11 +556,17 @@ class _Line:
             for w in args:
                 self.given(w)
         for w in raw if deep < 3 else ():               # (not in a value: a blank there belongs to a folder)
+            fed, text = self.fed, self.text
+            if text is None and not fed and not self.sure and (loop or w[0] in '"\''):         # "a.py has 3 lines" runs nothing
+                self.text = loop
             w = _QUOTED.sub(lambda m: m[1] or m[2] or '', w) if ps else w.replace('"', '')
             if _VARS.fullmatch(w):                      # set x=call a.bat& !x!
                 w = self.fill(w)
+                # Coding assistants keep the script in a variable and run that. It does not make each file the script reads one that runs.
+                self.fed = 'ps1' if _RUNS_TEXT.search(w) else None
             if _SPLITS.search(w):
                 self.shell(w, ps, deep + 1)
+            self.fed, self.text = fed, text
         self.sure = sure
         return None
 
@@ -637,6 +652,8 @@ class _Line:
         code = ' '.join(args[i:])
         if code in ('', '-'):
             return None if coded else 'ps1'
+        if code[0] == '$' and not _SPLITS.search(code):  # powershell -c $code
+            self.ran.append(code)
         self.shell(code, True, deep)
         return None
 

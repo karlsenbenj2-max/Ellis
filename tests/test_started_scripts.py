@@ -155,6 +155,30 @@ class WhichFile(Folder):
             p = {'pid': 5, 'ppid': 4, 'name': 'cmd.exe', 'path': exe, 'cmd': cmd, 'cwd': self.d, 'vars': {}}
             self.assertEqual(S.started_files(p), [(os.path.join(self.d, 'x.bat'), 'bat')], cmd)
 
+    def test_a_script_that_a_launcher_keeps_in_a_variable(self):
+        """Claude Code starts every PowerShell command like this. Each file that such a script only read was told as started."""
+        for n in ('in.ps1', 'app.py', 'run.bat', 'notes.txt'):
+            self.write(n)
+        run = 'Invoke-Exp~~ression'.replace('~~', '')
+        inner = ('powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$__script = $env:X_SCRIPT; $env:X_SCRIPT = $null; try { if '
+                 f'($PSVersionTable.PSVersion.Major -ge 7) {{ $ErrorView = 0 }} }} catch {{}}; {run} -Command $__script"')
+        outer = f'cmd /d /s /c ""{os.environ["SystemRoot"]}\\System32\\chcp.com" 65001 >nul & {inner} > "C:\\t\\out.txt" 2>&1"'
+        ps, py, bat, txt = ('in.ps1', 'ps1'), ('app.py', 'py'), ('run.bat', 'bat'), ('notes.txt', 'ps1')
+        read = "foreach ($f in 'in.ps1','app.py') { Get-Content $f -TotalCount 1 }"
+        for text, *want in (
+                (read,), (read + '; python -V; git status',), ('Get-Content app.py',), ('gc in.ps1 | Select-String x\ngit diff app.py',),
+                ("$c = 'gc app.py'\npowershell -NoProfile -Command $c\ncmd /c \"type run.bat | findstr x\"",),
+                ("foreach ($f in 'app.py') { \"$f $((Get-Content $f | Measure-Object -Line).Lines)\" }\n& 'C:\\t\\python.exe' -V",),
+                ("$x = 'app.py'; $n = (Get-Content $x).Count; Write-Host \"$x has $n\"; & $env:X_NO -V",),
+                ('$n = (Get-Content app.py | Measure-Object -Line).Lines; "app.py has $n lines"; Select-String -Path in.ps1 -Pattern x',),
+                ('"in.ps1 & run.bat are here"; Get-Tool "app.py is good" -Note \'run.bat; in.ps1\'; "done: .\\in.ps1 -x"',),
+                ("$c = 'cmd /c run.bat'\npowershell -Command $c", bat), ("$c = '& .\\in.ps1'; iex $c".replace('iex', run), ps), ("$c = 'call run.bat & rem'; cmd /c $c", bat),
+                (r'.\in.ps1 -a 1', ps), ('python app.py', py), (r'cmd /c run.bat', bat), (r"$f = 'in.ps1'; & .\$f", ps),
+                (f'gc notes.txt -raw | {run}', txt), (f'{run} (gc notes.txt -raw)', txt)):
+            for line in (inner, outer):
+                with self.subTest(text, line=line[:7]):
+                    self.assertEqual(sorted(self.files(line, x_dir=self.d, x_script=text)), sorted(want))
+
     def test_a_script_with_the_name_of_a_command(self):
         for n in ('type.bat', 'git.cmd', 'python.bat', 'cd.bat', 'copy.ps1'):
             self.write(n)
