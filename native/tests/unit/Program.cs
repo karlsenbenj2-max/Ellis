@@ -94,6 +94,7 @@ static class Program
             SecondStart();
             HandOver();
             StandStill();
+            GiveBackMemory();
             ManyFiles();
             QuarantinePages.Run(Check, Pump);
             Uninstall(Path.Combine(scratch, "sandbox"));
@@ -133,6 +134,32 @@ static class Program
         var uncovered = typeof(Motion).GetMethod("Uncovered", Any);
         Check("a window that is nowhere on top is covered", !(bool)uncovered.Invoke(null, new object[] { src.Handle }), "uncovered");
         Check("no answer from Windows counts as seen", (bool)uncovered.Invoke(null, new object[] { IntPtr.Zero }), "covered");
+    }
+
+    /// <summary>What .NET has not cleaned up yet is given back while nobody can see the window, and never while it can be seen.</summary>
+    static void GiveBackMemory()
+    {
+        var after = typeof(Motion).GetField("_tidyAfter", Any); var every = typeof(Motion).GetField("_tidyEvery", Any);
+        var was = (after.GetValue(null), every.GetValue(null));
+        after.SetValue(null, TimeSpan.FromMilliseconds(150)); every.SetValue(null, TimeSpan.FromMilliseconds(150));
+        static void Litter(int mb) { for (int i = 0; i < mb * 1024; i++) GC.KeepAlive(new byte[1000]); }
+        int Full() => GC.CollectionCount(GC.MaxGeneration);
+        try
+        {
+            Motion.Set(true); Litter(40);
+            int n = Full(); Pump(500);
+            Check("memory is left alone while the window can be seen", Full() == n, Full() - n);
+            Motion.Set(false); Pump(500);
+            int once = Full();
+            Check("... is given back when it cannot", once > n, once - n);
+            Pump(700);
+            Check("... not again when there is next to nothing", Full() == once, Full() - once);
+            Litter(40); Pump(500);
+            Check("... again when more has come together", Full() > once, Full() - once);
+            Motion.Set(true); Litter(40); int seen = Full(); Pump(500);
+            Check("... and no more once the window is seen again", Full() == seen, Full() - seen);
+        }
+        finally { Motion.Set(true); after.SetValue(null, was.Item1); every.SetValue(null, was.Item2); }
     }
 
     static int Done()

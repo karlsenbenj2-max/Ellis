@@ -53,6 +53,39 @@ public static class Motion
         Seen = seen;
         Refresh();
         Changed?.Invoke();
+        TidyLater();
+    }
+
+    /// <summary>How long after the window went out of sight its memory is tidied up, and how often after that.</summary>
+    static TimeSpan _tidyAfter = TimeSpan.FromMinutes(1), _tidyEvery = TimeSpan.FromMinutes(10);
+    const long TidyWorth = 16L << 20;
+    static DispatcherTimer? _tidy;
+    static long _tidied;
+
+    /// <summary>
+    /// .NET keeps the memory of things that are long gone until it needs room, and on a PC with a large processor cache that
+    /// is after 100 MB or more. While nobody can see the window it is given back to Windows. That takes a few hundredths of a
+    /// second, in which the window stands still.
+    /// </summary>
+    static void TidyLater()
+    {
+        _tidy?.Stop();
+        if (Seen) return;
+        if (_tidy == null)
+        {
+            _tidy = new DispatcherTimer(DispatcherPriority.Background);
+            _tidy.Tick += (_, _) => { _tidy.Interval = _tidyEvery; Tidy(); };
+        }
+        _tidy.Interval = _tidyAfter;
+        _tidy.Start();
+    }
+
+    static void Tidy()
+    {
+        long made = GC.GetTotalAllocatedBytes();
+        if (made - _tidied < TidyWorth) return;             // next to nothing has come together since the last time
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, true, true);
+        _tidied = GC.GetTotalAllocatedBytes();
     }
 
     /// <summary>Keeps Seen right for this window. Looks again and again only while the window is open and not minimised.</summary>
