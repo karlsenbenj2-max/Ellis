@@ -1231,6 +1231,9 @@ def finalize(r):
     # only, so it takes nothing off those points. The same goes for what lies outside the signed part of the file.
     app = r.get('app_code') or 0
     s = int(min(100, round(max(0, hard - app + heur + neg)) + app + sum(outside)))
+    if 20 <= s and r['signed_valid'] and r.get('sig_discount', True) and r.get('looks', 1) < 0.1 and not (hard or app or outside) and \
+            all(t in _CAN_DO for p, t, h in rest if p > 0):
+        s = 19              # a signed program that only has the means, and looks like no malware the model knows, is not suspicious
     lvl = level_of(s)
     if r['bomb'] and LEVELS.index(lvl) < 2:
         lvl, s = 'high', max(s, 45)
@@ -1748,7 +1751,8 @@ def narrow_text(data, full, cap):
     return '' if t == full else t
 
 
-def get_text(data, cap=4 * MB):
+def get_text(data, cap=4 * MB, as_is=False):
+    """The text of a file, in lower case (as_is: with its capitals, which encoded text needs)."""
     b = bytes(data[:cap])
     t = None
     if b[:4] in (b'\xff\xfe\x00\x00', b'\x00\x00\xfe\xff') and len(b) % 4 == 0:
@@ -1765,7 +1769,8 @@ def get_text(data, cap=4 * MB):
     else:
         t = b.decode(_unmarked_wide(b) or 'utf-8', 'replace')
     # a zero character is nothing to the programs that run scripts, so one inside a word must not split it here
-    return t.replace('\x00', '').lower() if '\x00' in t else t.lower()
+    t = t.replace('\x00', '')
+    return t if as_is else t.lower()
 
 
 # ----------------------------------------------------------------------------- name / location / download checks
@@ -1801,9 +1806,9 @@ def location_checks(r, path):
         return
     segs = path.split('\\')
     for i, seg in enumerate(segs[3:-1], 3):
-        # (a number with further folders below it is a tool's work folder: malware lies in it, or right below)
-        if re.fullmatch(r'[A-Z]{12,}', seg) or re.fullmatch(r'\d{9,}', seg) and len(segs) - 2 - i <= 1 or \
-                (re.fullmatch(r'[A-Za-z0-9]{20,}', seg) and not re.search(r'[aeiouAEIOU]{1}[a-z]{2}', seg)):
+        # (one with further folders below it is a tool's work folder or cache: malware lies in it, or right below)
+        if len(segs) - 2 - i <= 1 and (re.fullmatch(r'[A-Z]{12,}|\d{9,}', seg) or (
+                re.fullmatch(r'[A-Za-z0-9]{20,}', seg) and not re.search(r'[aeiouAEIOU]{1}[a-z]{2}', seg))):
             add(r, 12, f'sits in a randomly named folder ("{seg}"), a common malware hiding place')
             break
     if kind == 'pe':
@@ -2200,6 +2205,7 @@ INJECT_START = {'createremotethread', 'createremotethreadex', 'virtualallocex', 
                 'zwunmapviewofsection', 'rtlcreateuserthread', 'ntcreatethreadex', 'ntqueueapcthread',
                 'ntwritevirtualmemory', 'nwritevirtualmemory'}
 
+_CAN_DO = {rule[1] for rule in API_RULES}
 STR_RULES = [
     (8, 'mentions browser password/cookie databases', [b'login data', b'\\local state', b'network\\cookies',
                                                       b'logins.json', b'key4.db', b'cookies.sqlite', b'web data'], 3),
@@ -2479,6 +2485,8 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
         chromium_engine(export_names(m, dirs[0][0], rva2off, cstr), size)
     if engine:
         d['built on'] = r['engine'] = engine
+    # .NET's runtime as a library of its own. The one built into a single-file app is judged the same way.
+    clr = is_dll and size >= 3 * MB and {b'coreclr_initialize', b'coreclr_execute_assembly'} <= set(export_names(m, dirs[0][0], rva2off, cstr))
     for pts, text, names, need in API_RULES:
         if len(anyform & names) >= need:
             if toolkit and text in TOOLKIT_NORMAL:
@@ -2487,8 +2495,9 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
                 pts, text = pts // 2, text + ' (normal for a program with a text window of its own, so it counts less)'
             elif debugger and text.startswith('can write code into other running programs'):
                 pts, text = pts // 2, text + ' (normal for a debugging tool, so it counts less)'
-            elif (bundle or host) and text in RUNTIME_NORMAL:
-                pts, text = pts // 2, text + ' (normal for the .NET runtime built into single-file apps, so it counts less)'
+            elif (bundle or host or clr) and text in RUNTIME_NORMAL:
+                pts, text = pts // 2, text + ' (normal for the .NET runtime' + (', so it counts less)' if clr else
+                                                                                ' built into single-file apps, so it counts less)')
             elif engine and text in ENGINE_NORMAL:
                 pts, text = pts // 2, text + ' (normal for the browser engine built into this program, so it counts less)'
             add(r, pts, text)
@@ -2504,7 +2513,7 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
     for pts, text, needles, need in STR_RULES:
         hits = contains_any(blob, needles)
         hits += [n.decode('latin1') for n in needles if n in far and n.decode('latin1') not in hits]
-        if (bundle or host) and hits == ['amsiscanbuffer']:
+        if (bundle or host or clr) and hits == ['amsiscanbuffer']:
             continue                                # the .NET runtime asks antivirus (AMSI) to check what it loads
         if len(hits) >= need:
             add(r, pts, f'{text} ({", ".join(hits[:3])})')
@@ -2624,6 +2633,7 @@ def aegis_check(r, data, size, path=None):
             return
         p, why = res
         r['details']['Aegis'] = f'{p:.1%} similar to malware'
+        r['looks'] = p
         found = aegis.reason(p, why)
         if found:
             add(r, found[0], found[1])
@@ -2950,7 +2960,9 @@ SCRIPT_RULES = [
         _STORED + r'(?:eval(?<!\weval)|exec(?<![\w.]exec)|new\s+function)\s*\(\s*(?P=name)\b',
         _both(_EXEC_OWNER, _STORED + r'\.exec\s*\(\s*(?P=name)\b'))),
     (25, 'tries to switch off or blind antivirus', (
-        r'amsiutils|amsiinitfailed|amsiscanbuffer|disableantispyware|disablerealtimemonitoring(?:\s+|\s*:\s*)(\$true|1)',
+        r'amsiutils|amsiinitfailed|amsiscanbuffer|disablerealtimemonitoring(?:\s+|\s*:\s*)(\$true|1)|'
+        # (set to 0 it switches Defender on again)
+        r'disableantispyware(?!(?:(?!\b1\b)[^\n&|;]){0,60}?(?:\s0\b|\b0x0+\b|dword:0{8}|\$false))',
         # the same as a policy value in the registry, set to 1 (the value may stand before or after its name)
         r'disablerealtimemonitoring\b[^\n&|;]{0,80}?' + _DATA_1,
         _DATA_1 + r'[^\n&|;]{0,80}?\bdisablerealtimemonitoring\b',
@@ -3001,7 +3013,9 @@ SCRIPT_RULES = [
      r'(\beval\s*\((?!\s*\))|\bexec\s*\(\s*(compile|base64|zlib|marshal|__import__)|marshal\.loads|invoke-expression\s*\(|\biex\s*\(|'
      r'\[scriptblock\]::create|activexobject\(["\']wscript\.shell|createobject\(["\']wscript\.shell["\']\)\.run)'),
     (8, 'contacts a bare IP address or anonymous file/paste host', (
-        r'https?://\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}|pastebin\.com/raw|paste\.ee/r|transfer\.sh|gofile\.io|\.onion\b|'
+        # (not this PC itself, and for the Tor network a whole address: ".onion" alone is in every list of endings)
+        r'https?://(?!127\.|0\.0\.0\.0)\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}|pastebin\.com/raw|paste\.ee/r|transfer\.sh|gofile\.io|'
+        r'[a-z2-7]{16}\.onion\b|https?://[^\s"\'<>]{1,80}\.onion\b|'
         r'ngrok(-free)?\.(io|app)|trycloudflare\.com',
         Near(r'raw\.githubusercontent\.com', (300, 'url'), r'\.(exe|ps1|bat|dll)'))),
     (35, 'ClickFix trick: tells you to paste a command into Win+R or a terminal', _PRESS_KEYS + (
@@ -3033,6 +3047,41 @@ def _fetched(ext, runs):
 # The first rule for a script that is downloaded: it is started in other ways than a program (_STARTS). Not asked of web
 # pages and JavaScript: a page that explains an installation has the same lines.
 _WSH_NAME = _PROG_NAME.replace('exe|scr|msi|bat|cmd', 'vbs|vbe|jse|wsf|hta')
+# Addresses under which only the maker itself can put a program. (Not github.com and the like: anyone can.)
+_MAKERS_OWN = re.compile(r'(?:https://)?(?:dl\.google\.com/|go\.microsoft\.com/fwlink/|aka\.ms/|download\.microsoft\.com/|'
+                         r'download\.visualstudio\.microsoft\.com/|builds\.dotnet\.microsoft\.com/|dot\.net/v1/|'
+                         r'msedge\.sf\.dl\.delivery\.mp\.microsoft\.com/|www\.python\.org/ftp/|nodejs\.org/dist/|'
+                         r'get\.scoop\.sh(?![\w.-])|community\.chocolatey\.org/install\.ps1(?![\w.-]))')
+# the words that only make the object the download is called on
+_DL_OBJECT = re.compile(r'(?:\(\s{0,5}|\b)new-object\s{1,5}(?:system\.)?net\.webclient\s{0,5}\)?')
+_DL_FROM = re.compile(r'\s{0,5}(?:\(\s{0,5}|(?:-(?:usebasicparsing|uri|useb)\s{1,5}){0,3})["\']?(\$\w{1,40}\b|[^\s"\'),;|]{4,400})')
+
+
+def makers_own_download(t):
+    """Does this script (lower case) fetch nothing but what lies at a maker's own address? Every download has to name such an
+    address right behind it, or a variable that is set once, to one. Anything put together, decoded or run otherwise
+    is a no."""
+    t = _DL_OBJECT.sub(' ', t.replace('\r', ''))
+    if re.search(r'frombase64|\[char|-join|-replace|\.replace\(|-f\s|certutil|bitsadmin|xmlhttp|http://|invoke-expression\s{1,5}\$|\biex\s{1,5}\$|'
+                 r'set-variable|new-variable|-enc|&\s{0,5}\$|urllib|requests\.', t):
+        return False
+    found = list(re.finditer(_DL_ANY, t))
+    for m in found:
+        x = _DL_FROM.match(t, m.end())
+        if not x:
+            return False
+        at = x[1]
+        if at.startswith('$'):
+            sets = re.findall(re.escape(at) + r'\s{0,5}([+*/%-]?=)\s{0,5}([^\n]{0,500})', t)
+            value = re.fullmatch(r'(["\'])([^"\'$`]{8,400})\1\s{0,5};?\s{0,5}(?:#.*)?', sets[0][1]) if len(sets) == 1 and sets[0][0] == '=' else None
+            if not value:
+                return False
+            at = value[2]
+        if not _MAKERS_OWN.match(at) or '$' in at or '`' in at:
+            return False
+    return bool(found)
+
+
 SCRIPT_FETCHED = (
     _fetched('ps1', (
         r'\b(?:powershell|pwsh)(?:\.exe)?["\']?\s{1,5}(?:[-/]\w{1,20}\s{1,5}(?:\w[\w.]{0,15}\s{1,5})?){0,8}["\'{&\s]{0,4}'
@@ -3118,7 +3167,10 @@ def obfuscation_checks(r, t, prefix=''):
     if len(re.findall(r'\[char\]\s*(?:\(\s*)?(?:0x[0-9a-f]+|\d+)', t)) + 3 * len(re.findall(r'\[char\[\]\]', t)) >= 15 \
             and 'character-code strings' not in hits:
         hits.append('character-code strings')
-    if len(re.findall(r'fromcharcode\(', t)) >= 8 or re.search(r'fromcharcode\((?:\s*\d+\s*,){30}', t):
+    codes = len(re.findall(r'fromcharcode\(', t))
+    # (a large library has a dozen of them for its own work with text; written-out codes are what a disguise is made of)
+    if codes >= 8 and (len(t) < 15000 * codes or len(re.findall(r'fromcharcode\(\s*(?:0x[0-9a-f]+|\d+)', t)) >= 8) or \
+            re.search(r'fromcharcode\((?:\s*\d+\s*,){30}', t):
         hits.append('character-code strings (JavaScript)')
     if hits:
         add(r, 12 + 4 * (len(hits) - 1), prefix + 'heavily disguised code (' + ', '.join(hits) + ')')
@@ -3392,6 +3444,53 @@ _STATE_KEY = re.compile(r'os_crypt|encrypted_key|unprotect|dpapi')
 _HOTKEY_TEXT = re.compile(r'win(?:dows)?\s{0,5}(?:key)?\s{0,5}\+\s{0,5}r|press\s{1,5}ctrl\s{0,5}\+\s{0,5}v')
 
 
+_NEEDS_WINDOWS = {'runs hidden or encoded commands', 'adds a user or opens remote access', 'contacts a bare IP address or anonymous file/paste host'}
+_OUTSIDE_BROWSER = re.compile(r'activexobject|\bwscript\b|getobject\s{0,5}\(|child_process|\brequire\s{0,5}\(|process\.(?:binding|mainmodule|dlopen)|'
+                              r'@cc_on|@if\b|\bdeno\.|\bbun\.')
+
+
+def browser_extension(path, t):
+    """Is this script (t: lower case) a part of an extension installed in a browser, with nothing in it that works outside a browser?"""
+    m = re.match(r'([a-z]:\\[^!]*\\extensions\\[a-p]{32}\\\d[\d._]{0,40}\\)', plain(path), re.I)
+    return bool(m and re.search(r'\b(?:chrome|browser)\.(?:runtime|tabs|storage)\b', t) and not _OUTSIDE_BROWSER.search(t)
+                and os.path.isfile(m[1] + 'manifest.json'))
+
+
+# Script files that Windows itself runs. (A .js is only one of them when it uses what the Windows script host offers.)
+_SHELL_RUNS = {'ps1', 'psm1', 'bat', 'cmd', 'vbs', 'vbe', 'wsf', 'hta', 'jse', 'js', 'reg'}
+_HOST_USED = re.compile(r'(?:activexobject|createobject)\s{0,3}\(\s{0,3}["\'](?:wscript\.shell|shell\.application|adodb\.stream|scripting\.filesystemobject)|'
+                        r'\bwscript\.(?:createobject|shell|scriptfullname|sleep|arguments|quit)\b')
+_SCRIPT_HOST = re.compile(r'\bactivexobject\b|\bwscript\.|\bgetobject\s{0,3}\(')
+
+
+def big_program(ext, t):
+    """Is this .js (t: lower case) a whole program put into one file, for a browser or Node.js? Among its many words are lists of the
+    names of commands, which are no commands. Anything that uses the Windows script host is none, however long it is."""
+    return ext in ('js', 'mjs', 'cjs') and len(t) > 256 * KB and not _HOST_USED.search(t)
+
+
+def strong_signs(r, text, ctx=None):
+    """Adds what the rules for running code (coderules.py) say about a script that has not been started yet. They know whole
+    techniques, such as switching off Defender or a remote shell, and are strict enough for code that is about to run."""
+    import coderules as C                                       # (it imports this module)
+    for part in C.pieces(text):
+        if out_of_time(ctx):
+            incomplete(r, 'not all of the script code in this file was checked (time limit)')
+            break
+        for pts, why in C.signs(part):
+            add(r, pts, why)
+    C.once(r)
+
+
+def encoded_commands(r, data, ctx=None):
+    """Rates what a script hands to PowerShell in encoded form: that is code as well, and hides from every rule for text."""
+    for hidden in encoded_texts(get_text(data, 4 * MB, True), False)[:20]:
+        if out_of_time(ctx):
+            break
+        analyze_command(r, hidden, 1)
+        strong_signs(r, hidden, ctx)
+
+
 def analyze_script(r, data, name, ctx=None):
     full = get_text(data, 32 * MB)
     ext = ext_of(name)
@@ -3419,12 +3518,37 @@ def analyze_script(r, data, name, ctx=None):
         analyze_script_text(r, bytes(data[2:4 * MB]).replace(b'\0', b'').decode('latin1').lower(), ctx=ctx)
         if len(data) > 4 * MB:
             incomplete(r, 'only the first 4 MB of this batch file was read')
+    big = big_program(ext, full)
+    if ext in _SHELL_RUNS and (ext != 'js' or _SCRIPT_HOST.search(full)) and not big:
+        import coderules as C
+        for x in (full, narrow):
+            if x:
+                strong_signs(r, x, ctx)
+        if 'powershell' in full or 'pwsh' in full:
+            encoded_commands(r, data, ctx)
+        fetched = C.DOWNLOADS | {SCRIPT_RULES[0][1]}
+        if ext in C.SHELL_ENDINGS and len(full) <= 64 * KB and any(x[1] in fetched for x in r['reasons']) and makers_own_download(full):
+            # (then a task for a hidden script of its own is an administrator's work, too, unless the folder is a hiding place)
+            everyday = not re.search(C.LOOSE, full)
+            r['reasons'] = [(12, x[1], x[2]) if x[1] == C.STARTS and everyday else x for x in r['reasons'] if x[1] not in fetched]
+            add(r, 5, "downloads a program from its maker's own site and starts it")
+            r['makers_own'] = True
+    if ext in ('py', 'pyw') or ext in ('js', 'mjs', 'cjs') and not browser_extension(r['path'], full):
+        import coderules as C
+        for i in range(0, max(len(full), 1), C.MOST - 8 * KB):
+            if out_of_time(ctx):
+                break
+            for pts, why in C.table_signs(full[i:i + C.MOST], C.JS_RULES if ext.endswith('js') else C.PY_RULES):
+                add(r, pts, why)
     pup_checks(r, t.encode('utf-8', 'replace'))
     # The script host runs all of a script, so a payload after megabytes of comments must be read too. The rules are
     # linear, so the rest is checked in overlapping 4 MB windows.
     for x in (full, narrow):
         for i in range(4 * MB - 8 * KB, len(x), 4 * MB - 8 * KB):
             analyze_script_text(r, x[i:i + 4 * MB], ctx=ctx)
+    if big and any(x[1] == SCRIPT_RULES[0][1] for x in r['reasons']):
+        r['reasons'] = [x for x in r['reasons'] if x[1] != SCRIPT_RULES[0][1]]
+        add(r, 0, 'has words for downloading and for starting programs, as many large programs do')
     if ext in ('url', 'website', 'scf') or 'iconfile=' in t:
         for u in re.findall(r'(?:url|iconfile)\s*=\s*(\S+)', t):
             if u.startswith(('file:', '\\\\', '//')) or re.match(r'^\\\\', u):
@@ -3444,6 +3568,9 @@ def analyze_script(r, data, name, ctx=None):
             add(r, 30, 'registry file that changes start-up, Winlogon, Defender or COM settings')
     if ext == 'hta':
         add(r, 15, 'HTML application (.hta) - runs with full access, rarely used by legitimate software')
+    if ext == 'js' and browser_extension(r['path'], full):
+        # A browser runs this, and what a browser runs can start no command. Lists of bad sites are full of such words.
+        r['reasons'] = [x for x in r['reasons'] if x[1] not in _NEEDS_WINDOWS]
     if ext in ('vbs', 'vbe', 'js', 'jse', 'wsf') and r['kind'] == 'script':
         add(r, 5, 'Windows script file (.{}) - a favourite malware format'.format(ext))
     if ext == 'vbe' or ext == 'jse':
@@ -3454,38 +3581,103 @@ def analyze_script(r, data, name, ctx=None):
 _CMD_RUNS = r'cmd(\.exe)?\b(?:(?:(?!cmd\b)[^|&;]){0,300}?(?<![\w:]))?\s*/[ckr](?![\w\\/.-])'
 
 
+def lnk_parts(b):
+    """(target, arguments) of a shortcut as Windows reads them, or None when it is not built like one. The target is '' when
+    the shortcut names it in a way that is not a plain path."""
+    def text(o, wide):
+        n = struct.unpack_from('<H', b, o)[0]
+        end = o + 2 + n * (2 if wide else 1)
+        if end > len(b):
+            raise ValueError
+        return b[o + 2:end].decode('utf-16-le' if wide else 'mbcs' if os.name == 'nt' else 'latin1', 'replace'), end
+    try:
+        if b[:20] != bytes.fromhex('4c0000000114020000000000c000000000000046'):
+            return None
+        flags, o, target, args = struct.unpack_from('<I', b, 20)[0], 76, '', ''
+        if flags & 1:                                               # the list of folders and files that lead to the target
+            o += 2 + struct.unpack_from('<H', b, o)[0]
+        if flags & 2:
+            size, head, kinds, _, base = struct.unpack_from('<IIIII', b, o)
+            if kinds & 1 and 28 <= base < size:
+                target = b[o + base:o + size].split(b'\0', 1)[0].decode('mbcs' if os.name == 'nt' else 'latin1', 'replace')
+            if kinds & 1 and head >= 36:
+                at = o + struct.unpack_from('<I', b, o + 28)[0]
+                wide = re.match(rb'(?:[^\0]\0|[^\0][^\0]|\0[^\0])*', b[at:o + size])
+                target = wide.group().decode('utf-16-le', 'replace') or target
+            o += size
+        for bit in (4, 8, 16, 32):                                  # description, relative path, working folder, arguments
+            if flags & bit:
+                s, o = text(o, flags & 128)
+                args = s if bit == 32 else args
+        return target, args
+    except (struct.error, ValueError):
+        return None
+
+
+# What the makers of tools put into the Start menu: a prompt that runs one batch file, or loads one library of its own, or
+# the removal of an installed program. Nothing else may be in the command.
+_ONE_BATCH = re.compile(r'\s*(?:/[dqsaufev](?::\w+)?\s+){0,4}/[ckr]\s+"?[a-z]:\\[^"|&;<>^%!]{1,250}\.(?:bat|cmd)"?\s*', re.I)
+_ONE_MODULE = re.compile(r'\s*(?:-noe\w*\s+)?-c(?:ommand)?\s+"?&\s*\{\s*import-module\s+"{1,3}([a-z]:\\[^"|&;<>`$]{1,250}\.dll)"{1,3}\s*;'
+                         r'\s*enter-vsdevshell\s[\w -]{1,80}\}\s*"?\s*', re.I)
+_REMOVES = re.compile(r'\s*/[xi]\s*\{[0-9a-f-]{36}\}\s*', re.I)
+
+
 def analyze_lnk(r, data, ctx=None):
     b = bytes(data[:2 * MB])
+    target, args = lnk_parts(b) or ('', None)
     # tabs and line breaks count as part of a string: shortcuts in the wild pad their command with those, not only
     # with spaces, and a string that stopped at the first one lost the command that follows the padding
     strs = [s.decode('utf-16-le', 'replace') for s in re.findall(rb'(?:[\x09-\x0d\x20-\x7e]\x00){4,}', b)]
     strs += [s.decode('latin1') for s in re.findall(rb'[\x09-\x0d\x20-\x7e]{6,}', b)]
-    t = ' '.join(strs).lower()
+    # (first the command as Windows puts it together: the program and its arguments can lie far apart, in either order)
+    t = ' '.join(([target + ' ' + args] if target and args else []) + strs).lower()
     r['details']['shortcut text'] = ' | '.join(' '.join(s.split()) for s in strs if len(s.strip()) > 3)[:300]
     # cmd takes other switches before the one that runs a command (/q /c, /v:on /c, /d /s /c), /r means /c, and a
     # real shortcut keeps its working folder between the program and its arguments. Searched with every run of spaces as
     # one space: _CMD_RUNS goes over the whole run from each of 300 places after each "cmd".
     flat = re.sub(r'\s+', ' ', t)
-    if re.search(r'(powershell|pwsh|' + _CMD_RUNS + r'|mshta|wscript|cscript|rundll32|regsvr32|certutil|bitsadmin|'
-                 r'curl(\.exe)?|msiexec|forfiles|conhost)', flat):
+    hosted = re.search(r'(powershell|pwsh|' + _CMD_RUNS + r'|mshta|wscript|cscript|rundll32|regsvr32|certutil|bitsadmin|'
+                       r'curl(\.exe)?|msiexec|forfiles|conhost)', flat)
+    if hosted and not (args is not None and (
+                     not args.strip() or target.lower().endswith('\\msiexec.exe') and _REMOVES.fullmatch(args))):
+        # (without arguments it only opens that program, like the PowerShell in everybody's Start menu)
         # "powershell -File C:\Scripts\backup.ps1" or "wscript C:\Scripts\logon.vbs" is how people make a shortcut to
         # their own script. It runs a file that Ellis rates by itself; nothing is hidden in the shortcut.
         plain = re.search(r'(powershell|pwsh)(\.exe)?\b[^|&;]{0,200}\s-file\s+"?[a-z]:\\[^|&;"]{1,260}\.ps1\b', t) \
             or re.search(r'(wscript|cscript)(\.exe)?"?\s+(//\w+\s+){0,3}"?[a-z]:\\[^|&;"]{1,260}\.(vbs|js|wsf)\b', t)
+        module = _ONE_MODULE.fullmatch(args or '')
+        alone = target.lower().endswith('\\cmd.exe') and _ONE_BATCH.fullmatch(args or '') or \
+            target.lower().endswith('\\powershell.exe') and module and not user_writable(module[1])
         tricks = re.search(r'\s-e(nc|ncodedcommand)?\s|\s-c(ommand)?\s|-w(indowstyle)?\s+h|\biex\b|invoke-|https?:|'
                            r'frombase64|downloadstring|mshta|rundll32|regsvr32|certutil|bitsadmin|curl|msiexec|forfiles|'
                            r'conhost|' + _CMD_RUNS + r'|[|&;]', flat)
-        if plain and not tricks:
+        if alone or plain and not tricks:
             add(r, 10, 'shortcut that runs a script file')
         else:
             add(r, 35, 'shortcut that runs a command line instead of opening a file')
     analyze_script_text(r, t, 'shortcut: ', ctx)
+    if args and args.strip():
+        strong_signs(r, (target + ' ' + args).lower(), ctx)
+        encoded_commands(r, (target + ' ' + args).encode('utf-8', 'replace'), ctx)
     if len(data) > 64 * KB:
         add(r, 12, f'unusually large shortcut ({human(len(data))}) - may carry a hidden payload')
     if re.search(r'\s{100}', t):
         add(r, 15, 'shortcut command padded with a long run of spaces, which pushes the real command out of view in Properties')
-    if re.search(r'\\(appdata\\roaming|appdata\\local\\temp|temp|programdata)\\', t) and re.search(r'\.(exe|dll|vbs|js|bat|cmd|ps1)', t):
+    if any(_HIDDEN_PROGRAM.search(_MENU.sub(' ', x.lower())) for x in strs) and not (_signed_target(r, target) and not (args or '').strip()):
         add(r, 10, 'shortcut target is a program in a hidden user folder')
+
+
+_HIDDEN_PROGRAM = re.compile(r'\\(?:appdata\\roaming|appdata\\local\\temp|temp|programdata)\\[^"|<>*?]{0,250}\.(?:exe|dll|vbs|js|bat|cmd|ps1)')
+_MENU = re.compile(r'\\programdata\\microsoft\\windows\\start menu\\')
+
+
+def _signed_target(r, target):
+    """Is this a shortcut on a drive of this PC to a program there that has a valid signature?"""
+    import ctypes
+    if '!' in r['path'] or os.name != 'nt' or not re.match(r'[a-z]:\\', target, re.I) or ext_of(target) != 'exe' or \
+            ctypes.windll.kernel32.GetDriveTypeW(target[:3]) != 3 or not os.path.isfile(target):
+        return False
+    return check_signatures([target]).get(target, ('',))[0] == 'Valid'
 
 
 _TAG = re.compile(r'<[^<>]*>')
@@ -4275,7 +4467,8 @@ def analyze_onenote(r, data):
 def analyze_chm(r, data):
     add(r, 12, 'compiled help file (.chm) - can run scripts, rarely sent by legitimate sources')
     low = bytes(data[:16 * MB]).lower()
-    if re.search(rb'(shortcut|adodb|wscript\.shell|powershell|mshta|cmd\.exe|x-oleobject)', low):
+    # (every help file with a "related topics" button has an object of this kind, and "shortcut" is a word of any manual)
+    if re.search(rb'adodb|wscript\.shell|powershell|mshta|cmd\.exe|<param[^<>]{0,100}\bshortcut\b|\bitem1["\'\s][^<>]{0,60}value=["\']?,', low):
         add(r, 25, 'help file contains commands that launch programs')
 
 
@@ -4297,6 +4490,11 @@ def check_jar_classes(r, zf, infos, ctx):
     wanted = {x for _, _, needles, _, _ in JAR_RULES for x in needles} | {b'accesstoken', b'discord.com/api/webhooks',
                                                                          b'http', b'session', b'post'}
     b, n = set(), 0                     # the needles seen in any class, not the classes themselves (memory)
+    # Words that say little when they are spread over a whole program: a loader of mods has all of them somewhere. In one
+    # and the same class they belong together.
+    loads = token = False
+    others = {b'lunarclient', b'.feather'}      # also how mods tell which launcher they run in
+    wanted -= others
     for zi in infos:
         nm = zi.filename.lower()
         if zi.file_size:
@@ -4317,7 +4515,12 @@ def check_jar_classes(r, zf, infos, ctx):
             if zi.file_size > len(c) and nm.endswith('.class'):
                 incomplete(r, 'a very large class in this Java archive was only partly read')
             c = c.lower()
-            b.update(x for x in wanted if x in c)
+            here = {x for x in wanted if x in c}
+            b |= here
+            loads = loads or b'http' in here and (b'java/net/urlclassloader' in here or b'defineclass' in here)
+            token = token or {b'accesstoken', b'http', b'post'} <= here and b'session' in here
+            if b'accounts' in c:
+                b.update(x for x in others if x in c)
         except Exception as e:
             if nm.endswith('.class'):
                 incomplete(r, f'classes in this Java archive could not be read ({e.__class__.__name__})')
@@ -4326,12 +4529,20 @@ def check_jar_classes(r, zf, infos, ctx):
         if len(hits) >= need:
             if hard:
                 r['known_malware'] = True
+            if text.startswith('mod downloads and loads') and not loads:
+                pts, text = 6, 'loads extra code while running'
             add(r, pts, f'{text} ({", ".join(hits[:3])})', hard)
     if b'accesstoken' in b and (b'discord.com/api/webhooks' in b or b'http' in b and b'session' in b and b'post' in b):
-        add(r, 15, 'mod handles your Minecraft session token and sends web requests')
+        if b'discord.com/api/webhooks' not in b and any(zi.filename.lower() == 'net/minecraft/client/main/main.class' for zi in infos):
+            add(r, 4, 'is the Minecraft game itself, which signs you in')
+        elif token or b'discord.com/api/webhooks' in b:
+            add(r, 15, 'mod handles your Minecraft session token and sends web requests')
+        else:
+            add(r, 5, 'names your Minecraft session token, and sends web requests elsewhere')
     # nested jars (jar-in-jar is normal for Forge/Fabric, but executables are not)
     for zi in infos:
-        if ext_of(zi.filename) in EXEC | {'ps1', 'bat', 'cmd', 'vbs'}:
+        # (a .dll is how Java libraries bring along their Windows part; it is rated by itself, like any file in an archive)
+        if ext_of(zi.filename) in (EXEC - {'dll'}) | {'ps1', 'bat', 'cmd', 'vbs'}:
             add(r, 25, f'Java/Minecraft archive carries a Windows program/script ({zi.filename})')
             break
 
@@ -4696,7 +4907,7 @@ def merge_members(r, members, app=False):
             pts = m['score'] * 0.9
             if _shares(m):
                 if m.get('kind') == 'pe' or app:
-                    pts = min(pts, soft_left)
+                    pts = min(pts, soft_left, 14 if m['score'] < 30 and m.get('kind') == 'pe' else 19)
                     soft_left -= pts
                 if m['score'] < 45:
                     pts = min(pts, mild_left)
@@ -7093,6 +7304,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
             if _y.get('overlaps') and any(t == _y['overlaps'] for p, t, h in r['reasons']):
                 r['details']['also matched'] = _y['rule']    # same finding as an Ellis check: not counted twice
                 continue
+            if r.get('makers_own') and _y['rule'] == 'PowerShell_Download_And_Execute':
+                continue                                     # (the rule cannot see whose address it is)
             add(r, _y['points'], 'matches rule ' + _y['rule'] + ' (' + _y['desc'] + ')', hard=True)
     except Exception:
         pass
@@ -7254,6 +7467,30 @@ def _ps_signatures(paths):
 
 
 SYSTEM_IMPOSTER = 'uses the name of a Windows system program'
+_TEST_BROWSER = 'google chrome for testing'
+# what its setup program does, as every installer of a browser
+_TEST_NORMAL = ENGINE_NORMAL | {'can change its own privileges (debug / token tricks)'}
+
+
+def open_build(r):
+    """Does this unsigned program say it is one of the few that a well-known maker really gives out unsigned? Minecraft brings
+    Microsoft's build of Java along, and Playwright, Puppeteer and Selenium bring Google's browser for tests. That is only
+    what it says, so it just isn't held against it; every other check counts as always. For the browser the engine has
+    to lie beside it."""
+    comp, prod = (r.get('company') or '').lower(), str(r['details'].get('product') or '').lower()
+    if comp == 'microsoft' and re.fullmatch(r'openjdk platform \d[\d.]{0,20}', prod):
+        return True
+    if comp != 'google llc' or not prod.startswith(_TEST_BROWSER) or '!' in r['path']:
+        return False
+    try:
+        if os.path.getsize(os.path.join(os.path.dirname(r['path']), 'chrome.dll')) < CHROMIUM_MIN:
+            return False
+    except OSError:
+        return False
+    r['reasons'] = [x for x in r['reasons'] if not x[1].startswith(BROWSER_IMPOSTER) and x[1] not in _TEST_NORMAL]
+    return True
+
+
 WINDOWS_SIGNERS = {'Microsoft Windows', 'Microsoft Windows Publisher', 'Microsoft Corporation'}
 
 
@@ -7306,7 +7543,13 @@ def apply_signature(r, st, cn, typ='', flags=None):
         # The short names only as a word of their own: "Intelligent Systems" and "Pineapple Studios" are other makers.
         if any(b in comp for b in ('microsoft', 'google', 'nvidia', 'mozilla', 'g.skill')) or \
                 re.search(r'(?<![^\W\d_])(?:adobe|apple|intel|valve|discord)(?![^\W\d_])', comp):
-            add(r, 25, f'claims to be made by "{r["company"]}" but has no valid signature')
+            if open_build(r):
+                add(r, 5, f'is a build of {r["details"]["product"]}, which its maker gives out unsigned')
+            elif re.match(r'[a-z]:\\program files( \(x86\))?\\', plain(r['path']).lower()):
+                # only an administrator can put a file there, and a few of every large maker's own files lack a signature
+                add(r, 10, f'says it is made by "{r["company"]}" but has no valid signature')
+            else:
+                add(r, 25, f'claims to be made by "{r["company"]}" but has no valid signature')
 
 
 def find_mpcmdrun():

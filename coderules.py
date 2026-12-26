@@ -281,6 +281,69 @@ RULES = [
         R(r'[&.]\s*+(?:\(\s*+){0,2}(?:(?:gc~~m|get-com~~mand|gal|get-al~~ias)\s++["\']?[\w-]*|(?:gi|gci|get-item|get-childitem)\s++["\']?(?:alias|function):[\w-]*)[*?]'),)),
     (25, 'runs text it decoded', (
         N(r'-bx~~or\b', (400, 'any'), IEX),)),
+    (45, 'takes commands over the network (remote shell)', N(r'net\.httplis~~tener\b', ALL, r'\.getcon~~text(?:async)?\(', ALL, IEX + r'|\bcmd(?:\.exe)?["\']?\s{0,20}/c\s{0,20}["\']?\s{0,5}\$')),
+    (45, 'switches off the script check of Windows (AMSI)', (
+        N(r'am~~siinit~~failed|am~~sicon~~text|am~~sises~~sion', (400, 'any'), r'\.setva~~lue\(|marshal\]::(?:wri~~te|co~~py)'),
+        both(r'am~~siscan~~buffer|am~~siopen~~session', r'virtual~~protect'))),
+    (45, 'reads the passwords saved in your browser', both(r'\bos_cr~~ypt\b', r'protected~~data\]::unpro~~tect|\bcryptun~~protectdata')),
+    (25, 'collects your documents and sends them away',
+     N(FILES, L, r'\*\.(?:docx?|xlsx?|pdf|kd~~bx)\b', ALL, r'api\.tele~~gram\.org/bot|disc~~ord(?:app)?\.com/api/web~~hooks|\bftp://[^\s"\']{1,100}@|transfer\.sh|gofile\.io')),
+    (45, 'asks a company network for the passwords of its services', R(r'kerberosreq~~uestorsecurity~~token|invoke-ker~~beroast')),
+    # The whole folder, not something in it, and the drive Windows is on
+    (45, 'deletes Windows or the folders of all users', (
+        R(r'\b(?:del|er~~ase|rd|rmdir)(?:\s{1,3}/[a-z]){1,5}\s{1,3}["\']?(?:c:|%system~~drive%)\\(?:windows\\system32|windows|users)?\\?(?:\*(?:\.\*)?)?["\']?\s{0,5}(?:[\n&|>]|\Z)'),
+        Line(r'\bremove-item\b', r'["\'\s](?:c:|\$env:system~~drive)\\(?:windows\\system32|windows|users)?\\?\*?["\']?(?=\s|$)', but=r'-whatif'))),
+    (25, 'starts itself again and again until the PC stops responding', (
+        R(r'(?:^|\n)[ \t]{0,20}%~?[a-z]{0,6}0[ \t]{0,3}\|[ \t]{0,3}%~?[a-z]{0,6}0\b'),
+        R(r'\n[ \t]{0,20}st~~art\s[^\n]{0,20}%~?[a-z]{0,6}0"?[ \t]{0,5}\n[ \t]{0,20}goto\b'))),
+    (25, 'copies itself to where Windows starts programs from', near(300, r'specialfol~~ders\s*\(\s*["\']\w{0,8}start~~up["\']', r'\.co~~py(?:file)?\b', r'scriptfull~~name|\.getfile\(')),
+    (25, 'runs text it fetched from the internet', N(r'xmlh~~ttp|winhttpreq~~uest', ALL, r'\b(?:ev~~al|exec~~ute|executeglobal)\b[\s(]{1,5}[\w.]{0,40}\.response~~text')),
+    (45, 'switches off parts of Microsoft Defender, or tells it to skip files', (
+        N(r'\breg(?:\.exe)?["\']?\s+a~~dd\b|(?:set|new)-item~~property\b', L, r'\bdisable(?:antispy~~ware|antivi~~rus|realtime~~monitoring|behavior~~monitoring)\b[^\n]{0,40}?\b(?:0x)?1\b', first=1),
+        R(r'"disable(?:antispy~~ware|antivi~~rus|realtime~~monitoring|behavior~~monitoring)"\s?=\s?dword:0{7}1'))),
+]
+
+# The same acts in Python, which many thieves are written in. A file that only has the words is no reason: it has to send, start or
+# delete as well. (Tried on the Python files of a developer's PC.)
+WEBHOOK = r'disc~~ord(?:app)?\.com/api/web~~hooks|api\.tele~~gram\.org/bot'
+PY_RUN = r'(?:sub~~process\.\w{1,20}|os\.(?:sys~~tem|po~~pen)|\bex~~ec|\bev~~al)\(\s{0,5}(?:\[[^\]\n]{0,60}?)?'
+PY_SEND = r'requests\.(?:po~~st|put)\(|\.sendm~~ail\(|\.send_mes~~sage\(|\.storbin~~ary\(|\bdhooks\b|\bdiscord_?web~~hook|' + WEBHOOK
+KEY_FILES = r'\.ss~~h[/\\]{1,2}id_\w|\.a~~ws[/\\]{1,2}creden~~tials|\bid_~~rsa["\']|\.git-creden~~tials|\.npm~~rc["\']'
+SESSIONS = r'\[\\w-\]\{2[46]\}|dqw4w9~~wgxcq'                             # what the token of a Discord user looks like
+PY_RULES = [
+    (45, 'reads the passwords saved in your browser', (
+        both(r'\bcryptun~~protectdata\b', r'\blogin~~ data\b|\bos_cr~~ypt\b'),
+        Every(r'\blogin~~ data\b', r'\bencrypted_~~key\b|\bpassword_~~value\b', PY_SEND))),
+    (45, 'takes commands over the network (remote shell)', (
+        Same(r'\b(\w{1,40})\s{0,3}=\s{0,3}[\w.]{1,60}\.re~~cv\(', 800, PY_RUN + r'(\w{1,40})\b', r'\bsoc~~ket\b', r'\.conn~~ect\('),
+        N(r'\.conn~~ect\(', (800, 'any'), r'os\.du~~p2\(\s{0,3}\w{1,30}\.file~~no\(\)', (400, 'any'), r'/bin/(?:ba|da|z)?s~~h\b|pty\.sp~~awn'))),
+    (45, 'puts machine code into memory and starts it',
+     # (one close behind the other, as they are used: a library that offers all of Windows' functions has them far apart)
+     N(r'(?<!def )\bvirtual~~alloc(?:ex)?\s{0,3}\(', (1500, 'any'), r'(?<!def )\b(?:rtlmove~~memory|writeprocess~~memory|memm~~ove)\s{0,3}\(', (1500, 'any'), r'(?<!def )\bcreate(?:remote)?thr~~ead\s{0,3}\(|queueuser~~apc\s{0,3}\(')),
+    (45, 'encrypts files one after another',
+     N(r'os\.wa~~lk\(|\.rgl~~ob\(|glob\.gl~~ob\(', (800, 'any'), r'\.encr~~ypt\(', (400, 'any'), r'["\']\.(?:loc~~ked|encr~~ypted|cry~~pted|cry~~pt)["\']', first=2)),
+    (25, 'encrypts files and deletes the originals',
+     N(r'os\.wa~~lk\(|\.rgl~~ob\(|glob\.gl~~ob\(', (800, 'any'), r'\.encr~~ypt\(', (400, 'any'), r'os\.(?:rem~~ove|unl~~ink)\(|\.unl~~ink\(', first=1)),
+    (45, 'leaves a ransom note', near(1000, r'files?\s(?:have\sbeen|are|were)\s(?:\w+\s){0,2}encr~~ypted', r'bit~~coin|mon~~ero|\bran~~som\b', r'\.wri~~te\(|message~~box|showi~~nfo\(')),
+    (45, 'records the keyboard and sends it away', both(r'\bpyn~~put\b|\bkeyboard\.(?:on_~~press|on_~~release|ho~~ok)\(|\bpy(?:win)?ho~~ok\b', PY_SEND)),
+    (25, 'collects keys and sends them away', both(KEY_FILES, r'requests\.(?:po~~st|put)\(|' + WEBHOOK)),
+    (25, 'reads crypto wallets', both(WALLET, PY_SEND)),
+    (25, 'takes pictures of the screen and sends them', Every(r'imagegr~~ab\.grab\(|pyautogui\.screen~~shot\(|\bmss\(\)', WEBHOOK)),
+    (45, 'goes after the sessions of Discord and sends them away', Every(r'lev~~eldb', SESSIONS, PY_SEND)),
+    (25, 'runs text it fetched from the internet', R(r'\b(?:ex~~ec|ev~~al)\(\s{0,5}(?:compile\(\s{0,5})?(?:requests\.g~~et|urllib\.request\.url~~open|url~~open)\([^\n]{0,200}?\)\.(?:text|content|read)')),
+    (25, 'runs code it unpacked', R(r'\b(?:ex~~ec|ev~~al)\(\s{0,5}(?:compile\(\s{0,5})?(?:zlib|lzma|bz2|gzip|marshal|base64|__import__\(["\'](?:zlib|base64|marshal)["\']\))\.(?:decomp~~ress|loa~~ds|b64dec~~ode|b85dec~~ode)\(')),
+]
+# And in JavaScript that runs outside a browser, such as the install script of a package
+JS_RULES = [
+    (45, 'reads the passwords saved in your browser', Every(r'\blogin~~ data\b', r'unpro~~tectdata|\bencrypted_~~key\b', r'\brequire\(|\bimport\b')),
+    (25, 'collects keys and sends them away', (
+        N(KEY_FILES, (400, 'any'), r'\.req~~uest\(|' + WEBHOOK, (300, 'any'), r'["\']po~~st["\']|\.wri~~te\('),
+        N(r'\.req~~uest\(', (300, 'any'), r'json\.stringify\(\s{0,3}process\.e~~nv\s{0,3}\)'))),
+    (45, 'goes after the sessions of Discord and sends them away', Every(r'lev~~eldb', SESSIONS, WEBHOOK)),
+    (25, 'reads crypto wallets', both(WALLET, WEBHOOK)),
+    (45, 'starts a hidden command of PowerShell',
+     R(r'\b(?:exec|execsync|spawn|spawnsync)\(\s{0,5}["\'`](?:cmd(?:\.exe)?\s/c\s)?power~~shell(?:\.exe)?\s[^\n]{0,80}?-w[a-z]{0,12}\s{1,3}h[a-z]{0,6}\s[^\n]{0,200}?(?:-e[nc]{0,2}[a-z]{0,12}\s|\bi~~ex\b|downloads~~tring|invoke-webreq~~uest)')),
+    (25, 'runs text it fetched from the internet', R(r'\bev~~al\(\s{0,5}(?:await\s{1,3})?(?:\(await\s{1,3})?(?:fe~~tch|axios\.g~~et)\(')),
 ]
 
 # One sign of these rules of engine.py is enough in code that runs
@@ -377,6 +440,12 @@ def _signing(text):
     return [RULES[i][:2] for i in sorted(hits)]
 
 
+def table_signs(text, rules):
+    """[(points, reason)] of the rules of another language (PY_RULES, JS_RULES) in a text in lower case."""
+    seen = {}
+    return [(pts, why) for pts, why, rx in rules if E.rule_hit(rx, text, seen)]
+
+
 def signs(text):
     """[(points, reason)] of RULES in a text: as it is written, and as the shell reads it."""
     return _end(_signing(text))
@@ -396,7 +465,7 @@ def once(r):
     with Windows, and the disguise of a text that was read in several ways."""
     why = [x[1] for x in r['reasons']]
     drop = set()
-    fetched = [x for x in (E.SCRIPT_RULES[0][1], *(x[1] for x in RULES if x[1] in DOWNLOADS)) if x in why]
+    fetched = [x for x in dict.fromkeys((E.SCRIPT_RULES[0][1], *(x[1] for x in RULES if x[1] in DOWNLOADS))) if x in why]
     if fetched:
         drop |= {*fetched[1:], E.DOWNLOAD_AND_STARTS[1]}
     if STARTS in why:

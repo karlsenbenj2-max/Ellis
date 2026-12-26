@@ -15,7 +15,7 @@ import coderules as C
 import engine as E
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RULES_PIN = ('2026-12-26.3', '1ef798800e9013b6cc0754ef39d6908be4656bbc8cb26c7edd708e5b43ac62fb')
+RULES_PIN = ('2026-12-26.3', 'acddc1e0b6f0345433edf567e9be28e139c9fa61f05e7e35a0439b20e3db9334')
 
 
 LOCAL = C.group_names('S-1-5-32-544', 'S-1-5-32-555')
@@ -132,7 +132,10 @@ class NumberedFolders(unittest.TestCase):
         self.assertEqual(self.points('123456789012', 'bin', 'a.ps1'), 12)
         self.assertEqual(self.points('tool', '123456789012', 'work', 'video', 'a.py'), 0)
         self.assertEqual(self.points('tool', '12345678', 'a.py'), 0)
-        self.assertEqual(self.points('QWRTPSDFGHKL', 'a', 'b', 'c', 'a.ps1'), 12)       # letters: as before
+        for letters in ('QWRTPSDFGHKL', 'x7Kq2Zp9Lw4Rt8Vb3Nm6'):                         # letters: the same
+            self.assertEqual(self.points(letters, 'a.ps1'), 12)
+            self.assertEqual(self.points(letters, 'bin', 'a.ps1'), 12)
+            self.assertEqual(self.points(letters, 'a', 'b', 'c', 'a.ps1'), 0)
 
 
 if __name__ == '__main__':

@@ -6,11 +6,31 @@ Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wro
 
 ## 2026-12-26.3
 
+**Script files get the rules for running code.** Ellis has rules for whole techniques, such as switching off Defender, a remote shell, stealing saved passwords or encrypting files. Until now it only used them once the code ran. Now a scan uses them for `.ps1`, `.psm1`, `.bat`, `.cmd`, `.vbs`, `.vbe`, `.wsf`, `.hta`, `.jse` and `.reg` files, for `.js` files that use the Windows script host, and for the command in a shortcut. Of 72 test texts for these techniques, a scan rated 3 Medium or higher before, and 72 now.
+
+- **New rules for Python and for JavaScript outside a browser:** saved browser passwords, remote shells, machine code put into memory, encrypting files, recording the keyboard, sending away keys, Discord sessions or pictures of the screen, and running code that was fetched or unpacked.
+- **New rules for all scripts:** switching off AMSI, commands taken over a web server of its own, passwords of company services (Kerberos), collecting documents and sending them away, deleting Windows or all user folders, a script that starts itself without end, and one that copies itself to the Startup folder.
+- What a script hands to PowerShell as an encoded command is decoded and rated.
+- The command of a shortcut is found wherever its program and its arguments are stored in the file.
+
+**Fewer false alarms.** These came from rating about 10,000 files of ordinary programs. In each case the harmful twin is tested as well.
+
+- Shortcuts: one that opens PowerShell or the command prompt without a command, removes a program by its number, or runs one batch file.
+- Help files (`.chm`) with ordinary buttons, or with the word "shortcut".
+- Minecraft and its mods: the game itself, a `.dll` in a `.jar`, and words about sessions or loading code that are in different classes.
+- Scripts whose downloads all come from a maker's own address, such as `dl.google.com` or `aka.ms`, get 5 points instead of 25.
+- Large JavaScript programs, such as VS Code's, that only have the names of commands in a list. Scripts in an installed browser extension don't get points for Windows commands.
+- `.onion` alone and addresses of your own PC are no longer "anonymous hosts".
+- Unsigned programs that say who made them: Microsoft's OpenJDK and Google's Chrome for Testing get 5 points instead of 25, and programs in Program Files 10.
+- A signed program that could do several things, but does nothing else suspicious and looks like no known malware, stays Low.
+- A program in an archive that is Low by itself adds at most 14 points (was 19).
+- Setting `DisableAntiSpyware` to 0 switches Defender on, so it no longer counts.
+
 **The starters of 63 PyInstaller versions are known,** 3.6 to 6.22.3 for 32-bit, 64-bit and ARM, instead of the two 64-bit ones of 6.22.3. Their fingerprints were made from the packages on PyPI, each checked against its published SHA-256. The list is `pystarters.py`; `assets/make_starters.py` makes it again. When the points for the starter are taken back has not changed, see 2026-12-26.2.
 
 Compiled code that is stored with the header of a `.pyc` file, as older versions do, is read as well.
 
-**A folder named with a long number** (12 points) counts only when the file is directly in it or one folder below. Tools name their work folders like that, with further folders in them.
+**A folder with a random name,** letters or a long number (12 points), counts only when the file is directly in it or one folder below. Tools name their work folders like that, with further folders in them.
 
 **Links from URLhaus** keep the date that URLhaus gives them. When there is no room for all (200,000), links that still work stay first, then the newest.
 

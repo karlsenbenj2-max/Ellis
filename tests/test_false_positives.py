@@ -14,9 +14,8 @@ from tests import _env
 from tests import benign_corpus as BC
 import engine as E
 
-# Kept on purpose: these really do download a program and run it (one also adds a scheduled task). A scanner cannot
-# tell an administrator's script from a dropper by its text, so "Medium: worth a look" is the honest rating.
-KEPT_MEDIUM = {'nightly-maintenance.ps1', 'install-dev-tools.ps1', 'project-main.zip'}
+# None is left. (Two scripts that download a program and run it were: they fetch it from an address only its maker can use.)
+KEPT_MEDIUM = set()
 
 
 def scan(paths):
