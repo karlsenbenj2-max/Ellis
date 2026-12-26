@@ -2,9 +2,11 @@
 # Copyright (C) 2026 Riza Karlsen
 """False alarms found on real installs, each kept fixed: the rule still fires on what it is for, and no longer on the
 ordinary file that tripped it. Fixtures are harmless bytes and text built here; nothing is run."""
+import io
 import os
 import struct
 import unittest
+import zipfile
 from unittest import mock
 
 from tests import _env
@@ -223,6 +225,122 @@ class NamesOnlyFile(unittest.TestCase):
         import inspect
         src = inspect.getsource(E.analyze_pe)
         self.assertIn("r['no_code'] = bool(dotnet and is_dll and not size_code and not entry)", src)
+
+
+class UnsignedFilesOfLargeMakers(unittest.TestCase):
+    """dxcompiler.dll (in Chrome's builds for tests and in Electron apps), protoc.exe and CUDA's libraries (in PyTorch) are given out
+    without a signature, and were rated Medium 30 for naming their maker."""
+
+    def rated(self, looks, downloaded=False, status='NotSigned', path='C:\\apps\\x\\dxcompiler.dll', more=()):
+        r = E.new_result(path)
+        r.update(kind='pe', company='Microsoft(r) Corporation', downloaded=downloaded)
+        if looks is not None:
+            r['looks'] = looks
+        for x in more:
+            E.add(r, *x)
+        E.apply_signature(r, status, '')
+        E.finalize(r)
+        return r['score']
+
+    def test_one_that_looks_harmless(self):
+        self.assertLess(self.rated(0.003), 20)
+
+    def test_everything_else_counts_as_before(self):
+        for how, score in {'the model is not sure': self.rated(0.02), 'the model did not look': self.rated(None), 'downloaded': self.rated(0.003, True),
+                           'self-signed': self.rated(0.003, status='NotTrusted'), 'another sign': self.rated(0.003, more=[(12, 'x')])}.items():
+            self.assertGreaterEqual(score, 20, how)
+
+
+class NumberTables(unittest.TestCase):
+    """ffmpeg.exe was rated Medium 41: its assembler marks .rodata, a few tables of numbers, as code that can be changed."""
+    X, W, R = 0x60000020, 0xE0000060, 0x40000040
+
+    def tables(self, at=0x1000, code=0x200000, rights=X, size=0x9000, imports=0x400000, name=b'.rodata', twice=False):
+        secs = [(b'.text', code, 0x1000, code, 0x400, rights), (name, size, 0x300000, size, 0x300000, self.W), (b'.idata', 0x100, 0x400000, 0x200, 0x320000, self.R)]
+        return E.asm_tables(secs + secs[1:2] * twice, at, code, imports)
+
+    def test_the_tables_of_ffmpeg(self):
+        self.assertTrue(self.tables())
+
+    def test_a_packed_or_changed_program(self):
+        for how, kw in {'starts in it': {'at': 0x300010}, 'as large as the code': {'size': 0x100000}, 'little code': {'code': 0x1000}, 'the code can be changed too': {'rights': self.W},
+                        'added at the end': {'imports': 0x200000}, 'no imports': {'imports': 0}, 'another name': {'name': b'.data1'}, 'two of them': {'twice': True}, 'no start': {'at': 0}}.items():
+            self.assertFalse(self.tables(**kw), how)
+
+
+class JavaOfMicrosoft(unittest.TestCase):
+    """Minecraft brings Microsoft's Java along. Its attach.dll was rated Medium 34, nio.dll 22."""
+
+    def rated(self, name='attach.dll', engine=6 << 20, looks=0.017):
+        d = _env.work_dir('java')
+        if engine:
+            os.makedirs(os.path.join(d, 'server'))
+            with open(os.path.join(d, 'server', 'jvm.dll'), 'wb') as f:
+                f.truncate(engine)
+        r = E.new_result(os.path.join(d, name))
+        r.update(kind='pe', company='Microsoft', looks=looks)
+        r['details']['product'] = 'OpenJDK Platform 21.0.7'
+        E.add(r, 4, E.FUTURE_BUILD)
+        E.add(r, 20, E.INJECTS)
+        E.apply_signature(r, 'NotSigned', '')
+        E.finalize(r)
+        return r['score']
+
+    def test_in_its_folder(self):
+        self.assertLess(self.rated(), 20)
+
+    def test_only_there_and_only_that_file(self):
+        for how, score in {'no engine beside it': self.rated(engine=0), 'an empty engine': self.rated(engine=100), 'another file': self.rated('helper.dll'),
+                           'looks like malware': self.rated(looks=0.9)}.items():
+            self.assertGreaterEqual(score, 20, how)
+
+
+class OtherVersion(unittest.TestCase):
+    """cudart64_12.dll counted as renamed, because it was built as cudart64_128_57.dll."""
+
+    def test_names(self):
+        for a, b, same in (('cudart64_128_57.dll', 'cudart64_12.dll', True), ('nvcuda.dll', 'cudart64_12.dll', False), ('psexec64.exe', 'psexec1.exe', False),
+                           ('ab12.dll', 'ab13.dll', False), ('msvcp140.dll', 'msvcr120.dll', False), ('version.dll', 'helper.dll', False)):
+            self.assertEqual(E.other_version(a, b), same, (a, b))
+
+
+class ManyFilesInAMod(unittest.TestCase):
+    """A Minecraft mod of 1,220 files was rated Medium 28: 8 points for one file over a limit of 400, which its many small pictures
+    had used up, and 5 for the libraries it brings along."""
+
+    @staticmethod
+    def jar(small, large=0, scripts=0, name='mod.jar'):
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, 'w') as z:
+            for i in range(small):
+                z.writestr(f'assets/{i}.png', b'\x89PNG' + bytes([i % 256]) * 20)
+            for i in range(large):
+                z.writestr(f'assets/large{i}.nbt', os.urandom(8) + bytes(300 * 1024))
+            for i in range(scripts):
+                z.writestr(f'x/{i}.js', b'var a = %d;' % i)
+            z.writestr('META-INF/jars/lib.jar', b'PK\x05\x06' + bytes(18))
+            z.writestr('fabric.mod.json', b'{"id": "example"}')
+        return scan(name, b.getvalue())
+
+    def test_small_files_do_not_use_up_the_places(self):
+        r = self.jar(900, 2)
+        self.assertEqual((r['score'], r['incomplete']), (0, False), r['reasons'])
+
+    def test_the_limits_still_hold(self):
+        self.assertTrue(self.jar(2100)['incomplete'])
+        self.assertTrue(self.jar(5, scripts=420)['incomplete'])
+
+    def test_a_program_in_it_is_still_named(self):
+        r = scan('mod.jar', self.with_program())
+        self.assertTrue(any(t.startswith('contains 1 program/script file(s), e.g. run.bat') for _, t, _ in r['reasons']), r['reasons'])
+
+    @staticmethod
+    def with_program():
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, 'w') as z:
+            z.writestr('META-INF/jars/lib.jar', b'PK\x05\x06' + bytes(18))
+            z.writestr('run.bat', b'echo hello')
+        return b.getvalue()
 
 
 class LocalStateWords(unittest.TestCase):

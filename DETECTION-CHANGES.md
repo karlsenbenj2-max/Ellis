@@ -44,6 +44,14 @@ False alarm fixed: a page that only shows a command got the points of a script t
 
 False alarms fixed: a keyboard hook counts as recording only when something is written down or sent, and asking for one named key no longer counts. Of the 96 ordinary counterparts 12 were Medium or High, and none is now. A program that writes down the memory of another program is 25 points instead of 45 unless it names the sign-in process of Windows, and none for its own memory. All 84 different real files with C# or these calls on one PC keep their rating.
 
+**Files that well-known programs bring along.** All of these were rated Medium:
+
+- An unsigned file that names a large maker gets 10 points instead of 25 when Aegis scores it below 1% and it was not downloaded from the internet. On the EMBER2024 test data, 92% of harmless programs score that low, 0.07% of ordinary malware, and 11% of malware made to slip past antivirus programs. Any other sign still makes it Medium.
+- `.rodata` in programs built with FFmpeg's assembler (NASM) no longer counts as packed code that can change itself. It must be at most a twentieth of the ordinary code, the program must start in that code, and the imports must lie behind it.
+- Microsoft's build of Java: `attach.dll` no longer counts as writing into other programs, when Java's engine lies beside it and Aegis scores it below 10%.
+- A library whose name differs only in its version (`cudart64_12.dll`, built as `cudart64_128_57.dll`) no longer counts as renamed.
+- Archives: small harmless files no longer use up the limit of 400 files, and libraries inside a Minecraft mod no longer count as programs in it.
+
 **Setups made with NSIS and Inno Setup** are opened in memory (`setups.py`); nothing is run or written to disk. Before, only archives behind such a program were found.
 
 - The files inside are rated like files in an archive. Texts and data files are left out, unless a program or an archive hides under such a name.

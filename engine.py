@@ -2302,6 +2302,29 @@ def dotnet_precompiled(m, clr_rva, rva2off):
         return False
 
 
+FUTURE_BUILD = 'build date is in the future (faked or reproducible build)'
+_BEFORE_NUMBER = re.compile(r'[a-z_]{4,}(?=\d)')
+
+
+def other_version(a, b):
+    """Two names of the same library that differ in their version only: cudart64_12.dll, built as cudart64_128_57.dll."""
+    a, b = (_BEFORE_NUMBER.match(x) if x.endswith('.dll') else None for x in (a, b))
+    return bool(a and b and a.group() == b.group())
+
+
+def asm_tables(secs, entry, size_code, imports):
+    """Is .rodata only a small block of number tables? The assembler that the video and sound libraries of FFmpeg use (NASM)
+    does not know a section of that name in a Windows program, and so marks it as code that can be changed. Then the program
+    starts in an ordinary, far larger section of code, and the linker's own sections come behind the tables: what is added
+    to a finished program lies at its end."""
+    rows = [(va, vs, rs, ch) for nm, vs, va, rs, rp, ch in secs if nm == b'.rodata']
+    main = [(rs, ch) for nm, vs, va, rs, rp, ch in secs if nm == b'.text' and va <= entry < va + rs]
+    if len(rows) != 1 or len(main) != 1:
+        return False
+    (va, _, small, _), (code, rights) = rows[0], main[0]
+    return entry > 0 and not rights & 0x80000000 and small * 20 <= code and size_code >= code and imports > va
+
+
 def analyze_pe(r, m, size, truncated=False, packed_in=False):
     """packed_in: the program lies inside an archive or an installer, not in a folder of its own."""
     d = r['details']
@@ -2345,7 +2368,7 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
             dt = datetime.datetime.fromtimestamp(ts, datetime.timezone.utc)
             d['built'] = dt.strftime('%Y-%m-%d')
             if dt > datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=2) and not dotnet:
-                add(r, 4, 'build date is in the future (faked or reproducible build)')
+                add(r, 4, FUTURE_BUILD)
         except (OverflowError, OSError, ValueError):
             pass
     if driver and packed_in:                    # every hardware maker's download has one: that is where drivers come from
@@ -2379,6 +2402,8 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
                 hi.append(name)
         if ch & 0x80000000 and ch & 0x20000000:
             wx.append(nm.decode('latin1', 'replace') or '?')
+    if '.rodata' in wx and asm_tables(secs, entry, size_code, dirs[1][0]):
+        wx, hi = [x for x in wx if x != '.rodata'], [x for x in hi if x != '.rodata']
     if packed:
         add(r, 18, f'packed/encrypted with {", ".join(sorted(packed))} to hide its code')
     if wx:
@@ -2560,7 +2585,7 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
             d['original name'] = orig[:80]
             on, fn = orig.lower(), r['name'].lower()
             if on.endswith(('.exe', '.dll')) and os.path.splitext(on)[0] not in fn and \
-                    os.path.splitext(on)[0].replace(' ', '') not in fn.replace(' ', '') and not fn.startswith('~'):
+                    os.path.splitext(on)[0].replace(' ', '') not in fn.replace(' ', '') and not fn.startswith('~') and not other_version(on, fn):
                 add(r, 5, f'was renamed (built as "{orig}")')
                 if on in SYSTEM_PROC_NAMES or on in ('psexec.exe', 'procdump.exe', 'nc.exe', 'rclone.exe', 'anydesk.exe'):
                     add(r, 25, f'is a renamed copy of "{orig}" - attackers sometimes rename tools to avoid detection')
@@ -5023,7 +5048,7 @@ def analyze_zip(r, src, name, ctx, depth):
         elif zi.file_size > 100 * MB and ratio > 1000:
             bomb(r, f'"{mname[:60]}" expands {ratio:,.0f}x to {human(zi.file_size)}')
             continue
-        if mext in DANGEROUS:
+        if mext in DANGEROUS and not (ext == mext == 'jar'):         # (mods bring the libraries they need as .jar files)
             dangerous_names.append(mname)
         if ext == 'jar' and mext == 'class':
             continue
@@ -5054,7 +5079,7 @@ def analyze_zip(r, src, name, ctx, depth):
             unopened.append((zi.filename, e.__class__.__name__))
     todo.sort(key=lambda zi: (ext_of(zi.filename) not in DANGEROUS and zi.filename not in really,
                               ext_of(zi.filename) not in INTERESTING_EXT - SCRIPT_MORE))
-    over = 0
+    over = heavy = 0
     for k, zi in enumerate(todo):
         if ctx_expired(ctx):
             incomplete(r, f'{len(todo) - k + over:,} of {len(todo):,} files inside were not opened (time/size limit)')
@@ -5062,9 +5087,11 @@ def analyze_zip(r, src, name, ctx, depth):
             break
         # Small files with a harmless name take next to no time, and some programs bring hundreds (the time zones of
         # Tcl, which comes with Python's own window toolkit), so they have a limit of their own.
-        if k >= 400 and (k >= 2000 or zi.file_size > 256 * KB or zi.filename in really or ext_of(zi.filename) in INTERESTING_EXT):
+        large = zi.file_size > 256 * KB or zi.filename in really or ext_of(zi.filename) in INTERESTING_EXT
+        if k >= 2000 or large and heavy >= 400:
             over += 1
             continue
+        heavy += large
         mname = zi.filename.rstrip('/')
         try:
             with zf.open(zi) as fh:
@@ -7873,6 +7900,14 @@ _TEST_BROWSER = 'google chrome for testing'
 _TEST_NORMAL = ENGINE_NORMAL | {'can change its own privileges (debug / token tricks)'}
 
 
+# Aegis's score of 92% of harmless programs lies below this, and that of 0.07% of ordinary malware and 11% of the kind that
+# is made to slip past antivirus programs (measured on the test weeks and the challenge set of EMBER2024).
+LOOKS_CLEAN = 0.01
+JVM_MIN = 5 * MB                        # Java's engine, server\\jvm.dll, has 10 MB and more
+INJECTS = 'can write code into other running programs (process injection)'
+_JAVA_NORMAL = {'can change its own privileges (debug / token tricks)', FUTURE_BUILD}
+
+
 def open_build(r):
     """Does this unsigned program say it is one of the few that a well-known maker really gives out unsigned? Minecraft brings
     Microsoft's build of Java along, and Playwright, Puppeteer and Selenium bring Google's browser for tests. That is only
@@ -7880,6 +7915,13 @@ def open_build(r):
     to lie beside it."""
     comp, prod = (r.get('company') or '').lower(), str(r['details'].get('product') or '').lower()
     if comp == 'microsoft' and re.fullmatch(r'openjdk platform \d[\d.]{0,20}', prod):
+        try:
+            engine = '!' not in r['path'] and os.path.getsize(os.path.join(os.path.dirname(r['path']), 'server', 'jvm.dll')) >= JVM_MIN
+        except OSError:
+            engine = False
+        if engine and r.get('looks', 1) < 0.1:
+            # attach.dll is how Java's own tools look into a running Java program.
+            r['reasons'] = [x for x in r['reasons'] if x[1] not in _JAVA_NORMAL and not (r['name'].lower() == 'attach.dll' and x[1] == INJECTS)]
         return True
     if comp != 'google llc' or not prod.startswith(_TEST_BROWSER) or '!' in r['path']:
         return False
@@ -7948,6 +7990,9 @@ def apply_signature(r, st, cn, typ='', flags=None):
                 add(r, 5, f'is a build of {r["details"]["product"]}, which its maker gives out unsigned')
             elif re.match(r'[a-z]:\\program files( \(x86\))?\\', plain(r['path']).lower()):
                 # only an administrator can put a file there, and a few of every large maker's own files lack a signature
+                add(r, 10, f'says it is made by "{r["company"]}" but has no valid signature')
+            elif st == 'NotSigned' and not r['downloaded'] and r.get('looks', 1) < LOOKS_CLEAN:
+                # Large makers do give out unsigned files: Chrome's and Electron's shader compiler, CUDA's libraries, protoc.
                 add(r, 10, f'says it is made by "{r["company"]}" but has no valid signature')
             else:
                 add(r, 25, f'claims to be made by "{r["company"]}" but has no valid signature')
