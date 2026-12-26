@@ -4,6 +4,16 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-27.1
+
+**Code whose fingerprint is in the signed program.** What an Electron app does is in files of its own, so a signature on the program took nothing off the points for that code. But many of these programs hold the SHA-256 of their code archive (`app.asar`), whose list names the SHA-256 of every file in it. Ellis now works all of these out itself. When the program is signed by one of the well-known publishers in `TRUSTED_SIGNERS`, every fingerprint matches, and there is no other code beside it, the points for the code count for 40% (50% when Windows couldn't check whether the certificate was withdrawn), like those for the program itself. One changed or added file, another signer, or a text known from malware, and everything counts in full as before.
+
+**Install guides inside apps.** "Has PowerShell download something from the internet and run it" (20 points) no longer counts for a command that an app only shows, as the text of an element on a page such as `<code>`, or for the installer of Claude Code at its maker's own address, `claude.ai/install.ps1`. That address now also counts as a maker's own one in scripts.
+
+**A leftover of .NET's packer.** A .NET program that is one single file can have up to 4 KB in front of a packed file that its list doesn't name: the start of a first try at compressing that file. Ellis now unpacks it, and says nothing when what comes out is exactly the start of the file behind it. Anything else there is still reported.
+
+On a real PC: the Claude app 42 to 0, Crosshair X 37 to 17, Ellis's own program 23 to 15.
+
 ## 2026-12-26.3
 
 **Script files get the rules for running code.** Ellis has rules for whole techniques, such as switching off Defender, a remote shell, stealing saved passwords or encrypting files. Until now it only used them once the code ran. Now a scan uses them for `.ps1`, `.psm1`, `.bat`, `.cmd`, `.vbs`, `.vbe`, `.wsf`, `.hta`, `.jse` and `.reg` files, for `.js` files that use the Windows script host, and for the command in a shortcut. Of 72 test texts for these techniques, a scan rated 3 Medium or higher before, and 72 now.

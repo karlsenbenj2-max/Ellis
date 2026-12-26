@@ -178,5 +178,22 @@ class RunsOfOneByte(Quick):
             self.assertEqual([(x[1], x.end()) for x in F._JPG_FF.finditer(b, 0, end)], [(x[1], x.end()) for x in old.finditer(b, 0, end)])
 
 
+class StopWhileReading(unittest.TestCase):
+    def test_a_very_large_file_does_not_hold_up_stop(self):
+        ctx, r, seen = E.new_ctx(), E.new_result('x.exe'), []
+        ctx['cancel'] = threading.Event()
+
+        def pieces(m, f):                                   # Stop is pressed while the third of 400 pieces is read
+            for i in range(400):
+                seen.append(i)
+                if i == 2:
+                    ctx['cancel'].set()
+                yield b'x' * 1000
+        with mock.patch.object(E, '_pieces', pieces):
+            with self.assertRaises(OSError):
+                E.hash_all(r, bytes(17 * MB), None, ctx['cancel'])
+        self.assertEqual((len(seen), r['sha256']), (3, ''))
+
+
 if __name__ == '__main__':
     unittest.main()

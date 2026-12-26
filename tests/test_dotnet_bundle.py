@@ -75,6 +75,51 @@ def why(r):
 APP = pe(['GetMessageW'], dll=True) + os.urandom(3000)
 
 
+def packed_first(files, rest):
+    """A bundle whose first file is stored as it is, on a multiple of 4,096, with `rest` in the space before it."""
+    out = host()
+    out += rest + b'\0' * (-(len(out) + len(rest)) % 4096)
+    entries = []
+    for name, data, typ in files:
+        entries.append((len(out), len(data), 0, typ, name))
+        out += data
+    hdr = len(out)
+    out += struct.pack('<IIi', 6, 0, len(entries)) + rstr('testbundleid') + b'\x00' * 40
+    for off, sz, csz, typ, name in entries:
+        out += struct.pack('<qqq', off, sz, csz) + bytes([typ]) + rstr(name)
+    mark = 0x600 + 0x1000
+    out[mark:mark + 8] = struct.pack('<q', hdr)
+    out[mark + 8:mark + 8 + len(SIG)] = SIG
+    return bytes(out)
+
+
+class LeftBehind(unittest.TestCase):
+    """Ellis called its own program Suspicious: .NET's packer had tried to compress the first file, wrote it as it is
+    instead, and left a kilobyte of the first try in front of it."""
+    SAYS = "not in the app's own list"
+
+    def odd(self, rest):
+        return [t for t in why(scan('Tool.exe', packed_first([('Tool.dll', APP, 1)], rest))) if self.SAYS in t]
+
+    def test_the_packers_first_try(self):
+        room = -len(host()) % 4096
+        z = zlib.compressobj(9, zlib.DEFLATED, -15)
+        tried = z.compress(APP) + z.flush()
+        self.assertGreater(len(tried), room)                    # cut off where the file begins, as in the real one
+        self.assertFalse(self.odd(tried[:room]))
+
+    def test_anything_else_there_is_reported(self):
+        room = -len(host()) % 4096
+        z = zlib.compressobj(9, zlib.DEFLATED, -15)
+        tried = bytearray((z.compress(APP) + z.flush())[:room])
+        other = zlib.compressobj(9, zlib.DEFLATED, -15)
+        other = (other.compress(os.urandom(9000)) + other.flush())[:room]
+        changed = bytes(tried[:-9]) + bytes(x ^ 255 for x in tried[-9:])
+        for what, rest in (('data', os.urandom(room)), ('another file', other), ('changed', changed), ('a short text', b'x' * 40)):
+            with self.subTest(what):
+                self.assertTrue(self.odd(rest))
+
+
 class Bundle(unittest.TestCase):
     def test_runtime_traits_are_not_the_apps(self):
         r = scan('ProjectTool.exe', bundle([('ProjectTool.dll', APP, 1), ('ProjectTool.deps.json', b'{}', 3)]))

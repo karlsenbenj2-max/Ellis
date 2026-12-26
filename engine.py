@@ -1298,7 +1298,12 @@ def finalize(r):
         heur *= (0.5 if part else 0.4) if r.get('trusted_signer') else (0.7 if part else 0.6)
     # What an Electron app's own code does is in other files. A signature or a known fingerprint speaks for this file
     # only, so it takes nothing off those points. The same goes for what lies outside the signed part of the file.
+    # Unless the program file holds the fingerprint of that code, it matches, and a well-known publisher signed it: then
+    # the code is as good as part of the file.
     app = r.get('app_code') or 0
+    sealed = r.get('app_sealed') or 0
+    if sealed and r['signed_valid'] and r.get('trusted_signer') and r.get('sig_discount', True):
+        app, hard, heur = app - sealed, hard - sealed, heur + sealed * (0.5 if r.get('sig_discount') == 'part' else 0.4)
     s = int(min(100, round(max(0, hard - app + heur + neg)) + app + sum(outside)))
     if 20 <= s and r['signed_valid'] and r.get('sig_discount', True) and r.get('looks', 1) < 0.1 and not (hard or app or outside) and \
             all(t in _CAN_DO for p, t, h in rest if p > 0):
@@ -1527,14 +1532,16 @@ def _pieces(m, f):
         yield b
 
 
-def hash_all(r, m, f=None):
+def hash_all(r, m, f=None, cancel=None):
     """SHA-256, SHA-1 and MD5 of the whole file: m is what file_content(f) gave. Big files hash on three threads at
     once (hashlib releases the GIL), so a 1.4 GB installer costs one pass of the slowest hash instead of all three in
-    a row. Nothing is set when the file cannot be read to its end."""
+    a row. Nothing is set when the file cannot be read to its end, or when cancel (an event) is set meanwhile."""
     hs = [hashlib.sha256(), hashlib.sha1(), hashlib.md5()]
     if len(m) > 16 * MB:
         with ThreadPoolExecutor(2) as pool:
             for b in _pieces(m, f):
+                if cancel is not None and cancel.is_set():
+                    raise OSError('the scan was stopped before this file was read')
                 rest = [pool.submit(h.update, b) for h in hs[1:]]
                 hs[0].update(b)
                 for x in rest:
@@ -1737,7 +1744,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-26.3'          # bump whenever detection rules change
+RULES_REV = '2026-12-27.1'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -3279,7 +3286,7 @@ _WSH_NAME = _PROG_NAME.replace('exe|scr|msi|bat|cmd', 'vbs|vbe|jse|wsf|hta')
 _MAKERS_OWN = re.compile(r'(?:https://)?(?:dl\.google\.com/|go\.microsoft\.com/fwlink/|aka\.ms/|download\.microsoft\.com/|'
                          r'download\.visualstudio\.microsoft\.com/|builds\.dotnet\.microsoft\.com/|dot\.net/v1/|'
                          r'msedge\.sf\.dl\.delivery\.mp\.microsoft\.com/|www\.python\.org/ftp/|nodejs\.org/dist/|'
-                         r'get\.scoop\.sh(?![\w.-])|(?:community\.)?chocolatey\.org/install\.ps1(?![\w.-]))')
+                         r'get\.scoop\.sh(?![\w.-])|(?:community\.)?chocolatey\.org/install\.ps1(?![\w.-])|claude\.ai/install\.ps1(?![\w.-]))')
 # the words that only make the object the download is called on
 _DL_OBJECT = re.compile(r'(?:\(\s{0,5}|\b)new-object\s{1,5}(?:system\.)?net\.webclient\s{0,5}\)?')
 _DL_FROM = re.compile(r'\s{0,5}(?:\(\s{0,5}|(?:-(?:usebasicparsing|uri|useb)\s{1,5}){0,3})["\']{0,2}(\$\w{1,40}\b|[^\s"\'),;|]{4,400})')
@@ -6512,6 +6519,21 @@ def setup_package(r, data, lo, hi, ctx, depth):
     return subs, [(at, s.end) if at >= 0 else (s.start, s.end)]
 
 
+def _tried_packing(data, a, b, files):
+    """Is this gap only what .NET's packer left behind? It compresses a file first, and when that saves too little, goes
+    back and writes the file as it is, from the next multiple of 4,096 on. The start of the compressed one stays in the
+    space before it: then what comes out of the gap is the start of that very file, which is checked."""
+    size = next((sz for _, off, sz, csz, _ in files if off == b and not csz), 0)
+    if not size or b % 4096 or b - a >= 4096:
+        return False
+    try:
+        z = zlib.decompressobj(-15)
+        out = z.decompress(bytes(data[a:b]), 4 * MB)
+        return 0 < len(out) <= size and not z.unconsumed_tail and not z.unused_data.strip(b'\0') and out == bytes(data[b:b + len(out)])
+    except zlib.error:
+        return False
+
+
 def installer_payloads(r, data, kind, ctx, depth, truncated):
     """Looks inside self-extracting programs (an archive glued after the program) and MSI packages (cabinets and
     programs stored inside), and scans the files they would install. Nothing is installed or run."""
@@ -6533,7 +6555,7 @@ def installer_payloads(r, data, kind, ctx, depth, truncated):
                 ranges.append((at, at + size))
         except struct.error:
             pass
-        odd = [(a, b) for a, b in _gaps(ranges, end, len(data)) if not _blank(data, a, b)]
+        odd = [(a, b) for a, b in _gaps(ranges, end, len(data)) if not _blank(data, a, b) and not _tried_packing(data, a, b, files)]
         left = 0
         for k, (a, b) in enumerate(odd):
             more, opened = open_glued(r, data, a, b, ctx, depth) if k < 20 else ([], [])
@@ -7374,6 +7396,14 @@ _APP_JOINTS = re.compile(r'["\'`,\[\]\s]+')              # spawn('vssadmin', ['d
 _APP_FETCH_RUN = (Near(_DL, (200, 'line'), r'\s\|\s{0,20}(iex|invoke-expression)["\'`\s;)]'),
                   Near(r'\b(iex|invoke-expression)\s{0,5}[(&"\'$]', (80, 'line'), _DL, (200, 'line'), r'https?:|\$\{'))
 
+# Install guides are full of the same commands. What is only the text of an element on a page (React's way to write
+# <code>...</code>) is shown to people and not run, and a maker's own address (see _MAKERS_OWN) is no sign of harm.
+_APP_SHOWN = re.compile(r'(\b(?:jsxs?|jsxdev|createelement)\)?\s{0,3}\(\s{0,3}["\'`](?:code|pre|kbd|samp|span|p|div)["\'`]\s{0,3},\s{0,3}'
+                        r'(?:\{[^{}]{0,200}?\bchildren:|(?:null|\{\}),)\s{0,3})'
+                        r'(?:"[^"\n]{0,600}"|\'[^\'\n]{0,600}\'|`[^`$\n]{0,600}`)(?=\s{0,3}[,})])')
+_APP_MAKERS = re.compile(r'\b(?:irm|iwr|invoke-restmethod|invoke-webrequest)\s{1,5}(?:-(?:usebasicparsing|uri|useb)\s{1,5}){0,3}["\']?(?:\w{1,12}:\s{1,3})?'
+                         + _MAKERS_OWN.pattern + r'[^\s"\'`|;$]{0,200}["\']?\s{0,5}(?:\w{1,12}:\s{1,3})?\|\s{0,5}(?:iex|invoke-expression)\b')
+
 
 _APP_ALL = frozenset(_APP_WORDS + _APP_QUOTED + _APP_NEAR)
 
@@ -7468,7 +7498,9 @@ class AppCode:
                 out.append((pts, name))
         if any(map(ps_hidden_encoded, texts)):
             out.append((20, HIDDEN_ENCODED))
-        if any(rule_hit(_APP_FETCH_RUN, x) for x in texts):
+        run = _APP_SHOWN.sub(r'\1""', near)
+        run = run, '\n'.join(_APP_JOINTS.sub(' ', x) for x in run.split('\n'))         # (also as {lead: 'irm', url: ..., tail: ...})
+        if any(rule_hit(_APP_FETCH_RUN, _APP_MAKERS.sub(' ', x)) for x in run):
             out.append((20, 'has PowerShell download something from the internet and run it'))
         if self.scrambled >= 200 and len(self.names) >= 30:
             out.append((10, 'is partly scrambled on purpose, so that it cannot be read'))
@@ -7710,12 +7742,72 @@ class AddOns:
             r['known_malware'] = r['known_malware'] or sub['known_malware']
 
 
+_ASAR_SEALS = re.compile(rb'\[\{"file":"[^\]\0]{10,8000}\}\]')
+
+
+def asar_seals(exe):
+    """{'resources\\app.asar': SHA-256 of its list of files}, as electron-builder and others write it among the resources of
+    the program. A signature of the program then speaks for the code as well: the list has the SHA-256 of every file."""
+    try:
+        with open_shared(exe) as f:
+            m = file_content(f)
+            try:
+                lo, hi = resource_part(m)
+                b = bytes(m[lo:min(hi, lo + 64 * MB)])
+            finally:
+                if not isinstance(m, bytes):
+                    m.close()
+        found = _ASAR_SEALS.findall(b) if 'ELECTRONASAR'.encode('utf-16-le') in b else []
+        if len(found) != 1:
+            return {}
+        return {os.path.normpath(x['file']).lower(): x['value'].lower() for x in json.loads(found[0]) if x['alg'].upper() == 'SHA256'}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return {}
+
+
+def asar_as_sealed(data, seal, ctx):
+    """Is this archive exactly the one the seal was made of? None if not, or if anything in it is not covered. Otherwise
+    {'lib\\x.js': SHA-256} of the files that belong to it but lie beside it, in app.asar.unpacked."""
+    try:
+        outer, length = struct.unpack('<4I', bytes(data[:16]))[1::2]
+        head = bytes(data[16:16 + length])
+        if not seal or length > ASAR_HEADER or hashlib.sha256(head).hexdigest() != seal:
+            return None
+        base, apart, ranges, todo = 8 + outer, {}, [], [('', json.loads(head))]
+        while todo:
+            pre, node = todo.pop()
+            for name, x in node['files'].items():
+                if 'files' in x:
+                    todo.append((pre + name + '\\', x))
+                    continue
+                if 'link' in x:
+                    return None
+                want = x['integrity']['hash'].lower() if x['integrity']['algorithm'].upper() == 'SHA256' else ''
+                if x.get('unpacked'):
+                    apart[(pre + name).lower()] = want
+                    continue
+                a = base + int(x['offset'])
+                b, h = a + int(x['size']), hashlib.sha256()
+                if not base <= a <= b <= len(data) or out_of_time(ctx):
+                    return None
+                for pos in range(a, b, 16 * MB):
+                    h.update(data[pos:min(b, pos + 16 * MB)])
+                if h.hexdigest() != want:
+                    return None
+                ranges.append((a, b))
+        return None if any(not _blank(data, a, b) for a, b in _gaps(ranges, base, len(data))) else apart
+    except (struct.error, ValueError, OverflowError, TypeError, KeyError, AttributeError, RecursionError):
+        return None
+
+
 def electron_checks(r, path, ctx):
     """The code next to an Electron program on the disk. Its signs are added to the program: that is what runs it."""
     r['app_keys'] = app_code_keys(path)                 # before reading: see cache_put
     places = app_code_places(path)
     files, whole = _app_files(places, APP_FILES)
     code, addons, unread, used = AppCode(), AddOns(ctx), int(not whole), set()
+    seals, apart = asar_seals(path), {}
+    sealed, top = bool(seals), os.path.dirname(path)
     files.sort(key=lambda p: (ext_of(p) != 'asar', ext_of(p) not in APP_CODE_EXT))
     for p in files[:APP_FILES]:
         ext = ext_of(p)
@@ -7735,6 +7827,9 @@ def electron_checks(r, path, ctx):
                         for name, off, k in packed or []:
                             if k >= 64 and m[off:off + 2] == b'MZ' and ext_of(name) != 'exe':
                                 addons.look(f'{short}\\{name}', bytes(m[off:off + min(k, 64 * MB)]), k)
+                        more = asar_as_sealed(m, seals.get(os.path.relpath(p, top).lower()), ctx) if sealed else None
+                        sealed = more is not None
+                        apart.update((f'{p}.unpacked\\{x}'.lower(), h) for x, h in (more or {}).items())
                     finally:
                         if not isinstance(m, bytes):
                             m.close()
@@ -7751,7 +7846,9 @@ def electron_checks(r, path, ctx):
                         code.compiled = code.compiled or os.path.basename(p)
                     if ext not in APP_CODE_EXT and not script:
                         continue                        # a picture, a font: Node cannot run it as code
-                    unread += not code.feed(_as_utf8(head + f.read(max(0, min(n, 64 * MB) - len(head)))), ctx)
+                    body = head + f.read(max(0, min(n, 64 * MB) - len(head)))
+                    sealed = sealed and apart.get(p.lower()) == hashlib.sha256(body).hexdigest()
+                    unread += not code.feed(_as_utf8(body), ctx)
                     unread += n > 64 * MB
         except (OSError, ValueError):
             unread += 1
@@ -7766,6 +7863,9 @@ def electron_checks(r, path, ctx):
     if unread or addons.missed:
         incomplete(r, 'not all of this app\'s own code could be read')
     app_code_reasons(r, code, f'its own code ({used[0]})')
+    if sealed and not unread and not code.marks:
+        r['app_sealed'] = r['app_code']
+        r['details']['app code'] += ' - unchanged: its fingerprint is in the program file'
     addons.reasons(r, code)
     if r['app_code'] >= 20 and r['sha256']:
         r['allow_id'] = hashlib.sha256(f'{r["sha256"]} {code.sha.hexdigest()}'.encode()).hexdigest()
@@ -8026,7 +8126,7 @@ def analyze_file(path, ctx=None):
                             r['sha256'], r['sha1'], r['md5'] = hc
                         else:
                             k0 = _cache_key(st, path)           # before reading: see cache_put
-                            hash_all(r, m, f)
+                            hash_all(r, m, f, ctx.get('cancel'))
                             cache_put(path, st, 'h', [r['sha256'], r['sha1'], r['md5']], k0)
                         ctx['hashes'] = r['sha256'], r['sha1'], r['md5']        # see scan_files: kept if the check fails
                     if own_text(path, m, r['sha256']):

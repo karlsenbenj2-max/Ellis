@@ -2,6 +2,12 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **Fewer false alarms about apps made with Electron.** The Claude app was rated Suspicious in a scan. Many such apps hold the fingerprint of their own code in the signed program file. Ellis now checks it, and when all of the code is unchanged and a well-known publisher signed it, the signature counts for the code too. A command that an app only shows in an install guide no longer counts as one that it runs.
+- **Ellis no longer rates its own program Suspicious.** Its installer had a kilobyte in it that Ellis could not place. It is a harmless leftover of the tool that packs .NET programs, and Ellis now recognises it.
+- **Stop works at once,** also while Ellis is reading a very large file. It could take several seconds.
+
 ## 1.8.3
 
 - **Scans recognise many more dangerous scripts before you start them.** Ellis already knew techniques such as switching off Defender, stealing saved passwords or opening your PC to someone else, but only noticed them once a script was running. It now finds them in script files, registry files and shortcuts as well. There are new rules for Python and JavaScript too.
