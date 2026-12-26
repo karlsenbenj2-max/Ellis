@@ -11,7 +11,7 @@ The features follow the EMBER2024 layout and pefile's reading rules, so the ship
 saw its data. The model file is pinned by SHA-256 and also carries a few reference inputs with their expected scores,
 which the tests use to check this scorer.
 """
-import os, re, sys, json, math, struct, hashlib, datetime, collections
+import os, re, sys, json, math, struct, hashlib, datetime, collections, threading
 from array import array
 
 MB = 1024 * 1024
@@ -119,9 +119,29 @@ def _entropy(counts, n):
     return e
 
 
+_counted = threading.local()        # speed only: byte counts that the other half of a check will ask for as well
+COUNTED_MIN, COUNTED_MAX = 4096, 2 << 20
+
+
+def tally(b):
+    """collections.Counter(b), for reading only. The rules of Ellis and Aegis both measure each section of a program: the
+    first to ask leaves the counts here, the second takes them away again."""
+    if type(b) is not bytes or not COUNTED_MIN <= len(b) <= COUNTED_MAX:
+        return collections.Counter(b)
+    kept = _counted.__dict__
+    c = kept.pop(b, None)
+    if c is None:
+        c = collections.Counter(b)
+        room = COUNTED_MAX - len(b)
+        while kept and sum(map(len, kept)) > room:
+            del kept[next(iter(kept))]
+        kept[b] = c
+    return c
+
+
 def byte_counts(b):
     """256 byte counts of b."""
-    c = collections.Counter(b)
+    c = tally(b)
     return [c.get(i, 0) for i in range(256)]
 
 
@@ -744,6 +764,10 @@ class Model:
                 hashlib.sha256('\n'.join(FEATURE_NAMES).encode()).hexdigest():
             raise ValueError('Aegis model does not match this version of Ellis')
         self.trees = [(t['f'], t['t'], t['m'], t['l'], t['r'], t['iv'], t['lv']) for t in d['trees']]
+        self.zeros = any(m >> 1 == 1 for t in d['trees'] for m in t['m'])
+        if not self.zeros:              # then a flag only has to say where a missing value goes (in the others it counts as 0)
+            for f, t, mt, *_ in self.trees:
+                mt[:] = [m & 1 if m >> 1 == 2 else int(0.0 <= v) for m, v in zip(mt, t)]
         self.meta = {k: d[k] for k in d if k != 'trees'}
         self.thresholds = d.get('thresholds', {})
         self.ordinals = d.get('ordinals', {})
@@ -751,6 +775,17 @@ class Model:
     def raw_score(self, x, explain=False):
         total = 0.0
         contrib = collections.defaultdict(float) if explain else None
+        if not self.zeros:
+            for f, t, left_if_missing, left, right, iv, lv in self.trees:
+                node = 0 if f else -1                       # (a tree can be a single leaf)
+                while node >= 0:
+                    val = x[f[node]]
+                    nxt = left[node] if val <= t[node] or val != val and left_if_missing[node] else right[node]
+                    if explain:
+                        contrib[f[node]] += (lv[~nxt] if nxt < 0 else iv[nxt]) - iv[node]
+                    node = nxt
+                total += lv[~node]
+            return total, contrib
         isnan = math.isnan
         for f, t, mt, left, right, iv, lv in self.trees:
             if not f:                                   # a single-leaf tree
@@ -931,8 +966,11 @@ def score(data, size=None, model=None):
         return None
     if raw is None:
         return None
-    p, c = mdl.predict(vectorize(raw), explain=True)
-    return p, explain(c)
+    x = vectorize(raw)
+    p = mdl.predict(x)[0]
+    if p < mdl.thresholds.get('mild', 0):               # gives no points, so nobody asks why
+        return p, []
+    return p, explain(mdl.predict(x, explain=True)[1])
 
 
 STRONG_POINTS, MILD_POINTS = 20, 10

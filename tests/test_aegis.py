@@ -4,6 +4,7 @@
 pure-Python scorer gives the scores recorded in the model file, a changed model file is refused, damaged or odd files never make it
 fail, and its points stay soft and capped. Fixtures are harmless bytes built here, the Python interpreter that runs
 the tests, and reference inputs stored in the model file; no program is run and nothing goes online."""
+import collections
 import hashlib
 import json
 import math
@@ -137,6 +138,34 @@ class Features(unittest.TestCase):
         self.assertTrue(all(math.isnan(x) or struct.unpack('<f', struct.pack('<f', x))[0] == x for x in v))
 
 
+class Tally(unittest.TestCase):
+    """Bytes that the rules and Aegis both measure are counted once."""
+
+    def setUp(self):
+        A._counted.__dict__.clear()
+        self.addCleanup(A._counted.__dict__.clear)
+
+    def test_the_same_counts_however_often(self):
+        rng = random.Random(4)
+        for n in (0, 10, A.COUNTED_MIN - 1, A.COUNTED_MIN, 50000, A.COUNTED_MAX, A.COUNTED_MAX + 1):
+            b = rng.randbytes(n)
+            for form in (b, bytes(bytearray(b)), b, memoryview(b), bytearray(b), b):
+                self.assertEqual(A.tally(form), collections.Counter(b), n)
+
+    def test_counted_once_and_then_forgotten(self):
+        b, kept = random.Random(5).randbytes(9000), A._counted.__dict__
+        first = A.tally(b)
+        self.assertEqual(len(kept), 1)
+        self.assertIs(A.tally(bytes(bytearray(b))), first)          # an equal piece, not the same object
+        self.assertEqual(len(kept), 0)
+
+    def test_never_keeps_much(self):
+        rng, kept = random.Random(6), A._counted.__dict__
+        for _ in range(60):
+            A.tally(rng.randbytes(rng.choice((5000, 200000, 900000))))
+            self.assertLessEqual(sum(map(len, kept)), A.COUNTED_MAX)
+
+
 class Scorer(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -157,6 +186,56 @@ class Scorer(unittest.TestCase):
             for k, val in row['x'].items():
                 x[int(k)] = float('nan') if val is None else val
             self.assertAlmostEqual(self.model.predict(x)[0], row['p'], delta=1e-6)
+
+    def test_the_quick_way_through_the_trees_gives_the_same_numbers(self):
+        with open(A.MODEL_FILE, 'rb') as f:
+            trees = json.loads(f.read())['trees']
+
+        def slow(x):                                    # as LightGBM describes it, step by step
+            total, why = 0.0, collections.defaultdict(float)
+            for t in trees:
+                node, at = 0 if t['f'] else -1, None
+                while node >= 0:
+                    v, flags = x[t['f'][node]], t['m'][node]
+                    kind, missing = flags >> 1, math.isnan(x[t['f'][node]])
+                    if missing and kind != 2:
+                        v, missing = 0.0, False
+                    if missing or kind == 1 and abs(v) <= 1e-35:
+                        left = flags & 1
+                    else:
+                        left = v <= t['t'][node]
+                    nxt = t['l'][node] if left else t['r'][node]
+                    why[t['f'][node]] += (t['lv'][~nxt] if nxt < 0 else t['iv'][nxt]) - t['iv'][node]
+                    node = nxt
+                total += t['lv'][~node]
+            return total, why
+        self.assertFalse(self.model.zeros)
+        rng = random.Random(3)
+        rows = [A.vectorize(A.raw_features(tiny_pe()))] + [
+            [float('nan') if rng.random() < gaps else rng.choice((0.0, 1.0, -1.0, rng.random() * 1000)) for _ in range(A.N_FEATURES)]
+            for gaps in (0, .1, .5, 1) for _ in range(5)]
+        for x in rows:
+            total, why = slow(x)
+            self.assertEqual(self.model.raw_score(x), (total, None))
+            self.assertEqual(self.model.raw_score(x, True), (total, why))
+
+    def test_a_model_that_counts_nothing_as_missing(self):
+        """No model of Ellis does this so far; one that does is worked out the longer way."""
+        t = {'f': [0], 't': [-5.0], 'm': [1 << 1 | 1], 'l': [-1], 'r': [-2], 'iv': [0.0], 'lv': [1.0, 2.0]}
+        d = {'format': 1, 'n_features': A.N_FEATURES, 'trees': [t],
+             'feature_names_sha256': hashlib.sha256('\n'.join(A.FEATURE_NAMES).encode()).hexdigest()}
+        m = A.Model(d)
+        for v, want in ((0.0, 1.0), (float('nan'), 1.0), (3.0, 2.0), (-9.0, 1.0)):
+            self.assertEqual(m.raw_score([v] + [0.0] * (A.N_FEATURES - 1))[0], want, v)
+
+    def test_reasons_only_where_there_are_points(self):
+        from unittest import mock
+        x = tiny_pe()
+        for mild, some in ((0.0, True), (1.1, False)):
+            with mock.patch.object(self.model, 'thresholds', dict(self.model.thresholds, mild=mild)):
+                p, why = A.score(x, model=self.model)
+            self.assertEqual(bool(why), some)
+            self.assertEqual(p, A.score(x, model=self.model)[0])
 
     def test_changed_model_refused(self):
         d = _env.work_dir('aegis')

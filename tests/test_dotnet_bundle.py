@@ -92,6 +92,18 @@ class Bundle(unittest.TestCase):
         self.assertTrue(any('invoice.pdf.exe' in t for t in why(r)), why(r))
         self.assertIn('invoice.pdf.exe', [m['name'] for m in r['members']])
 
+    def test_the_last_of_many_files(self):
+        """Proton Drive brings 669 programs along; only the first 300 were looked at (2026-12-26)."""
+        small = [(f'Part{i}.dll', b'MZ' + bytes([i % 251]) * 80, 1) for i in range(400)]
+        whole = bundle(small + [('invoice.pdf.exe', b'MZ' + b'\x00' * 400, 2)])
+        r = scan('Large.exe', whole)
+        self.assertTrue(any('invoice.pdf.exe' in t for t in why(r)), why(r))
+        self.assertFalse(any('were not checked' in t for t in why(r)), why(r))
+        with mock.patch.object(E, 'BUNDLE_FILES', 100):                 # there is still a limit, and Ellis says so
+            r = scan('Limit.exe', whole + b' ')
+        self.assertTrue(any('301 files bundled in this app were not checked (limit of 100)' in t for t in why(r)), why(r))
+        self.assertTrue(r['incomplete'])
+
     def test_damaged_manifest_is_not_a_bundle(self):
         data = bytearray(bundle([('Tool.dll', APP, 1)]))
         mark = 0x600 + 0x1000

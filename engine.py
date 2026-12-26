@@ -1057,7 +1057,11 @@ def entropy(b):
     if not n:
         return 0.0
     e = 0.0
-    seen = collections.Counter(b)       # one pass over the bytes (three times faster than counting each value)
+    try:
+        from aegis import tally         # one pass over the bytes (three times faster than counting each value)
+    except Exception:
+        tally = collections.Counter
+    seen = tally(b)
     for i in sorted(seen):              # in byte order, so the sum is the same number to the last digit
         p = seen[i] / n
         e -= p * math.log2(p)
@@ -2422,8 +2426,8 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
                 ent = entropy(code)
                 if res_at[1] >= 64 * 1024 and entropy(sample(m, res_at[0], res_at[1])) > 7.2:
                     hi_res.append(name)
-            else:
-                ent = entropy(sample(m, rp, n))
+            else:                               # (only of code does it matter how random it looks)
+                ent = entropy(sample(m, rp, n)) if ch & 0x20000000 else 0
             if ch & 0x20000000 and ent > 7.2:
                 hi.append(name)
         if ch & 0x80000000 and ch & 0x20000000:
@@ -5768,6 +5772,9 @@ def _scan_carved(r, blob, kind, label, ctx, depth):
         shutil.rmtree(d, ignore_errors=True)
 
 
+BUNDLE_FILES = 2000             # Proton Drive brings 669 along. The time limit of a file holds as well
+
+
 def dotnet_bundle_members(r, data, files, ctx, depth):
     """Checks the files packed in a .NET single-file app (compressed ones are inflated in memory)."""
     def looks_wrong(f):                 # a program, a shortcut or an archive under a harmless name
@@ -5779,9 +5786,9 @@ def dotnet_bundle_members(r, data, files, ctx, depth):
             return True                 # opening it says that it is damaged
         return is_program_start(head) or head.startswith((b'PK\x03\x04',) + tuple(sig for sig, _ in SFX_SIGS))
     members, todo = [], [f for f in files if f[4] in (1, 2) or ext_of(f[0]) in INTERESTING_EXT or looks_wrong(f)]
-    if len(todo) > 300:
-        incomplete(r, f'{len(todo) - 300:,} files bundled in this app were not checked (limit of 300)')
-    for k, (name, off, sz, csz, typ) in enumerate(todo[:300]):
+    if len(todo) > BUNDLE_FILES:
+        incomplete(r, f'{len(todo) - BUNDLE_FILES:,} files bundled in this app were not checked (limit of {BUNDLE_FILES:,})')
+    for k, (name, off, sz, csz, typ) in enumerate(todo[:BUNDLE_FILES]):
         if ctx_expired(ctx) or depth >= MAX_NEST:
             incomplete(r, f'{len(todo) - k:,} files bundled in this app were not checked (time/size limit)')
             break

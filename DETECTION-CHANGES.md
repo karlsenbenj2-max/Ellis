@@ -56,6 +56,10 @@ False alarms fixed: a keyboard hook counts as recording only when something is w
 
 **Local State.** This file of a browser holds the key to its passwords, and also the list of its profiles. A script that reads only the profile used last, and mentions neither the key nor saved logins, cookies or wallets, no longer counts as one that reads passwords. The same goes for a sentence that starts with these two words.
 
+**.NET programs in one file.** Up to 2,000 of the files packed in such a program are checked, not 300. Of Proton Drive's 669, 369 were left out. The time limit for one file still holds, and Ellis says so when files were left out.
+
+**Aegis** gives exactly the same scores in a third of the time. The reasons for a score are only worked out when it gives points.
+
 **Setups made with NSIS and Inno Setup** are opened in memory (`setups.py`); nothing is run or written to disk. Before, only archives behind such a program were found.
 
 - The files inside are rated like files in an archive. Texts and data files are left out, unless a program or an archive hides under such a name.
