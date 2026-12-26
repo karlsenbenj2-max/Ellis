@@ -3354,8 +3354,18 @@ def unbuild_strings(t, js=False):
     return t.replace('""', '')
 
 
+# A dozen bare words in a row, in the middle of which nothing can be run: the list of names an editor colours, or a sentence
+_BARE_WORDS = re.compile(r'(?<![\w-])[a-z][\w-]{0,30}(?: [a-z][\w-]{0,30}){11,}+')
+_RUN_NAME = re.compile(r'(?<= )(?:iex|invoke-expression)(?= )')
+
+
+def without_name_lists(t):
+    """The text (lower case) with the command that runs a text taken out of such lists."""
+    return _BARE_WORDS.sub(lambda m: _RUN_NAME.sub('name', m[0]), t) if _RUN_NAME.search(t) else t
+
+
 def analyze_script_text(r, t, prefix='', ctx=None):
-    hits = set()
+    hits, t = set(), without_name_lists(t)
     if len(t) < 256 * KB:                       # takes no time worth saving
         ctx = None
     # cmd.exe drops carets and PowerShell drops backticks before running a line (po^wer^shell, i`ex), and "" inside a
@@ -3598,20 +3608,60 @@ def encoded_commands(r, data, ctx=None):
         strong_signs(r, hidden, ctx)
 
 
+def rate_code(r, text, ext='', ctx=None):
+    """Rates code that was found inside a file, handed to Windows or hidden, with the rules for running code. Of the general rules
+    only those count that need no second sign. A download from a maker's own site is no reason; what comes with it still is."""
+    import coderules as C
+    own, low = new_result(''), text.lower()
+    strong_signs(own, low, ctx)
+    general = new_result('')
+    analyze_script_text(general, low, ctx=ctx)
+    own['reasons'] += [x for x in general['reasons'] if x[1] in C.SINGLE]
+    if ext in ('py', 'pyw', 'js', 'mjs', 'cjs'):
+        own['reasons'] += [(pts, why, False) for pts, why in C.table_signs(low, C.JS_RULES if ext.endswith('js') else C.PY_RULES)]
+    makers = any(x[1] in C.DOWNLOADS for x in own['reasons']) and makers_own_download(low)
+    for pts, why, _ in own['reasons']:
+        if not (makers and why in C.DOWNLOADS):
+            add(r, pts, why)
+    if own.get('incomplete'):
+        incomplete(r, 'not all of the script code in this file was checked (time limit)')
+
+
+def hidden_code(r, text, ext, ctx=None):
+    """Undoes the disguises of a script (undisguise.py: only by working on its text, nothing is run) and rates what comes out."""
+    import coderules as C
+    import undisguise as U
+    own, ways = new_result(''), {}
+    for how, x in U.layers(text, ext, ctx and ctx['deadline']):
+        if out_of_time(ctx):
+            incomplete(r, 'not all of the script code in this file was checked (time limit)')
+            break
+        n = len(own['reasons'])
+        rate_code(own, x, ext, ctx)
+        for y in C.handed('a.' + ext, x):
+            rate_code(own, y, '', ctx)
+        if len(own['reasons']) > n:
+            ways[how] = None
+    for pts, why, _ in own['reasons']:
+        add(r, pts, why)
+    if own['reasons']:                          # what does harm and hides it was not written by an administrator
+        serious = any(pts >= 25 and why not in C.EVERYDAY for pts, why, _ in own['reasons'])
+        add(r, 20 if serious else 10, 'hides what it does (' + '; '.join(list(ways)[:2]) + ')')
+    C.once(r)
+
+
 def handed_commands(r, data, name, ctx=None):
     """Rates the commands that a scheduled task, a build, the install script of a package or a program in another language hands
     to Windows, with the rules for running code (coderules.handed cuts them out)."""
     import coderules as C
     text = get_text(data, 8 * MB, True)
-    found = [x for x in C.handed(name, text) if not makers_own_download(x.lower())]
-    said_so = ['\n'.join(found).lower()] + [hidden for x in found for hidden in encoded_texts(x, False)[:5]] if found else []
-    for x in said_so[:50]:
-        strong_signs(r, x, ctx)
-        own = new_result(name)                                  # of the general rules only those that need no second sign
-        analyze_script_text(own, x.lower(), ctx=ctx)
-        for pts, why, _ in own['reasons']:
-            if why in C.SINGLE:
-                add(r, pts, why)
+    found = C.handed(name, text)
+    if found:
+        rate_code(r, '\n'.join(found), ctx=ctx)
+        for x in [hidden for x in found for hidden in encoded_texts(x, False)[:5]][:50]:
+            rate_code(r, x, ctx=ctx)
+            hidden_code(r, x, 'ps1', ctx)
+        hidden_code(r, '\n'.join(found), 'ps1', ctx)
     code = C.code_in(name, text)
     for pts, why in C.table_signs(code, C.CODE_RULES) if code else ():
         add(r, pts, why)
@@ -3668,6 +3718,8 @@ def analyze_script(r, data, name, ctx=None):
                 add(r, pts, why)
     if ext in ('py', 'pyw', 'js', 'mjs', 'cjs', 'lua', 'au3', 'ahk') and not (ext.endswith('js') and browser_extension(r['path'], full)):
         handed_commands(r, data, name, ctx)
+    if ext in _SHELL_RUNS | {'py', 'pyw', 'mjs', 'cjs', 'lua', 'au3', 'ahk'} and not (ext.endswith('js') and browser_extension(r['path'], full)):
+        hidden_code(r, get_text(data, 8 * MB, True), ext, ctx)
     pup_checks(r, t.encode('utf-8', 'replace'))
     # The script host runs all of a script, so a payload after megabytes of comments must be read too. The rules are
     # linear, so the rest is checked in overlapping 4 MB windows.
@@ -4455,7 +4507,12 @@ def vba_decompress(b, start, limit=4 * MB):
 
 
 def vba_source(b, limit=16 * MB):
-    """All macro source found in an Office file's bytes, lower case. Every VBA module begins "Attribute VB_Name",
+    """vba_text in lower case."""
+    return vba_text(b, limit).lower()
+
+
+def vba_text(b, limit=16 * MB):
+    """All macro source found in an Office file's bytes. Every VBA module begins "Attribute VB_Name",
     which gives each compressed module a recognisable first few bytes."""
     out, total = [], 0
     for n, m in enumerate(_VBA_START.finditer(b)):
@@ -4464,7 +4521,7 @@ def vba_source(b, limit=16 * MB):
         s = vba_decompress(b, m.start(), min(4 * MB, limit - total))
         out.append(s)
         total += len(s)
-    return b'\n'.join(out).decode('latin1').lower()
+    return b'\n'.join(out).decode('latin1')
 
 
 _HIDDEN = _WIN_ARG + r'\s{1,20}["\']?(?:h[a-z]{0,20}|1)\b'
@@ -4545,7 +4602,8 @@ def analyze_ole(r, data, name, ctx=None):
     vba = u16_variant(b'_VBA_PROJECT') in b or b'_VBA_PROJECT' in b or u16_variant(b'VBA') in b
     if vba:
         add(r, 18, 'Office document with macros')
-        src = vba_source(b)
+        as_is = vba_text(b)
+        src = as_is.lower()
         # What a macro calls is looked for in its source and in the project's own list of names, which stays when the
         # source is blanked. Not in the rest of the document: "Shell" can be a word in a cell there. Only when one of
         # them cannot be read, or no macro is in the source, everything is searched.
@@ -4558,6 +4616,7 @@ def analyze_ole(r, data, name, ctx=None):
             r['details']['macro code'] = f'{human(len(src))} read'
             analyze_script_text(r, src, 'macro: ', ctx)
             strong_signs(r, src, ctx)
+            hidden_code(r, as_is, 'vbs', ctx)
         auto = [x for x in (b'autoopen', b'auto_open', b'document_open', b'workbook_open', b'autoexec', b'auto_close')
                 if x in low]
         act = [w for w, rx in _MACRO_ACTS if rx.search(low)]

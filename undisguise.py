@@ -1,0 +1,401 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Riza Karlsen
+"""Reads what a script hides. Attackers write a command as base64, compressed, backwards, as numbers, cut into pieces or with letters
+swapped, and undo that when the script runs. Here the same is worked out from the text alone: nothing of the script is ever run, only
+the fixed steps below are applied to the strings and numbers in it. What comes out is text, which coderules.py and engine.py rate.
+
+Most strings in ordinary programs are none of this, so everything that does not turn into readable text is dropped at once. All
+patterns are linear, and there is a limit for the size, the number and the depth of what is unpacked (tests/test_undisguise.py)."""
+import base64
+import binascii
+import bz2
+import itertools
+import lzma
+import re
+import time
+import zlib
+from urllib.parse import unquote
+
+LAYER = 1_000_000               # letters of one layer
+ROOM = 3_000_000                # letters of all layers of one file
+LAYERS, DEPTH = 300, 5
+SMALL = 300_000                 # only in a text up to this size are single words put together, and keys tried
+SLASHED = {'js', 'jse', 'mjs', 'cjs', 'py', 'pyw', 'lua', 'hta', 'wsf'}         # languages with \x41 in strings
+
+_CHAR = (r'(?:\bchr[wb$]?\(\s{0,3}(?:&h[0-9a-f]{1,4}|0x[0-9a-f]{1,4}|\d{1,5})\s{0,3}\)|\[char\]\s{0,3}\(?\s{0,3}(?:0x[0-9a-f]{1,4}|\d{1,5})\b\s{0,3}\)?|'
+         r'string\.fromcharcode\(\s{0,3}(?:0x[0-9a-f]{1,4}|\d{1,5})\s{0,3}\))')
+_PLAIN = r'"(?:[^"\n]|"")*+"|\'(?:[^\'\n]|\'\')*+\''
+_CODES = re.compile(r'(?:\\x[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\[0-7]{3}){4}')
+_ECHO = re.compile(r'^[\s@(]*(?:(>>?)\s*("[^"\n]{1,300}"|[^\s>&|]{1,300})\s*)?echo[ .:(](.*)$', re.I)
+_INTO = re.compile(r'(?<!\^)>>?\s*("[^"\n]{1,300}"|[^\s>&|)]{1,300})\s*\)?\s*$')
+_BODY = {('"', True): r'"(?:[^"\\\n]|\\[\s\S]|"")*+("?)', ("'", True): r"'(?:[^'\\\n]|\\[\s\S]|'')*+('?)", ('"', False): r'"(?:[^"\n]|"")*+("?)', ("'", False): r"'(?:[^'\n]|'')*+('?)"}
+_PARTS = {(usable, slashed, chars): re.compile('|'.join([_BODY[q, slashed] if q in usable else '(?!)()' for q in '"\''] + [_CHAR] * chars), re.I)
+          for usable in ('"\'', '"', "'", '') for slashed in (True, False) for chars in (True, False)}
+_HERE = re.compile(r'@(["\'])[ \t]*\r?\n')
+_ONE_CHAR = re.compile(_CHAR, re.I)
+_CODE_OF = re.compile(r'(&h|0x)?([0-9a-f]{1,5})\s{0,3}\)?$', re.I)
+_ESCAPE = re.compile(r'\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|u\{([0-9a-fA-F]{1,6})\}|([0-7]{1,3})|(\r?\n)|([\s\S]))')
+_SIMPLE = {'n': '\n', 'r': '\r', 't': '\t', '0': '\0', 'b': '\b', 'f': '\f', 'v': '\v', 'a': '\a'}
+_GAP = re.compile(r'\s{0,40}[+&]\s{0,40}(?:_\s{0,5}\n\s{0,40}|`\r?\n\s{0,40}|\\\r?\n\s{0,40})?|\s{0,3}(?:_|`)\s{0,3}\n\s{0,40}[+&]\s{0,40}')
+_LISTED = re.compile(r'\s{0,40},\s{0,40}')
+_JOINED = re.compile(r'[\s)\]]{0,10}(?:\.join\(\s{0,3}(?:""|\'\'|``)|-join\s{0,3}(?:""|\'\'))', re.I)
+_JOINS = re.compile(r'(?:-join[\s(\[@]{0,10}|(?:""|\'\')\.join\(\s{0,3}[\[(]\s{0,3})$', re.I)
+_ADDS = re.compile(r'(\$?\w{1,40})\s{0,3}(?:(\+=|&=)|=\s{0,3}(\$?\w{1,40})\s{0,3}[+&])\s{0,3}(?=["\'])')
+_SETS = re.compile(r'(?<![\w$.])(\$?[a-z_]\w{0,39})\s{0,3}=\s{0,3}(?=["\'@])', re.I)
+_WORDS = re.compile(r'\$?\w{1,40}(?:\s{0,3}[+&]\s{0,3}\$?\w{1,40}){1,200}')
+_BASE64 = re.compile(r'[A-Za-z0-9+/_=\s-]{16,}\Z')
+_HEX = re.compile(r'(?:(?:0x|\\x|%)?[0-9a-fA-F]{2}[\s,:-]{0,2}){8,}\Z')
+_NUMBERS = re.compile(r'(?<![\w.])(?:(?:0x[0-9a-fA-F]{1,4}|\d{1,5})\s{0,3},\s{0,3}){9,}+(?:0x[0-9a-fA-F]{1,4}|\d{1,5})?')
+_OTHER_NUMBERS = re.compile(r'(?<![\w.])\d{2,3}([;:|_~ -])(?:\d{2,3}\1){9,}+(?:\d{2,3})?')
+_REVERSED = re.compile(r'reverse|\[::-1\]|\[-1\.\.|\.\.0\]', re.I)
+_KEY = re.compile(r'(?:-bxor|\bxor|\^)\s{0,3}\(?\s{0,3}(0x[0-9a-fA-F]{1,2}|\d{1,3})\b', re.I)
+_LONG_KEY = re.compile(r'(?:-bxor|\bxor\b|\^)[^\n]{0,80}(?:%|\bmod\b|cycle)|cycle\([^\n]{0,80}\^', re.I)
+_SWAPS = re.compile(r'(?:\.replace\(\s{0,3}|-c?replace\s{0,3}\(?\s{0,3}|\breplace\([^"\'\n]{0,80},\s{0,3}|,\s{0,3})(?:/([^/\n]{1,40})/g?|(' + _PLAIN + r'))\s{0,3}(?:,\s{0,3}(' + _PLAIN + r'))?', re.I)
+_FORMAT = re.compile(r'["\']((?:\{\d{1,2}\}){2,100})["\']\s{0,3}\)?\s{0,3}-f\s{0,3}\(?\s{0,3}', re.I)
+_BAT_SET = re.compile(r'^[\s@(]*set\s+(?:"([^"=]{1,60})=(.*)"[^"]*|([^"=/\s][^=]{0,60})=(.*))$', re.I)
+_BAT_NAME = re.compile(r'([%!])([^%!:\s=]{1,60})(?::(?:~(-?\d{1,4})(?:,(-?\d{1,4}))?|([^%!=]{1,60})=([^%!]{0,60})))?\1')
+# A dozen bare words in a line are a list of names, as an editor has for its colours. A command that long has an option, a bracket or a sign.
+_NAMES = re.compile(r'^[ \t]*\w[\w-]*+(?:[ \t]{1,9}\w[\w-]*+){11,}+[ \t]*\r?$', re.M)
+_CONTROL = re.compile(r'[^\S\r\n\t ]|[\x00-\x08\x0e-\x1f\x7f-\x9f\ufffd]')
+_CODE = re.compile(r'[A-Za-z]{3}')
+# what these always hold on Windows, for a batch file that picks its letters out of them
+_WINDOWS = {'comspec': r'C:\Windows\system32\cmd.exe', 'windir': r'C:\Windows', 'systemroot': r'C:\Windows', 'systemdrive': 'C:', 'programfiles': r'C:\Program Files',
+            'public': r'C:\Users\Public', 'programdata': r'C:\ProgramData', 'allusersprofile': r'C:\ProgramData', 'os': 'Windows_NT',
+            'commonprogramfiles': r'C:\Program Files\Common Files', 'pathext': '.COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC'}
+
+
+def readable(b):
+    """The text these bytes are, or ''."""
+    if len(b) < 10:
+        return ''
+    odd = b[1:400:2]
+    if b[:2] == b'\xff\xfe' or len(odd) >= 5 and odd.count(0) > 0.8 * len(odd):
+        t = b.decode('utf-16-le', 'replace').lstrip('\ufeff')
+    else:
+        try:
+            t = b.decode('utf-8')
+        except UnicodeDecodeError:
+            return ''
+    return t if _is_text(t) else ''
+
+
+def _is_text(t):
+    some = t[:3000]
+    return bool(_CODE.search(some)) and len(_CONTROL.findall(some)) <= len(some) // 100 and sum(c > '~' for c in some) <= len(some) // 5
+
+
+def _inflated(b):
+    """What compressed bytes hold, or b''. No more than LAYER of it is ever unpacked."""
+    try:
+        if b[:2] == b'\x1f\x8b':
+            return zlib.decompressobj(31).decompress(b, LAYER)
+        if b[:3] == b'BZh':
+            return bz2.BZ2Decompressor().decompress(b, LAYER)
+        if b[:6] == b'\xfd7zXZ\0' or b[:3] == b'\x5d\0\0':
+            return lzma.LZMADecompressor(memlimit=64 << 20).decompress(b, LAYER)
+        if len(b) > 2 and b[0] == 0x78 and (b[0] << 8 | b[1]) % 31 == 0:
+            return zlib.decompressobj(15).decompress(b, LAYER)
+        return zlib.decompressobj(-15).decompress(b, LAYER) if len(b) > 20 else b''
+    except (zlib.error, OSError, EOFError, ValueError, lzma.LZMAError):
+        return b''
+
+
+def _from_bytes(b, how, keys):
+    """[(how, text)] for bytes that came out of base64, hex or a list of numbers."""
+    t = readable(b)
+    if t:
+        return [(how, t)]
+    x = _inflated(b)
+    t = readable(x) if x else ''
+    if t:
+        return [(how + ', compressed', t)]
+    for key in keys:
+        head = bytes(c ^ k for c, k in zip(b[:400], itertools.cycle(key)))
+        if readable(head) or head[:2] in (b'\x1f\x8b', b'x\x9c', b'x\xda'):
+            out = bytes(c ^ k for c, k in zip(b[:LAYER], itertools.cycle(key)))
+            t = readable(out) or readable(_inflated(out))
+            if t:
+                return [(how + ', scrambled with a key', t)]
+    return []
+
+
+def _value(s, slashed):
+    """What a string in quotes says."""
+    q, s = s[0], s[1:-1]
+    if slashed and '\\' in s:
+        def put(m):
+            if m[1] or m[2] or m[3]:
+                n = int(m[1] or m[2] or m[3], 16)
+                return chr(n) if n < 0x110000 else ''
+            return chr(int(m[4], 8) & 255) if m[4] else '' if m[5] else _SIMPLE.get(m[6], m[6])
+        return _ESCAPE.sub(put, s)
+    return s.replace(q + q, q)
+
+
+def _char(x):
+    m = _CODE_OF.search(x)
+    n = int(m[2], 16 if m[1] else 10) if m and (m[1] or m[2].isdigit()) else 0
+    return chr(n) if 0 < n < 0x110000 else ''
+
+
+def _number(x):
+    return int(x, 16) if x[:2].lower() == '0x' else int(x)              # (int(x, 0) refuses 05)
+
+
+def _parts(text, slashed, chars):
+    """The strings of a script in order, and single characters like Chr(65) if chars. A quote that nothing closes is left out, and
+    what stands behind it is not read again for each further quote: that would take forever in a crafted file."""
+    shut, i = {'"': 0, "'": 0}, 0                                       # up to where a quote of this kind is known to stay open
+    while True:
+        usable = ''.join(q for q in shut if shut[q] <= i)
+        upto = min((x for x in shut.values() if x > i), default=len(text))
+        m = _PARTS[usable, slashed, chars].search(text, i, upto)
+        if not m:
+            if upto == len(text):
+                return
+            i = upto
+        elif m[0][0] in shut and not (m[1] or m[2]):
+            shut[m[0][0]], i = m.end(), m.start() + 1
+        else:
+            i = m.end()
+            yield m
+
+
+def _blocks(text):
+    """The texts between @" and "@."""
+    i, none = 0, set()
+    while m := _HERE.search(text, i):
+        i = m.end()
+        if m[1] in none:
+            continue
+        end = text.find('\n' + m[1] + '@', i - 1)
+        if end < 0:
+            none.add(m[1])
+            continue
+        if end > i:
+            yield text[i:end].rstrip('\r')
+        i = max(i, end + 3)
+
+
+def _long_strings(text):
+    """Strings over several lines, as PowerShell allows. One apostrophe in a comment turns inside and outside around, so what looks
+    encoded counts on both sides."""
+    for q in '"\'':
+        for i, x in enumerate(text.replace(q + q, '\1').split(q)):
+            if len(x) >= 60 and '\n' in x and (i % 2 or _BASE64.match(x) or _HEX.match(x)):
+                yield x.replace('\1', q)
+
+
+def _strings(text, ext):
+    """[(the whole string, how many pieces it was in)], with the pieces put together that the script puts together."""
+    slashed, small = ext in SLASHED, len(text) <= SMALL
+    out, at, run, end, start, commas = [], {}, [], 0, 0, False          # at: what the string that starts at a place says
+
+    def close():
+        whole = ''.join(run)
+        if commas and not (_JOINED.match(text, end) or _JOINS.search(text, max(start - 30, 0), start)):
+            out.extend((x, 1) for x in run)                             # a list of strings, and nothing joins it
+            whole = run[0]
+        elif run:
+            out.append((whole, len(run)))
+        at[start] = whole
+    for m in _parts(text, slashed, small):
+        x = m[0]
+        v = _value(x, slashed) if x[0] in '"\'' else _char(x)
+        near = run and m.start() - end < 100
+        plus = near and (_GAP.fullmatch(text, end, m.start()) or ext in ('py', 'pyw') and not text[end:m.start()].strip())
+        comma = near and small and _LISTED.fullmatch(text, end, m.start())
+        if plus and not commas or comma and (commas or len(run) == 1):
+            run.append(v)
+            commas = bool(comma)
+        else:
+            close()
+            run, commas, start = [v], False, m.start()
+        end = m.end()
+    close()
+    if small:
+        out += [(x, 1) for x in _blocks(text)]
+        if ext in ('ps1', 'psm1', 'psd1'):
+            out += [(x, 1) for x in _long_strings(text)]
+        values, grown = {}, {}
+        for m in _SETS.finditer(text):                                  # s = "..." and then s = s & "..." again and again
+            if m.end() in at:
+                values.setdefault(m[1].lower(), []).append(at[m.end()])
+                grown[m[1].lower()] = [at[m.end()]]
+        for m in _ADDS.finditer(text):
+            name = m[1].lower()
+            if m.end() in at and (m[2] or m[3].lower() == name):
+                grown.setdefault(name, []).append(at[m.end()])
+        out += [(''.join(v), len(v)) for v in grown.values() if len(v) > 1]
+        once = {k: v[0] for k, v in values.items() if len(v) == 1}
+        if len(once) > 1:                                               # $a + $b + $c
+            for m in itertools.islice(_WORDS.finditer(text), 2000):
+                names = [x.lower() for x in re.split(r'\s*[+&]\s*', m[0])]
+                if all(x in once for x in names) and sum(len(once[x]) for x in names) < LAYER:
+                    out.append((''.join(once[x] for x in names), len(names)))
+    return out
+
+
+def batch(text):
+    """The text of a batch file with %names% written out where the file itself gave them a value, and the letters picked that
+    it picks out of them."""
+    env, out, room = {}, [], LAYER
+    if '%' not in text and '!' not in text:
+        return ''
+
+    def put(m):
+        name = m[2].lower()
+        v = env.get(name)
+        if v is None and (m[3] or m[5]):
+            v = _WINDOWS.get(name)
+        if v is None:
+            return m[0]
+        if m[3]:
+            a = int(m[3])
+            v = v[a:] if a >= 0 or -a <= len(v) else v
+            v = v[:int(m[4])] if m[4] else v
+        elif m[5]:
+            v = re.sub(re.escape(m[5]), lambda _: m[6], v, flags=re.I)
+        return v
+    for line in itertools.islice(text.splitlines(), 20000):
+        for x in line.split('&') if 'set ' in line.lower() and '"' not in line else [line]:
+            x = _BAT_NAME.sub(put, x[:20000])[:60000]
+            m = _BAT_SET.match(x)
+            if m:
+                env[(m[1] or m[3]).strip().lower()] = (m[2] if m[1] else m[4]).replace('^', '')[:8000]
+            out.append(x)
+            room -= len(x)
+        if room < 0:
+            break
+    return '\n'.join(out) if env or '~' in text else ''
+
+
+def written(text):
+    """What a batch file writes into other files with "echo", line by line: one text for each file."""
+    files = {}
+    for line in itertools.islice(text.splitlines(), 20000):
+        m = _ECHO.match(line[:8000])
+        if m:
+            into = None if m[1] else _INTO.search(m[3])
+            if m[1] or into:
+                files.setdefault((m[2] or into[1]).strip('"').lower(), []).append(re.sub(r'\^(.)', r'\1', m[3][:into.start()] if into else m[3]))
+    return ['\n'.join(x) for x in files.values()]
+
+
+def _step(text, ext):
+    """[(how, text)] one layer below this text."""
+    small, out = len(text) <= SMALL, []
+    keys = [bytes([n]) for n in dict.fromkeys(map(_number, _KEY.findall(text))) if 0 < n < 256][:10] if small else []
+    strings = _strings(text, ext)
+    if small and _LONG_KEY.search(text):
+        keys += [x.encode() for x, _ in strings if 2 <= len(x) <= 64 and x.isascii()][:20]
+    if small and ext in ('bat', 'cmd'):
+        t = batch(text)
+        if t and t != text:
+            out.append(('names for its pieces', t))
+        out += [('written line by line', x) for x in written(text) if len(x) > 15]
+    backwards = small and _REVERSED.search(text)
+    swaps = []
+    if small and 'replace' in text.lower():
+        for m in itertools.islice(_SWAPS.finditer(text), 200):
+            a = m[1] or m[2][1:-1]
+            b = m[3][1:-1] if m[3] else ''
+            if a and (len(a) > 1 or not a.isalnum()):
+                swaps.append((a, b))
+        swaps = list(dict.fromkeys(swaps))[:20]
+    if ext in SLASHED and _CODES.search(text):                          # "\\x70\\x6f..."
+        out += [('as character codes', x) for m in _parts(text, True, False) if _CODES.search(m[0]) and _is_text(x := _value(m[0], True)) and len(x) < len(m[0]) / 2]
+    for s, pieces in strings:
+        if len(s) < 16:
+            continue
+        if pieces > 1 and _is_text(s):
+            out.append(('cut into pieces', s))
+        ways = [(s, '')]
+        if swaps:
+            x = s
+            for a, b in swaps:
+                x = x.replace(a, b) if a != b and len(b) <= len(a) + 20 and x.count(a) * len(b) < LAYER else x
+            if x != s:
+                ways.append((x, 'with letters swapped'))
+                if _is_text(x):
+                    out.append(('with letters swapped', x))
+        if backwards:
+            for x, how in list(ways):
+                ways.append((x[::-1], 'backwards'))
+                if _is_text(x):
+                    out.append(('backwards', x[::-1]))
+        for x, how in ways:
+            found = _decoded(x, keys)
+            out += [(', '.join(y for y in (how, z) if y), t) for z, t in found]
+    if small:
+        for m in _FORMAT.finditer(text):                                # "{1}{0}" -f "b", "a"
+            args, i = [], m.end()
+            while len(args) < 100 and (x := re.compile(_PLAIN).match(text, i)):
+                args.append(_value(x[0], False))
+                y = re.compile(r'\s{0,5},\s{0,5}').match(text, x.end())
+                if not y:
+                    break
+                i = y.end()
+            order = [int(n) for n in re.findall(r'\d+', m[1])]
+            if args and max(order) < len(args):
+                out.append(('cut into pieces', ''.join(args[n] for n in order)))
+    if small or 'fromcharcode' in text.lower():
+        for m in itertools.islice(itertools.chain(_NUMBERS.finditer(text), _OTHER_NUMBERS.finditer(text) if small else ()), 300):
+            nums = [_number(x) for x in re.findall(r'0x[0-9a-fA-F]+|\d+', m[0][:LAYER])]
+            if max(nums) < 256:
+                out += _from_bytes(bytes(nums), 'as numbers', keys)
+            elif max(nums) < 0x10000:
+                t = ''.join(map(chr, nums))
+                out += [('as numbers', t)] if _is_text(t) else []
+    return out
+
+
+def _decoded(s, keys):
+    """[(how, text)] of one string that is base64, hex, percent signs or compressed bytes."""
+    out = []
+    if '%' in s and s.count('%') * 6 > len(s):
+        t = unquote(s, errors='replace')
+        if t != s and _is_text(t):
+            return [('percent signs', t)]
+    if _HEX.match(s):
+        try:
+            out = _from_bytes(bytes.fromhex(re.sub(r'0x|\\x|[^0-9a-fA-F]', '', s)), 'hex', keys)
+        except ValueError:
+            pass
+    if not out and _BASE64.match(s):
+        x = re.sub(r'\s', '', s).replace('-', '+').replace('_', '/').rstrip('=')
+        if len(x) >= 16 and '=' not in x and len(x) % 4 != 1:
+            try:
+                out = _from_bytes(base64.b64decode(x + '=' * (-len(x) % 4)), 'base64', keys)
+            except (ValueError, binascii.Error):
+                pass
+    if not out and s[:1] in '\x1fxB\xfd]':                               # bytes written into the script as they are
+        try:
+            t = readable(_inflated(s.encode('latin1')))
+            out = [('compressed', t)] if t else []
+        except UnicodeEncodeError:
+            pass
+    return out
+
+
+def layers(text, ext='', until=None):
+    """[(how it was hidden, text)] of everything hidden in a script, layer by layer. ext: the kind of script. until: a time after
+    which no further layer is opened."""
+    todo, out, seen, room = [(text, '', 0)], [], {hash(text)}, ROOM
+    while todo and len(out) < LAYERS and room > 0:
+        t, before, deep = todo.pop(0)
+        for how, x in _step(t, ext):
+            x = x[:LAYER]
+            if hash(x) in seen:
+                continue
+            seen.add(hash(x))
+            how = ', '.join(dict.fromkeys(y for y in (before + ', ' + how).split(', ') if y))
+            out.append((how, _NAMES.sub('', x)))
+            room -= len(x)
+            if deep + 1 < DEPTH and len(x) >= 30:
+                todo.append((x, how, deep + 1))
+            if room <= 0 or len(out) >= LAYERS:
+                break
+        if until and time.time() > until:
+            break
+    return out

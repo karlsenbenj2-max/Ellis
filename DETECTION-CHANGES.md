@@ -24,6 +24,17 @@ Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wro
 
 Of 60 known techniques, 0 to 9 were found in most of these files before, and 56 to 60 now. About 60,000 real files of these kinds gave no new false alarm.
 
+**Disguised scripts.** `undisguise.py` works out what a script hides, from its text alone; nothing of the script is run. What comes out is rated with the rules for running code:
+
+- base64, hex, percent signs and character codes, also compressed (gzip, deflate, zlib, bz2, lzma) or scrambled with a key that stands in the script;
+- text written backwards, as a list of numbers, with letters swapped, or cut into pieces that the script puts together, also with the variables of a batch file;
+- scripts that a batch file writes line by line into another file;
+- up to five layers of these, in scripts, Office macros and commands inside other files. The size, the number of layers and the time are limited.
+- New reason: "hides what it does", 20 points beside a serious sign and 10 beside an everyday one. It is only given when what was hidden does harm; hiding something harmless gives nothing here.
+- A list of a dozen or more bare names, as an editor has for its colours, is no longer taken for a command.
+
+Of 60 known techniques in 34 disguises, 2,001 of 2,040 are recognised for what they do, and 431 were before. About 30,000 real scripts gave no false alarm.
+
 **Fewer false alarms.** These came from rating about 10,000 files of ordinary programs. In each case the harmful twin is tested as well.
 
 - Shortcuts: one that opens PowerShell or the command prompt without a command, removes a program by its number, or runs one batch file.

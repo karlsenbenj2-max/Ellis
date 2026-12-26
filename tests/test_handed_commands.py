@@ -113,8 +113,8 @@ class Handed(unittest.TestCase):
                 self.assertNotEqual(r['level'], 'low', why(r))
 
     def test_macros(self):
-        src = plain('Attribute VB_Name = "A"\nSub Workbook_Open()\n' + RUN + '"' + PS + OFF + '", 0\nEnd Sub').lower()
-        with mock.patch.object(E, 'vba_source', return_value=src):
+        src = plain('Attribute VB_Name = "A"\nSub Workbook_Open()\n' + RUN + '"' + PS + OFF + '", 0\nEnd Sub')
+        with mock.patch.object(E, 'vba_text', return_value=src):
             r = E.new_result('C:\\x\\a.doc')
             E.analyze_ole(r, b'_VBA_PROJECT', 'a.doc', E.new_ctx())
         self.assertTrue([1 for p, t, _ in r['reasons'] if p >= 45], r['reasons'])

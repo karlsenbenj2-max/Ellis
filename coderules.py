@@ -428,14 +428,15 @@ def pieces(text):
 
 def _signing(text):
     """signs(), as a generator that stops after each way to read the text."""
-    t = text.lower()
+    t = E.without_name_lists(text.lower())
     texts = [t]
     for x in dict.fromkeys([_GOES_ON.sub(' ', t)] + ([_end(tidy(t))] if '<#' in t else [])):       # (a string can hold a '<#', too)
         x = _SHORT.sub(lambda m: m[1] + SHORT[m[2]], x)
         plain = x.replace('^', '').replace('""', '').replace('`', '')
         texts += [plain, E.unbuild_strings(x), _filled(plain)]
-    if _OPENS.search(t):                                                # (what is handed over begins a line of its own there)
-        x = _OPENS.sub('\n', _GOES_ON.sub(' ', t).replace('\\"', '"'))
+    x = _GOES_ON.sub(' ', t).replace('\\"', '"').replace('^', '')
+    if _OPENS.search(x):                                                # (what is handed over begins a line of its own there)
+        x = _OPENS.sub('\n', x)
         texts.append(_SHORT.sub(lambda m: m[1] + SHORT[m[2]], x).replace('^', '').replace('`', ''))
     hits = set()
     for x in dict.fromkeys(texts):
