@@ -3651,6 +3651,21 @@ def hidden_code(r, text, ext, ctx=None):
     C.once(r)
 
 
+def rate_given(r, kind, code, ctx=None):
+    """Rates code that a program is given on its command line. kind: the ending a file with it would have. What PowerShell and
+    cmd are given has been rated by the rules for commands already, so there only what it hides is left."""
+    import coderules as C
+    if kind not in ('ps1', 'bat'):
+        for x in [code] + C.handed('a.' + kind, code):
+            rate_code(r, x, kind if x is code else '', ctx)
+    hidden_code(r, code, kind, ctx)
+    if {x[1] for x in r['reasons']} == {C.UNPACKED}:                # nothing but that it was encoded: no reason when all of it could be read
+        import undisguise as U
+        found = U.layers(code, kind)
+        if found and not any(_holds_data(x) for _, x in found):
+            r['reasons'].clear()
+
+
 def handed_commands(r, data, name, ctx=None):
     """Rates the commands that a scheduled task, a build, the install script of a package or a program in another language hands
     to Windows, with the rules for running code (coderules.handed cuts them out)."""

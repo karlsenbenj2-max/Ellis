@@ -1316,6 +1316,69 @@ def command_kind(cmd, who, day=''):
     return hashlib.sha256('\0'.join([day, starter(who)] + texts).encode('utf-8', 'surrogatepass')).hexdigest()[:32]
 
 
+MOST_CODE = 1 << 17                                     # letters of one command line
+
+
+def rate_command(r, cmd):
+    """Rates a command that is stored somewhere: of a service, a start-up entry or the Run box."""
+    E.analyze_command(r, cmd)
+    for kind, code in code_on_line(cmd):
+        E.rate_given(r, kind, code, E.new_ctx(seconds=2))
+    C.once(r)
+    E.finalize(r)
+
+
+_CODE_KIND = {'python': 'py', 'pypy': 'py', 'py': 'py', 'pyw': 'py', 'node': 'js', 'electron': 'js', 'bun': 'js', 'deno': 'js'}
+_ADDRESS_CODE = re.compile(r'(?:^|["\s])(?:(vbscript|javascript|jscript):|about:\s*<)', re.I)
+
+
+def _argument(word):
+    """A word of a command line as the program gets it, without the quotes around it."""
+    if len(word) > 1 and word[0] == word[-1] == '"':
+        return word[1:-1].replace('\\"', '"').replace('""', '"')
+    return re.sub(r'\\"|"', lambda m: m[0][1:], word)
+
+
+def code_on_line(cmd, name='', deep=0):
+    """[(the ending a file with it would have, code)] of the code that a program is given on its own command line, as with python -c,
+    node -e and mshta vbscript:. name: of the program, when it is known better than from the line."""
+    cmd = str(cmd or '')[:MOST_CODE].strip()
+    word = re.match(r'"([^"]*)"?|([^\s"]*)', cmd)
+    first, rest = word[1] or word[2] or '', cmd[word.end():]
+    if _stem(first) not in _RUN_AS and not _RUNTIMES.match(_stem(first)):       # (a path with blanks and no quotes)
+        first, rest = _split_cmd(cmd)
+    stem = _stem(name or first)
+    if stem == 'cmd':
+        m = re.search('/[ckr]', rest, re.I)
+        text = rest[m.end():].strip() if m else ''
+        if text[:1] == '"':
+            text = text[1:].rpartition('"')[0] or text[1:]
+        return [('bat', text)] + (code_on_line(text, deep=deep + 1) if deep < 3 else []) if text else []
+    if stem in ('powershell', 'pwsh'):
+        return [('ps1', x) for x in [' '.join(map(_argument, E._LINE_WORDS.findall(rest)))] + E.said(cmd)[0] if x.strip()]
+    if stem in ('mshta', 'rundll32'):
+        m = _ADDRESS_CODE.search(rest)
+        kind = 'vbs' if m and (m[1] or '')[:1] in 'vV' and m[1] else 'js'
+        return [(kind, rest[m.end():].replace('""', '"'))] if m else []
+    lang = _RUNTIMES.match(stem)
+    lang = lang and (lang[1] or 'python')
+    if not lang or lang in ('java', 'autoit', 'autohotkey'):
+        return []
+    value, code_file, code, _ = _OPTIONS[{'pypy': 'python', 'electron': 'node'}.get(lang, lang)]
+    args, i = [_argument(w) for w in E._LINE_WORDS.findall(rest)], 0
+    while i < len(args):
+        w = args[i]
+        i += 1
+        if value.fullmatch(w) or code_file.fullmatch(w):
+            i += 1
+        elif m := code.match(w):
+            text = w[m.end():].lstrip('=') or ' '.join(args[i:i + 1])
+            return [(_CODE_KIND.get(lang, 'lua'), text)] if text else []
+        elif w[:1] != '-':                              # its script: what comes after it is only given to that
+            break
+    return []
+
+
 def check_process(p, procs):
     """Fast, rule-based check of one running process (no file reading)."""
     out = []
@@ -1337,9 +1400,11 @@ def check_process(p, procs):
                            'Office/PDF apps starting command tools is a classic sign of a malicious document.\n'
                            + C.excerpt(C.hide_secrets(cmd), 500), p['path']))
         out[-1]['what'] = cmd
-    if name in SCRIPT_HOSTS and cmd:
+    given = code_on_line(cmd, name) if cmd else []
+    if (name in SCRIPT_HOSTS or given) and cmd:
         t, held = E.new_result('process'), []
-        E.analyze_command(t, cmd)
+        if name in SCRIPT_HOSTS:                            # (developers give Python and Node.js code all day: only strict rules there)
+            E.analyze_command(t, cmd)
         read, says = E.read_in_full(cmd), E.said(cmd)[0]
         if name in ('powershell.exe', 'pwsh.exe', 'cmd.exe'):
             # (code can also be handed over in a variable. What is in it is not shown: it can be a password)
@@ -1347,6 +1412,8 @@ def check_process(p, procs):
             for v in held:
                 E.analyze_command(t, v)
             C.add_signs(t, '\n'.join([cmd] + says), *held)
+        for kind, code in given + [('ps1', v) for v in held]:
+            E.rate_given(t, kind, code, E.new_ctx(seconds=2))
         C.once(t)                                           # (the line and the text in it can show the same act)
         E.finalize(t)
         if t['score'] >= 20 and not (name == 'schtasks.exe' and E.plain_task_command(t, cmd)):
@@ -1688,8 +1755,7 @@ def audit_persistence(progress=None):
                     if E.user_writable(f) and f.lower() != os.path.normpath(tp or '.').lower():
                         targets.setdefault(f, []).append((where, name, cmd))
                 t = E.new_result('cmd')
-                E.analyze_command(t, cmd)
-                E.finalize(t)
+                rate_command(t, cmd)
                 if t['score'] >= 20:
                     out.append(finding('Start-up & persistence', 'high', f'Service "{name}" starts a suspicious command',
                                        f'Command: {cmd}\n\nWhy it matters: ' + '; '.join(x[1] for x in t['reasons'] if x[0] > 0),
@@ -1701,10 +1767,10 @@ def audit_persistence(progress=None):
                 and not re.search(r'(powershell|pwsh|mshta|wscript|cscript|certutil|bitsadmin)', (cmd or '')[:8192].lower()):
             continue
         tp = files[0] if files else ''
-        if lolbin_cmd(cmd):
-            t = E.new_result('cmd')
-            E.analyze_command(t, cmd)
-            E.finalize(t)
+        t = E.new_result('cmd')
+        if lolbin_cmd(cmd) or code_on_line(cmd):
+            rate_command(t, cmd)
+        if lolbin_cmd(cmd) or t['score'] >= 20:
             lvl = 'high' if t['score'] >= 20 else 'medium'
             out.append(finding('Start-up & persistence', lvl, f'{where} "{name}" starts a command tool',
                                f'Command: {cmd}\n\nWhy it matters: ' + ('; '.join(x[1] for x in t['reasons'] if x[0] > 0)
@@ -2100,8 +2166,7 @@ def runbox_risk(cmd):
     if not RUNBOX_TOOLS.search(c) or not re.search(r'\s', c):
         return None
     t = E.new_result('runbox')
-    E.analyze_command(t, c)
-    E.finalize(t)
+    rate_command(t, c)
     why = '; '.join(x[1] for x in sorted(t['reasons'], key=lambda x: -x[0]) if x[0] > 0)
     # fetches code from the internet or a share (\\server@80\ and \\server@SSL\ are web servers opened as a share)
     if t['score'] >= 45 or re.search(r'https?://|\\\\[\w.@-]+\\', '\n'.join([c] + E.encoded_texts(c)), re.I):

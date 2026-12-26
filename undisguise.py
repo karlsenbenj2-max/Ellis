@@ -53,6 +53,7 @@ _LONG_KEY = re.compile(r'(?:-bxor|\bxor\b|\^)[^\n]{0,80}(?:%|\bmod\b|cycle)|cycl
 _SWAPS = re.compile(r'(?:\.replace\(\s{0,3}|-c?replace\s{0,3}\(?\s{0,3}|\breplace\([^"\'\n]{0,80},\s{0,3}|,\s{0,3})(?:/([^/\n]{1,40})/g?|(' + _PLAIN + r'))\s{0,3}(?:,\s{0,3}(' + _PLAIN + r'))?', re.I)
 _FORMAT = re.compile(r'["\']((?:\{\d{1,2}\}){2,100})["\']\s{0,3}\)?\s{0,3}-f\s{0,3}\(?\s{0,3}', re.I)
 _BAT_SET = re.compile(r'^[\s@(]*set\s+(?:"([^"=]{1,60})=(.*)"[^"]*|([^"=/\s][^=]{0,60})=(.*))$', re.I)
+_AND = re.compile(r'(?:[^&"]++|"[^"]*+"?+)++')                           # the commands of a line; an "&" in quotes is text
 _BAT_NAME = re.compile(r'([%!])([^%!:\s=]{1,60})(?::(?:~(-?\d{1,4})(?:,(-?\d{1,4}))?|([^%!=]{1,60})=([^%!]{0,60})))?\1')
 # A dozen bare words in a line are a list of names, as an editor has for its colours. A command that long has an option, a bracket or a sign.
 _NAMES = re.compile(r'^[ \t]*\w[\w-]*+(?:[ \t]{1,9}\w[\w-]*+){11,}+[ \t]*\r?$', re.M)
@@ -258,7 +259,7 @@ def batch(text):
             v = re.sub(re.escape(m[5]), lambda _: m[6], v, flags=re.I)
         return v
     for line in itertools.islice(text.splitlines(), 20000):
-        for x in line.split('&') if 'set ' in line.lower() and '"' not in line else [line]:
+        for x in _AND.findall(line) if '&' in line and 'set ' in line.lower() else [line]:
             x = _BAT_NAME.sub(put, x[:20000])[:60000]
             m = _BAT_SET.match(x)
             if m:

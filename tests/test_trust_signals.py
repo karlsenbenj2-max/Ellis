@@ -15,7 +15,7 @@ import coderules as C
 import engine as E
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RULES_PIN = ('2026-12-26.3', 'acddc1e0b6f0345433edf567e9be28e139c9fa61f05e7e35a0439b20e3db9334')
+RULES_PIN = ('2026-12-26.3', '61a2bb4ed28632fda5e76a3792f4c5cfdb0114d3da7160e45facccd67cd6ef90')
 
 
 LOCAL = C.group_names('S-1-5-32-544', 'S-1-5-32-555')

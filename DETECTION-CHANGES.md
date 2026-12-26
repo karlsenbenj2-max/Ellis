@@ -34,6 +34,8 @@ Of 60 known techniques, 0 to 9 were found in most of these files before, and 56 
 - A program that gives a function of its own the name `eval`, or a name that ends in `FromBase64String`, no longer counts as running or decoding hidden code.
 - A list of a dozen or more bare names, as an editor has for its colours, is no longer taken for a command.
 
+**Code on a command line.** What Python, Node.js, Bun, Deno, Lua, Perl, Ruby, PHP, `mshta` and `rundll32` are given as code on their own command line is rated with the rules for running code, and so is what a line for PowerShell or `cmd` hides. This goes for running programs, services, start-up entries, scheduled tasks and the Run box. Encoded code that Ellis could read in full and finds no harm in gives no warning. Of 60 known techniques on 14 kinds of command lines, 820 of 840 are recognised for what they do, and 68 were before.
+
 Of 60 known techniques in 34 disguises, 2,001 of 2,040 are recognised for what they do, and 431 were before. About 30,000 real scripts gave no false alarm.
 
 **Fewer false alarms.** These came from rating about 10,000 files of ordinary programs. In each case the harmful twin is tested as well.

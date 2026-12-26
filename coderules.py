@@ -352,6 +352,7 @@ SINGLE = tuple(E.SCRIPT_RULES[i][1] for i in (2, 4, 6, 7, 8, 12, 13, 14, 15)) + 
 # How the code was handed over or written, not what it does
 FORM = E.FORM_ONLY | {E.SCRIPT_RULES[10][1]}
 # Whoever set a trusted launcher does not hear about these from it when they are Medium; everything else is always told
+UNPACKED = 'runs code it unpacked'
 DOWNLOADS = {why for pts, why, _ in RULES if 'download' in why or 'fetched' in why}
 STARTS = next(why for pts, why, _ in RULES if 'start with Windows' in why)
 EVERYDAY = DOWNLOADS | {STARTS} | {E.SCRIPT_RULES[i][1] for i in (0, 1, 3, 10)}

@@ -11,6 +11,7 @@ import lzma
 import os
 import random
 import sys
+import threading
 import time
 import unittest
 import zlib
@@ -19,6 +20,8 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from tests import _env                                                  # noqa: F401  (sets the data folder)
 import engine as E
+import protect as P
+import syscheck as S
 import undisguise as U
 from tests.test_file_techniques import rate, why
 from tests.test_running_code import plain
@@ -179,6 +182,86 @@ class Downloads(unittest.TestCase):
         self.assertEqual(r['level'], 'low', why(r))
         r = rate('package.json', json.dumps({'scripts': {'install': PS + self.FETCH + '; ' + HARM.split(';')[0]}}))
         self.assertIn(r['level'], ('high', 'critical'), why(r))
+
+
+def quoted(t):
+    return '"' + t.replace('"', '\\"') + '"'
+
+
+def packed(t):
+    return 'import base64;ex' + "ec(base64.b64decode('" + b64(python(t)) + "'))"
+
+
+class CommandLines(unittest.TestCase):
+    """Code that a program is given on its own command line, plain or hidden."""
+    LINES = {
+        'python': ('python.exe', lambda t: 'python -c ' + quoted(python(t))),
+        'python, encoded': ('python.exe', lambda t: '"C:\\Program Files\\Python\\python.exe" -I -W ignore -c ' + quoted(packed(t))),
+        'py': ('py.exe', lambda t: 'py -3 -c ' + quoted(packed(t))),
+        'node': ('node.exe', lambda t: 'node -e ' + quoted(CALL.replace('"', "'") + 'Buffer.from(' + repr(b64(PS + t)) + ",'base64').toString())")),
+        'mshta': (plain('msh~~ta.exe'), lambda t: plain('msh~~ta "vbscr~~ipt:') + SHELL.replace('"', '""') + 'StrReverse(' + vq((PS + t)[::-1]).replace('"', '""') + ')(window.close)"'),
+        'PowerShell': ('powershell.exe', lambda t: PS + quoted(WAYS['backwards'][1](t))),
+        'PowerShell, numbers': ('powershell.exe', lambda t: PS + quoted(WAYS['numbers'][1](t))),
+        'cmd': ('cmd.exe', lambda t: 'cmd /v:on /c "' + '&&'.join(f'set v{i}={x}' for i, x in enumerate(cut(t.split(';')[0], 9))) + '&&' + PS
+                + ''.join(f'!v{i}!' for i in range(len(cut(t.split(';')[0], 9)))) + '"'),
+    }
+
+    def check(self, name, cmd):
+        folder = os.path.join(S.WINDIR, 'System32', *(('WindowsPowerShell', 'v1.0') if name.startswith('power') else ()))
+        return S.check_process({'pid': 99999, 'ppid': 1, 'name': name, 'path': os.path.join(folder, name), 'cmd': cmd, 'vars': {}}, {})
+
+    def test_what_it_does_is_found(self):
+        for kind, (name, line) in self.LINES.items():
+            with self.subTest(kind):
+                f = self.check(name, line(HARM))
+                self.assertTrue(f and [w for w in f[0]['why'] if 'folders of all users' in w], f)
+                self.assertIn(f[0]['level'], ('high', 'critical'))
+
+    def test_the_same_with_something_harmless(self):
+        for kind, (name, line) in self.LINES.items():
+            with self.subTest(kind):
+                self.assertEqual(self.check(name, line(FINE)), [])
+
+    def test_everyday_code_of_a_developer(self):
+        for name, cmd in (('python.exe', 'python -c "import sys; print(sys.version)"'), ('python.exe', 'python -m pip install requests'),
+                          ('python.exe', 'python build.py -c "' + HARM.replace('"', "'") + '"'), ('node.exe', 'node -p "process.versions.node"'),
+                          ('python.exe', 'python -c "import subprocess; subprocess.run([\'git\', \'status\'])"')):
+            with self.subTest(cmd[:40]):
+                self.assertEqual(self.check(name, cmd), [])
+
+    def test_the_code_on_a_line(self):
+        for cmd, want in (('python -c "print(1)" x', [('py', 'print(1)')]), ('python3.13.exe -Ic print(1)', [('py', 'print(1)')]), ('python a.py -c x', []),
+                          ('node --eval=1+1', [('js', '1+1')]), ('node -r x.js -e "a(\\"b.exe\\")"', [('js', 'a("b.exe")')]), ('python -c', []), ('', []), ('"', []),
+                          ('cmd /c python -c "1"', [('bat', 'python -c "1"'), ('py', '1')]), ('notepad a.txt', []), ('java -jar a.jar', [])):
+            with self.subTest(cmd):
+                self.assertEqual(S.code_on_line(cmd), want)
+
+    def test_a_stored_command(self):
+        r = E.new_result('cmd')
+        S.rate_command(r, self.LINES['python, encoded'][1](HARM))
+        self.assertIn(r['level'], ('high', 'critical'))
+        level, reason = S.runbox_risk(plain('cmd /c ') + self.LINES['py'][1](HARM))
+        self.assertIn('folders of all users', reason)
+        self.assertEqual(level, 'critical')
+
+    def test_the_monitor_hands_it_on(self):
+        w = P.CommandWatch(lambda: True, threading.Event())
+        rows = iter([(), (1, 2)])
+        w.pids = lambda: next(rows)
+        me = {pid: {'pid': pid, 'ppid': 0, 'name': 'python.exe', 'path': 'C:\\P\\python.exe', 'cmd': cmd, 'born': pid}
+              for pid, cmd in ((1, 'python -c "print(1)"'), (2, 'python a.py'))}
+        with mock.patch.object(S, 'proc_facts', me.get), mock.patch.object(S, 'proc_parents', return_value={}):
+            w.look()
+            w.look()
+        self.assertEqual([p['pid'] for p, _ in w.take()], [1])
+
+    def test_no_line_can_hold_it_up(self):
+        for piece in ('"', '\\"', '""', "'a'+", 'a ', '-c ', '&', 'set a=%a%%a%&', 'python -c ', 'cmd /c ', '1,', "\\'", ' -W'):
+            for start in ('python -c "', 'python ', 'cmd /c "', PS + '"', plain('msh~~ta vbscr~~ipt:'), 'node -e '):
+                with self.subTest(piece, start=start):
+                    t = time.perf_counter()
+                    S.rate_command(E.new_result('cmd'), start + piece * (32_000 // len(piece)))
+                    self.assertLess(time.perf_counter() - t, 3)
 
 
 class Limits(unittest.TestCase):

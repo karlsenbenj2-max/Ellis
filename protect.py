@@ -1596,7 +1596,7 @@ class CommandWatch(threading.Thread):
             # now: in a moment it may be gone, and its script with it. (A runtime can have any name: that is looked up later)
             if self.on_script and may_run_a_script(p):
                 self.on_script(dict(S.proc_script(p), other=not runs))
-            if not host and name not in S.SYS_HOME:
+            if not host and name not in S.SYS_HOME and not (runs and S.code_on_line(p['cmd'], name)):
                 continue
             elif len(self.notes) >= self.MAX:
                 self.lost += 1
@@ -2944,7 +2944,8 @@ class Monitor(threading.Thread):
         noted = {b for b, _ in self.commands.seen.get(p['pid']) or ()} if self.commands is not None else ()
         judged = any(q.get('born') == born for q, _ in (self.ran or {}).get(p['pid'], ())) if born else p['pid'] in self.judged
         try:
-            if (name in S.SCRIPT_HOSTS or name in S.SYS_HOME) and not judged:
+            if not judged and (name in S.SCRIPT_HOSTS or name in S.SYS_HOME
+                               or S.runs_files(name) and S.code_on_line(S.proc_path_cmd(p['pid'])[1], name)):
                 if not full:
                     full.update(S.list_processes(want_cmd=False))       # parent chain with paths, for these checks only
                 path, cmd = S.proc_path_cmd(p['pid'])

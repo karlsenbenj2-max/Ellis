@@ -176,7 +176,8 @@ class Read(unittest.TestCase):
         }.items():
             with self.subTest(how):
                 f = check(cmd)
-                self.assertEqual((f['level'], f['kind']), ('high', ''))
+                # (undisguise.py unpacks this one, and finds what it does)
+                self.assertEqual((f['level'], f['kind']), ('critical' if how == 'packed another way' else 'high', ''))
         f = check(CODED + V.encoded_command('$n = 1\n' * 20000))
         self.assertIn('could not read all of it', f['title'])
 
