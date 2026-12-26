@@ -190,6 +190,7 @@ static class MoreWindow
         {
             var m = Method(w, "OnScreen");
             if (m == null) Check("the window tells the store whether it is on screen", false); else m.Invoke(w, new object[] { on });
+            Motion.Set(on);         // as Motion.Watch does for a window that is really there
         }
         var log = (RadioButton)Field(v, "_tabLog");
         w.Go("realtime");
@@ -209,6 +210,11 @@ static class MoreWindow
         Check("with the log open behind a hidden window it is", S.UnseenAlerts == 1, S.UnseenAlerts);
         OnScreen(true);
         Check("and opening the window shows the log, so the count goes", S.UnseenAlerts == 0, S.UnseenAlerts);
+        Motion.Set(false);
+        Alert(5);
+        Check("an alert behind a game counts, also with the log open", S.UnseenAlerts == 1, S.UnseenAlerts);
+        Motion.Set(true);
+        Check("... until the log can be seen again", S.UnseenAlerts == 0, S.UnseenAlerts);
         w.Go("overview");
         Alert(4);
         Check("on another page alerts count as before", S.UnseenAlerts == 1, S.UnseenAlerts);

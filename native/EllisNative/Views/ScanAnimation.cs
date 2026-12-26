@@ -558,7 +558,7 @@ public sealed class ScanAnimation : UserControl
         if (pulse && !_ledPulsing)
         {
             var a = new DoubleAnimation(1, 0.35, TimeSpan.FromSeconds(0.8)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
-            _led.BeginAnimation(OpacityProperty, a);
+            Motion.Loop(_led, OpacityProperty, a, _led);
             _ledPulsing = true;
         }
         else if (!pulse && _ledPulsing)
@@ -746,7 +746,7 @@ internal sealed class SvStageRow
                 {
                     var rt = new RotateTransform(0, 6, 6);
                     g.RenderTransform = rt;
-                    rt.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(0.85)) { RepeatBehavior = RepeatBehavior.Forever });
+                    Motion.Loop(rt, RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(0.85)) { RepeatBehavior = RepeatBehavior.Forever }, g);
                 }
                 return g;
             }
@@ -829,7 +829,7 @@ internal sealed class SvSlide : Grid
         {
             _animW = w;
             var a = new DoubleAnimation(0, w * 0.82, TimeSpan.FromSeconds(1.5)) { RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
-            _tt.BeginAnimation(TranslateTransform.XProperty, a);
+            Motion.Loop(_tt, TranslateTransform.XProperty, a, _ind);
         }
     }
 
@@ -889,8 +889,8 @@ internal sealed class SvRain : FrameworkElement
         InitDrops();
         _timer.Tick += (_, _) => Frame();
         IsVisibleChanged += (_, _) => Kick();
-        Unloaded += (_, _) => _timer.Stop();
-        Loaded += (_, _) => Kick();
+        Unloaded += (_, _) => { Motion.Changed -= Kick; _timer.Stop(); };
+        Loaded += (_, _) => { Motion.Changed -= Kick; Motion.Changed += Kick; Kick(); };
     }
 
     double Rand(double a, double b) => a + _rnd.NextDouble() * (b - a);
@@ -922,7 +922,7 @@ internal sealed class SvRain : FrameworkElement
         Kick();
     }
 
-    bool WantLoop => Shown && IsVisible && !Buddy.ReducedMotion && (Mode == "run" || Mode == "sweep");
+    bool WantLoop => Shown && IsVisible && Motion.Seen && !Buddy.ReducedMotion && (Mode == "run" || Mode == "sweep");
 
     public void Kick()
     {

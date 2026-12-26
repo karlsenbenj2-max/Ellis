@@ -737,7 +737,7 @@ public sealed class ToolsView : ViewBase
         if (!Buddy.ReducedMotion)
         {
             var an = new DoubleAnimation(0, 21.6, TimeSpan.FromSeconds(1.1)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
-            tt.BeginAnimation(TranslateTransform.XProperty, an);
+            Motion.Loop(tt, TranslateTransform.XProperty, an, seg);
         }
         return track;
     }

@@ -2509,8 +2509,8 @@ class Monitor(threading.Thread):
         """(level, words to add) for a chain of steps by this program. Well-known programs install themselves the same way as
         malware does. A signature on the program alone says too little: a genuine one can be made to load a harmful library beside
         it, or be a tool that runs whatever it is given. So the chain is only listed when every program in it is a clean one of a
-        well-known publisher, none is Microsoft's (many of theirs run other people's code) or has its own code in files beside
-        it (Electron), and every library beside them is signed by such a publisher too."""
+        well-known publisher, none is Microsoft's (many of theirs run other people's code), and every library beside them is
+        signed by such a publisher too. One with its own code in files beside it (Electron) stays a warning, but not a High one."""
         alarm = 'high', ''
         try:
             files, beside = self.chains.files_of(path), []
@@ -2519,7 +2519,7 @@ class Monitor(threading.Thread):
                     beside += [e.path for e in it if E.ext_of(e.name) == 'dll']
                 if len(files) + len(beside) > self.CHAIN_FILES:
                     return alarm
-            if any(S.runtime_of(f) or E.app_code_places(f) for f in files):
+            if any(S.runtime_of(f) for f in files):
                 return alarm
             signed = E.check_signatures(sorted(files) + beside)
             for f in [*files, *beside]:
@@ -2531,6 +2531,10 @@ class Monitor(threading.Thread):
             rs = list(E.scan_files(sorted(files), dict(self.settings, defender=False), total=1))
             if len(rs) != len(files) or any(r['level'] != 'low' or r.get('error') for r in rs):
                 return alarm
+            if any(E.app_code_places(f) for f in files):
+                return 'medium', ('\n\nEvery program in it is signed by a well-known publisher and nothing speaks against them. But such an '
+                                  'app runs code from files beside it that the signature does not cover. If it has just been installed or '
+                                  'updated, this is what to expect.')
         except Exception:
             return alarm
         return 'info', ('\n\nEvery program in it, and every library beside them, is signed by a well-known publisher and nothing speaks '

@@ -574,10 +574,10 @@ public sealed class OverviewView : ViewBase
             _glow.BlurRadius = 26;
             if (motion)
             {
-                rot.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(4.5)) { RepeatBehavior = RepeatBehavior.Forever });
+                Motion.Loop(rot, RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(4.5)) { RepeatBehavior = RepeatBehavior.Forever }, _streak);
                 var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
-                _flameScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1, 0.97, TimeSpan.FromSeconds(1.8)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = ease });
-                _flameScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1, 1.05, TimeSpan.FromSeconds(1.8)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = ease });
+                Motion.Loop(_flameScale, ScaleTransform.ScaleXProperty, new DoubleAnimation(1, 0.97, TimeSpan.FromSeconds(1.8)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = ease }, _streak);
+                Motion.Loop(_flameScale, ScaleTransform.ScaleYProperty, new DoubleAnimation(1, 1.05, TimeSpan.FromSeconds(1.8)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = ease }, _streak);
             }
         }
         else
@@ -585,7 +585,7 @@ public sealed class OverviewView : ViewBase
             _glow.BlurRadius = 22;
             _streak.BorderBrush = new SolidColorBrush(gc);
             if (motion)
-                _glow.BeginAnimation(DropShadowEffect.OpacityProperty, new DoubleAnimation(0.35, 0.85, TimeSpan.FromSeconds(3.6)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } });
+                Motion.Loop(_glow, DropShadowEffect.OpacityProperty, new DoubleAnimation(0.35, 0.85, TimeSpan.FromSeconds(3.6)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } }, _streak);
         }
     }
 

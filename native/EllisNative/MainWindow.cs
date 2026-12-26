@@ -68,6 +68,7 @@ public sealed class MainWindow : Window
         Content = Build();
         Closing += OnClosing;
         S.OnScreen = false;
+        Motion.Changed += () => { if (S.LogShown) S.AlertsSeen(); };
         IsVisibleChanged += (_, _) => OnScreen(IsVisible && WindowState != WindowState.Minimized);
         StateChanged += (_, _) => OnScreen(IsVisible && WindowState != WindowState.Minimized);
         Theme.Changed += () => { RenderStatusbar(); RenderSide(); Theme.TitleBar(this); };
@@ -298,8 +299,9 @@ public sealed class MainWindow : Window
         Buddy.Tick();
 #if DEBUG
         var snap = Environment.GetCommandLineArgs().SkipWhile(x => x != "--snap").Skip(1).FirstOrDefault();
-        if (snap != null) _ = Snap(snap);
+        if (snap != null) { _ = Snap(snap); return; }
 #endif
+        Motion.Watch(this);
     }
 
     /// <summary>How long the engine may take for its first answer (it loads its models first) before Ellis says so.</summary>
@@ -593,7 +595,7 @@ public sealed class MainWindow : Window
         _sbDot.Fill = Theme.Brush(mode switch { "armed" => "Ok", "partial" => "High", "off" => "Critical", _ => "Ink3" });
         if (mode == "armed" && !Buddy.ReducedMotion)
         {
-            if (_pulse == null) { _pulse = new DoubleAnimation(1, 0.35, TimeSpan.FromSeconds(1.3)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever }; _sbDot.BeginAnimation(OpacityProperty, _pulse); }
+            if (_pulse == null) { _pulse = new DoubleAnimation(1, 0.35, TimeSpan.FromSeconds(1.3)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever }; Motion.Loop(_sbDot, OpacityProperty, _pulse, _sbDot); }
         }
         else if (_pulse != null) { _sbDot.BeginAnimation(OpacityProperty, null); _pulse = null; }
         ((FrameworkElement)_sbText.Parent).ToolTip = string.Join(" ", S.Protection().problems) is { Length: > 0 } probs ? probs : null;

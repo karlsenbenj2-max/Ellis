@@ -28,9 +28,9 @@ public sealed class Akari : Image
         Stretch = Stretch.Uniform;
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
         _timer.Tick += (_, _) => Step();
-        Loaded += (_, _) => { if (_frames != null) _timer.Start(); };
-        Unloaded += (_, _) => _timer.Stop();
-        IsVisibleChanged += (_, _) => { if (IsVisible && _frames != null) _timer.Start(); else _timer.Stop(); };
+        Loaded += (_, _) => { Motion.Changed -= Move; Motion.Changed += Move; Move(); };
+        Unloaded += (_, _) => { Motion.Changed -= Move; _timer.Stop(); };
+        IsVisibleChanged += (_, _) => Move();
         Source = Still;
     }
 
@@ -104,8 +104,10 @@ public sealed class Akari : Image
         _frames = frames;
         _i = 0;
         Source = _frames[0];
-        if (IsVisible) _timer.Start();
+        Move();
     }
+
+    void Move() { if (IsVisible && Motion.Seen && _frames != null) _timer.Start(); else _timer.Stop(); }
 
     void Step()
     {

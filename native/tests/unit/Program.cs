@@ -93,6 +93,7 @@ static class Program
             Dialog(client);
             SecondStart();
             HandOver();
+            StandStill();
             ManyFiles();
             QuarantinePages.Run(Check, Pump);
             Uninstall(Path.Combine(scratch, "sandbox"));
@@ -105,6 +106,33 @@ static class Program
         catch (Exception e) { Check("the tests ran to the end", false, e); }
         finally { try { engine.Kill(); } catch { } }
         return Done();
+    }
+
+    /// <summary>An animation without an end moves only while its element is shown and the window can be seen.</summary>
+    static void StandStill()
+    {
+        var dot = new System.Windows.Controls.Border { Width = 20, Height = 20 };
+        using var src = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("Ellis unit test") { WindowStyle = unchecked((int)0x80000000), Width = 50, Height = 50 }) { RootVisual = dot };
+        Pump(50);
+        Motion.Loop(dot, UIElement.OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromSeconds(20)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever }, dot);
+        bool Moves() { Pump(100); var before = dot.Opacity; Pump(400); return dot.Opacity != before; }
+        Check("an animation moves while it is shown", Moves(), dot.Opacity);
+        int told = 0;
+        void Told() => told++;
+        Motion.Changed += Told;
+        Motion.Set(false); Motion.Set(false);
+        Check("... stands still when another window covers Ellis", !Moves(), dot.Opacity);
+        Motion.Set(true);
+        Check("... goes on afterwards", Moves(), dot.Opacity);
+        Motion.Changed -= Told;
+        Check("each change is told once", told == 2, told);
+        dot.Visibility = Visibility.Collapsed;
+        Check("... stands still on a page that is not open", !Moves(), dot.Opacity);
+        dot.Visibility = Visibility.Visible;
+        Check("... and goes on when it is", Moves(), dot.Opacity);
+        var uncovered = typeof(Motion).GetMethod("Uncovered", Any);
+        Check("a window that is nowhere on top is covered", !(bool)uncovered.Invoke(null, new object[] { src.Handle }), "uncovered");
+        Check("no answer from Windows counts as seen", (bool)uncovered.Invoke(null, new object[] { IntPtr.Zero }), "covered");
     }
 
     static int Done()

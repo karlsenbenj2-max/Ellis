@@ -14,7 +14,7 @@ Compiled code that is stored with the header of a `.pyc` file, as older versions
 
 **Links from URLhaus** keep the date that URLhaus gives them. When there is no room for all (200,000), links that still work stay first, then the newest.
 
-**A behaviour chain** is listed without a warning when every program in it, and every library beside them, is signed by a well-known publisher, and the programs are rated Low.
+**A behaviour chain** is listed without a warning when every program in it, and every library beside them, is signed by a well-known publisher, and the programs are rated Low. For an Electron app that meets this it is Medium instead of High.
 
 ## 2026-12-26.2
 

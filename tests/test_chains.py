@@ -109,7 +109,9 @@ class HowLoudAChainIs(unittest.TestCase):
             with mock.patch.dict(self.rated, {f: 'medium'}):
                 self.assertEqual(self.level(), 'high', 'rated Suspicious')
         with mock.patch.object(self, 'code', ['resources']):
-            self.assertEqual(self.level(), 'high', 'its code lies beside it')
+            self.assertEqual(self.level(), 'medium', 'its code lies beside it')
+            with mock.patch.dict(self.signed, {self.lib: other}):
+                self.assertEqual(self.level(), 'high')
         with mock.patch.object(self, 'runtime', 'python', create=True):
             self.assertEqual(self.level(), 'high', 'it runs what it is given')
         with mock.patch.object(self.mon, 'CHAIN_FILES', 2, create=True):

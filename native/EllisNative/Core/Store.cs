@@ -42,7 +42,7 @@ public sealed class Store
     /// <summary>The window is on the screen (not in the tray, not minimised), and the Event log is the tab that is open
     /// on the Real-time page. Only with both, and that page open, does a new alert appear in front of the user.</summary>
     public bool OnScreen, LogOpen;
-    public bool LogShown => OnScreen && LogOpen && View == "realtime";
+    public bool LogShown => OnScreen && Motion.Seen && LogOpen && View == "realtime";
     public void AlertsSeen()
     {
         if (UnseenAlerts == 0) return;
