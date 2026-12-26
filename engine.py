@@ -3279,10 +3279,10 @@ _WSH_NAME = _PROG_NAME.replace('exe|scr|msi|bat|cmd', 'vbs|vbe|jse|wsf|hta')
 _MAKERS_OWN = re.compile(r'(?:https://)?(?:dl\.google\.com/|go\.microsoft\.com/fwlink/|aka\.ms/|download\.microsoft\.com/|'
                          r'download\.visualstudio\.microsoft\.com/|builds\.dotnet\.microsoft\.com/|dot\.net/v1/|'
                          r'msedge\.sf\.dl\.delivery\.mp\.microsoft\.com/|www\.python\.org/ftp/|nodejs\.org/dist/|'
-                         r'get\.scoop\.sh(?![\w.-])|community\.chocolatey\.org/install\.ps1(?![\w.-]))')
+                         r'get\.scoop\.sh(?![\w.-])|(?:community\.)?chocolatey\.org/install\.ps1(?![\w.-]))')
 # the words that only make the object the download is called on
 _DL_OBJECT = re.compile(r'(?:\(\s{0,5}|\b)new-object\s{1,5}(?:system\.)?net\.webclient\s{0,5}\)?')
-_DL_FROM = re.compile(r'\s{0,5}(?:\(\s{0,5}|(?:-(?:usebasicparsing|uri|useb)\s{1,5}){0,3})["\']?(\$\w{1,40}\b|[^\s"\'),;|]{4,400})')
+_DL_FROM = re.compile(r'\s{0,5}(?:\(\s{0,5}|(?:-(?:usebasicparsing|uri|useb)\s{1,5}){0,3})["\']{0,2}(\$\w{1,40}\b|[^\s"\'),;|]{4,400})')
 
 
 def makers_own_download(t):
@@ -8100,7 +8100,8 @@ def check_signatures(paths):
         except OSError:
             continue
         c = cache_get(p, st, 's')
-        if c and len(c) == 6 and now - c[3] < SIG_CACHE_DAYS * 86400:       # 5: from before 'o' told unchecked ones apart
+        if c and len(c) == 6 and now - c[3] < SIG_CACHE_DAYS * 86400 and (c[0] != 'NotTrusted' or c[5] == 2):
+            # (5 values: from before 'o' told unchecked ones apart; not trusted, 1: from before the catalog was asked as well)
             res[p] = (c[0], c[1], c[2], c[4])
         else:
             todo.append((p, st))
@@ -8117,7 +8118,7 @@ def check_signatures(paths):
                 continue
             res[p] = v
             if v[0] != 'UnknownError':
-                cache_put(p, st, 's', [v[0], v[1], v[2], now, v[3], 1], k0)
+                cache_put(p, st, 's', [v[0], v[1], v[2], now, v[3], 2 if v[0] == 'NotTrusted' else 1], k0)
         return res
     return dict(res, **{p: v + (None,) for p, v in _ps_signatures([p for p, _ in todo]).items()})
 

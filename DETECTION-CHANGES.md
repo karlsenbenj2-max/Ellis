@@ -88,6 +88,11 @@ False alarms fixed: a keyboard hook counts as recording only when something is w
 - "Local State" next to code that lists the profiles of a browser is no sign of a thief, also when the file mentions cookies elsewhere.
 - A text that the program itself puts into a line of PowerShell is not taken for a hidden command.
 - Measured on 186 large files of real programs: ten had 20 points or more, one of them 60. Harmful samples put into a real library of 1 MB are rated about like the same samples alone.
+
+**Signatures and downloads**
+
+- A file whose own signature Windows cannot follow to a trusted root, or whose certificate has expired, is also looked up in the catalogs of Windows. If one lists exactly this file and its signature is valid, that counts. A changed file, or a certificate that was withdrawn, is rated as before.
+- `chocolatey.org/install.ps1` counts as a download from its maker, like `community.chocolatey.org/install.ps1`, also inside doubled quotes.
 - NSIS setups packed with its own form of bzip2, the ones made with NSISBI (for packages over 2 GB), and Inno Setup files that lie beside the program (`setup-1.bin`) are read as well.
 
 **Endless starts.** "Starts itself again and again until the PC stops responding" knew two spellings, both in batch files of several lines. It now covers loops without end that do nothing but start programs without waiting for them, in batch files, PowerShell, VBScript, JavaScript and Python. Loops that wait, ask or decide are left alone, as watchdogs and menus are written that way. False alarm fixed: a batch file that starts itself once more and then jumps to its end. Commands of services, start-up entries, tasks and the Run box for PowerShell and `cmd` are now rated with the rules for running code, too.

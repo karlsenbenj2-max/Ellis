@@ -34,6 +34,8 @@ NOT_SIGNED = {0x800B0100, 0x800B0003, 0x800B0001}                       # no sig
 HASH_BAD = {0x80096010}                                                   # TRUST_E_BAD_DIGEST: changed after signing
 UNTRUSTED = {0x800B0109, 0x800B010A, 0x800B0101, 0x800B0111, 0x800B010C, 0x800B0110, 0x80096019, 0x800B010F,
              0x80096004, 0x800B0113, 0x800B0004}                       # untrusted root, chain, expired, distrusted, revoked...
+# Of these: nothing is known against the certificate, Windows just cannot follow it to a root it trusts, or it has expired.
+ONLY_UNKNOWN = {0x800B0109, 0x800B010A, 0x800B010D, 0x800B0101}
 REVOCATION_UNKNOWN = {0x800B010E, 0x80092013}                                      # status not in cache: offline
 
 
@@ -268,9 +270,13 @@ def verify(path):
             st = _status(hr)
             if st == 'HashMismatch' and _being_written(k32, path):
                 return 'UnknownError', '', '', ''       # a download that is not complete: asked again later
-            if st != 'NotSigned':
+            if st != 'NotSigned' and hr not in ONLY_UNKNOWN:
                 return st, name, 'Authenticode', fl
+            # A few files of Windows itself (WebView2's library, for one) have a signature from inside Microsoft that nobody
+            # else can check, and are listed in a catalog of Windows, which counts there as well.
             cat = _catalog(path, h)
+            if st != 'NotSigned' and not (cat and cat[0] == 'Valid'):
+                return st, name, 'Authenticode', fl
             if cat:
                 return cat[0], cat[1], 'Catalog', cat[2]
             return 'NotSigned', '', '', ''

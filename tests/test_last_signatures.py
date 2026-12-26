@@ -4,7 +4,9 @@
 (review of the joined code before the release). Every file is a harmless one made here; signatures are only pretended."""
 import hashlib
 import os
+import shutil
 import struct
+import tempfile
 import unittest
 from unittest import mock
 
@@ -44,6 +46,47 @@ class UncheckedSignatures(unittest.TestCase):
             score = [self.rate(80, signer, flags)['score'] for flags in ('r', 'o', '')]
             self.assertTrue(score[0] < score[1] < score[2], score)
         self.assertEqual(self.rate(70, 'A Maker Ltd', 'o')['level'], 'medium')
+
+
+@unittest.skipUnless(os.name == 'nt', 'Windows only')
+class InACatalog(unittest.TestCase):
+    """WebView2's library in Windows' own folder: signed inside Microsoft, and listed in a catalog of Windows."""
+
+    def verify(self, embedded, catalog):
+        import wintrust as W
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = os.path.join(folder, 'a.dll')
+        with open(path, 'wb') as f:
+            f.write(b'MZ')
+        with mock.patch.object(W, '_trust', lambda *a: (embedded, '', '')), mock.patch.object(W, '_catalog', lambda *a: catalog):
+            return W.verify(path)
+
+    def test_the_catalog_counts_when_nothing_is_known_against_the_signature(self):
+        good = ('Valid', 'Microsoft Windows', 'rm')
+        for code in (0x800B0109, 0x800B010A, 0x800B010D, 0x800B0101, 0x800B0100):
+            self.assertEqual(self.verify(code, good), ('Valid', 'Microsoft Windows', 'Catalog', 'rm'), hex(code))
+
+    def test_it_does_not_when_the_file_was_changed_or_the_certificate_withdrawn(self):
+        good = ('Valid', 'Microsoft Windows', 'rm')
+        for code, status in ((0x80096010, 'HashMismatch'), (0x800B010C, 'NotTrusted'), (0x800B0111, 'NotTrusted'), (0x800B0004, 'NotTrusted')):
+            self.assertEqual(self.verify(code, good)[:3], (status, '', 'Authenticode'), hex(code))
+
+    def test_a_catalog_that_is_not_trusted_changes_nothing(self):
+        for catalog in (None, ('NotTrusted', '', ''), ('UnknownError', '', '')):
+            self.assertEqual(self.verify(0x800B0109, catalog), ('NotTrusted', '', 'Authenticode', ''))
+
+    def test_an_older_answer_is_asked_again(self):
+        answers = [('NotTrusted', '', 'Authenticode', ''), ('Valid', 'Microsoft Windows', 'Catalog', 'rm')]
+        kept = {}
+        with mock.patch.object(E, 'cache_get', lambda p, st, part: kept.get(p)), \
+                mock.patch.object(E, 'cache_put', lambda p, st, part, v, *k: kept.update({p: v})), \
+                mock.patch.object(E, 'WT', mock.Mock(verify=lambda p: answers[0])):
+            self.assertEqual(E.check_signatures([__file__])[__file__], answers[0])
+            answers.pop(0)
+            self.assertEqual(E.check_signatures([__file__])[__file__][0], 'NotTrusted')     # kept
+            kept[__file__][5] = 1                                                           # as an older version kept it
+            self.assertEqual(E.check_signatures([__file__])[__file__][0], 'Valid')
 
 
 class OutsideTheSignature(unittest.TestCase):
