@@ -3235,11 +3235,22 @@ class Monitor(threading.Thread):
             lvl = 'medium'
         if where.startswith(('Winlogon', 'Image File', 'Silent', 'AppInit')) or 'force-installed' in where:
             lvl = 'high' if lvl in ('low', 'medium') else lvl
+        more = ''
+        if where == 'Driver':
+            floor, more = S.new_driver(r, tp)
+            if lvl not in E.LEVELS or E.LEVELS.index(floor) > E.LEVELS.index(lvl) or not r:
+                lvl = floor
+        elif where.startswith('Scheduled task') and not odd and (part := S.task_classes(cmd)):
+            if part == 'windows':
+                lvl, more = 'low', 'It starts a part of Windows itself.'
+            elif part == 'unclear':
+                lvl = 'medium' if lvl == 'low' else lvl
+                more = 'It starts a part of a program (a COM class), and Ellis could not make sure what that part runs.'
         for x in others:                                # a script counts only when it is worse than what is known already
             if x['level'] in E.LEVELS[1:] and (lvl not in E.LEVELS or E.LEVELS.index(x['level']) > E.LEVELS.index(lvl)):
                 lvl, r, tp = x['level'], x, x['path']
         self.say(lvl if lvl != 'low' else 'info', f'Start-up entry {verb}: {where} "{name}"',
-                 f'Command: {cmd}' + ('\n\n' + E.report(r) if r else ''), tp, r, what=str(cmd))
+                 f'Command: {cmd}' + ('\n\n' + more if more else '') + ('\n\n' + E.report(r) if r else ''), tp, r, what=str(cmd))
         if odd:
             raise odd
 

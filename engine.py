@@ -1692,7 +1692,7 @@ def clean_result_cached(path, gen):
         return None, st
     r = file_result(path, st.st_size)
     for k in ('kind', 'score', 'level', 'verdict', 'sha256', 'sha1', 'md5', 'signed_valid', 'signer', 'sig_status',
-              'downloaded', 'company'):
+              'downloaded', 'company', 'original_name'):
         if k in v:
             r[k] = v[k]
     r['reasons'] = [tuple(x) for x in v.get('reasons') or [] if isinstance(x, list) and len(x) == 3]
@@ -1707,7 +1707,7 @@ def remember_clean(r, st, gen, key=None):
             or r['bomb'] or r['kind'] in ('cloud', '?') or r.get('app_keys', 0) is None or r.get('alone'):
         return
     v = {k: r[k] for k in ('kind', 'score', 'level', 'verdict', 'sha256', 'sha1', 'md5', 'signed_valid', 'signer',
-                           'sig_status', 'downloaded', 'company') if r.get(k) not in (None, '', False, 0) or k in ('score', 'level')}
+                           'sig_status', 'downloaded', 'company', 'original_name') if r.get(k) not in (None, '', False, 0) or k in ('score', 'level')}
     v['reasons'] = [list(x) for x in sorted(r['reasons'], key=lambda x: -abs(x[0]))[:4]]
     v['details'] = {k: d for k, d in list(r['details'].items())[:4] if isinstance(d, str) and len(d) < 200}
     v['g'], v['t'] = gen, datetime.date.today().isoformat()

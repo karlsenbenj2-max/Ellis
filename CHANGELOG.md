@@ -12,6 +12,8 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Alerts that come in while Ellis is behind another window count as unread,** also when its Event log is open.
 - **Scripts in the work folders of tools are rated lower.** A folder whose name is a long number counted as a hiding place, also when the script was in a folder far below it.
 - **All libraries beside a program get their turn.** Ellis checks up to 50 new ones at a start. The rest was never checked; now it follows when a program there starts again.
+- **No more daily warnings about Windows' own tasks.** Windows sets up a few new tasks for its notifications every day, and each gave a Medium warning, because such a task names a part of a program and not a file. Ellis now looks up that part and the file behind it. It still warns when the part can't be found, when it belongs to neither Windows nor a signed program, or when it was registered in a place that any program can write to.
+- **New drivers are really checked.** Ellis cut off a driver's path at the first space, or didn't find the file, so every new driver gave a Medium warning and none was looked at. Now a signed one is only listed. Ellis still warns about unsigned drivers, those in folders any program can write to, and those that attackers are known to abuse, also when they were renamed.
 
 ## 1.8.2
 

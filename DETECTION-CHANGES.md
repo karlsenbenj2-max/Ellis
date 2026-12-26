@@ -16,6 +16,10 @@ Compiled code that is stored with the header of a `.pyc` file, as older versions
 
 **A behaviour chain** is listed without a warning when every program in it, and every library beside them, is signed by a well-known publisher, and the programs are rated Low. For an Electron app that meets this it is Medium instead of High.
 
+**A new driver** is found in every way that Windows writes its path, and its file is rated. Signed and rated Low, it is listed without a warning. It is Medium when it is unsigned or missing, or when its name, or the name it was built with, is on Ellis's list of drivers that attackers abuse. It is High in a folder that any program can write to (Medium for hardware monitors such as CPU-Z).
+
+**A scheduled task that starts a COM class** is judged by the file behind the class. It is listed without a warning when the class belongs to one of Windows' own packages, or when its file is signed, rated Low and in a protected folder. It stays Medium when the class is not found, when the user's part of the registry names it, or when its file only runs something else (`mscoree.dll`, `scrobj.dll`, PowerShell and the like). All actions of a task are now looked at, not only the programs.
+
 ## 2026-12-26.2
 
 **Programs packed with PyInstaller are opened.** Such a program is a starter with a package behind it: the program's own code, compiled, often Python itself, and other files. Ellis reads the package in memory. It runs nothing and writes nothing to disk.

@@ -828,12 +828,80 @@ def missing_files(p, most=8):
     return _scripts_of(p)[1][:most]
 
 
+def driver_file(cmd):
+    """The file of a driver, '' for one that is not on a drive of this PC. Windows writes it in ways of its own, without quotes
+    around a space: \\SystemRoot\\System32\\drivers\\x.sys, System32\\drivers\\x.sys, \\??\\C:\\Program Files\\x\\x.sys."""
+    p = re.sub(r'^\\(?:\?\?|\\\?)\\', '', os.path.expandvars(str(cmd or '')).strip().strip('"'))
+    if p.lower().startswith('\\systemroot\\'):
+        p = os.path.join(WINDIR, p[12:])
+    elif p and not re.match(r'[a-z]:|\\|unc\\', p, re.I):
+        p = os.path.join(WINDIR, p)
+    return local_path(p)
+
+
+# A task can start a part of a program (a COM class) in place of a program. scheduled_tasks() writes it like this.
+_COM_TASK = re.compile(r'COM handler (\{[0-9a-f-]{36}\})', re.I)
+_CLSID, _PACKAGED = r'Software\Classes\CLSID', r'Software\Classes\PackagedCom\ClassIndex'
+
+
+_HOLDERS = ('mscoree.dll', 'scrobj.dll')        # libraries of Windows that run what another value of the class names
+
+
+def _class_file(clsid):
+    """(the library or program behind a COM class, may its file alone tell whether the class is harmless?). What the user's
+    own part of the registry says comes first, as in Windows. Any program can write there, so that is never plain."""
+    for hive, flag in ((HKCU, 0), (HKLM, W64)):
+        for how in ('InprocServer32', 'LocalServer32'):
+            v = os.path.expandvars(str(reg_get(hive, f'{_CLSID}\\{clsid}\\{how}', '', '', flag) or '')).strip()
+            if v:
+                if how == 'InprocServer32':
+                    f = v.strip('"')
+                    f = f if os.path.isabs(f) else os.path.join(WINDIR, 'System32', f)
+                else:
+                    f = target_of(v)
+                f = local_path(f)
+                return f, bool(f) and hive == HKLM and not (E.user_writable(f) or how == 'LocalServer32' and lolbin_cmd(v)
+                                                            or os.path.basename(f).lower() in _HOLDERS)
+    return '', False
+
+
+def _users_class(clsid):
+    return any(clsid.lower() in map(str.lower, reg_subkeys(HKCU, k)) for k in (_CLSID, _PACKAGED))
+
+
+def windows_class(clsid):
+    """Is this a COM class of one of Windows' own packages? The end of a package's name is made from its publisher, and only
+    administrators can write to that part of the registry. Not when the user's part names the class too: that one would be
+    started."""
+    if _users_class(clsid) or _class_file(clsid)[0]:
+        return False
+    owners = reg_subkeys(HKLM, f'{_PACKAGED}\\{clsid}', W64)
+    return bool(owners) and all(x.lower().endswith('__cw5n1h2txyewy') for x in owners)
+
+
+def task_classes(cmd):
+    """What the COM classes that a task starts say about it: 'windows' when it starts nothing but Windows' own, 'plain' when
+    looking at the files is enough, 'unclear' when it is not, '' when it starts none."""
+    found = _COM_TASK.findall(str(cmd or ''))
+    if not found:
+        return ''
+    if _COM_TASK.fullmatch(str(cmd).strip()) and windows_class(found[0]):
+        return 'windows'
+    plain = all(windows_class(c) or _class_file(c)[1] and not _users_class(c) for c in found[:16]) and len(found) <= 16
+    return 'plain' if plain else 'unclear'
+
+
 def startup_files(cmd, where=''):
     """What to look at for a start-up entry: its programs first, then the files they are told to run."""
     if where == 'Startup folder':
         return [cmd]
-    out = {}
-    for f in targets_of(where, cmd) + [f for c in _commands(where, cmd)[:64] for f in named_files(c)]:
+    if where == 'Driver':
+        return [f for f in [driver_file(cmd)] if f]
+    out, parts = {}, []
+    if where.startswith('Scheduled task') and (classes := _COM_TASK.findall(str(cmd or ''))):
+        cmd = re.sub(r'(?:^|; )' + _COM_TASK.pattern, '', str(cmd), flags=re.I)
+        parts = [f for f in (_class_file(c)[0] for c in classes[:16]) if f]
+    for f in targets_of(where, cmd) + [f for c in _commands(where, cmd)[:64] for f in named_files(c)] + parts:
         out.setdefault(os.path.normpath(f).lower(), f)
     return list(out.values())
 
@@ -1482,8 +1550,9 @@ def scheduled_tasks():
         author = re.search(r'<Author>(.*?)</Author>', body)
         hidden = '<Hidden>true</Hidden>' in body
         enabled = '<Enabled>false</Enabled>' not in body.split('<Actions')[0][-4000:] if '<Settings>' in body else True
-        com = re.search(r'<ClassId>(.*?)</ClassId>', body)
-        cmd = '; '.join((c + ' ' + a).strip() for c, a in cmds) if cmds else (f'COM handler {com.group(1)}' if com else '')
+        # (a program that is called COM is written with quotes, so that it cannot pass for a class)
+        cmd = '; '.join([(f'"{c}" {a}' if re.match(r'\s*com\b', c, re.I) else c + ' ' + a).strip() for c, a in cmds]
+                        + [f'COM handler {x.strip()}' for x in re.findall(r'<ClassId>(.*?)</ClassId>', body)])
         tasks[name] = (unescape(cmd), unescape(author.group(1)) if author else '', hidden, enabled)
     return tasks
 
@@ -1609,7 +1678,7 @@ def audit_persistence(progress=None):
             continue
         if where in ('Service', 'Driver'):
             raw = cmd.replace('\\??\\', '').replace('\\SystemRoot\\', WINDIR + '\\').strip().strip('"')
-            tp = raw if os.path.isfile(raw) else target_of(raw)
+            tp = driver_file(cmd) if where == 'Driver' else raw if os.path.isfile(raw) else target_of(raw)
             if tp.lower().startswith(('system32\\', '\\systemroot')):
                 tp = os.path.join(WINDIR, tp.split('\\', 1)[-1] if tp.lower().startswith('\\') else tp)
             if E.user_writable(tp) or (tp and not os.path.exists(tp) and where == 'Driver' and False):
@@ -1966,6 +2035,25 @@ VULN_DRIVERS = {'rtcore64.sys': 'MSI Afterburner (RTCore64) - abused to kill ant
                 'directio64.sys': 'DirectIO - exploitable', 'physmem.sys': 'raw physical memory access', 'lha.sys': 'LG - exploitable'}
 
 
+HARDWARE_TOOLS = re.compile(r'(cpuz|cpuid|hwinfo|rtcore|winring|aida|gpu-?z|hwmonitor|openhardware|librehardware)')
+
+
+def new_driver(r, path):
+    """(level, words to add) for a driver that was just set up. r: the result of its file, None when that is not there."""
+    low = path.lower()
+    made_as = str((r or {}).get('original_name') or '').lower()         # it may have been renamed
+    if weak := VULN_DRIVERS.get(os.path.basename(low)) or VULN_DRIVERS.get(made_as):
+        return 'medium', (f'{weak}. Hardware tools and games use it, but attackers can bring along a known-weak driver to switch off '
+                          'security. Fine if you have just installed or started such a tool.')
+    if path and E.user_writable(path):
+        return ('medium' if HARDWARE_TOOLS.search(low) else 'high'), 'It loads from a folder that every program of yours can change.'
+    if not r:
+        return 'medium', 'Its file was not found, so Ellis could not check it.'
+    if not r['signed_valid']:
+        return 'medium', 'It has no valid signature.'
+    return 'low', ''
+
+
 def audit_drivers():
     out = []
     for sk in reg_subkeys(HKLM, r'System\CurrentControlSet\Services'):
@@ -1988,7 +2076,7 @@ def audit_drivers():
             if not os.path.isfile(low):
                 out.append(finding('Drivers', 'low', f'leftover driver entry {sk} (file is gone)', low, '',
                                    'Harmless leftover from a tool that unpacked a driver to Temp.'))
-            elif re.search(r'(cpuz|cpuid|hwinfo|rtcore|winring|aida|gpu-?z|hwmonitor|openhardware|librehardware)', low):
+            elif HARDWARE_TOOLS.search(low):
                 out.append(finding('Drivers', 'medium', f'hardware-monitor driver {sk} runs from a temporary folder', low, low,
                                    'CPU-Z/HWiNFO-type tools do this. Fine if you use such a tool; otherwise investigate.'))
             else:
