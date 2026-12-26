@@ -304,11 +304,16 @@ def runtime_of(path):
         return ''
     key = path.lower(), st.st_size, st.st_mtime_ns
     if key not in _really:
-        name = _stem(_built_as(path).lower().removesuffix('.mui'))
+        name = _stem(built_as(path))
         while len(_really) >= 2000:
             del _really[next(iter(_really))]
         _really[key] = name if runs_files(name) else ''
     return _really[key]
+
+
+def built_as(path):
+    """The file name a program was built with, in small letters, or ''. A valid signature covers it."""
+    return _built_as(path).lower().removesuffix('.mui')
 
 
 def _built_as(path):

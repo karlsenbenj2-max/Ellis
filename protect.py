@@ -2503,30 +2503,39 @@ class Monitor(threading.Thread):
             self.note_said(about, {x[1] for x in r.get('reasons', ()) if x[0] > 0}, r['level'])
         return r
 
-    CHAIN_FILES = 60                                        # more to look at than this: it stays an alarm
+    CHAIN_FILES, ONEDRIVE_FILES = 60, 600                   # more to look at than this: it stays an alarm
+    # OneDrive installs itself into the user's own folder. By the names these were built with. Not its updater: that one can
+    # be told to fetch any file.
+    ONEDRIVE = {'onedrive.exe', 'onedrivesetup.exe', 'onedrive.app.exe', 'onedrive.sync.service.exe', 'onedrive.winui.exe',
+                'onedrivewidgethost.exe', 'filecoauth.exe', 'filesyncconfig.exe', 'microsoft.sharepoint.exe'}
 
     def chain_level(self, path):
         """(level, words to add) for a chain of steps by this program. Well-known programs install themselves the same way as
         malware does. A signature on the program alone says too little: a genuine one can be made to load a harmful library beside
         it, or be a tool that runs whatever it is given. So the chain is only listed when every program in it is a clean one of a
-        well-known publisher, none is Microsoft's (many of theirs run other people's code), and every library beside them is
-        signed by such a publisher too. One with its own code in files beside it (Electron) stays a warning, but not a High one."""
+        well-known publisher, none is Microsoft's (many of theirs run other people's code) but OneDrive, and every library beside
+        them is signed by such a publisher too, for OneDrive also those in the folder of its version. One with its own code in
+        files beside it (Electron) stays a warning, but not a High one."""
         alarm = 'high', ''
         try:
             files, beside = self.chains.files_of(path), []
-            for folder in {os.path.dirname(f) for f in files}:
+            drive = {f for f in files if S.built_as(f) in self.ONEDRIVE}
+            folders = {os.path.dirname(f) for f in files}
+            for top in {os.path.dirname(f) for f in drive}:
+                folders |= {os.path.normcase(os.path.join(top, d)) for d in os.listdir(top) if E._APP_VERSION_DIR.fullmatch(d)}
+            for folder in folders:
                 with os.scandir(folder) as it:
                     beside += [e.path for e in it if E.ext_of(e.name) == 'dll']
-                if len(files) + len(beside) > self.CHAIN_FILES:
+                if len(files) + len(beside) > (self.ONEDRIVE_FILES if drive else self.CHAIN_FILES):
                     return alarm
-            if any(S.runtime_of(f) for f in files):
+            if any(S.runtime_of(f) not in ('', 'electron') or S.runtime_of(f) and not E.app_code_places(f) for f in files):
                 return alarm
             signed = E.check_signatures(sorted(files) + beside)
             for f in [*files, *beside]:
                 status, name, _, flags = signed.get(f) or ('', '', '', None)
                 microsoft = (name or '').lower().startswith('microsoft')
                 if status != 'Valid' or not E.trusted_signer(name) or flags is None or not ({'r', 'o'} & set(flags)) or \
-                        microsoft and ('m' not in flags or f in files):
+                        microsoft and ('m' not in flags or f in files and f not in drive):
                     return alarm
             rs = list(E.scan_files(sorted(files), dict(self.settings, defender=False), total=1))
             if len(rs) != len(files) or any(r['level'] != 'low' or r.get('error') for r in rs):

@@ -85,9 +85,10 @@ class HowLoudAChainIs(unittest.TestCase):
         with mock.patch.object(E, 'check_signatures', lambda ps: {p: v for p in ps if (v := self.signed.get(os.path.normcase(p)))}), \
                 mock.patch.object(E, 'app_code_places', lambda f: self.code), \
                 mock.patch.object(self.P.S, 'runtime_of', lambda f: self.runtime), \
+                mock.patch.object(self.P.S, 'built_as', lambda f: self.built), \
                 mock.patch.object(E, 'scan_files', lambda fs, *a, **k: [{'path': f, 'level': self.rated.get(f, 'low')} for f in fs]):
             return self.mon.chain_level(self.prog)[0]
-    runtime = ''
+    runtime = built = ''
 
     def test_a_well_known_signed_program_is_only_listed(self):
         self.assertEqual(self.mon.chains.files_of(self.prog), {self.prog, self.helper})
@@ -119,6 +120,38 @@ class HowLoudAChainIs(unittest.TestCase):
         os.remove(self.helper)
         with mock.patch.dict(self.signed, {self.helper: None}):
             self.assertEqual(self.level(), 'high', 'a part of it is gone')
+
+    MS = ('Valid', 'Microsoft Corporation', 'Authenticode', 'rm')
+
+    def test_onedrive_installs_itself_like_this(self):
+        folder = os.path.join(self.d, '26.218.1108.0006')
+        os.mkdir(folder)
+        inner = os.path.normcase(os.path.join(folder, 'sync.dll'))
+        with open(inner, 'wb') as h:
+            h.write(b'made up')
+        self.signed.update({self.prog: self.MS, self.helper: self.MS, inner: self.MS})
+        self.assertEqual(self.level(), 'high', "any other program of Microsoft's")
+        with mock.patch.object(self, 'built', 'onedrive.exe'):
+            self.assertEqual(self.level(), 'info')
+            for what, f, sig in (('an unsigned library in the folder of its version', inner, ('NotSigned', '', '', '')),
+                                 ('an unsigned library beside it', self.lib, ('NotSigned', '', '', '')),
+                                 ("Microsoft's name only", self.prog, self.MS[:3] + ('r',)),
+                                 ('the name of OneDrive in an unsigned program', self.prog, ('NotSigned', '', '', '')),
+                                 ('a changed file', self.prog, ('HashMismatch',) + self.MS[1:])):
+                with mock.patch.dict(self.signed, {f: sig}):
+                    self.assertEqual(self.level(), 'high', what)
+            with mock.patch.object(self.mon, 'ONEDRIVE_FILES', 3, create=True):
+                self.assertEqual(self.level(), 'high', 'too much to look at')
+            with mock.patch.object(self, 'runtime', 'powershell'):
+                self.assertEqual(self.level(), 'high', 'it runs what it is given')
+        with mock.patch.object(self, 'built', 'onedrivestandaloneupdater.exe'):
+            self.assertEqual(self.level(), 'high', 'its updater can be told to fetch any file')
+
+    def test_an_electron_app_that_kept_the_name_electron(self):
+        with mock.patch.object(self, 'runtime', 'electron'):
+            self.assertEqual(self.level(), 'high', 'no app of its own: it runs what it is given')
+            with mock.patch.object(self, 'code', ['resources']):
+                self.assertEqual(self.level(), 'medium')
 
 
 class ThroughTheMonitor(unittest.TestCase):
