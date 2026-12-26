@@ -13,6 +13,17 @@ Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wro
 - What a script hands to PowerShell as an encoded command is decoded and rated.
 - The command of a shortcut is found wherever its program and its arguments are stored in the file.
 
+**Commands inside other files.** `handed` in `coderules.py` cuts out what a file hands to Windows, and only that is rated with the rules for running code, never the text around it:
+
+- the program and arguments of a scheduled task (`.xml`), the commands and build events of a project (`.csproj`, `.vcxproj`, `.targets` and others), script blocks in `.ps1xml`, tasks in `.msc`, scripts in `.xsl`;
+- the `scripts` of `package.json`, and the commands in the `tasks.json`, `launch.json`, `settings.json`, `mcp.json`, `hooks.json` and `devcontainer.json` of editors and coding assistants;
+- calls that start a program in Python, JavaScript, Lua, AutoIt and AutoHotkey, also when the command is in a variable;
+- `.sct`, `.wsc`, `.psd1`, `.inf` and Office macros are rated as a whole, as scripts are.
+- New: code in a build file or style sheet that puts machine code into memory, or loads a hidden program.
+- A command in quotes behind `powershell -c` or `cmd /c` begins a line of its own, also in running code.
+
+Of 60 known techniques, 0 to 9 were found in most of these files before, and 56 to 60 now. About 60,000 real files of these kinds gave no new false alarm.
+
 **Fewer false alarms.** These came from rating about 10,000 files of ordinary programs. In each case the harmful twin is tested as well.
 
 - Shortcuts: one that opens PowerShell or the command prompt without a command, removes a program by its number, or runs one batch file.

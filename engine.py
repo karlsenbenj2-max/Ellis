@@ -78,6 +78,8 @@ SCRIPT = set('ps1 psm1 psd1 bat cmd vbs vbe js jse mjs wsf wsh hta py pyw reg ja
 # Script types that need a program Windows does not come with (Node, a game's Lua, AutoIt, AutoHotkey), which malware
 # brings along. Read like any script, but not "dangerous" types: game, mod and tool folders are full of them.
 SCRIPT_MORE = set('cjs lua au3 ahk'.split())
+# Text files that hold commands for another program: scheduled tasks, builds, style sheets, packages and editors
+HANDS_OVER = set('xml csproj vbproj fsproj vcxproj proj targets props xsl xslt ps1xml msc json code-workspace'.split())
 # The same kinds of script in compiled form, which Ellis cannot read (see unread_code)
 SCRIPT_COMPILED = set('a3x pyc jsc'.split())
 # Text files that open in a Windows tool and can make it run or fetch something. They are read by their own small
@@ -2696,7 +2698,98 @@ def needed_literals(pattern):
     return tuple(sorted(out)) if out else None
 
 
-_NEEDED = {}
+_BLANKS = 100                                       # as long as a run of blanks can be for spots()
+_LONG_BLANKS = re.compile(r'(?<!\s)\s{%d}' % _BLANKS)
+SPOTS_FROM = 64 * KB                                # a shorter text is searched as fast without
+
+
+def widest(pattern):
+    """Speed only. (the most letters one match of the regex can have, whether that is only so in a text without long runs of
+    blanks), or None when there is no small limit (or it looks ahead too far to be asked about a part of the text)."""
+    try:
+        from re import _parser as sp, _constants as sc
+    except ImportError:                             # Python before 3.11
+        import sre_parse as sp, sre_constants as sc
+    try:
+        tree = sp.parse(pattern)
+    except Exception:
+        return None
+    one = {sc.LITERAL, sc.NOT_LITERAL, sc.ANY, sc.IN, sc.CATEGORY}
+    repeats = {sc.MAX_REPEAT, sc.MIN_REPEAT} | ({sc.POSSESSIVE_REPEAT} if hasattr(sc, 'POSSESSIVE_REPEAT') else set())
+    never, blanks = 10 ** 9, []
+
+    def width(seq):
+        n = 0
+        for op, av in seq:
+            if op in one:
+                n += 1
+            elif op is sc.BRANCH:
+                n += max(width(x) for x in av[1])
+            elif op is sc.SUBPATTERN:
+                n += width(av[3])
+            elif op in repeats:
+                blank = list(av[2]) in ([(sc.IN, [(sc.CATEGORY, sc.CATEGORY_SPACE)])], [(sc.LITERAL, 32)])
+                if blank and av[1] > _BLANKS:
+                    blanks.append(1)
+                n += min(av[1], _BLANKS) if blank else never if av[1] is sc.MAXREPEAT else av[1] * width(av[2])
+            elif hasattr(sc, 'ATOMIC_GROUP') and op is sc.ATOMIC_GROUP:
+                n += width(av)
+            elif op in (sc.ASSERT, sc.ASSERT_NOT):
+                n += never if av[0] > 0 and width(av[1]) > 500 else 0
+            elif op is not sc.AT:                   # a reference to a group: as long as that was
+                n += never
+        return n
+    n = width(tree)
+    return (n, bool(blanks)) if n <= 5000 else None
+
+
+_NEEDED, _WIDEST = {}, {}
+
+
+def _places_of(x, t, seen):
+    """Where this plain text is (no more than about 5,000 places). Many rules need the same words, so `seen` keeps it."""
+    at = seen.get(('of', x))
+    if at is None:
+        at, i = [], t.find(x)
+        while i >= 0 and len(at) <= 5000:
+            at.append(i)
+            i = t.find(x, i + 1)
+        seen['of', x] = at
+    return at
+
+
+def spots(rx, t, seen):
+    """Speed only. [(start, stop, last place where a match can start)]: the parts of a long text that hold every match of the
+    regex, because each match has one of its plain pieces in it (needed_literals) and is not longer than widest(). None when
+    that cannot be said, or would save nothing."""
+    if seen is None or len(t) < SPOTS_FROM:
+        return None
+    key = rx.pattern
+    lits, wide = _NEEDED.get(key, 0), _WIDEST.get(key, 0)
+    if lits == 0:
+        lits = _NEEDED[key] = needed_literals(key)
+    if wide == 0:
+        wide = _WIDEST[key] = widest(key)
+    if not lits or not wide:
+        return None
+    wide, tidy = wide
+    if tidy and 'blanks' not in seen:
+        seen['blanks'] = _LONG_BLANKS.search(t) is not None
+    if tidy and seen['blanks']:
+        return None
+    at, most = [], min(5000, len(t) // (4 * wide + 1000))
+    for x in lits:
+        at += _places_of(x, t, seen)
+        if len(at) > most:
+            return None
+    out = []
+    for i in sorted(at):
+        a, b = max(i - wide, 0), min(i + wide + 600, len(t))        # (and what a match looks at behind its end)
+        if out and a <= out[-1][1]:
+            out[-1][1:] = b, i
+        else:
+            out.append([a, b, i])
+    return out
 
 
 def present(rx, t, seen=None):
@@ -2711,7 +2804,15 @@ def present(rx, t, seen=None):
     lits = _NEEDED.get(key, 0)
     if lits == 0:
         lits = _NEEDED[key] = needed_literals(key)
-    hit = (lits is None or any(x in t for x in lits)) and rx.search(t) is not None
+    if lits is None:
+        hit = True
+    elif seen is not None and len(t) >= SPOTS_FROM:
+        hit = any(_places_of(x, t, seen) for x in lits)
+    else:
+        hit = any(x in t for x in lits)
+    if hit:
+        parts = spots(rx, t, seen)
+        hit = rx.search(t) is not None if parts is None else any(rx.search(t, a, b) for a, b, _ in parts)
     if seen is not None:
         seen[key] = hit
     return hit
@@ -2745,11 +2846,15 @@ class Near:
                 return False
         seen = {} if seen is None else seen
 
-        def places(step):                       # (several chains share a pattern: `seen` keeps where it was found, too)
+        def places(step, rx):                   # (several chains share a pattern: `seen` keeps where it was found, too)
             key = 'at', step
             found = seen.get(key)
             if found is None:
-                found = [(m.start(), m.end(1)) for m in step.finditer(t)]
+                near = spots(rx, t, seen)
+                if near is None:
+                    found = [(m.start(), m.end(1)) for m in step.finditer(t)]
+                else:
+                    found = [(m.start(), m.end(1)) for a, b, last in near for m in step.finditer(t, a, b) if m.start() <= last]
                 if len(found) < 100000:
                     seen[key] = found
             return found
@@ -2764,11 +2869,11 @@ class Near:
                     found += seen[key]
                     done = n
             return found
-        cur = sorted({e for _, e in places(self.steps[0])})
+        cur = sorted({e for _, e in places(self.steps[0], self.parts[0])})
         for (gap, kind), step, rx in zip(self.gaps, self.steps[1:], self.parts[1:]):
             if not cur:
                 return False
-            found = places_behind(rx, cur, gap) if rx.pattern in self.slow else places(step)
+            found = places_behind(rx, cur, gap) if rx.pattern in self.slow else places(step, rx)
             starts = [a for a, _ in found]
             brk, nxt = self._BREAKS[kind], set()
             for e in cur:
@@ -3289,7 +3394,9 @@ def analyze_script_text(r, t, prefix='', ctx=None):
     if built != plain and any(x[1].startswith(prefix + 'heavily disguised code') for x in r['reasons']):
         prim = r'(?:' + _DL_ANY + r'|\biex\b|invoke-expression|wscript\.shell|shell\.application|msxml2\.|' \
                r'winhttp\.|adodb\.stream|scripting\.filesystemobject|powershell|cmd(?:\.exe)?\s*/c|\.run\b|shellexecute)'
-        now, was = ({m.group(0) for m in re.finditer(prim, x)} for x in (built, plain))
+        prim = re.compile(prim)
+        now, was = ({m.group(0) for a, b, last in spots(prim, x, {}) or [(0, len(x), len(x))] for m in prim.finditer(x, a, b) if m.start() <= last}
+                    for x in (built, plain))
         if now - was:
             add(r, 22, prefix + 'the disguise hides commands that download or start something ('
                 + ', '.join(sorted(x.strip() for x in now - was)[:3]) + ')')
@@ -3457,7 +3564,7 @@ def browser_extension(path, t):
 
 
 # Script files that Windows itself runs. (A .js is only one of them when it uses what the Windows script host offers.)
-_SHELL_RUNS = {'ps1', 'psm1', 'bat', 'cmd', 'vbs', 'vbe', 'wsf', 'hta', 'jse', 'js', 'reg'}
+_SHELL_RUNS = {'ps1', 'psm1', 'psd1', 'bat', 'cmd', 'vbs', 'vbe', 'wsf', 'wsc', 'sct', 'hta', 'jse', 'js', 'reg', 'inf'}
 _HOST_USED = re.compile(r'(?:activexobject|createobject)\s{0,3}\(\s{0,3}["\'](?:wscript\.shell|shell\.application|adodb\.stream|scripting\.filesystemobject)|'
                         r'\bwscript\.(?:createobject|shell|scriptfullname|sleep|arguments|quit)\b')
 _SCRIPT_HOST = re.compile(r'\bactivexobject\b|\bwscript\.|\bgetobject\s{0,3}\(')
@@ -3489,6 +3596,25 @@ def encoded_commands(r, data, ctx=None):
             break
         analyze_command(r, hidden, 1)
         strong_signs(r, hidden, ctx)
+
+
+def handed_commands(r, data, name, ctx=None):
+    """Rates the commands that a scheduled task, a build, the install script of a package or a program in another language hands
+    to Windows, with the rules for running code (coderules.handed cuts them out)."""
+    import coderules as C
+    text = get_text(data, 8 * MB, True)
+    found = [x for x in C.handed(name, text) if not makers_own_download(x.lower())]
+    said_so = ['\n'.join(found).lower()] + [hidden for x in found for hidden in encoded_texts(x, False)[:5]] if found else []
+    for x in said_so[:50]:
+        strong_signs(r, x, ctx)
+        own = new_result(name)                                  # of the general rules only those that need no second sign
+        analyze_script_text(own, x.lower(), ctx=ctx)
+        for pts, why, _ in own['reasons']:
+            if why in C.SINGLE:
+                add(r, pts, why)
+    code = C.code_in(name, text)
+    for pts, why in C.table_signs(code, C.CODE_RULES) if code else ():
+        add(r, pts, why)
 
 
 def analyze_script(r, data, name, ctx=None):
@@ -3540,6 +3666,8 @@ def analyze_script(r, data, name, ctx=None):
                 break
             for pts, why in C.table_signs(full[i:i + C.MOST], C.JS_RULES if ext.endswith('js') else C.PY_RULES):
                 add(r, pts, why)
+    if ext in ('py', 'pyw', 'js', 'mjs', 'cjs', 'lua', 'au3', 'ahk') and not (ext.endswith('js') and browser_extension(r['path'], full)):
+        handed_commands(r, data, name, ctx)
     pup_checks(r, t.encode('utf-8', 'replace'))
     # The script host runs all of a script, so a payload after megabytes of comments must be read too. The rules are
     # linear, so the rest is checked in overlapping 4 MB windows.
@@ -4429,6 +4557,7 @@ def analyze_ole(r, data, name, ctx=None):
         if src:
             r['details']['macro code'] = f'{human(len(src))} read'
             analyze_script_text(r, src, 'macro: ', ctx)
+            strong_signs(r, src, ctx)
         auto = [x for x in (b'autoopen', b'auto_open', b'document_open', b'workbook_open', b'autoexec', b'auto_close')
                 if x in low]
         act = [w for w, rx in _MACRO_ACTS if rx.search(low)]
@@ -7205,6 +7334,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
             add(r, 20, 'text tells you to paste a command into Win+R or a terminal (ClickFix scam)')
     if ext in LAUNCHER and kind not in ('pe', 'zip'):
         analyze_launcher_file(r, data, ext, ctx)
+    if ext in HANDS_OVER and kind in ('other', 'web'):
+        handed_commands(r, data, name, ctx)
     # Windows runs a script by its extension whatever its first bytes are, so a script that starts like a PDF or an
     # archive is still read as a script.
     if ext in DRESSED_EXT and kind not in ('script', 'urlfile', 'web'):

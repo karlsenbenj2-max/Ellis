@@ -5,6 +5,7 @@ regex runs). The shortcut may only ever save time: it must give the answer the r
 import os
 import re
 import unittest
+from unittest import mock
 
 from tests import _env  # noqa: F401
 import engine as E
@@ -82,6 +83,36 @@ class NeededLiterals(unittest.TestCase):
                 self.assertEqual(E.present(rx, t, seen), rx.search(t) is not None, p)
                 self.assertEqual(E.present(rx, t, seen), rx.search(t) is not None, p)     # and from memory
                 self.assertEqual(E.present(rx, t), rx.search(t) is not None, p)
+
+
+class Spots(unittest.TestCase):
+    """In a long text only the places around the plain pieces are searched. That must find what a search of all of it finds."""
+    def setUp(self):
+        p = mock.patch.object(E, 'SPOTS_FROM', 0)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_how_long_a_match_can_be(self):
+        for p, want in (('abc', (3, False)), ('a|bcd', (3, False)), (r'a{2,5}\b', (5, False)), (r'a\s{0,9}b', (11, False)), (r'a\s*b', (102, True)), ('a.*b', None),
+                        (r'(a)\1', None), ('a(?=b{1,900})', None), ('a(?!bc)', (1, False)), ('(', None)):
+            self.assertEqual(E.widest(p), want, p)
+
+    def test_the_same_answer_for_every_rule(self):
+        corpus, used = texts(), 0
+        # and texts where the pieces stand at the very start and end, close together, cut off and with long blanks between them
+        words = sorted({x for p in rule_patterns() for x in E.needed_literals(p) or ()})
+        corpus += [' '.join(words), ''.join(words), (' ' * 150).join(words[:200]), ('.' * 700).join(words), '\n'.join(w[:-1] + ' ' + w for w in words)]
+        for p in rule_patterns():
+            rx, step = re.compile(p), re.compile('(?=(' + p + '))')
+            for t in corpus:
+                parts = E.spots(rx, t, {})
+                if parts is None:
+                    continue
+                used += 1
+                self.assertEqual(any(rx.search(t, a, b) for a, b, _ in parts), rx.search(t) is not None, p)
+                self.assertEqual([(m.start(), m.end(1)) for a, b, last in parts for m in step.finditer(t, a, b) if m.start() <= last],
+                                 [(m.start(), m.end(1)) for m in step.finditer(t)], p)
+        self.assertGreater(used, 2000)
 
 
 class ChainsStillFound(unittest.TestCase):

@@ -11,6 +11,7 @@ letters, and no pattern may take longer than a moment for them, whatever they ar
 import bisect
 import ctypes
 import hashlib
+import html
 import itertools
 import os
 import re
@@ -369,6 +370,7 @@ _NOTHING = re.compile(r'^[ \t]*(?:(?:#|@?rem\b|::)[^\n]*)?(?:\n|\Z)', re.M | re.
 _GOES_ON = re.compile(r'[`^][ \t]*\n[ \t]*|(?<=\|)[ \t]*\n[ \t]*|[ \t]{2,}')                  # a line that the next one belongs to; blanks
 _UNTIDY = re.compile(r'<#|^[ \t]*(?:#|@?rem\b|::)|[`^][ \t]*\n', re.M | re.I)
 _SET = re.compile(r'(?:^|[\n;{(]) ?(\$\w{1,40}) ?= ?(?:"([^"\n]{3,250})"|\'([^\'\n]{3,250})\')(?= ?(?:[\n;})]|$))')
+_OPENS = re.compile(r'(?:\s-c(?:o[a-z]{1,5})?|\bcmd(?:\.exe)?["\']?\s{1,5}(?:/[dqs]\s{1,5}){0,3}/[ckr])\s{0,5}[\s"\'{&(]{1,8}(?=[a-z$[])')        # "powershell -c" and "cmd /c"
 _GLUED = re.compile(r'(?=(?:https?|ftp)://)(?<=[^\s"\']{200})')
 
 
@@ -432,6 +434,9 @@ def _signing(text):
         x = _SHORT.sub(lambda m: m[1] + SHORT[m[2]], x)
         plain = x.replace('^', '').replace('""', '').replace('`', '')
         texts += [plain, E.unbuild_strings(x), _filled(plain)]
+    if _OPENS.search(t):                                                # (what is handed over begins a line of its own there)
+        x = _OPENS.sub('\n', _GOES_ON.sub(' ', t).replace('\\"', '"'))
+        texts.append(_SHORT.sub(lambda m: m[1] + SHORT[m[2]], x).replace('^', '').replace('`', ''))
     hits = set()
     for x in dict.fromkeys(texts):
         yield
@@ -444,6 +449,102 @@ def table_signs(text, rules):
     """[(points, reason)] of the rules of another language (PY_RULES, JS_RULES) in a text in lower case."""
     seen = {}
     return [(pts, why) for pts, why, rx in rules if E.rule_hit(rx, text, seen)]
+
+
+# What other files hand to a shell: the settings of a scheduled task or of a build, the install script of a package, and calls in a
+# language of their own. Only the command itself is rated, never the text around it, where the same words can mean anything.
+_LITERAL = '|'.join([q * 3 + '[^%s]{0,20000}+(?:%s(?!%s%s)[^%s]{0,20000}+){0,200}' % ((q,) * 5) + q * 3 for q in '"\''] +
+                    [q + r'[^%s\\%s]{0,20000}+(?:\\[\s\S][^%s\\%s]{0,20000}+){0,2000}' % (q, end, q, end) + q for q, end in (('"', r'\n'), ("'", r'\n'), ('`', ''))] +
+                    [r'\[\[[^\]]{0,20000}+(?:\](?!\])[^\]]{0,20000}+){0,200}\]\]'])
+_LITERALS = re.compile(r'(?:[\s\[({,+&.]{0,20}(?:[\w@.$%]{1,40}\s{0,5}[+&,.]{1,2}\s{0,5})?[rbfu]{0,2}(' + _LITERAL + '))', re.I)
+_STARTER = re.compile(r'\b(?:os\.(?:system|popen|execute|startfile|spawn\w{1,3}|exec\w{1,3})|io\.popen|subprocess\.\w{3,20}|popen|check_(?:call|output)|exec|execsync|execfile|'
+                   r'execfilesync|execasync|execpromise|execa|spawn|spawnsync|create_subprocess_\w{4,5}|winexec|createprocess\w?|run_?(?:cmd|command|powershell|ps|shell)|run|runas|runwait|runaswait|shellexecute(?:wait|a|w|ex)?)\s{0,5}(?=\()', re.I)
+_CALL_NAME = re.compile(r'\(\s{0,5}\[?\s{0,5}([a-z_$][\w$]{0,40})\s{0,5}[,)\]]', re.I)
+_SET_TO = re.compile(r'(?<![\w$.])([a-z_$][\w$]{0,40})\s{0,5}:?=\s{0,5}(?=[\["\'`(]|[rbfu]{1,2}["\'])', re.I)
+_AHK_RUN = re.compile(r'^[ \t]*(?:run|runwait)[ \t]*,?[ \t]*(?!\()([^\n]{4,8000})', re.I | re.M)
+_CDATA = re.compile(r'<!\[cdata\[|\]\]>', re.I)
+_TASK = re.compile(r'<command>([^<]{1,4000})</command>\s{0,200}(?:<arguments>([^<]{0,40000})</arguments>)?', re.I)
+_BUILD = re.compile(r'<exec\b[^<>]{0,2000}?\bcommand\s{0,5}=\s{0,5}(?:"([^"]{1,40000})"|\'([^\']{1,40000})\')|<(?:pre|post|prelink)(?:build|link)?event>\s{0,200}(?:<command>)?([^<]{1,40000})<', re.I)
+_PS_XML = re.compile(r'<((?:get|set)?scriptblock|script)>([^<]{1,200000})</\1>', re.I)
+_CONSOLE = re.compile(r'<task\b[^<>]{0,1000}?\bcommand\s{0,5}=\s{0,5}"([^"<>]{1,2000})"[^<>]{0,1000}>\s{0,200}<commandline\b[^<>]{0,1000}?\bparams\s{0,5}=\s{0,5}"([^"<>]{1,20000})"', re.I)
+_JSON_TEXT = r'"((?:\\.|[^"\\\n]){1,40000})"'
+_JSON_SCRIPTS = re.compile(r'"scripts"\s{0,20}:\s{0,20}\{((?:[^{}"]|"(?:\\.|[^"\\\n])*+")*+)\}')
+_JSON_COMMAND = re.compile(r'"(?:command|\w{0,20}command|program|runtimeexecutable)"\s{0,20}:\s{0,20}' + _JSON_TEXT + r'(?:\s{0,20},\s{0,20}"(?:args|runtimeargs)"\s{0,20}:\s{0,20}\[((?:[^\[\]"]|"(?:\\.|[^"\\\n])*+"){0,2000})\])?', re.I)
+_JSON_FILES = ('package.json', 'tasks.json', 'launch.json', 'settings.json', 'settings.local.json', 'mcp.json', '.mcp.json', 'hooks.json', 'devcontainer.json')
+_CODE = re.compile(r'<(code|\w{1,20}:script)\b[^<>]{0,300}>', re.I)
+LANGUAGES = {'py', 'pyw', 'js', 'mjs', 'cjs', 'lua', 'au3', 'ahk'}
+MARKUP = {'xml', 'csproj', 'vbproj', 'fsproj', 'vcxproj', 'proj', 'targets', 'props', 'xsl', 'xslt', 'ps1xml', 'msc'}
+# Code in a build file or a style sheet that Windows' own tools compile and run
+CODE_RULES = [
+    (45, 'puts machine code into memory and starts it', Every(r'\bvirtual~~(?:alloc|protect)(?:ex)?\b', r'\bcreate(?:remote)?thr~~ead\b|getdelegateforfunction~~pointer|queueuser~~apc|\benum\w{1,30}\(', r'\bmarshal\.co~~py\b|writeprocess~~memory|rtlmove~~memory')),
+    (45, 'loads a hidden program into memory', N(r'\bassembly\.lo~~ad\(', (300, 'any'), r'frombase64~~string|downloadda~~ta|gzipst~~ream|deflatest~~ream')),
+]
+
+
+def _unquoted(x):
+    """What a string in a program says."""
+    for q in ('"""', "'''", '[[', '"', "'", '`'):
+        if x.startswith(q):
+            x = x[len(q):-len(q)]
+            break
+    return x.replace('\\"', '"').replace("\\'", "'").replace('\\n', '\n').replace('\\r', '').replace('\\t', ' ').replace('\\\\', '\\')
+
+
+def _said_at(text, i):
+    """The strings that follow each other from here on, as the one command they make: ["powershell", "-c", "..."]"""
+    out = []
+    while len(out) < 40 and (m := _LITERALS.match(text, i)):
+        out.append(_unquoted(m[1]))
+        i = m.end()
+    return ' '.join(out)
+
+
+def _code_parts(text):
+    """[(is it a script for the script host?, code)] of the code inside a build file or a style sheet."""
+    out, i, low = [], 0, text.lower()
+    while (m := _CODE.search(text, i)) and len(out) < 200:
+        end = low.find('</' + m[1].lower() + '>', m.end())
+        if end < 0:
+            break
+        out.append((':' in m[1], html.unescape(text[m.end():end])))
+        i = end
+    return out
+
+
+def handed(name, text, most=200):
+    """[command] that a file which is no script of Windows itself hands to a shell or to another program."""
+    ext, out = E.ext_of(name), []
+    if ext in LANGUAGES:
+        names = set()
+        for m in itertools.islice(_STARTER.finditer(text), 5000):
+            if x := _said_at(text, m.end()):
+                out.append(x)
+            elif x := _CALL_NAME.match(text, m.end()):
+                names.add(x[1])
+        for m in _SET_TO.finditer(text) if names else ():               # cmd = "..." and then os.system(cmd)
+            if m[1] in names and len(out) < 5000:
+                out.append(_said_at(text, m.end()))
+        if ext == 'ahk':
+            out += [m[1] for m in _AHK_RUN.finditer(text)]
+    elif ext in MARKUP:
+        plain = _CDATA.sub('', text)
+        found = [' '.join(x or '' for x in m.groups()) for m in _TASK.finditer(plain)]
+        found += [m[1] or m[2] or m[3] for m in _BUILD.finditer(plain)]
+        found += [m[2] for m in _PS_XML.finditer(plain)] if ext == 'ps1xml' else []
+        found += [m[1] + ' ' + m[2] for m in _CONSOLE.finditer(plain)] if ext == 'msc' else []
+        found += [code for script, code in _code_parts(plain) if script]
+        out = [html.unescape(x) for x in found]
+    elif ext in ('json', 'code-workspace') and (name.lower() in _JSON_FILES or ext != 'json'):
+        for m in _JSON_SCRIPTS.finditer(text):
+            out += [_unquoted('"' + x + '"') for x in re.findall(r':\s{0,20}' + _JSON_TEXT, m[1])]
+        for m in _JSON_COMMAND.finditer(text):
+            out.append(' '.join(_unquoted('"' + x + '"') for x in [m[1]] + re.findall(_JSON_TEXT, m[2] or '')))
+    return [x for x in dict.fromkeys(out) if len(x) > 8][:most]
+
+
+def code_in(name, text):
+    """The program code inside a build file or a style sheet, in lower case."""
+    return '\n'.join(code for _, code in _code_parts(_CDATA.sub('', text))).lower() if E.ext_of(name) in MARKUP else ''
 
 
 def signs(text):

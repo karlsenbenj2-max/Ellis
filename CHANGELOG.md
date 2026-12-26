@@ -5,6 +5,8 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 ## Unreleased
 
 - **Scans recognise many more dangerous scripts before you start them.** Ellis already knew techniques such as switching off Defender, stealing saved passwords or opening your PC to someone else, but only noticed them once a script was running. It now finds them in script files, registry files and shortcuts as well. There are new rules for Python and JavaScript too.
+- **Ellis reads the commands inside other files.** A scheduled task, a build project, the install script of a package, the settings of VS Code, a style sheet, an Office macro or a program in Python, JavaScript, Lua, AutoIt or AutoHotkey can hand a harmful command to Windows. Ellis now cuts such commands out and checks them like a script of their own.
+- **Large JavaScript files are checked faster,** in about 40% less time.
 - **Fewer false alarms.** Rating thousands of files of ordinary programs showed what Ellis got wrong: shortcuts to PowerShell, help files, Minecraft and its mods, VS Code, installers that download from their maker, and more. In samples of such files, Ellis warned about 1 in 100 before and about 1 in 500 now.
 - **More Python programs are judged by what is inside.** Ellis 1.8.2 knew the starters of one version of PyInstaller. It now knows those of all versions from 3.6 to 6.22.3, for 32-bit, 64-bit and ARM.
 - **A threat list that is cut off while downloading is no longer thrown away.** Ellis uses the part that arrived, and says in Settings and in the Event log that only a part came.
