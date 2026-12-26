@@ -237,6 +237,11 @@ def _strings(text, ext):
     return out
 
 
+def strings(text, ext):
+    """[(what a string in a script says, how many pieces it was in)], as far as the script itself puts the pieces together."""
+    return _strings(text, ext)
+
+
 def batch(text):
     """The text of a batch file with %names% written out where the file itself gave them a value, and the letters picked that
     it picks out of them."""

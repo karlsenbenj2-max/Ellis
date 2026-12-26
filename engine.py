@@ -4028,7 +4028,7 @@ def without_pictures(t, data=None):
         out.append(t[a:i])
 
 
-def analyze_web(r, data, name, ctx=None):
+def analyze_web(r, data, name, ctx=None, depth=0):
     t = get_text(data, 16 * MB)
     narrow = narrow_text(data, t, 16 * MB)
     own = without_pictures(t, data[:16 * MB])
@@ -4043,6 +4043,9 @@ def analyze_web(r, data, name, ctx=None):
     pup_checks(r, t.encode('utf-8', 'replace'))
     if longest_b64_run(own) >= 50000 and re.search(r'(createobjecturl|mssaveoropenblob|\.download\s*=|\bdownload\s*=)', t):
         add(r, 35, 'HTML smuggling: builds a file from hidden data and makes the browser save it')
+    import webcode
+    webcode.analyze(r, get_text(data, 16 * MB, True), name, ctx, depth)
+    webcode.only_shown(r, own)
     m = re.search(r'(?:href|src|url|location(?:\.href)?|window\.open)\s{0,5}[=(]\s{0,5}["\']?\s{0,5}'
                   r'(ms-msdt|search-ms|ms-officecmd|ms-search|ms-appinstaller)\s{0,3}:', t)
     if m:
@@ -7393,7 +7396,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     elif kind == 'chm':
         analyze_chm(r, data)
     elif kind == 'web':
-        analyze_web(r, data, name, ctx)
+        analyze_web(r, data, name, ctx, depth)
     elif kind in ('script', 'urlfile'):
         analyze_script(r, data, name, ctx)
         if ext == 'lua' and bytes(data[:3]) in (b'\x1bLu', b'\x1bLJ'):       # Lua's and LuaJIT's compiled form
@@ -7500,6 +7503,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     # YARA named-rule detections (optional layer; hard points, so a valid signature
     # cannot hide them). No-op when yara-python is not installed.
     try:
+        import webcode
         import yararules
         _ys = {}
         _ym = yararules.scan(data, name, _ys)
@@ -7512,6 +7516,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
                 continue
             if r.get('makers_own') and _y['rule'] == 'PowerShell_Download_And_Execute':
                 continue                                     # (the rule cannot see whose address it is)
+            if r.get('only_shown') and _y.get('overlaps') in webcode.SHELL_ACTS:
+                continue                                     # (nor that a page only shows the command)
             add(r, _y['points'], 'matches rule ' + _y['rule'] + ' (' + _y['desc'] + ')', hard=True)
     except Exception:
         pass
