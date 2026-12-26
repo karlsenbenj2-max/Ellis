@@ -31,6 +31,7 @@ Of 60 known techniques, 0 to 9 were found in most of these files before, and 56 
 - scripts that a batch file writes line by line into another file;
 - up to five layers of these, in scripts, Office macros and commands inside other files. The size, the number of layers and the time are limited.
 - New reason: "hides what it does", 20 points beside a serious sign and 10 beside an everyday one. It is only given when what was hidden does harm; hiding something harmless gives nothing here.
+- A program that gives a function of its own the name `eval`, or a name that ends in `FromBase64String`, no longer counts as running or decoding hidden code.
 - A list of a dozen or more bare names, as an editor has for its colours, is no longer taken for a command.
 
 Of 60 known techniques in 34 disguises, 2,001 of 2,040 are recognised for what they do, and 431 were before. About 30,000 real scripts gave no false alarm.

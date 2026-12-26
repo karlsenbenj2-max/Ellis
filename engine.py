@@ -3054,7 +3054,7 @@ SCRIPT_RULES = [
         r'\b(?:exec|eval)\s*\([^)\n]{0,80}?(?:urlopen\(|requests\.get\()',
         Near(r'\bbuiltins\b|__builtins__', _ALL, r'urlopen\(|requests\.get\(', (300, 'any'), r'\b(?:exec|eval)\s*\('))),
     (15, 'runs hidden or encoded commands', (
-        _ENC_ARG + r'\s+["\']?[a-z0-9+/=]{40,}|' + _WIN_ARG + r'\s+["\']?h(i(d(d(e(n)?)?)?)?)?\b|frombase64string|'
+        _ENC_ARG + r'\s+["\']?[a-z0-9+/=]{40,}|' + _WIN_ARG + r'\s+["\']?h(i(d(d(e(n)?)?)?)?)?\b|(?<![a-z])frombase64string|'
         r'\[convert\]::frombase64',
         Near(r'powershell|pwsh', L, _WIN_ARG + r'\s+1\b'),         # -WindowStyle 1 is Hidden
         # decoding is everyday code in JavaScript and Python; it counts only when the decoded text is run
@@ -3114,8 +3114,9 @@ SCRIPT_RULES = [
         Near(r'netsh\s+(adv)?firewall\s+set', L, r'off|disable'),
         Near(r'set-netfirewallprofile', L, r'-enabled\s+(false|\$false)'),
         Near(r'reg(\.exe)?\s+add', L, r'\\run\b|image file execution|winlogon'))),
+    # (what a program calls its own function, "def eval(", is no use of it)
     (10, 'builds and runs code on the fly',
-     r'(\beval\s*\((?!\s*\))|\bexec\s*\(\s*(compile|base64|zlib|marshal|__import__)|marshal\.loads|invoke-expression\s*\(|\biex\s*\(|'
+     r'((?<!\bdef )(?<!\bstatic )(?<!\bfunction )\beval\s*\((?!\s*\))|\bexec\s*\(\s*(compile|base64|zlib|marshal|__import__)|marshal\.loads|invoke-expression\s*\(|\biex\s*\(|'
      r'\[scriptblock\]::create|activexobject\(["\']wscript\.shell|createobject\(["\']wscript\.shell["\']\)\.run)'),
     (8, 'contacts a bare IP address or anonymous file/paste host', (
         # (not this PC itself, and for the Tor network a whole address: ".onion" alone is in every list of endings)

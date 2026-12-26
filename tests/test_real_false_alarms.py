@@ -172,6 +172,20 @@ class Scripts(unittest.TestCase):
         self.assertTrue(disguised('String.fromCharCode(x);' * 9))
         self.assertTrue(disguised(('String.fromCharCode(104);' + 'var a=1;' * 3000) * 9))
 
+    def test_names_a_program_gives_its_own_functions(self):
+        """sympy and a video editor have functions of these names. Naming one runs nothing, and calling one does."""
+        fly, enc = 'builds and runs code on the fly', 'runs hidden or encoded commands'
+        for name, text in (('a.py', 'class f(Function):\n    @classmethod\n    def ev~~al(cls, arg):\n        return arg\n'),
+                           ('a.js', 'class i { static ev~~al(t, e) { return t } }\nfunction ev~~al(a) { return a }'),
+                           ('b.js', 'n = p.createFromBase~~64String(t.base64String, t.name)')):
+            with self.subTest(name, text=text[:30]):
+                self.assertFalse({fly, enc} & set(why(rate(name, text))))
+        for name, text, reason in (('a.py', 'def ev~~al_all(x):\n    return ev~~al(x)', fly), ('a.js', 'function run(a) { return ev~~al(a) }', fly),
+                                   ('a.js', 'function f(){ev~~al(a)}', fly), ('a.ps1', '$b = [Convert]::FromBase~~64String($a)', enc),
+                                   ('a.vbs', 'b = conv.FromBase~~64String(a)', enc)):
+            with self.subTest(name, text=text[:30], harmful=True):
+                self.assertIn(reason, why(rate(name, text)))
+
     def test_a_large_program_and_a_padded_script(self):
         words = plain('var n={"invoke-webreq~~uest":1,"downloadst~~ring":1,"invoke-exp~~ression":1,"i~~ex":1};fetch("https://h.invalid/a.exe");')
         self.assertEqual(rate('main.js', words + 'var a=1;' * 60_000)['level'], 'low')
