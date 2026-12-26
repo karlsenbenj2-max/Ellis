@@ -52,6 +52,10 @@ False alarms fixed: a keyboard hook counts as recording only when something is w
 - A library whose name differs only in its version (`cudart64_12.dll`, built as `cudart64_128_57.dll`) no longer counts as renamed.
 - Archives: small harmless files no longer use up the limit of 400 files, and libraries inside a Minecraft mod no longer count as programs in it.
 
+**VBScript.** A command in a variable (`c = "..."`, then `Run "powershell " & c`) is judged like one that begins a line, and a quote written twice inside a string counts as one quote. Of 61 techniques put into a variable, 3 are not named now (8 before); 2 of these 3 are rated Medium for another reason. 4,718 real scripts: no new warning.
+
+**Local State.** This file of a browser holds the key to its passwords, and also the list of its profiles. A script that reads only the profile used last, and mentions neither the key nor saved logins, cookies or wallets, no longer counts as one that reads passwords. The same goes for a sentence that starts with these two words.
+
 **Setups made with NSIS and Inno Setup** are opened in memory (`setups.py`); nothing is run or written to disk. Before, only archives behind such a program were found.
 
 - The files inside are rated like files in an archive. Texts and data files are left out, unless a program or an archive hides under such a name.

@@ -410,6 +410,8 @@ _NOTHING = re.compile(r'^[ \t]*(?:(?:#|@?rem\b|::)[^\n]*)?(?:\n|\Z)', re.M | re.
 _GOES_ON = re.compile(r'[`^][ \t]*\n[ \t]*|(?<=\|)[ \t]*\n[ \t]*|[ \t]{2,}')                  # a line that the next one belongs to; blanks
 _UNTIDY = re.compile(r'<#|^[ \t]*(?:#|@?rem\b|::)|[`^][ \t]*\n', re.M | re.I)
 _SET = re.compile(r'(?:^|[\n;{(]) ?(\$\w{1,40}) ?= ?(?:"([^"\n]{3,250})"|\'([^\'\n]{3,250})\')(?= ?(?:[\n;})]|$))')
+_VBS_SET = re.compile(r'^[ \t]{0,40}(?:dim |const )?\w{1,40} ?= ?"((?:[^"\n]|""){6,8000})', re.M)
+_SHELL_NAME = re.compile(r'\b(?:powershell|pwsh|cmd|wscript\.shell)\b')
 _OPENS = re.compile(r'(?:\s-c(?:o[a-z]{1,5})?|\bcmd(?:\.exe)?["\']?\s{1,5}(?:/[dqs]\s{1,5}){0,3}/[ckr])\s{0,5}[\s"\'{&(]{1,8}(?=[a-z$[])')        # "powershell -c" and "cmd /c"
 _GLUED = re.compile(r'(?=(?:https?|ftp)://)(?<=[^\s"\']{200})')
 
@@ -478,6 +480,14 @@ def _signing(text):
     if _OPENS.search(x):                                                # (what is handed over begins a line of its own there)
         x = _OPENS.sub('\n', x)
         texts.append(_SHORT.sub(lambda m: m[1] + SHORT[m[2]], x).replace('^', '').replace('`', ''))
+    rows = []
+    if '""' in t and _SHELL_NAME.search(t):                             # VBScript writes a quote in a string twice: Run "cmd /c ""a b"""
+        rows = [x.replace('""', '"') for x in t.splitlines() if '""' in x and len(x) < 20000]
+    if 'wscript.shell' in t:                                            # c = "...", and then Run "cmd /c " & c: it begins a line of its own
+        rows += [m[1].replace('""', '"') for m in itertools.islice(_VBS_SET.finditer(t), 500)]
+    if rows:
+        x = '\n'.join(rows)
+        texts += [x, _SHORT.sub(lambda m: m[1] + SHORT[m[2]], x)]
     hits = set()
     for x in dict.fromkeys(texts):
         yield

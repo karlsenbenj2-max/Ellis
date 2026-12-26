@@ -16,6 +16,8 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fewer false alarms about the keyboard.** A script that only waits for a hot key, or blocks the Windows key, is no longer taken for one that records what you type.
 - **Large programs are checked about two to four times as fast.** All words that Ellis looks for in a program are now searched in one pass. The first check of the programs that start with Windows gains most from this. The ratings stay the same.
 - **Fewer false alarms about files that well-known programs bring along.** FFmpeg, the shader compiler of Electron apps, CUDA libraries that come with PyTorch, .NET's own `comhost.dll`, the Java that Minecraft uses and large Minecraft mods were rated Medium without a good reason.
+- **VBScript files are read more closely.** Ellis now follows a command that a script first puts into a variable, and one with quotes inside it.
+- **Tools that only ask which Chrome profile was used last are no longer flagged,** such as Playwright.
 - **Saved install guides are no longer flagged.** A page that only shows a command, such as the install guide of a developer tool, was rated Medium or even High. A browser cannot run what it shows.
 - **Large JavaScript files are checked faster,** in about 40% less time.
 - **Fewer false alarms.** Rating thousands of files of ordinary programs showed what Ellis got wrong: shortcuts to PowerShell, help files, Minecraft and its mods, VS Code, installers that download from their maker, and more. In samples of such files, Ellis warned about 1 in 100 before and about 1 in 500 now.

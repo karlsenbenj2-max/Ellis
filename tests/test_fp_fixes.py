@@ -357,6 +357,21 @@ class LocalStateWords(unittest.TestCase):
             r = scan('grab.py' if code.startswith(b'key') else 'grab.ps1', code)
             self.assertTrue(points(r, 'reads browser passwords'), code)
 
+    def test_a_sentence_that_starts_with_the_words(self):
+        r = scan('hdemucs.py', b'class A:\n    """Local state allows to have attention based only on data."""\n')      # torchaudio
+        self.assertEqual(points(r, 'reads browser passwords'), [])
+
+    LISTS = (b"const s = JSON.parse(await fs.promises.readFile(path.join(userDataDir, 'Local State'), 'utf-8'));\n"          # Playwright
+             b"const lastUsed = s.profile.last_used;\n")
+
+    def test_a_tool_that_asks_which_profile_was_used_last(self):
+        self.assertEqual(points(scan('extension.js', self.LISTS), 'reads browser passwords'), [])
+
+    def test_the_same_tool_with_an_eye_on_the_key_or_the_passwords(self):
+        for more in (b"const k = s.os_crypt.encrypted_key;\n", b"copy(path.join(userDataDir, p, 'Login Data'), out);\n", b"copy(userDataDir + '/Default/Cookies', out);\n"):
+            self.assertTrue(points(scan('extension.js', self.LISTS + more), 'reads browser passwords'), more)
+        self.assertTrue(points(scan('extension.js', self.LISTS.replace(b'last_used', b'other').replace(b'lastUsed', b'x')), 'reads browser passwords'))
+
 
 if __name__ == '__main__':
     unittest.main()

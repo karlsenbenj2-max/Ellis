@@ -3156,7 +3156,7 @@ SCRIPT_RULES = [
         Near(r'msbuild', L, _LOOSE + r'\.(xml|csproj)\b'),
         Near(r'wmic', L, r'process\s+call\s+create'))),
     (20, 'reads browser passwords, cookies or crypto wallets',
-     (_LOGIN_FILE + r'|cookies\.sqlite|logins\.json|key4\.db|wallet\.dat|[\\/"\']local state\b|browser_cookie3',
+     (_LOGIN_FILE + r'|cookies\.sqlite|logins\.json|key4\.db|wallet\.dat|[\\/]local state\b|["\']local state\b(?!\s{1,5}[a-z])|browser_cookie3',
       _both(_LOGIN_NAME, _LOGIN_PLACE), _both(_DPAPI, _DPAPI_OF))),
     (15, 'sends data to a Telegram bot or Discord webhook', r'(api\.telegram\.org/bot|discord(app)?\.com/api/webhooks)'),
     (12, 'goes after Discord, Steam or Telegram sessions',
@@ -3610,6 +3610,8 @@ def plain_task_command(r, cmd):
 
 _AHK_WINDOW = re.compile(r'\bahk_exe\s++[^\s"\'`,)]{1,200}+')
 _WEB_OBJECT = re.compile(r'winhttp\.winhttprequest|msxml2\.(?:server)?xmlhttp')
+_LISTS_PROFILES = re.compile(r'\blast_?used\b|\blast_active_profiles\b|\binfo_cache\b')
+_LOGIN_DATA = re.compile(r'login data|web data|[\\/"\'`]cookies\b|logins\.json|key4\.db|wallet')
 _STATE_KEY = re.compile(r'os_crypt|encrypted_key|unprotect|dpapi')
 _HOTKEY_TEXT = re.compile(r'win(?:dows)?\s{0,5}(?:key)?\s{0,5}\+\s{0,5}r|press\s{1,5}ctrl\s{0,5}\+\s{0,5}v')
 
@@ -3796,6 +3798,8 @@ def analyze_script(r, data, name, ctx=None):
         # "local state =" is how Lua code starts. The file matters to a thief only for the key kept in it.
         if not _STATE_KEY.search(full):
             full = full.replace('local state', 'localstate')
+    elif _LISTS_PROFILES.search(full) and not _STATE_KEY.search(full) and not _LOGIN_DATA.search(full):
+        full = full.replace('local state', 'localstate')        # (Playwright and others: which profile was used last?)
     t = full[:4 * MB]
     analyze_script_text(r, t, ctx=ctx)
     narrow = narrow_text(data, full, 32 * MB)

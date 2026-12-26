@@ -218,6 +218,39 @@ class Rules(unittest.TestCase):
             for text in (HARM + '\n' + pad, pad + HARM):
                 self.assertEqual(C.rate(text)[0], 'high')
 
+    def test_a_command_kept_in_a_variable_of_vbscript(self):
+        run = plain('CreateObj~~ect("WScr~~ipt.Sh~~ell").R~~un "power~~shell -NoP -c " & c, 0')
+        for why in ('adds an administrator', 'copies browser cookies or game logins', 'wipes the PowerShell history',
+                    'copies itself to where Windows starts programs from', 'switches off the firewall, the administrator prompt or the script log'):
+            with self.subTest(why):
+                text = '; '.join(plain(BAD[why]).splitlines()).replace('"', '""')
+                self.assertIn(why, [w for _, w in C.signs('c = "' + text + '"\n' + run)])
+                self.assertIn(why, [w for _, w in C.signs('Dim c\n  Const c = "' + text + '"\n' + run)])
+        self.assertEqual(C.signs('c = "Get-Date"\nd = "say ""hello"" to me"\n' + run), [])
+
+    def test_a_short_name_of_powershell_in_such_a_variable(self):
+        run = plain('CreateObj~~ect("WScr~~ipt.Sh~~ell").R~~un "power~~shell -NoP -c " & c, 0')
+        for why, text in (('adds an administrator', 'al~~gm -Group Admin~~istrators -Member bob'),
+                          ('switches off the firewall, the administrator prompt or the script log',
+                           'sp HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System Enable~~LUA 0')):
+            with self.subTest(why):
+                self.assertIn(why, [w for _, w in C.signs(plain(text))])
+                self.assertIn(why, [w for _, w in C.signs('c = "' + plain(text) + '"\n' + run)])
+
+    def test_quotes_that_vbscript_writes_twice(self):
+        why = 'copies itself to where Windows starts programs from'
+        text = '; '.join(plain(BAD[why]).splitlines()).replace('"', '""')
+        self.assertIn('""', text)
+        self.assertIn(why, [w for _, w in C.signs(plain('CreateObj~~ect("WScr~~ipt.Sh~~ell").R~~un "power~~shell -NoP -c ') + text + '", 0')])
+
+    def test_many_quotes_take_no_time(self):
+        shell = plain('wscr~~ipt.sh~~ell cmd\n')
+        for piece in ('""', 'c = "', 'c = ""', 'c = "a""\n', ' ', 'dim ', 'a = ""b"" '):
+            with self.subTest(piece):
+                t = time.perf_counter()
+                C.signs(shell + piece * (90_000 // len(piece)))
+                self.assertLess(time.perf_counter() - t, 5)
+
     def test_only_disguise_or_encoding_is_not_harm(self):
         self.assertIsNone(C.rate("$x = [Convert]::FromBase64String('" + 'QUJD' * 900 + "'); & ([scriptblock]::Create($x))"))
 
