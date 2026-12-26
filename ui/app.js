@@ -4507,7 +4507,7 @@ function renderIntel() {
   if (has && feeds.length) {
     out.push(h('br'));
     feeds.forEach(([name, f], i) => out.push(i ? ' \u00b7 ' : '', h('span', { class: f.error ? 'warn-text' : 'mut' },
-      name + ': ' + (f.error ? 'failed (' + f.error + ')' : f.ok ? 'OK ' + fmtDayTime(f.ok) : 'not yet'))));
+      name + ': ' + (f.error ? 'failed (' + f.error + ')' : f.ok ? (f.part ? 'only a part came ' : 'OK ') + fmtDayTime(f.ok) : 'not yet'))));
   }
   $('intel-status').replaceChildren(...out);
 }

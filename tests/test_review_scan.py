@@ -216,7 +216,8 @@ class Commands(unittest.TestCase):
                                           'cmd': f'{CU} {UC} -f http://files.example.com/{x} a.txt' if x else '', 'born': len(births)}, {}))
                 m.judge_commands({})
         with mock.patch.object(P, 'log_event', lambda *a: logs.append(a)), mock.patch.object(P, 'history_add', lambda *a: None), \
-                mock.patch.object(P, 'toast', lambda *a, **k: toasts.append(a)):
+                mock.patch.object(P, 'toast', lambda *a, **k: toasts.append(a)), \
+                mock.patch.object(P, 'quiet_now', lambda: False):       # (a game in full screen on this PC holds them back)
             run('first', 'second', 'first')
             self.assertEqual(len(shown), 2, shown)
             self.assertIn('/second', shown[1])

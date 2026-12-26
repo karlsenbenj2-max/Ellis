@@ -435,12 +435,15 @@ def seconds_since(iso):
 
 
 def lists_not_updated(r):
-    """' (not updated: MalwareBazaar, URLhaus)' for an answer of engine.intel_update() in which some lists failed, else ''."""
+    """' (not updated: MalwareBazaar; only a part came: URLhaus)' for an answer of engine.intel_update() in which some lists
+    failed or were cut off, else ''."""
     if r.get('skipped'):                        # nothing was fetched just now: how each list did the last time
         names = [k for k, f in (r.get('feeds') or {}).items() if f.get('error')]
+        part = [k for k, f in (r.get('feeds') or {}).items() if f.get('part') and not f.get('error')]
     else:
-        names = [str(w).split(':', 1)[0] for w in r.get('warnings') or []]
-    return f' (not updated: {", ".join(names)})' if names else ''
+        names, part = [str(w).split(':', 1)[0] for w in r.get('warnings') or []], r.get('part') or []
+    said = [f'{w}: {", ".join(x)}' for w, x in (('not updated', names), ('only a part came', part)) if x]
+    return f' ({"; ".join(said)})' if said else ''
 
 
 def gather(targets, cancel=None, unread=None, picked=False, tick=None):

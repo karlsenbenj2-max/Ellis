@@ -119,5 +119,21 @@ class FeedStatus(unittest.TestCase):
         self.assertTrue(f['ThreatFox']['ok'])
 
 
+class NumberedFolders(unittest.TestCase):
+    def points(self, *below):
+        r = E.file_result('\\'.join(['C:', 'Users', 'someone', 'AppData', 'Local', 'Temp', *below]), 10)
+        r['kind'] = 'script'
+        with mock.patch.object(E, 'user_writable', return_value=True):
+            E.location_checks(r, r['path'])
+        return sum(p for p, t, _ in r['reasons'] if 'randomly named folder' in t)
+
+    def test_a_number_counts_where_malware_lies_and_not_for_a_work_folder(self):
+        self.assertEqual(self.points('123456789012', 'a.ps1'), 12)
+        self.assertEqual(self.points('123456789012', 'bin', 'a.ps1'), 12)
+        self.assertEqual(self.points('tool', '123456789012', 'work', 'video', 'a.py'), 0)
+        self.assertEqual(self.points('tool', '12345678', 'a.py'), 0)
+        self.assertEqual(self.points('QWRTPSDFGHKL', 'a', 'b', 'c', 'a.ps1'), 12)       # letters: as before
+
+
 if __name__ == '__main__':
     unittest.main()

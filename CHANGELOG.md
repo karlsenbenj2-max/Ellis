@@ -5,6 +5,11 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 ## Unreleased
 
 - **More Python programs are judged by what is inside.** Ellis 1.8.2 knew the starters of one version of PyInstaller. It now knows those of all versions from 3.6 to 6.22.3, for 32-bit, 64-bit and ARM.
+- **A threat list that is cut off while downloading is no longer thrown away.** Ellis uses the part that arrived, and says in Settings and in the Event log that only a part came.
+- **The list of malware links keeps the right ones when it is full.** Ellis dropped links by the alphabet and took the same ones back as new at the next update. It now goes by the day URLhaus added a link, and links that still work stay first.
+- **No more High warning when a well-known program installs itself.** Starting, going online and starting with Windows is what malware does, and also what a game does. It is now only listed when every program in the chain, and every library beside them, is signed by a well-known publisher and rated Low. Programs from Microsoft and those that keep their own code in files beside them (Electron) still give the warning.
+- **Scripts in the work folders of tools are rated lower.** A folder whose name is a long number counted as a hiding place, also when the script was in a folder far below it.
+- **All libraries beside a program get their turn.** Ellis checks up to 50 new ones at a start. The rest was never checked; now it follows when a program there starts again.
 
 ## 1.8.2
 

@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Riza Karlsen
 """The threat lists, the starter list and the allow list: lists that were changed, cut off, busy or half loaded, and
 allowed files inside allowed folders. Nothing goes online: every download is fixed text made up here."""
+import datetime
 import http.client
 import io
 import json
@@ -207,6 +208,51 @@ class CutOff(Base):
         self.assertEqual(E._intel_rows(whole + b'"2","2026-12-11","https://files.example.com', 'urls'),
                          {'https://files.example.com.br/a.exe'})
         self.assertEqual(E._intel_rows(b'https://files.example.com/a.exe\n', 'urls'), {'https://files.example.com/a.exe'})
+
+    def test_what_came_before_the_cut_is_used(self):
+        self.intel_file()
+        row = '"{}","2026-12-11 08:00:00","https://files.example.com/{}.exe","online"\n'.format
+        whole = (row(3, 'c') + row(2, 'b')).encode()
+        for cut in (E.CutOff(whole + b'"1","2026-12-11 07:00:00","https://files.exam'), E.CutOff(whole)):
+            self.patch(E, '_fetch', side_effect=lambda url, limit=0, cut=cut: self.fail_with(cut) if 'urlhaus' in url else b'')
+            self.patch(E, '_threatfox', return_value=NO_TF)
+            r = E.intel_update(KEY, force=True)
+            self.assertTrue(r['ok'])
+            self.assertEqual((r['warnings'], r['part'], r['feeds']['URLhaus']['part']), ([], ['URLhaus'], True))
+            self.assertEqual(E.INTEL_URLS, {'https://files.example.com/b.exe', 'https://files.example.com/c.exe'})
+            self.assertEqual(A.lists_not_updated(r), ' (only a part came: URLhaus)')
+            self.assertEqual(A.lists_not_updated(dict(r, skipped=True)), ' (only a part came: URLhaus)')
+
+    def fail_with(self, ex):
+        raise ex
+
+    def test_a_cut_list_without_one_whole_line_is_still_a_failed_one(self):
+        self.intel_file()
+        self.patch(E, '_threatfox', return_value=NO_TF)
+        for data in (b'', b'"1","2026-12-11 07:00:00","https://files.exam', b'# made at 2026-12-11\n', b'PK\3\4\n\n'):
+            self.patch(E, '_fetch', side_effect=lambda url, limit=0, data=data: self.fail_with(E.CutOff(data)) if 'urlhaus' in url else b'')
+            r = E.intel_update(KEY, force=True)
+            self.assertEqual((r['warnings'], r['part']), (['URLhaus: the download was cut off'], []), data)
+
+    def test_a_cut_answer_in_pieces(self):
+        with self.assertRaises(E.CutOff) as c:
+            self.fetch(self.answer(b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n9\r\nde'))
+        self.assertEqual(c.exception.data[:3], b'abc')
+
+    def test_when_the_list_is_full_old_and_dead_links_go_and_stay_away(self):
+        self.intel_file()
+        now = datetime.date.today()
+
+        def row(i, name, days, state):
+            return f'"{i}","{now - datetime.timedelta(days=days)} 08:00:00","http://{name}.example.com/","{state}","","malware"\n'
+        feed = (row(5, 'z', 0, 'offline') + row(4, 'b', 1, 'offline') + row(3, 'y', 2, 'offline') + row(2, 'x', 3, 'offline')
+                + row(1, 'a', 9, 'online') + row(0, 'old', 60, 'online') + row(9, 'soon', -9, 'offline')).encode()
+        self.patch(E, '_fetch', side_effect=lambda url, limit=0: feed if 'urlhaus' in url else b'')
+        self.patch(E, '_threatfox', return_value=NO_TF)
+        self.patch(E, 'INTEL_MAX', dict(E.INTEL_MAX, urls=4))
+        for _ in range(3):                                  # the same links every time, not others in turn
+            self.assertTrue(E.intel_update(KEY, force=True)['ok'])
+            self.assertEqual(E.INTEL_URLS, {f'http://{x}.example.com/' for x in ('a', 'z', 'b', 'soon')})
 
     def test_settings_shows_the_failed_list(self):
         self.intel_file()

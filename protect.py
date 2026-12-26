@@ -2503,6 +2503,39 @@ class Monitor(threading.Thread):
             self.note_said(about, {x[1] for x in r.get('reasons', ()) if x[0] > 0}, r['level'])
         return r
 
+    CHAIN_FILES = 60                                        # more to look at than this: it stays an alarm
+
+    def chain_level(self, path):
+        """(level, words to add) for a chain of steps by this program. Well-known programs install themselves the same way as
+        malware does. A signature on the program alone says too little: a genuine one can be made to load a harmful library beside
+        it, or be a tool that runs whatever it is given. So the chain is only listed when every program in it is a clean one of a
+        well-known publisher, none is Microsoft's (many of theirs run other people's code) or has its own code in files beside
+        it (Electron), and every library beside them is signed by such a publisher too."""
+        alarm = 'high', ''
+        try:
+            files, beside = self.chains.files_of(path), []
+            for folder in {os.path.dirname(f) for f in files}:
+                with os.scandir(folder) as it:
+                    beside += [e.path for e in it if E.ext_of(e.name) == 'dll']
+                if len(files) + len(beside) > self.CHAIN_FILES:
+                    return alarm
+            if any(S.runtime_of(f) or E.app_code_places(f) for f in files):
+                return alarm
+            signed = E.check_signatures(sorted(files) + beside)
+            for f in [*files, *beside]:
+                status, name, _, flags = signed.get(f) or ('', '', '', None)
+                microsoft = (name or '').lower().startswith('microsoft')
+                if status != 'Valid' or not E.trusted_signer(name) or flags is None or not ({'r', 'o'} & set(flags)) or \
+                        microsoft and ('m' not in flags or f in files):
+                    return alarm
+            rs = list(E.scan_files(sorted(files), dict(self.settings, defender=False), total=1))
+            if len(rs) != len(files) or any(r['level'] != 'low' or r.get('error') for r in rs):
+                return alarm
+        except Exception:
+            return alarm
+        return 'info', ('\n\nEvery program in it, and every library beside them, is signed by a well-known publisher and nothing speaks '
+                        'against them, so this is listed without a warning.')
+
     BESIDE = 'Library beside a program that started'
     DLL_FOLDER = 'libraries beside a started program'       # in the scan queue: look through this folder
     BESIDE_MAX, BESIDE_NEW = 50, 7 * 86400
@@ -2535,7 +2568,8 @@ class Monitor(threading.Thread):
             if self.queue_scan(path, self.BESIDE):
                 self.checked_exes[key] = True
         if len(rows) > self.BESIDE_MAX:
-            log_event('info', f'{len(rows) - self.BESIDE_MAX} more libraries beside a started program were not checked [{folder}]')
+            self.checked_exes.pop('dlls:' + folder.lower(), None)       # the next ones when a program there starts again
+            log_event('info', f'{len(rows) - self.BESIDE_MAX} more libraries beside a started program are checked when it starts again [{folder}]')
 
     # --- Gatekeeper (gatekeeper.py): pause a starting program while it is scanned; the user decides about a risky one
     def gate_mode(self):
@@ -2624,7 +2658,8 @@ class Monitor(threading.Thread):
                         del self.ransom_alarms[:]       # switched off: not said later as if it were new
                     while self.chain_alarms:
                         title, detail, path = self.chain_alarms.pop(0)
-                        self.say('high', 'Behaviour chain: ' + title, detail, path)
+                        level, why = self.chain_level(path)
+                        self.say(level, 'Behaviour chain: ' + title, detail + why, path)
                     self.keep_scanning()
                     self.keep_watching_commands()
                     self.poll_retries()

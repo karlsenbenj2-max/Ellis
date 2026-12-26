@@ -31,6 +31,7 @@ class Tracker:
         self.alarm, self.clock = alarm, clock
         self.steps = {}           # program key -> {step: (time, detail)}
         self.pid_prog = {}        # pid -> (the program whose chain it belongs to, its own program)
+        self.files = {}           # program key -> the files of the programs that made its steps
         self.reported = set()
         self.lock = threading.Lock()
 
@@ -41,18 +42,26 @@ class Tracker:
                 self.steps[k] = s
             else:
                 del self.steps[k]
+                self.files.pop(k, None)
                 self.reported.discard(k)
         if len(self.pid_prog) > 20000:
             live = set(self.steps)
             self.pid_prog = {p: k for p, k in self.pid_prog.items() if k[0] in live}
 
-    def _add(self, prog, step, detail):
+    def files_of(self, path):
+        """Every program that had a part in this program's chain, itself included."""
+        with self.lock:
+            return {_key(path)} | self.files.get(_key(path), set())
+
+    def _add(self, prog, step, detail, by=''):
         now = self.clock()
         with self.lock:
             self._prune(now)
             if not prog:
                 return
             self.steps.setdefault(prog, {})[step] = (now, detail)       # the latest time: it may happen again much later
+            if by and by != prog:
+                self.files.setdefault(prog, set()).add(by)
             s = self.steps[prog]
             if len(s) >= NEED and prog not in self.reported:
                 self.reported.add(prog)
@@ -78,7 +87,7 @@ class Tracker:
             else:
                 target = prog
             self.pid_prog[pid] = target, prog
-        self._add(target, 'ran', f'{path} (PID {pid})')
+        self._add(target, 'ran', f'{path} (PID {pid})', prog)
 
     def persisted(self, target_path, where):
         self._add(_key(target_path), 'starts automatically', f'{where}: {target_path}')
@@ -89,4 +98,4 @@ class Tracker:
             prog, noted = self.pid_prog.get(pid, (own, own))
         if own and noted != own:                    # Windows has given the number of an ended process to another program
             prog = own
-        self._add(prog, 'went online', f'{path or "PID " + str(pid)} -> {remote}')
+        self._add(prog, 'went online', f'{path or "PID " + str(pid)} -> {remote}', own)

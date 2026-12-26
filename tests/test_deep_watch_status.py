@@ -525,6 +525,7 @@ class Beside(Base):
         self.assertEqual(len(m.scan_q), m.BESIDE_MAX)
         self.assertEqual(os.path.basename(m.scan_q[0][0]), 'Version.dll')
         self.assertTrue(any('21 more libraries' in x for x in self.logged), self.logged)
+        self.assertNotIn('dlls:' + self.d.lower(), m.checked_exes)      # looked at when a program there starts again
         m = self.monitor()
         with mock.patch.object(P.time, 'time', return_value=time.time() + 30 * 86400):
             m.scan_beside(self.d)

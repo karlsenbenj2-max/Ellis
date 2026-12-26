@@ -59,6 +59,66 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(self.alarms, [])
 
 
+class HowLoudAChainIs(unittest.TestCase):
+    """Well-known programs install themselves with the same steps. Signatures and ratings are made up here."""
+    GOOD = ('Valid', 'Roblox Corporation', 'Authenticode', 'r')
+
+    def setUp(self):
+        import protect as P
+        self.P, self.d = P, _env.work_dir('chain-level')
+        self.prog, self.helper, self.lib = (os.path.normcase(os.path.join(self.d, x)) for x in ('game.exe', 'crash.exe', 'game.dll'))
+        for f in (self.prog, self.helper, self.lib):
+            with open(f, 'wb') as h:
+                h.write(b'made up')
+        self.mon = P.Monitor.__new__(P.Monitor)
+        self.mon.settings = {}
+        self.mon.chains = CH.Tracker(lambda *a: None)
+        self.mon.chains.ran(600, 4, self.prog)
+        self.mon.chains.ran(601, 600, self.helper)
+        self.mon.chains.connected(601, self.helper, '192.0.2.9:443')
+        self.signed = {f: self.GOOD for f in (self.prog, self.helper)}
+        self.signed[self.lib] = ('Valid', 'Microsoft Corporation', 'Authenticode', 'rm')
+        self.rated, self.code = {}, []
+
+    def level(self):
+        E = self.P.E
+        with mock.patch.object(E, 'check_signatures', lambda ps: {p: v for p in ps if (v := self.signed.get(os.path.normcase(p)))}), \
+                mock.patch.object(E, 'app_code_places', lambda f: self.code), \
+                mock.patch.object(self.P.S, 'runtime_of', lambda f: self.runtime), \
+                mock.patch.object(E, 'scan_files', lambda fs, *a, **k: [{'path': f, 'level': self.rated.get(f, 'low')} for f in fs]):
+            return self.mon.chain_level(self.prog)[0]
+    runtime = ''
+
+    def test_a_well_known_signed_program_is_only_listed(self):
+        self.assertEqual(self.mon.chains.files_of(self.prog), {self.prog, self.helper})
+        self.assertEqual(self.level(), 'info')
+
+    def test_everything_else_stays_an_alarm(self):
+        other = ('Valid', 'Somebody Pty Ltd', 'Authenticode', 'r')
+        for what, f, sig in (('an unsigned library beside it', self.lib, ('NotSigned', '', '', '')),
+                             ("somebody else's library", self.lib, other), ('no answer about a library', self.lib, None),
+                             ('an unknown publisher', self.prog, other), ('a helper of an unknown publisher', self.helper, other),
+                             ('a changed file', self.prog, ('HashMismatch',) + self.GOOD[1:]),
+                             ('withdrawal not looked up', self.prog, self.GOOD[:3] + ('',)),
+                             ('not known how it was checked', self.prog, self.GOOD[:3] + (None,)),
+                             ("Microsoft's name only", self.lib, ('Valid', 'Microsoft Corporation', 'Authenticode', 'r')),
+                             ("a program of Microsoft's", self.prog, ('Valid', 'Microsoft Corporation', 'Authenticode', 'rm'))):
+            with mock.patch.dict(self.signed, {f: sig}):
+                self.assertEqual(self.level(), 'high', what)
+        for f in (self.prog, self.helper):
+            with mock.patch.dict(self.rated, {f: 'medium'}):
+                self.assertEqual(self.level(), 'high', 'rated Suspicious')
+        with mock.patch.object(self, 'code', ['resources']):
+            self.assertEqual(self.level(), 'high', 'its code lies beside it')
+        with mock.patch.object(self, 'runtime', 'python', create=True):
+            self.assertEqual(self.level(), 'high', 'it runs what it is given')
+        with mock.patch.object(self.mon, 'CHAIN_FILES', 2, create=True):
+            self.assertEqual(self.level(), 'high', 'too much to look at')
+        os.remove(self.helper)
+        with mock.patch.dict(self.signed, {self.helper: None}):
+            self.assertEqual(self.level(), 'high', 'a part of it is gone')
+
+
 class ThroughTheMonitor(unittest.TestCase):
     def test_simulated_install_chain(self):
         import protect as P

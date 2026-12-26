@@ -7,7 +7,7 @@ Every analyser adds (points, reason) pairs; finalize() turns them into a 0-100 s
 Low / Medium / High / Critical level.
 """
 import os, re, io, sys, math, mmap, json, time, zlib, struct, bisect, shutil, hashlib, zipfile, bz2, lzma, tarfile
-import collections, itertools, ipaddress, subprocess, datetime, tempfile, threading, unicodedata, urllib.request, urllib.parse
+import collections, http.client, itertools, ipaddress, subprocess, datetime, tempfile, threading, unicodedata, urllib.request, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 import elevate as V
 import diskimage
@@ -515,11 +515,17 @@ def intel_status():
     return {'hashes': len(INTEL_HASHES), 'urls': len(INTEL_URLS), 'domains': len(INTEL_DOMAINS), 'c2': len(INTEL_C2),
             'updated': m.get('updated') or None,
             'checked': m.get('checked') or None, 'error': m.get('error') or '',
-            'feeds': {k: {'ok': str(v.get('ok') or ''), 'error': str(v.get('error') or '')}
+            'feeds': {k: {'ok': str(v.get('ok') or ''), 'error': str(v.get('error') or ''), 'part': v.get('part') is True}
                       for k, v in (m.get('feeds') or {}).items() if isinstance(v, dict)}}
 
 
-def _intel_rows(raw, kind, families=None):
+_URL_DAY = re.compile(r'"\d{1,20}","(\d{4}-\d\d-\d\d)[ T"]')          # id and "dateadded", the first two columns of URLhaus
+_URL_ON = re.compile(r'"https?://[^"]+","online"')
+
+
+def _intel_rows(raw, kind, families=None, links=None):
+    """The entries of a list. families gets the malware's name for a fingerprint; links gets, for a link, the day URLhaus
+    added it and whether it still worked."""
     if raw[:2] == b'PK':                                   # zipped export
         import zipfile, io
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -561,7 +567,9 @@ def _intel_rows(raw, kind, families=None):
             # in a line with quotes only a closed one counts: a line that was cut off would give another, shorter address
             m = re.search(r'"(https?://[^"]+)"' if '"' in line else r'(https?://[^\s,"]+)', line)
             if m and len(m.group(1)) < 2048:
-                out.add(m.group(1).strip().lower())
+                out.add(u := m.group(1).strip().lower())
+                if links is not None and (day := _URL_DAY.match(line)):
+                    links[u] = day.group(1), bool(_URL_ON.search(line))
     if lines and not out:                                  # a list with nothing new has only comment lines
         raise ValueError('the answer was not a threat list')
     return out
@@ -772,18 +780,34 @@ def scrub_secret(text, *secrets):
     return text
 
 
+class CutOff(ValueError):
+    """A download that ended early. data: what had come by then."""
+
+    def __init__(self, data):
+        super().__init__('the download was cut off')
+        self.data = data
+
+
+def _whole_lines(data):
+    """The complete lines of a list that was cut off, b'' for one that is of no use in parts (a zipped one)."""
+    return b'' if data[:2] == b'PK' else data[:data.rfind(b'\n') + 1]
+
+
 def _fetch(url, limit=120 * MB):
     # the abuse.ch list addresses carry the key, so a redirect is followed only on the same host
     req = urllib.request.Request(url, headers={'User-Agent': 'Ellis-scanner', 'Accept': 'text/csv, */*'})
     with _open_same_host(req, timeout=60) as resp:
-        data = resp.read(limit + 1)
+        try:
+            data = resp.read(limit + 1)
+        except http.client.IncompleteRead as ex:
+            raise CutOff(ex.partial[:limit]) from None
         head = getattr(resp, 'headers', None) or {}
     if len(data) > limit:
         raise ValueError('download larger than expected')
     # read(n) does not complain when the connection ends early. (A chunked answer does, and its length does not count.)
     size = str(head.get('Content-Length') or '')
     if size.isdecimal() and int(size) != len(data) and not head.get('Transfer-Encoding'):
-        raise ValueError('the download was cut off')
+        raise CutOff(data)
     return data
 
 
@@ -807,8 +831,8 @@ def intel_update(key, force=False):
             return dict(intel_status(), ok=True, skipped=True, added={})
         today = datetime.date.today().isoformat()
         now = datetime.datetime.now().isoformat(timespec='seconds')
-        added, errs = {}, []
-        fams = {}
+        added, errs, part = {}, [], []
+        fams, links = {}, {}
         feeds = d['meta'].setdefault('feeds', {})
         if not isinstance(feeds, dict):
             feeds = d['meta']['feeds'] = {}
@@ -820,11 +844,17 @@ def intel_update(key, force=False):
             if error:
                 f['error'] = error
             else:
-                f.update(ok=now, error='')
+                f.update(ok=now, error='', part=name in part)
         for kind, url, name in INTEL_FEEDS:
             try:
-                rows = _intel_rows(_fetch(url.format(key=urllib.parse.quote(key, safe=''))), kind,
-                                   fams if kind == 'sha256' else None)
+                try:
+                    raw = _fetch(url.format(key=urllib.parse.quote(key, safe='')))
+                except CutOff as ex:            # the newest entries come first: what did arrive is worth having
+                    raw = _whole_lines(ex.data)
+                    if not _intel_rows(raw, kind):
+                        raise
+                    part.append(name)
+                rows = _intel_rows(raw, kind, fams if kind == 'sha256' else None, links if kind == 'urls' else None)
             except urllib.error.HTTPError as ex:
                 errs.append(f'{name}: ' + ('the key was not accepted' if ex.code in (401, 403) else f'server said {ex.code}'))
                 feed(name, errs[-1][len(name) + 2:])
@@ -837,6 +867,10 @@ def intel_update(key, force=False):
             before = len(d[kind])
             for x in rows:
                 d[kind].setdefault(x, today)
+                if x in links and links[x][0] <= today:
+                    # Its real age, not the day this PC first heard of it. Otherwise a link that found no room comes back
+                    # as a new one with the next update, and another falls out for it.
+                    d[kind][x] = links[x][0]
             added[name] = len(d[kind]) - before
         last = float(d['meta'].get('threatfox_ts') or 0)
         try:
@@ -861,8 +895,8 @@ def intel_update(key, force=False):
         d['family'].update(fams)
         cutoff = {k: (datetime.date.today() - datetime.timedelta(days=n)).isoformat() for k, n in INTEL_KEEP_DAYS.items()}
         for k in ('sha256', 'urls', 'domains', 'c2'):
-            keep = sorted(((v, x) for x, v in d[k].items() if str(v) >= cutoff[k]), reverse=True)[:INTEL_MAX[k]]
-            d[k] = {x: v for v, x in keep}
+            keep = sorted(((x in links and links[x][1], v, x) for x, v in d[k].items() if str(v) >= cutoff[k]), reverse=True)
+            d[k] = {x: v for _, v, x in keep[:INTEL_MAX[k]]}        # (no room for all: links that still work first)
         live = set(d['sha256']) | set(d['domains']) | set(d['c2'])
         d['family'] = {x: f for x, f in d['family'].items() if x in live}
         d['meta'].update(checked=now, error='; '.join(errs))
@@ -888,7 +922,7 @@ def intel_update(key, force=False):
         _intel_apply(d)
         if not added:
             return dict(intel_status(), ok=False, error='; '.join(errs) or 'nothing downloaded')
-        return dict(intel_status(), ok=True, skipped=False, added=added, warnings=errs)
+        return dict(intel_status(), ok=True, skipped=False, added=added, warnings=errs, part=part)
     finally:
         _intel_lock.release()
 
@@ -1765,8 +1799,10 @@ def location_checks(r, path):
         add(r, 15, 'is in a Startup folder, so it runs every time you sign in')
     if not prog or not user_writable(pl):
         return
-    for seg in path.split('\\')[3:-1]:
-        if re.fullmatch(r'[A-Z]{12,}', seg) or re.fullmatch(r'\d{9,}', seg) or \
+    segs = path.split('\\')
+    for i, seg in enumerate(segs[3:-1], 3):
+        # (a number with further folders below it is a tool's work folder: malware lies in it, or right below)
+        if re.fullmatch(r'[A-Z]{12,}', seg) or re.fullmatch(r'\d{9,}', seg) and len(segs) - 2 - i <= 1 or \
                 (re.fullmatch(r'[A-Za-z0-9]{20,}', seg) and not re.search(r'[aeiouAEIOU]{1}[a-z]{2}', seg)):
             add(r, 12, f'sits in a randomly named folder ("{seg}"), a common malware hiding place')
             break

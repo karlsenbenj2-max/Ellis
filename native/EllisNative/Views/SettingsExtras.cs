@@ -440,7 +440,7 @@ public sealed partial class SettingsView
                 var fe = J.Str(fn, "error");
                 var okv = fn is JsonObject fo ? fo["ok"] : null;
                 bool okSet = okv is JsonValue ov && !(ov.TryGetValue(out bool ob) && !ob) && !(ov.TryGetValue(out string? os) && string.IsNullOrEmpty(os));
-                t.Inlines.Add(Colored(name + ": " + (fe != "" ? "failed (" + fe + ")" : okSet ? "OK " + DayTime(okv, false) : "not yet"), fe != "" ? "Critical" : "Ink3"));
+                t.Inlines.Add(Colored(name + ": " + (fe != "" ? "failed (" + fe + ")" : okSet ? (fn is JsonObject fp && fp["part"] is JsonValue pv && pv.TryGetValue(out bool part) && part ? "only a part came " : "OK ") + DayTime(okv, false) : "not yet"), fe != "" ? "Critical" : "Ink3"));
             }
         }
     }
