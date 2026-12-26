@@ -3779,6 +3779,8 @@ def hidden_code(r, text, ext, ctx=None):
 
 CARRIES = 'carries a program in its own text'
 CARRIES_HIDDEN = 'carries a program in its own text and hides it'
+IS_TEXT_OF = 'is a program written as text'
+NO_CERTIFICATE = 'says it is a certificate or a key, but holds something else'
 STARTS_CARRIED = 'starts the program it carries'
 _STARTS_IT = re.compile(
     r'start-process|invoke-item|invoke-expression|\b(?:saps|iex|ii)\b|\.start\(|\.shellexecute|\.run\b|\.exec\b|\bshell\(|\brun(?:wait)?\b[ ,(]|createprocess|'
@@ -3786,17 +3788,32 @@ _STARTS_IT = re.compile(
     r'virtualalloc|virtualprotect|createthread|&\s{0,3}["$(]|^[ \t@]*(?:start\b|call\s|["%a-z][^\r\n>|]{0,200}\.(?:exe|com|scr)\b)', re.M)
 
 
-def carried_files(r, data, name, texts, ctx, depth):
-    """Checks the files that a script carries in its own text (carried.py takes them out, nothing is run) like files in an archive."""
+def written_as_text(r, data, name, ctx, depth):
+    """A program can be saved as plain text, or as what looks like a certificate, which nothing starts and hardly anything reads.
+    One command of Windows makes the program of it again."""
+    import carried
+    head = bytes(data[:4 * KB])
+    if len(head) < 400 or b'\0' in head and head[:2] not in _UTF16_MARKS and not _unmarked_wide(head):
+        return
+    text = get_text(data, carried.TEXT, True)
+    parts = carried.like_data(text)
+    if parts:
+        carried_files(r, data, name, parts, ctx, depth, plain=True)
+        if carried.framed(text):
+            add(r, 20, NO_CERTIFICATE)
+
+
+def carried_files(r, data, name, texts, ctx, depth, plain=False):
+    """Checks the files that a script carries in its own text (carried.py takes them out, nothing is run) like files in an archive.
+    plain: texts are the parts of a file that is no script."""
     import carried
     import coderules as C
-    text = get_text(data, 24 * MB, True)
-    texts = texts or []
-    found = carried.files([text] + texts, ctx['deadline'])
+    texts = (texts or []) if plain else [get_text(data, 24 * MB, True)] + (texts or [])
+    found = carried.files(texts, ctx['deadline'])
     members, how = [], ''
     for way, kind, b in found if depth < MAX_NEST else ():
         if ctx_expired(ctx):
-            incomplete(r, 'not all of the files that this script carries were checked (time or size limit)')
+            incomplete(r, f'not all of the files that this {"text" if plain else "script"} carries were checked (time or size limit)')
             break
         ctx['budget'] -= len(b)
         kind = {'ole': 'msi'}.get(kind, kind)
@@ -3809,9 +3826,12 @@ def carried_files(r, data, name, texts, ctx, depth):
             how = max(how, way, key=lambda x: (bool(re.search('scrambled|backwards|swapped', x)), len(x)))
     if how:
         hidden = re.search('scrambled|backwards|swapped', how)
-        add(r, 35 if hidden else 15, f'{CARRIES_HIDDEN if hidden else CARRIES} ({how})')
+        if plain:
+            add(r, 35 if hidden else 20, f'{IS_TEXT_OF} ({how})')
+        else:
+            add(r, 35 if hidden else 15, f'{CARRIES_HIDDEN if hidden else CARRIES} ({how})')
         said = C.DOWNLOADS | {SCRIPT_RULES[0][1], SCRIPT_RULES[14][1], DOWNLOAD_AND_STARTS[1]}       # (the same in other words)
-        if not said & {x[1] for x in r['reasons']} and any(_STARTS_IT.search(x.lower()) for x in [text] + texts):
+        if not plain and not said & {x[1] for x in r['reasons']} and any(_STARTS_IT.search(x.lower()) for x in texts):
             add(r, 15, STARTS_CARRIED)
     if members:
         merge_members(r, members)
@@ -7730,6 +7750,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         t = get_text(data, 1 * MB)
         if rule_hit(CLICKFIX_RULE, t):    # ClickFix instructions saved as text
             add(r, 20, 'text tells you to paste a command into Win+R or a terminal (ClickFix scam)')
+    if kind == 'other' and ext not in DRESSED_EXT:
+        written_as_text(r, data, name, ctx, depth)
     if ext in LAUNCHER and kind not in ('pe', 'zip'):
         analyze_launcher_file(r, data, ext, ctx)
     if ext in HANDS_OVER and kind in ('other', 'web'):
@@ -8331,13 +8353,15 @@ def passed_over(name, path, quick):
 
 
 def starts_like_program(path):
-    """True when the file starts the way a Windows program or a shortcut does, whatever its name says. Reads 20 bytes."""
+    """True when the file starts the way a Windows program or a shortcut does, also one that is written as text, whatever its
+    name says. Reads 4 KB."""
+    import carried
     try:
         with open_shared(path) as f:
-            h = f.read(20)
+            h = f.read(4 * KB)
     except (OSError, ValueError):
         return False
-    return h[:2] == b'MZ' or h[:20] == LNK_MAGIC
+    return h[:2] == b'MZ' or h[:20] == LNK_MAGIC or carried.begins(h)
 
 
 LNK_MAGIC = b'L\x00\x00\x00\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00F'

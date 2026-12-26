@@ -62,6 +62,12 @@ False alarms fixed: a keyboard hook counts as recording only when something is w
 
 **Aegis** gives exactly the same scores in a third of the time. The reasons for a score are only worked out when it gives points.
 
+**Text files that are a program** (`carried.py`), whatever their name: base64, hex, numbers, or a hex dump as certutil, xxd, hexdump and PowerShell write one.
+
+- Written as text: 20 points (Medium). Also backwards or scrambled with a key: 35. The program inside is checked like a file in an archive.
+- A certificate or key that holds a program, an archive or something packed: 20 more.
+- A Full scan looks at the first 4 KB of every other file to find them. Large logs are only read closely where they look like data.
+
 **Setups made with NSIS and Inno Setup** are opened in memory (`setups.py`); nothing is run or written to disk. Before, only archives behind such a program were found.
 
 - The files inside are rated like files in an archive. Texts and data files are left out, unless a program or an archive hides under such a name.

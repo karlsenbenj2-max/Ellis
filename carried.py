@@ -34,6 +34,13 @@ _LIST = re.compile(r'(?<![\w.-])(?:' + _NUMBER + r'(?:[ \t]{0,3}[,;:|_][ \t]{0,3
 _PAIRS = re.compile(r'(?:(?:\\x|0x|%)?[0-9a-f]{2}[ \t,:-]{1,3}(?:\\?\r?\n[ \t]{0,40})?|\\x[0-9a-f]{2}){8,}+(?:(?:\\x|0x|%)?[0-9a-f]{2})?', re.I)
 _VALUES = re.compile(r'0x[0-9a-f]{1,2}|&h[0-9a-f]{1,2}|-?\d{1,3}', re.I)
 
+# A row of a hex dump: where it is, its bytes, and often the same bytes as letters
+_ROW = re.compile(r'^[ \t]{0,8}([0-9a-f]{4,16})[h:]?[ \t]{1,4}((?:[0-9a-f]{2}[ \t-]{0,3}){1,32})', re.I | re.M)
+_FRAME = re.compile(r'-----BEGIN [A-Z0-9 ]{1,40}-----\s{0,4}([A-Za-z0-9+/]{32})')
+_LETTERS = b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/='
+_DIGITS = b'0123456789abcdefABCDEFxXhH&,;:_|%\\- \t\r\n'
+SMALL, STEP = 1 << 16, 256                          # letters of a text that is read whole; how often a larger one is looked at
+
 
 def _is_program(b):
     at = struct.unpack_from('<I', b, 0x3c)[0] if len(b) >= 0x40 else 0
@@ -109,8 +116,8 @@ def _from_letters(s, how):
     try:
         if not re.search('[^0-9a-fA-F]', s[:400]):
             head = bytes.fromhex(s[:400 - 400 % 2])
-            if _worth(head) and len(s) % 2 == 0:
-                return _file(bytes.fromhex(s), how + 'hex')
+            if _worth(head):
+                return _file(bytes.fromhex(s[:len(s) // 2 * 2]), how + 'hex')
         s = s.rstrip('=')
         if _worth(base64.b64decode(s[:len(s[:4000]) // 4 * 4])) or len(s) > 45_000:             # (a disk image has its mark further on)
             s = s[:-1] if len(s) % 4 == 1 else s
@@ -160,6 +167,68 @@ def _swapped(text):
     return out if out != text else ''
 
 
+def _dumps(text):
+    """The bytes of the hex dumps in a text."""
+    rows, wide = [], 0
+
+    def whole():
+        try:
+            return bytes.fromhex(''.join(re.sub(r'[ \t-]', '', x)[:2 * wide] for x in rows)) if len(rows) >= 20 else b''
+        except ValueError:                              # (the last row is short, and took a letter from beside it)
+            return b''
+    for m in _ROW.finditer(text):
+        at = int(m[1], 16)
+        if at == 0:
+            yield whole()
+            rows, wide = [m[2]], 0
+        elif rows:
+            if len(rows) == 1 and 8 <= at <= 32:
+                wide = at
+            if at == len(rows) * wide:
+                rows.append(m[2])
+    yield whole()
+
+
+def _data(s):
+    """Are these 128 letters like those of a file written as text? (A hex dump has 16 other letters in a row of 77.)"""
+    return len(s) > 40 and (len(s.translate(None, _LETTERS)) <= 14 or len(s.translate(None, _DIGITS)) <= 36)
+
+
+def begins(head):
+    """Do the first 4 KB of a file look like a program, a shortcut or an archive that is written as text? A Full scan asks this
+    about every file whose name does not say that it can be harmful."""
+    if head[:2] in (b'\xff\xfe', b'\xfe\xff'):
+        head = head[:len(head) // 2 * 2].decode('utf-16', 'replace').encode('latin-1', 'replace')
+    elif head[1:2] == b'\0':
+        head = head[::2]
+    if b'\0' in head or sum(_data(head[i:i + 128]) for i in range(0, len(head), STEP)) < 3:
+        return False
+    text = head.decode('latin-1')
+    return framed(text) or bool(files([text]))
+
+
+def like_data(text):
+    """The parts of a text that can be a file written as letters or numbers. A large log or list has none, and that is known
+    after a look at every few hundredth letter: reading all of it as closely as a script takes a tenth of a second for each MB."""
+    if len(text) <= SMALL:
+        return [text]
+    b, out, first, last, hits = text[:TEXT].encode('latin-1', 'replace'), [], None, 0, 0
+    for i in range(0, len(b) + 3 * STEP, STEP):
+        s = b[i:i + 128]
+        if _data(s):
+            first, last, hits = i if first is None else first, i, hits + 1 if first is not None else 1
+        elif first is not None and i - last > STEP:
+            if hits >= 3 and hits * STEP >= (last - first + STEP) * 0.8:          # (lines with a date are like numbers now and then)
+                out.append(text[max(0, first - 2 * STEP):last + 3 * STEP])
+            first = None
+    return out
+
+
+def framed(text):
+    """Does the text say it is a certificate or a key, and hold a program, an archive or something packed?"""
+    return any(kind_of(b, False) or b.startswith(_PACKED[:3]) for b in (base64.b64decode(m[1]) for m in itertools.islice(_FRAME.finditer(text), 500)))
+
+
 def files(texts, until=None):
     """[(how it was hidden, kind, bytes)] of the files that these texts carry."""
     out, seen, room = [], set(), ROOM
@@ -181,6 +250,8 @@ def files(texts, until=None):
                 if len(s) >= 300:
                     f = _from_letters(s, how)
                     found(f or _from_letters(s[::-1].lstrip('='), how + 'backwards, '))
+        for b in _dumps(text):
+            found(b and _file(b, 'a hex dump'))
         for rx, hexed in ((_LIST, False), (_PAIRS, True)):
             for m in itertools.islice((m for m in rx.finditer(text) if m.end() - m.start() >= 400), 200):
                 if len(out) >= MOST or until and time.time() > until:

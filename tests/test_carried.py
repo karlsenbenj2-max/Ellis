@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
-"""Scripts that carry a program in their own text, and scripts that carry a picture, a table or a template. The program is the harmless
+"""Scripts and text files that carry a program in their own text, and those that carry a picture, a table or a template. The program is the harmless
 one of test_aegis: headers, one 'ret', and random bytes behind it. Everything stays in memory, nothing is written or run, and '~~'
 splits the telling words."""
 import base64
@@ -82,6 +82,32 @@ HIDDEN = {
 }
 
 
+def frame(x, what='CERTIFICATE'):
+    return f'-----BEGIN {what}-----\r\n' + '\r\n'.join(cut(b64(x), 64)) + f'\r\n-----END {what}-----\r\n'
+
+
+def dump(p, kind='certutil'):
+    """As certutil, xxd, hexdump and PowerShell write one."""
+    out = []
+    for i in range(0, len(p), 16):
+        x = p[i:i + 16]
+        letters = ''.join(chr(c) if 32 < c < 127 else '.' for c in x)
+        out.append({'certutil': f'{i:04x}\t{x[:8].hex(" ")}  {x[8:].hex(" ")}   {letters}', 'xxd': f'{i:08x}: {x.hex(" ", 2)}  {letters}',
+                    'hexdump': f'{i:08x}  {x[:8].hex(" ")}  {x[8:].hex(" ")}  |{letters}|', 'powershell': f'{i:016X} {x.hex(" ").upper()} {letters}'}[kind])
+    return '\r\n'.join(out)
+
+
+EVEN = P + bytes(-len(P) % 512)                             # programs end on a multiple of 512 bytes
+AS_TEXT = {
+    'base64': lambda p: b64(p),
+    'lines': lambda p: '\r\n'.join(cut(b64(p), 76)),
+    'with words before it': lambda p: 'Notes for the update\r\n\r\n' + b64(p),
+    'hex': lambda p: p.hex(),
+    'numbers': lambda p: ','.join(map(str, p)),
+    **{x: lambda p, x=x: dump(p, x) for x in ('certutil', 'xxd', 'hexdump', 'powershell')},
+}
+
+
 def texts(r):
     return [t for _, t, _ in r['reasons']]
 
@@ -126,6 +152,76 @@ class Programs(unittest.TestCase):
         self.assertNotIn(E.STARTS_CARRIED, texts(rate('a.py', 'd="' + b64(P) + '"')))
 
 
+class TextFiles(unittest.TestCase):
+    """Files that are no scripts: nothing starts them, but one command makes the program of them again."""
+    def test_a_program_as_text(self):
+        for kind, f in AS_TEXT.items():
+            for name in ('notes.txt', 'data.log', 'setup.dat', 'noending'):
+                with self.subTest(kind, name=name):
+                    self.assertEqual([x[2] for x in K.files([f(EVEN)])], [EVEN])
+                    r = rate(name, f(EVEN))
+                    self.assertTrue(any(t.startswith(E.IS_TEXT_OF + ' (') for t in texts(r)), why(r))
+                    self.assertEqual(r['level'], 'medium', why(r))
+                    self.assertEqual(len(r['members']), 1)
+
+    def test_other_letters(self):
+        for code in ('utf-16', 'utf-16-le', 'utf-8-sig'):
+            with self.subTest(code):
+                r = E.new_result('a.txt')
+                E.analyze_blob(r, 'a.txt', b64(EVEN).encode(code), E.new_ctx(), 0)
+                self.assertTrue(any(t.startswith(E.IS_TEXT_OF) for t in texts(r)), why(r))
+
+    def test_a_disguised_one(self):
+        for x in (b64(EVEN)[::-1], b64(xor(EVEN, b'example!')), b64(xor(gzip.compress(EVEN), b'\x21'))):
+            r = rate('a.txt', x)
+            self.assertTrue(any(t.startswith(E.IS_TEXT_OF) for t in texts(r)), why(r))
+            self.assertGreaterEqual(r['score'], 35, why(r))
+
+    def test_as_a_certificate(self):
+        for what in ('CERTIFICATE', 'RSA PRIVATE KEY'):
+            for name in ('a.crt', 'a.pem', 'a.cer', 'a.txt'):
+                with self.subTest(what, name=name):
+                    r = rate(name, frame(EVEN, what))
+                    self.assertIn(E.NO_CERTIFICATE, texts(r), why(r))
+                    self.assertGreaterEqual(r['score'], 40, why(r))
+        self.assertIn(E.NO_CERTIFICATE, texts(rate('a.crt', frame(gzip.compress(EVEN)))))
+
+    def test_in_a_large_file(self):
+        line = '2026-12-27 10:15:01.250 service started, 14 items, all of them in order\r\n'
+        text = line * 60_000 + frame(EVEN) + line * 60_000
+        r = rate('a.log', text)
+        self.assertIn(E.NO_CERTIFICATE, texts(r), why(r))
+        self.assertTrue(any(t.startswith(E.IS_TEXT_OF) for t in texts(r)), why(r))
+        parts = K.like_data(text)
+        self.assertEqual(len(parts), 1)
+        self.assertLess(len(parts[0]), 3 * len(EVEN))
+
+    def test_a_full_scan_finds_them(self):
+        d = _env.work_dir('as-text')
+        want = set()
+        for i, x in enumerate([f(EVEN).encode(c) for f in AS_TEXT.values() for c in ('utf-8', 'utf-16', 'utf-16-le')] + [frame(EVEN).encode(), b64(xor(EVEN, b'K')).encode(), b64(gzip.compress(EVEN)).encode()]):
+            with open(os.path.join(d, f'{i}.txt'), 'wb') as f:
+                f.write(x)
+            want.add(f'{i}.txt')
+        rnd = random.Random(6)
+        for i, x in enumerate((frame(b'\x30\x82\x05\x01' + rnd.randbytes(2000)), b64(rnd.randbytes(4000)), dump(rnd.randbytes(4000)), 'words and more words ' * 300, '1,2,3\n' * 900)):
+            with open(os.path.join(d, f'other{i}.txt'), 'w') as f:
+                f.write(x)
+        self.assertEqual({os.path.basename(p) for p in E.iter_files(d, only_interesting=E.BY_CONTENT)}, want)
+        self.assertEqual(list(E.iter_files(d, only_interesting=True)), [])
+
+    def test_real_certificates_and_other_texts(self):
+        rnd = random.Random(5)
+        der = b'\x30\x82\x05\x01' + rnd.randbytes(1277)
+        for kind, text in {'certificates': frame(der) * 40, 'key': frame(der, 'PRIVATE KEY'), 'message': frame(b'\x85\x01\x0c' + rnd.randbytes(4000), 'PGP MESSAGE'),
+                           'picture': b64(b'\x89PNG\r\n\x1a\n' + rnd.randbytes(9000)), 'checksums': '\n'.join(rnd.randbytes(32).hex() + f'  file{i}' for i in range(3000)),
+                           'dump of a picture': dump(b'\x89PNG\r\n\x1a\n' + rnd.randbytes(9000)), 'dump of the start of a program': dump(P[:64]),
+                           'table': '\n'.join(','.join(str(rnd.randrange(300)) for _ in range(20)) for _ in range(9000))}.items():
+            with self.subTest(kind):
+                r = rate('a.txt', text)
+                self.assertEqual((r['score'], r['level']), (0, 'low'), why(r))
+
+
 class Ordinary(unittest.TestCase):
     def test_other_data(self):
         rnd = random.Random(2)
@@ -153,6 +249,21 @@ class Limits(unittest.TestCase):
                 t = time.perf_counter()
                 K.files([text])
                 self.assertLess(time.perf_counter() - t, 5)
+
+    def test_no_text_can_hold_it_up(self):
+        for piece in ('0000 4d ', '0000\t4d 5a 90 00\n', '00000000: 4d5a 9000\n00000010: 4d5a\n', '-----BEGIN CERTIFICATE-----\n' + 'A' * 32, '-----BEGIN ', '0' * 16 + ' ', '\n        '):
+            with self.subTest(piece[:20]):
+                text = piece * (2_000_000 // len(piece))
+                t = time.perf_counter()
+                K.files(K.like_data(text))
+                K.framed(text)
+                self.assertLess(time.perf_counter() - t, 5)
+
+    def test_a_large_log_costs_little(self):
+        text = '2026-12-27 10:15:01.250 service started, 14 items, all of them in order\r\n' * 200_000
+        t = time.perf_counter()
+        self.assertEqual(K.like_data(text), [])
+        self.assertLess(time.perf_counter() - t, 1)
 
     def test_a_bomb(self):
         """Little text, a lot of bytes: no more than the size of one file is unpacked."""
