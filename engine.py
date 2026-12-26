@@ -2679,6 +2679,21 @@ def own_text(path, data, sha256):
     return OWN_TEXT.get(rel) == hashlib.sha256(data).hexdigest()
 
 
+# Files that name a large maker and carry no signature, but were compared byte for byte with the copy in the maker's or the
+# project's own place. Only exactly these files are meant, and only that one doubt is dropped: threat lists, Defender and
+# every other rule count as always. {size: (SHA-256, what it is)}
+KNOWN_FILES = {
+    # beside github.com/electron/windows-installer (vendor folder, 5.4.0), and so in many projects made with Electron
+    1664000: ('61704f7dbe233980992f2a00ef9baacf64a8b157d688a4a4be6b7a2eaea02828', 'NuGet 2.8.3, as it comes with electron-winstaller'),
+}
+
+
+def known_file(data, size):
+    """What this file is, if it is one of KNOWN_FILES. Worked out from what was read just now."""
+    sha, what = KNOWN_FILES.get(size, ('', ''))
+    return what if sha and hashlib.sha256(data).hexdigest() == sha else ''
+
+
 def aegis_check(r, data, size, path=None):
     """Aegis, the offline learned check (aegis.py): soft points only, so a valid signature discounts them and they
     never outweigh or replace hard evidence. Nothing leaves the PC."""
@@ -7826,6 +7841,9 @@ def analyze_file(path, ctx=None):
                                                          'used on it, because it contains them')
                     else:
                         analyze_blob(r, os.path.basename(path), m, ctx, 0, path=path, size=size, kind=kind)
+                        known = known_file(m, size)
+                        if known:
+                            r['details']['known file'] = known
                 finally:
                     if not isinstance(m, bytes):
                         m.close()
@@ -8019,6 +8037,8 @@ def apply_signature(r, st, cn, typ='', flags=None):
         add(r, 45, 'its digital signature is broken - the file was changed after it was signed', True)
     elif st in ('NotTrusted', 'UnknownError') and prog:
         add(r, 15, 'signed with a certificate Windows does not trust (self-made, expired or revoked)')
+    elif st == 'NotSigned' and r['details'].get('known file'):
+        return
     elif st == 'NotSigned' and prog:
         add(r, 5, 'not digitally signed')
         if r['downloaded']:

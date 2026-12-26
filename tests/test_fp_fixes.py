@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Riza Karlsen
 """False alarms found on real installs, each kept fixed: the rule still fires on what it is for, and no longer on the
 ordinary file that tripped it. Fixtures are harmless bytes and text built here; nothing is run."""
+import hashlib
 import io
 import os
 import struct
@@ -341,6 +342,51 @@ class ManyFilesInAMod(unittest.TestCase):
             z.writestr('META-INF/jars/lib.jar', b'PK\x05\x06' + bytes(18))
             z.writestr('run.bat', b'echo hello')
         return b.getvalue()
+
+
+class KnownFiles(unittest.TestCase):
+    """nuget.exe of 2014, which comes with electron-winstaller, names Microsoft and is not signed (2026-12-26)."""
+
+    def setUp(self):
+        self.data = pe(['GetMessageW'], dll=False) + b'the known one'
+        table = {len(self.data): (hashlib.sha256(self.data).hexdigest(), 'a known tool')}
+        self.real = getattr(E, 'KNOWN_FILES', None)
+        p = mock.patch.object(E, 'KNOWN_FILES', table, create=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def rate(self, data, st='NotSigned'):
+        p = os.path.join(_env.work_dir('known'), 'tool.exe')
+        with open(p, 'wb') as f:
+            f.write(data)
+        r = E.analyze_file(p, E.new_ctx())
+        r['company'] = 'Microsoft Corporation'
+        E.apply_signature(r, st, '')
+        E.finalize(r)
+        return r, [t for _, t, _ in r['reasons'] if 'signed' in t or 'signature' in t]
+
+    def test_only_exactly_this_file(self):
+        r, why = self.rate(self.data)
+        self.assertEqual(why, [])
+        self.assertLess(r['score'], 20)
+        self.assertEqual(r['details']['known file'], 'a known tool')
+        for other in (self.data[:-1] + b'X', self.data + b'.', self.data[:-1]):
+            r, why = self.rate(other)
+            self.assertTrue(any('claims to be made by' in t for t in why), why)
+            self.assertIn('not digitally signed', why)
+            self.assertNotIn('known file', r['details'])
+
+    def test_everything_else_still_counts(self):
+        r, why = self.rate(self.data, 'HashMismatch')
+        self.assertTrue(any('signature is broken' in t for t in why), why)
+        with mock.patch.object(E, 'INTEL_HASHES', {hashlib.sha256(self.data).hexdigest()}):
+            r, _ = self.rate(self.data)
+        self.assertEqual(r['level'], 'critical')
+
+    def test_the_table(self):
+        for size, (sha, what) in self.real.items():
+            self.assertRegex(sha, r'\A[0-9a-f]{64}\Z')
+            self.assertTrue(size > 0 and what)
 
 
 class LocalStateWords(unittest.TestCase):

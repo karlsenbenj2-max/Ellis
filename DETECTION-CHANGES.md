@@ -56,6 +56,8 @@ False alarms fixed: a keyboard hook counts as recording only when something is w
 
 **Local State.** This file of a browser holds the key to its passwords, and also the list of its profiles. A script that reads only the profile used last, and mentions neither the key nor saved logins, cookies or wallets, no longer counts as one that reads passwords. The same goes for a sentence that starts with these two words.
 
+**One known file.** `nuget.exe` 2.8.3 as it comes with `electron-winstaller` (SHA-256 `61704f7dbe233980992f2a00ef9baacf64a8b157d688a4a4be6b7a2eaea02828`) names Microsoft and is not signed, so it was rated Medium 30. These two points no longer count for exactly this file, which was compared with the copy in the project's own repository. Threat lists, Defender and all other rules still count.
+
 **.NET programs in one file.** Up to 2,000 of the files packed in such a program are checked, not 300. Of Proton Drive's 669, 369 were left out. The time limit for one file still holds, and Ellis says so when files were left out.
 
 **Aegis** gives exactly the same scores in a third of the time. The reasons for a score are only worked out when it gives points.

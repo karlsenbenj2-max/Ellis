@@ -18,6 +18,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fewer false alarms about files that well-known programs bring along.** FFmpeg, the shader compiler of Electron apps, CUDA libraries that come with PyTorch, .NET's own `comhost.dll`, the Java that Minecraft uses and large Minecraft mods were rated Medium without a good reason.
 - **VBScript files are read more closely.** Ellis now follows a command that a script first puts into a variable, and one with quotes inside it.
 - **Tools that only ask which Chrome profile was used last are no longer flagged,** such as Playwright.
+- **The old `nuget.exe` that comes with many Electron projects is no longer flagged.** This goes only for exactly that file.
 - **All files in a .NET program that is one single file are checked,** up to 2,000. Before, Ellis stopped after 300, so it left out more than half of Proton Drive. Each of them is checked in about two thirds of the time.
 - **Saved install guides are no longer flagged.** A page that only shows a command, such as the install guide of a developer tool, was rated Medium or even High. A browser cannot run what it shows.
 - **Large JavaScript files are checked faster,** in about 40% less time.
