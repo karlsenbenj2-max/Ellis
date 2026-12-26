@@ -187,10 +187,15 @@ class Techniques(unittest.TestCase):
                 self.assertIsNone(C.rate(plain(text)))
 
     def test_less_than_high_for_what_can_be_harmless(self):
-        for text in ('while ($true) { if ($k::GetAsyncKey~~State(27)) { break }; [Mouse]::Click() }',
+        for text in ('while ($true) { if ($k::GetAsyncKey~~State($key)) { break }; [Mouse]::Click() }',
                      '$c = Get-Cred~~ential; $h = $c.GetNetworkCredential().Pass~~word; Invoke-RestMethod https://router.example/login -Method Po~~st -Body $h'):
             with self.subTest(text):
                 self.assertEqual(C.rate(plain(text))[0], 'medium')
+
+    def test_a_key_to_stop_with(self):
+        for key in ('27', '0x1B', '[Windows.Forms.Keys]::Escape'):
+            with self.subTest(key):
+                self.assertIsNone(C.rate(plain('while ($true) { if ($k::GetAsyncKey~~State(' + key + ')) { break }; [Mouse]::Click() }')))
 
     def test_one_act_counts_once(self):
         level, why = C.rate(plain('i~~wr https://h.invalid/rg.zip -OutFile $env:TEMP\\rg.zip; Expand-Archive $env:TEMP\\rg.zip $env:TEMP\\rg; & $env:TEMP\\rg\\rg.exe foo'))

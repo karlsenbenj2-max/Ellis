@@ -92,6 +92,8 @@ BAD = {
         "$note = 'Your network has been enc~~rypted. To recover contact us at x.on~~ion'",
     'overwrites free space, wipes or locks a disk':
         'cip~~her /w:C:\\',
+    'copies the memory of other programs':
+        '$p = Get-Pro~~cess -Id $id; $api::MiniDumpWrite~~Dump($p.Handle, $p.Id, $f.SafeFileHandle, 2, 0, 0, 0)',
     'records the keyboard':
         'for ($c = 8; $c -le 190; $c++) { if ($api::GetAsyncKey~~State($c) -eq -32767) { $buf += [char]$c } }',
     'takes pictures of the screen and sends them':

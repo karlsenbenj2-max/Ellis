@@ -171,6 +171,9 @@ ENDLESS = (
     R(r'\bwhile\s{0,3}\(?\s{0,3}(?:true|1)\s{0,3}\)?\s{0,3}:[ \t]{0,5}' + _PY_START),
     R(r'\bwhile\s{0,3}\(?\s{0,3}(?:true|1)\s{0,3}\)?\s{0,3}:[ \t]{0,5}\r?\n([ \t]{1,40})' + _PY_START + r'(?:\n\1' + _PY_START + r'){0,8}(?!\n\1\S)'),
 )
+# Where somebody who records keys puts them
+KEEPS = (r'append~~all|writeall~~|streamwr~~iter|filestr~~eam|\.write(?:line|async)?\(|\.append\(|\.send\(|smtpcl~~ient|upload~~(?:file|data|string|values)|post~~async|'
+         r'add-cont~~ent|set-cont~~ent|out-f~~ile|tounic~~ode|\+=\s{0,3}\(?\(?(?:keys|char)\)')
 # (points, reason, pattern as in engine.SCRIPT_RULES). A reason can stand here twice, the one with more points first.
 RULES = [
     (45, 'switches off parts of Microsoft Defender, or tells it to skip files', (
@@ -219,9 +222,11 @@ RULES = [
         R(r'\bmimi~~katz\b|\bsekur~~lsa\b|\blsa~~dump\b|\bntds~~\.dit\b|globalroot[^\n]{0,80}\\config\\(?:s~~am|sec~~urity)\b'),
         R(r'\bproc~~dump(?:64)?(?:\.exe)?["\']?\s[^\n]{0,80}\bls~~ass\b'), N(r'\bntds~~util\b', LINE, r'\bifm\b'),
         N(r'\breg(?:\.exe)?["\']?\s+save\s', LINE, r'(?:hklm|hkey_local_machine)\\(?:s~~am|sec~~urity)\b', first=1),
-        N(r'com~~svcs(?:\.dll)?', LINE, r'mini~~dump|#24\b|#\+?0*24\b'), R(r'minidumpwrite~~dump'),
+        N(r'com~~svcs(?:\.dll)?', LINE, r'mini~~dump|#24\b|#\+?0*24\b'), both(r'minidumpwrite~~dump', r'\bls~~ass\b|\bls~~a\b'),
         N(r'netsh', L, r'wlan\s+show\s+pro~~file', L, r'key\s*=\s*cl~~ear'),
         N(COPIES, L, r'\\microsoft\\(?:prot~~ect|creden~~tials|va~~ult)\b', first=1))),
+    # (a program that writes down its own memory when it crashes has no other program to name)
+    (25, 'copies the memory of other programs', both(r'minidumpwrite~~dump', r'getprocess(?:es)?by|get-pro~~cess\b|\bopenprocess\b')),
     (25, 'copies browser cookies or game logins', (
         N(COPIES + r'|robocopy|\bfile\]::open', L, r'network\\cook~~ies|\\config\\login~~users\.vdf|tele~~gram desktop\\tda~~ta|cook~~ies\.sqlite', first=1),)),
     (25, 'opens your own browser profile to other programs (debugging port)', near(300, r'--remote-debugging-~~p(?:ort|ipe)\b', r'\\user data\b')),
@@ -286,8 +291,10 @@ RULES = [
         Line(r'get-(?:partition|disk|volume)\s*\|', r'format-vol~~ume|clear-di~~sk', but=r'partitionstyle\s+-eq\s+["\']?raw\b'))),
     (45, 'records the keyboard', near(600, r'getasynckey~~state', KEYS + r'|add-content|appendall') + (
         N(r'getasynckey~~state\(\s*\$', (200, 'any'), r'-32767|0x8001'),
-        N(r'setwindows~~hookex', ALL, r'key~~board_ll|\b13\b'), N(r'key~~board_ll', ALL, r'setwindows~~hookex'))),
-    (25, 'records the keyboard', R(r'getasynckey~~state')),
+        # (a hook that writes nothing down and sends nothing blocks or changes keys)
+        Every(r'setwindows~~hookex', r'key~~board_ll|\b13\b', KEEPS))),
+    # (a key asked for by its number or its name is a hot key)
+    (25, 'records the keyboard', (both(r'getasynckey~~state', KEEPS), R(r'getasynckey~~state\(\s{0,5}(?:\(\w{1,20}\)\s{0,3})?(?!vk_)(?:\$|[a-z_])\w{0,40}\s{0,5}\)'))),
     (25, 'takes pictures of the screen and sends them', both(r'copyfrom~~screen', SEND)),
     (25, 'takes pictures of the screen in a loop', Every(SHOTS, PAUSE)),
     (25, 'opens the camera or the microphone', (R(r'capcreatecapture~~window'), N(r'mcisend~~string', ALL, r'\brecord\b'))),
@@ -514,6 +521,60 @@ CODE_RULES = [
     (45, 'loads a hidden program into memory', N(r'\bassembly\.lo~~ad\(', (300, 'any'), r'frombase64~~string|downloadda~~ta|gzipst~~ream|deflatest~~ream')),
 ]
 
+# C# that a script compiles while it runs (Add-Type) and what comes with it. RULES above see the calls of Windows that stand in both
+# languages; these are for the names that only C# has, or that PowerShell writes in another way.
+CS_CODE = re.compile(_c(r'\bdll~~import\b|\badd-~~type\b|csharpcode~~provider|\busing system\b'))
+CS_FETCH = r'\.download~~(?:file|data|string)(?:async|taskasync)?\(|\.getbytearray~~async\('
+CS_START = r'\bprocess\.st~~art\(|\bprocessstart~~info\b'
+CS_RULES = CODE_RULES + [
+    (45, 'puts machine code into memory and starts it', (
+        Every(r'\bvirtual~~(?:alloc|protect)(?:ex)?\b', r'getdelegateforfunction~~pointer|\benum\w{1,30}\('),
+        Every(r'\b(?:nt|zw)(?:allocatevirtual~~memory|mapviewof~~section|createsec~~tion|protectvirtual~~memory)\b',
+              r'\b(?:(?:nt|zw)(?:createthr~~eadex|queueapc~~thread|writevirtual~~memory)|rtlcreateuser~~thread)\b'))),
+    (45, 'loads a hidden program into memory', N(
+        CS_FETCH + r'|frombase64~~string\(|gzipst~~ream|deflatest~~ream|createdecr~~yptor\(', (600, 'any'), r'\bassembly\.lo~~ad\(\s{0,5}(?![\s"$@])', first=1)),
+    (45, 'takes commands over the network (remote shell)', Every(
+        r'\btcpcl~~ient\b|\btcplist~~ener\b|\bnew\s{1,5}(?:system\.net\.sockets\.)?soc~~ket\(|clientweb~~socket|named~~pipe(?:client|server)stream', r'redirectstandard~~input\s{0,3}=\s{0,3}true')),
+    (45, 'reads the passwords saved in your browser', Every(r'\blogin~~ data\b|\bos_cr~~ypt\b|\\cook~~ies\b', r'protected~~data\.unpro~~tect\(|\bcryptunprotect~~data\b')),
+    (25, 'downloads a file and opens it', N(CS_FETCH, (400, 'any'), r'\.(?:exe|dll|scr|bat|cmd|ps1|vbs|js|hta|msi)\b', (600, 'any'), CS_START)),
+    (25, 'watches the clipboard for wallet addresses', Every(
+        r'clipboard\.gette~~xt\(|\bgetclipboard~~data\b', r'bc1|\[13\]\[|0x\)?\[a-f', r'clipboard\.sette~~xt\(|clipboard\.setdata~~object\(|\bsetclipboard~~data\b')),
+    # (the first disk, which Windows starts from. To read it is what every tool for the health of disks does)
+    (45, 'overwrites the start of the disk', Every(r'\\physical~~drive0\b', r'\bwrite~~file\(\s{0,5}\w{1,40}\s{0,5},')),
+    (25, 'can overwrite a whole disk', Every(r'\\physical~~drive', r'\bwrite~~file\(\s{0,5}\w{1,40}\s{0,5},')),
+    (25, 'makes Windows crash on purpose', R(r'\b(?:nt|zw)raisehard~~error\b|\brtlsetprocessis~~critical\b')),
+    (25, 'takes over the rights of a part of Windows', Every(
+        r'\bduplicatetok~~en(?:ex)?\b', r'\bcreateprocess(?:withtok~~en|asus~~er)\w?\b|\bimpersonatelogged~~onuser\b|\bsetthread~~token\b', r'\b(?:winlo~~gon|ls~~ass|trusted~~installer|serv~~ices)\b')),
+]
+_CS_RUN = re.compile(r'\bprocess\.start\(\s{0,5}(?:new\s{1,5}(?:[\w.]{1,40}\.)?processstartinfo\()?|\bnew\s{1,5}(?:[\w.]{1,40}\.)?processstartinfo\(')
+_CS_FILE = re.compile(r'\bfilename\s{0,5}=\s{0,5}(?=")')
+_CS_ARGS = re.compile(r'\barguments\s{0,5}=\s{0,5}(?=")')
+
+
+def csharp_signs(text):
+    """[(points, reason)] of CS_RULES in a script, and of the commands that its C# code starts."""
+    text = text.lower()
+    if not CS_CODE.search(text):
+        return []
+    text = text.replace('@"', '"')
+    out = {}
+    commands = []
+    for x in dict.fromkeys((text, E.unbuild_strings(text))):
+        for pts, why in table_signs(x, CS_RULES):
+            out[why] = max(pts, out.get(why, 0))
+        commands += [_said_at(x, m.end()) for m in itertools.islice(_CS_RUN.finditer(x), 200)]
+        args = [(m.start(), m.end()) for m in itertools.islice(_CS_ARGS.finditer(x), 200)]
+        for m in itertools.islice(_CS_FILE.finditer(x), 200):
+            after = next((end for start, end in args if m.end() < start < m.end() + 600), 0)
+            commands.append(_said_at(x, m.end()) + (' ' + _said_at(x, after) if after else ''))
+    commands = '\n'.join(x for x in dict.fromkeys(commands) if len(x) > 8)[:WINDOW]
+    if commands:
+        own = E.new_result('')
+        E.analyze_script_text(own, commands)
+        for pts, why in _end(_signing(commands)) + [x[:2] for x in own['reasons'] if x[1] in SINGLE]:
+            out[why] = max(pts, out.get(why, 0))
+    return [(pts, why) for why, pts in out.items()]
+
 
 def _unquoted(x):
     """What a string in a program says."""
@@ -582,8 +643,10 @@ def code_in(name, text):
 
 
 def signs(text):
-    """[(points, reason)] of RULES in a text: as it is written, and as the shell reads it."""
-    return _end(_signing(text))
+    """[(points, reason)] of RULES in a text: as it is written, and as the shell reads it. C# in it is read with rules of its own."""
+    out = _end(_signing(text))
+    more = csharp_signs(text)
+    return list(out) + [x for x in more if x[1] not in {y[1] for y in out}] if more else out
 
 
 def add_signs(r, *texts):

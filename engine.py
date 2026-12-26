@@ -3722,7 +3722,7 @@ def handed_commands(r, data, name, ctx=None):
             hidden_code(r, x, 'ps1', ctx)
         hidden_code(r, '\n'.join(found), 'ps1', ctx)
     code = C.code_in(name, text)
-    for pts, why in C.table_signs(code, C.CODE_RULES) if code else ():
+    for pts, why in C.table_signs(code, C.CS_RULES) if code else ():
         add(r, pts, why)
 
 
