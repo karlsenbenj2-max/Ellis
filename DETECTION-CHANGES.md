@@ -80,6 +80,7 @@ False alarms fixed: a keyboard hook counts as recording only when something is w
 - New reason: "runs a program of its own in place of Inno Setup's" (25). The starter of Inno Setup unpacks a program and runs it; the genuine one contains its own version mark.
 - Not opened, and said so without points: setups with a password, NSIS setups packed with its own bzip2 or made with the variant for packages over 2 GB, and Inno Setup files that lie beside the program.
 - A setup that carries a signature gets 20 seconds at most, others the time any file gets.
+- NSIS setups packed with its own form of bzip2, the ones made with NSISBI (for packages over 2 GB), and Inno Setup files that lie beside the program (`setup-1.bin`) are read as well.
 
 **Endless starts.** "Starts itself again and again until the PC stops responding" knew two spellings, both in batch files of several lines. It now covers loops without end that do nothing but start programs without waiting for them, in batch files, PowerShell, VBScript, JavaScript and Python. Loops that wait, ask or decide are left alone, as watchdogs and menus are written that way. False alarm fixed: a batch file that starts itself once more and then jumps to its end. Commands of services, start-up entries, tasks and the Run box for PowerShell and `cmd` are now rated with the rules for running code, too.
 

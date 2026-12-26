@@ -6371,6 +6371,17 @@ def setup_package(r, data, lo, hi, ctx, depth):
             finalize(sub)
         subs.append(sub)
 
+    opened = []
+
+    def beside(n):
+        """setup-1.bin and so on, next to setup.exe on the disk. (In an archive they are files of their own, and packed.)"""
+        p = f'{os.path.splitext(r["path"])[0]}-{n}.bin'
+        if depth or not os.path.isfile(r['path']) or not os.path.isfile(p) or _not_here(getattr(os.stat(p), 'st_file_attributes', 0)):
+            return None
+        with open_shared(p) as f:
+            opened.append(file_content(f))
+        return opened[-1]
+
     all_time, signed = ctx['deadline'], False
     try:
         e = struct.unpack_from('<I', data, 0x3c)[0] + 24
@@ -6382,7 +6393,7 @@ def setup_package(r, data, lo, hi, ctx, depth):
     late = 'not every file in this setup was checked (time or size limit)'
     try:
         stop = lambda: ctx_expired(ctx)                         # noqa: E731
-        s = setups.Nsis(data, at, stop) if at >= 0 else setups.Inno(data, inno, stop)
+        s = setups.Nsis(data, at, stop) if at >= 0 else setups.Inno(data, inno, stop, beside)
         script = setup_script(r, s.script, ctx)
         if script:
             subs.append(script)
@@ -6397,7 +6408,7 @@ def setup_package(r, data, lo, hi, ctx, depth):
                 subs[n:] = [x for x in subs[n:] if x['score'] >= 45 or x['known_malware'] or not own]
                 if not own:
                     add(r, 25, NOT_INNOS)
-            if not s.base:
+            if not s.base and not s.apart:
                 incomplete(r, 'the files of this setup lie in other files beside it, so they were not checked here')
         for name, blob, size in s.files():
             if ctx_expired(ctx):
@@ -6414,6 +6425,9 @@ def setup_package(r, data, lo, hi, ctx, depth):
         return subs, []
     finally:
         ctx['deadline'] = all_time
+        for m in opened:
+            if not isinstance(m, bytes):
+                m.close()
     return subs, [(at, s.end) if at >= 0 else (s.start, s.end)]
 
 

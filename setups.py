@@ -99,6 +99,152 @@ class Stream:
             n -= len(b)
 
 
+class _Bzip2(Stream):
+    """The bzip2 of NSIS: without the marks, checksums and block sizes of the usual one, so Python's own cannot read it. About a
+    second for each MB that comes out."""
+    BLOCK = 900_000
+
+    def __init__(self, stop, data, lo, hi):
+        super().__init__(stop, None, data, lo, hi)
+        self.bit, self.last, self.out, self.over = lo * 8, hi * 8, memoryview(b''), False
+
+    def some(self, n):
+        while not len(self.out) and not self.over:
+            if self.stop():
+                raise Late('the time is up')
+            self.out = memoryview(self._block())
+        b, self.out = bytes(self.out[:n]), self.out[n:]
+        return b
+
+    def _take(self, n):
+        at = self.bit >> 3
+        v = int.from_bytes(bytes(self.data[at:min(at + 8, self.hi)]).ljust(8, b'\0'), 'big') >> 64 - (self.bit & 7) - n & (1 << n) - 1
+        self.bit += n
+        if self.bit > self.last:
+            raise Bad('cut off')
+        return v
+
+    def _codes(self, count):
+        """A table that gives (letter << 5 | bits it takes) for the next bits, and how many bits that are."""
+        take, size, sizes = self._take, self._take(5), []
+        for _ in range(count):
+            while True:
+                if not 1 <= size <= 20:
+                    raise Bad('damaged')
+                if not take(1):
+                    break
+                size += -1 if take(1) else 1
+            sizes.append(size)
+        wide, table = max(sizes), []
+        for n in range(min(sizes), wide + 1):
+            for x, size in enumerate(sizes):
+                if size == n:
+                    table += [x << 5 | n] * (1 << wide - n)
+                    if len(table) > 1 << wide:
+                        raise Bad('damaged')
+        return table + [0] * ((1 << wide) - len(table)), wide
+
+    def _block(self):
+        take = self._take
+        mark = take(8)
+        if mark == 0x17:
+            self.over = True
+            return b''
+        if mark != 0x31:
+            raise Bad('damaged')
+        start, rows = take(24), take(16)
+        front = []                                              # the letters that occur, the last one used in front
+        for k in range(16):
+            if rows >> 15 - k & 1:
+                row = take(16)
+                front += [k * 16 + j for j in range(16) if row >> 15 - j & 1]
+        groups, count = take(3), take(15)
+        if not front or not 2 <= groups <= 6 or not count:
+            raise Bad('damaged')
+        order, chosen = list(range(groups)), []
+        for _ in range(count):
+            k = 0
+            while take(1):
+                k += 1
+                if k >= groups:
+                    raise Bad('damaged')
+            order.insert(0, order.pop(k))
+            chosen.append(order[0])
+        end = len(front) + 1
+        tables = [self._codes(end + 1) for _ in range(groups)]
+        got, run, step, data, bit = bytearray(), 0, 1, self.data, self.bit
+        for g in chosen:                                        # 50 letters with each table, 20 bits each at most
+            table, wide = tables[g]
+            at, mask = bit >> 3, (1 << wide) - 1
+            bits = int.from_bytes(bytes(data[at:min(at + 136, self.hi)]).ljust(136, b'\0'), 'big')
+            left = first = 1088 - (bit & 7)
+            for _ in range(50):
+                x = table[bits >> left - wide & mask]
+                left -= x & 31
+                if not x:
+                    raise Bad('damaged')
+                x >>= 5
+                if x < 2:                                       # how often the letter in front comes again
+                    run += step << x
+                    step <<= 1
+                    if run > self.BLOCK:
+                        raise Bad('damaged')
+                    continue
+                if run:
+                    got += bytes((front[0],)) * run
+                    run, step = 0, 1
+                if x == end:
+                    break
+                c = front.pop(x - 1)
+                front.insert(0, c)
+                got.append(c)
+            bit += first - left
+            if bit > self.last:
+                raise Bad('cut off')
+            if x == end:
+                break
+            if len(got) > self.BLOCK:
+                raise Bad('damaged')
+        else:
+            raise Bad('damaged')
+        self.bit, n = bit, len(got)
+        if start >= n or n > self.BLOCK:
+            raise Bad('damaged')
+        nexts = sorted(range(n), key=got.__getitem__)           # undoes the sorting of the block
+        out, p = bytearray(n), nexts[start]
+        for i in range(n):
+            out[i] = got[p]
+            p = nexts[p]
+        return _FOUR.sub(lambda m: m[1] * (4 + m[2][0]), bytes(out))
+
+
+class _Pieces(Stream):
+    """How NSISBI packs: piece after piece, each by itself and with its size in three bytes before it, up to a size of 0."""
+
+    def __init__(self, stop, make, data, lo, hi):
+        super().__init__(stop, None, data, lo, hi)
+        self.make, self.piece = make, None
+
+    def some(self, n):
+        while True:
+            b = self.piece.some(n) if self.piece else b''
+            if b:
+                return b
+            size = int.from_bytes(bytes(self.data[self.at:min(self.at + 3, self.hi)]), 'little')
+            if not size:
+                self.piece = None
+                return b''
+            if self.stop():
+                raise Late('the time is up')
+            lo, self.at = self.at + 3, self.at + 3 + size
+            if self.at > self.hi:
+                raise Bad('cut off')
+            self.piece = self.make(lo, self.at)
+
+
+_FOUR = re.compile(rb'(.)\1\1\1(.)', re.S)                       # four of the same, and how many more
+
+
 # ---- NSIS ------------------------------------------------------------------------------------------------------------
 NSIS_MARK = b'\xef\xbe\xad\xdeNullsoftInst'
 _VARS = [str(n) for n in range(10)] + ['R%d' % n for n in range(10)] + [
@@ -131,29 +277,32 @@ class Nsis:
     def __init__(self, data, at, stop=lambda: False):
         self.data, self.stop, self.work = data, stop, 0
         size, total = struct.unpack_from('<II', data, at + 20)
-        if struct.unpack_from('<I', data, at)[0] & 16:          # a variant for packages over 2 GB (NSISBI)
-            raise Bad('an unknown kind of NSIS setup')
-        lo = at + 28
+        self.big, lo, w = False, at + 28, 4                     # w: the bytes of a size
+        if struct.unpack_from('<I', data, at)[0] & 16:          # NSISBI, a variant for packages over 2 GB
+            total, more = struct.unpack_from('<QI', data, at + 24)
+            if more or total >> 48:
+                raise Bad('an unknown kind of NSIS setup')
+            self.big, lo, w = True, at + 36, 8
+        self.w, self.top = w, 1 << w * 8 - 1                    # the highest bit of a size says that the part is packed
         self.end = hi = min(at + total, len(data)) if total > 28 else len(data)
         self.whole = at + total <= len(data)
         head = bytes(data[lo:lo + 12])
         if len(head) < 12:
             raise Bad('cut off')
-        first, = struct.unpack_from('<I', head)
+        first = int.from_bytes(head[:w], 'little')
         self.solid = None
-        if first >> 31 and not self._is_lzma(head):           # every part packed by itself
-            n = first & 0x7fffffff
-            if lo + 4 + n > hi:
+        n = first & self.top - 1
+        if first & self.top and (self.big and first >> 56 == 0x80 and lo + w + n <= hi or not self.big and not self._is_lzma(head) and not (self._is_bzip2(head) and (first >> 24 != 0x80 or lo + 4 + n > hi))):
+            if lo + w + n > hi:                                 # every part packed by itself
                 raise Bad('cut off')
-            body = Stream(self.stop, self._reader(bytes(data[lo + 4:lo + 16])), data, lo + 4 + self._skip, lo + 4 + n).read(size + 1)
-            self.blocks = lo + 4 + n
+            body = self._stream(lo + w, lo + w + n).read(size + 1)
+            self.blocks = lo + w + n
         elif first == size:                                     # not packed at all
-            body, self.blocks = bytes(data[lo + 4:lo + 4 + size]), lo + 4 + size
+            body, self.blocks = bytes(data[lo + w:lo + w + size]), lo + w + size
         else:                                                   # all in one
-            reader = self._reader(head)
-            self.solid = Stream(self.stop, reader, data, lo + self._skip, hi)
-            n = self.solid.read(4)
-            if len(n) < 4 or struct.unpack('<I', n)[0] != size:
+            self.solid = self._stream(lo, hi)
+            n = self.solid.read(w)
+            if len(n) < w or int.from_bytes(n, 'little') != size:
                 raise Bad('packed in a way that is not known here')
             body, self.blocks = self.solid.read(size), 0
         if len(body) != size:
@@ -161,22 +310,28 @@ class Nsis:
         self._read_script(body)
 
     @staticmethod
-    def _is_lzma(b):
-        """1 or 2 when b starts like LZMA, without or with the byte that tells about its filter; else 0."""
+    def _is_lzma(b, any_size=False):
+        """1 or 2 when b starts like LZMA, without or with the byte that tells about its filter; else 0. any_size: NSISBI asks for
+        just the memory it needs, NSIS for a round number."""
         for more in (0, 1):
-            if (not more or b[0] < 2) and b[more] == 0x5d and b[more + 1:more + 3] == b'\0\0' and not b[more + 5]:
+            if (not more or b[0] < 2) and b[more] == 0x5d and (any_size and b[more + 4] < 17 or b[more + 1:more + 3] == b'\0\0') and not b[more + 5]:
                 return more + 1
         return 0
 
-    def _reader(self, b):
-        self._skip, b = 0, b.ljust(12, b'\0')
-        more = self._is_lzma(b) - 1
+    @staticmethod
+    def _is_bzip2(b):
+        return b[0] == 0x31 and b[1] < 14
+
+    def _stream(self, lo, hi):
+        return _Pieces(self.stop, self._piece, self.data, lo, hi) if self.big else self._piece(lo, hi)
+
+    def _piece(self, lo, hi):
+        """Unpacks what lies there, however it is packed."""
+        b = bytes(self.data[lo:lo + 12]).ljust(12, b'\0')
+        more = self._is_lzma(b, self.big) - 1
         if more >= 0:
-            self._skip = more + 5
-            return _lzma1(b[more:more + 5], [{'id': lzma.FILTER_X86}] if more and b[0] else [])
-        if b[0] == 0x31 and b[1] < 14:
-            raise Bad('packed with a bzip2 of its own')
-        return _Zlib()
+            return Stream(self.stop, _lzma1(b[more:more + 5], [{'id': lzma.FILTER_X86}] if more and b[0] else []), self.data, lo + more + 5, hi)
+        return _Bzip2(self.stop, self.data, lo, hi) if self._is_bzip2(b) else Stream(self.stop, _Zlib(), self.data, lo, hi)
 
     def _read_script(self, h):
         self.names, self.script, self.gap = {}, [], False
@@ -190,7 +345,10 @@ class Nsis:
         raw = h[texts:langs]
         self.unicode = raw[:2] == b'\0\0'
         self.raw, self.old = raw, False
-        ops = [struct.unpack_from('<7I', h, code + 28 * k) for k in range(min(count, 200_000))]
+        step = 36 if self.big else 28                           # (two more values, which nothing here needs)
+        if code + count * step > texts:
+            raise Bad('an unknown kind of script')
+        ops = [struct.unpack_from('<7I', h, code + step * k) for k in range(min(count, 200_000))]
         self.gap = count > 200_000
         # NSIS 2 marks variables in a text with the letters 252 to 255, NSIS 3 with 1 to 4.
         if self.unicode:
@@ -199,6 +357,8 @@ class Nsis:
             self.old = raw.count(b'\xfd') > raw.count(b'\x03')
         self.values, cache = {}, {}
         for op, a, b, c, d, e, f in ops:
+            if self.big and op > _FILE:                         # (NSISBI has two more kinds of steps there)
+                op -= 2
             if op == _FILE:
                 self.names.setdefault(c, self.text(b, cache))
             elif op == _SET and not self.gap:
@@ -280,29 +440,29 @@ class Nsis:
         for n in range(FILES_MAX):
             name = self.names.get(at, f'part {n + 1}')
             if self.solid:
-                b = self.solid.read(4)
-                if len(b) < 4:
+                b = self.solid.read(self.w)
+                if len(b) < self.w:
                     return
-                size, = struct.unpack('<I', b)
-                if size >> 31:
+                size = int.from_bytes(b, 'little')
+                if size & self.top:
                     raise Bad('damaged')
                 keep = self.solid.start_of(size)
                 self.solid.skip(size - len(keep))
-                at += 4 + size
+                at += self.w + size
             else:
-                p = self.blocks + at
-                if p + 4 > self.end:
+                p, w = self.blocks + at, self.w
+                if p + w > self.end:
                     return
-                size, = struct.unpack_from('<I', self.data, p)
-                packed, size = size >> 31, size & 0x7fffffff
-                if p + 4 + size > self.end:
+                size = int.from_bytes(bytes(self.data[p:p + w]), 'little')
+                packed, size = size & self.top, size & self.top - 1
+                if p + w + size > self.end:
                     if self.end - p <= 8:                       # (the checksum of the whole package)
                         return
                     raise Bad('damaged')
-                at += 4 + size
-                p += 4
+                at += w + size
+                p += w
                 if packed:
-                    s = Stream(self.stop, self._reader(bytes(self.data[p:p + 12])), self.data, p + self._skip, p + size)
+                    s = self._stream(p, p + size)
                     keep = s.start_of(1 << 40)
                     size = len(keep) + bool(s.some(1))          # (how much more there is does not matter)
                 else:
@@ -348,23 +508,70 @@ def _places(data, at):
     return exe, size, script, files
 
 
+class _Joined:
+    """Pieces of several files, read as if they were one."""
+
+    def __init__(self, parts):                                  # [(bytes, from, to)]
+        self.parts = parts
+
+    def __len__(self):
+        return sum(hi - lo for _, lo, hi in self.parts)
+
+    def __getitem__(self, s):
+        lo, hi, _ = s.indices(len(self))
+        out, at = [], 0
+        for b, a, z in self.parts:
+            if lo < at + z - a and hi > at:
+                out.append(bytes(b[a + max(0, lo - at):a + min(z - a, hi - at)]))
+            at += z - a
+        return b''.join(out)
+
+
 class Inno:
     """script: [(what, text)]; files() unpacks. The versions of Inno Setup differ in many small ways, so nothing here goes
     by the version: each reading is tried and must fit (checksums, the numbers of the files, the fingerprint of each)."""
 
-    def __init__(self, data, at, stop=lambda: False):
-        self.data, self.gap, self.stop = data, False, stop
+    def __init__(self, data, at, stop=lambda: False, beside=None):
+        """beside(1), beside(2) ...: the contents of setup-1.bin, setup-2.bin and so on, or None."""
+        self.data, self.gap, self.stop, self.beside, self.more = data, False, stop, beside, {}
         self.exe, self.exe_size, start, self.base = _places(data, at)
         self.version = bytes(data[start:start + 64]).split(b'\0')[0].decode('latin-1')
         head, p = self._block(start + 64, 120)
         self.end = p
         self.rows = []
-        if self.base:
+        self.apart = not self.base and self._slice(0) is not None
+        if self.base or self.apart:
             table, self.end = self._block(p, 0)
             self.rows = self._table(table)
-            self.end = max([self.end] + [self.base + r[0] + 4 + r[3] for r in self.rows])
+            if self.base:
+                self.end = max([self.end] + [self.base + r[0][1] + 4 + r[3] for r in self.rows])
         self.start = min(x for x in (self.exe, start, self.base) if x)
         self._read_script(head)
+
+    def _slice(self, n):
+        """(contents, size of its head) of one of the files beside the program, or None."""
+        if n not in self.more:
+            b = self.beside(n + 1) if self.beside and n < 1000 else None
+            head = bytes(b[:8]) if b is not None else b''
+            self.more[n] = (b, 12 if head[5:7] == b'32' else 16) if head[:5] == b'idska' and head[7:] == b'\x1a' else None
+        return self.more[n]
+
+    def _where(self, first, place, size):
+        """(data, place) where that many bytes of the packed files start. They can go on in the next file."""
+        if not self.apart:
+            return self.data, self.base + place
+        parts, n = [], first
+        while size > 0 and n - first < 100:
+            b = self._slice(n)
+            if b is None:
+                raise Bad('one of the files beside it is missing')
+            lo = place if n == first else b[1]
+            if lo >= len(b[0]):
+                raise Bad('damaged')
+            hi = min(len(b[0]), lo + size)
+            parts.append((b[0], lo, hi))
+            size, n = size - (hi - lo), n + 1
+        return _Joined(parts), 0
 
     def _block(self, at, slack):
         """Unpacks one block: a checksum, its size, whether it is packed; then pieces of 4,096 bytes, each with a checksum."""
@@ -399,7 +606,7 @@ class Inno:
 
     def _table(self, t):
         """[(place of its chunk, place in that, size, packed size of the chunk, fingerprint, number)]"""
-        room = len(self.data) - self.base
+        room = len(self.data) - self.base if self.base else 1 << 50
         for wide in (4, 8):
             for sha in (32, 20):
                 for tail in (18, 19, 17, 20):
@@ -413,11 +620,10 @@ class Inno:
                         place = int.from_bytes(t[p + 8:p + 8 + wide], 'little')
                         sub, size, packed = struct.unpack_from('<QQQ', t, p + 8 + wide)
                         if first > last or place + 4 > room or sub >> 40 or size >> 40 or packed > room or \
-                                not k and bytes(self.data[self.base + place:self.base + place + 4]) != _CHUNK:
+                                not k and self.base and bytes(self.data[self.base + place:self.base + place + 4]) != _CHUNK:
                             break
                         q = p + 32 + wide
-                        out.append((place, sub, size, packed, t[q:q + sha], k))
-                        self.gap |= last > 0
+                        out.append(((first, place), sub, size, packed, t[q:q + sha], k))
                     else:
                         return out
         if t:
@@ -506,22 +712,23 @@ class Inno:
 
     def files(self):
         rows = sorted(self.rows)
+        self.gap |= bool(self.base) and any(r[0][0] for r in rows)
         at = 0
         while at < len(rows):
             place, packed = rows[at][0], rows[at][3]
             last = at
             while last < len(rows) and rows[last][0] == place:
                 last += 1
-            yield from self._chunk(place, packed, rows[at:last])
+            yield from self._chunk(*place, packed, rows[at:last])
             at = last
 
-    def _chunk(self, place, packed, rows):
-        p = self.base + place
-        if bytes(self.data[p:p + 4]) != _CHUNK or p + 4 + packed > len(self.data):
+    def _chunk(self, first, place, packed, rows):
+        data, p = self._where(first, place, packed + 4)
+        if bytes(data[p:p + 4]) != _CHUNK or p + 4 + packed > len(data):
             raise Bad('damaged')
         lo, hi = p + 4, p + 4 + packed
         why = 'packed in a way that is not known here, or with a password'
-        for make in self._readers(bytes(self.data[lo:lo + 8]), lo, hi, sum(r[2] for r in rows) == packed):
+        for make in self._readers(data, lo, hi, sum(r[2] for r in rows) == packed):
             try:
                 s = make()
                 pos, done = 0, 0
@@ -552,8 +759,8 @@ class Inno:
                 why = str(e)
         raise Bad(why)
 
-    def _readers(self, head, lo, hi, stored):
-        d = self.data
+    def _readers(self, d, lo, hi, stored):
+        head = bytes(d[lo:lo + 8])
         if stored:
             yield lambda: _Stored(self.stop, None, d, lo, hi)
         if head[:1] == b'\x5d':

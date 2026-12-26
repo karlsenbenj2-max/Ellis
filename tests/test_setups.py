@@ -40,11 +40,35 @@ def deflate(b):
     return c.compress(b) + c.flush()
 
 
-PACK = {'lzma': lzma1, 'deflate': deflate, 'none': None}
+def own_bzip2(b):
+    """What NSIS makes of the same blocks: one letter as a mark, no checksums, no size."""
+    bits = bin(int.from_bytes(b'\1' + bz2.compress(b)[4:], 'big'))[3:]
+    block, end = f'{0x314159265359:048b}', f'{0x177245385090:048b}'
+    out, p = '', 0
+    while bits.startswith(block, p):
+        n = min(x for x in (bits.find(block, p + 48), bits.find(end, p + 48)) if x > 0)
+        out += f'{0x31:08b}' + bits[p + 48 + 32 + 1:n]
+        p = n
+    out += f'{0x17:08b}'
+    out += '0' * (-len(out) % 8)
+    return int(out, 2).to_bytes(len(out) // 8, 'big')
 
 
-def nsis(steps=(), files=FILES, how='lzma', solid=False, wide=True, old=False, stub=STUB, tail=b''):
-    """steps: (number of the step, six values); a text is a list of letters and numbers of variables, or just letters."""
+PACK = {'lzma': lzma1, 'deflate': deflate, 'bzip2': own_bzip2, 'none': None}
+
+
+def nsis(steps=(), files=FILES, how='lzma', solid=False, wide=True, old=False, stub=STUB, tail=b'', big=False):
+    """steps: (number of the step, six values); a text is a list of letters and numbers of variables, or just letters. big: as NSISBI does it."""
+    w, top = (8, 1 << 63) if big else (4, 1 << 31)
+
+    def number(n):
+        return n.to_bytes(w, 'little')
+
+    def pack_up(b):
+        if not big:
+            return PACK[how](b)
+        parts = [PACK[how](b[i:i + 50_000]) for i in range(0, len(b), 50_000)]
+        return b''.join(len(x).to_bytes(3, 'little') + x for x in parts) + bytes(3)
     table, step = bytearray(b'\0\0' if wide else b'\0'), 2 if wide else 1
 
     def text(x):
@@ -62,20 +86,22 @@ def nsis(steps=(), files=FILES, how='lzma', solid=False, wide=True, old=False, s
     for name, b in files:
         m = re.match(r'\$(INSTDIR|PLUGINSDIR)', name)
         ops.append((20, 0, text([INST if m[1] == 'INSTDIR' else 26, name[m.end():]] if m else name), at, 0, 0, 0))
-        x = PACK[how](b) if PACK[how] and not solid else b
-        body.append(struct.pack('<I', len(x) | (1 << 31 if x is not b else 0)) + x)
+        x = pack_up(b) if PACK[how] and not solid else b
+        body.append(number(len(x) | (top if x is not b else 0)) + x)
         at += len(body[-1])
     for op, *v in steps:
         v = [text(x) if isinstance(x, (str, list)) else x for x in v]
         ops.append(tuple([op] + v + [0] * (6 - len(v))))
-    code = b''.join(struct.pack('<7I', *o) for o in ops)
+    code = b''.join(struct.pack('<7I', o[0] + 2 * (big and o[0] > 20), *o[1:]) + bytes(8 if big else 0) for o in ops)
     a = 68 + len(code)
     head = struct.pack('<I', 0) + struct.pack('<16I', 68, 0, 68, 0, 68, len(ops), a, 0, a + len(table), 0, *[a + len(table), 0] * 3) + code + bytes(table)
     if solid:
-        pack = PACK[how](struct.pack('<I', len(head)) + head + b''.join(body))
+        pack = pack_up(number(len(head)) + head + b''.join(body))
     else:
-        x = PACK[how](head) if PACK[how] else head
-        pack = struct.pack('<I', len(x) | (1 << 31 if PACK[how] else 0)) + x + b''.join(body)
+        x = pack_up(head) if PACK[how] else head
+        pack = number(len(x) | (top if PACK[how] else 0)) + x + b''.join(body)
+    if big:
+        return stub + struct.pack('<I', 49) + U.NSIS_MARK + struct.pack('<IQI', len(head), len(pack) + 36 + 4, 0) + pack + b'\1\2\3\4' + tail
     return stub + struct.pack('<I', 0) + U.NSIS_MARK + struct.pack('<II', len(head), len(pack) + 28 + 4) + pack + b'\1\2\3\4' + tail
 
 
@@ -116,7 +142,8 @@ INNO_PACK = {
 
 
 def inno(runs=(), files=INNO_FILES, how='lzma2', version='6.4.0', kind=1, wide=True, sha=hashlib.sha256, texts=10, more=0, long=False,
-         changed=True, engine=None, code=(), extra=b'', beside=False):
+         changed=True, engine=None, code=(), extra=b'', beside=False, disks=0):
+    """beside: only the program, its files lie elsewhere. disks: a list, the program and that many files with what it installs."""
     mark = f'Inno Setup Setup Data ({version})'
     head = s('Example', wide) + s('Example version 1', wide) + s('{app}', wide) + bytes(60)
     if code:
@@ -128,12 +155,14 @@ def inno(runs=(), files=INNO_FILES, how='lzma2', version='6.4.0', kind=1, wide=T
         head += s('', wide) + s(name, wide) + s('', wide) * (texts - 2) + bytes(more + 20) + struct.pack('<I', k) + bytes(21)
         x = change_calls(b) if changed and b[:2] == b'MZ' else b
         rows.append((at, len(b), sha(b).digest()))
+        beside = beside or bool(disks)
         solid.append(x)
         at += len(x)
     for name, args in runs:
         head += s(name, wide) + s(args, wide) + s('{app}', wide) + s('', wide) * 6 + bytes(30)
     chunk = INNO_PACK[how](b''.join(solid)) if files else b''
-    table = b''.join(struct.pack('<II', 0, 0) + bytes(4 if kind == 1 else 8) + struct.pack('<QQQ', a, n, len(chunk)) + h + bytes(19)
+    chunk_at = 12 + 5 if disks else 0                                   # (five bytes of something else before it)
+    table = b''.join(struct.pack('<II', 0, max(0, disks - 1)) + chunk_at.to_bytes(4 if kind == 1 else 8, 'little') + struct.pack('<QQQ', a, n, len(chunk)) + h + bytes(19)
                      for a, n, h in rows)
     exe = block(change_calls(engine if engine is not None else PROG + mark.encode()), long)
     script = mark.encode().ljust(64, b'\0') + extra + block(head, long) + block(table, long)
@@ -143,7 +172,12 @@ def inno(runs=(), files=INNO_FILES, how='lzma2', version='6.4.0', kind=1, wide=T
     c0 = 0 if beside else c
     place = U.INNO_MARK + b'\xcd\xe6\xd7\x7b\x0b\x2a' + (struct.pack('<8I', 1, 0, a, 0, 0, b, c0, 0) if kind == 1 else
                                                          struct.pack('<IQQIIQQ', 2, 0, a, 0, 0, b, c0))
-    return STUB + place.ljust(room, b'\0') + exe + script + b'zlb\x1a' + chunk
+    exe = STUB + place.ljust(room, b'\0') + exe + script
+    if disks:
+        packed = bytes(5) + b'zlb\x1a' + chunk
+        n = -(-len(packed) // disks)
+        return [exe] + [b'idska32\x1a' + struct.pack('<I', 12 + len(packed[i:i + n])) + packed[i:i + n] for i in range(0, len(packed), n)]
+    return exe + b'zlb\x1a' + chunk
 
 
 def rate(data, name='setup.exe'):
@@ -180,12 +214,29 @@ class Opened(unittest.TestCase):
     def test_nsis(self):
         for how in PACK:
             for solid in (False, True) if how != 'none' else (False,):
-                for wide, old in ((True, False), (True, True), (False, False), (False, True)):
-                    with self.subTest(how=how, solid=solid, wide=wide, old=old):
+                for wide, old, big in ((True, False, False), (True, True, False), (False, False, False), (False, True, False), (True, False, True)):
+                    with self.subTest(how=how, solid=solid, wide=wide, old=old, big=big):
                         many = [(25, V9, [INST, '\\x', R0], '', '')] * 5
-                        x, got = open_all(nsis(many, how=how, solid=solid, wide=wide, old=old))
+                        x, got = open_all(nsis(many, how=how, solid=solid, wide=wide, old=old, big=big))
                         self.assertEqual(got[:3], FILES)
                         self.assertIn(('text', '$INSTDIR\\x$R0'), x.script)
+
+    def test_several_blocks_of_bzip2(self):
+        rnd = random.Random(9)
+        words = [rnd.randbytes(3).hex() for _ in range(500)]
+        for b in (b'', b'a', b'aaaa', b'aaaaa' * 3, bytes(300_000), bytes(range(256)) * 5, ' '.join(rnd.choices(words, k=300_000)).encode(), b'ab' * 700_000):
+            with self.subTest(len(b)):
+                x = U._Bzip2(lambda: False, own_bzip2(b) + b'more', 0, len(own_bzip2(b)))
+                self.assertEqual(x.read(1 << 30), b)
+
+    def test_inno_with_its_files_beside_it(self):
+        for disks in (1, 2, 5):
+            for kind in (1, 2):
+                with self.subTest(disks=disks, kind=kind):
+                    exe, *more = inno([('{app}\\app.exe', '--first')], kind=kind, disks=disks)
+                    self.assertEqual(len(more), disks)
+                    x = U.Inno(exe, U.find_inno(exe), beside=lambda n: more[n - 1] if n <= len(more) else None)
+                    self.assertEqual([(n, b) for n, b, _ in x.files()], INNO_FILES)
 
     def test_inno(self):
         for kw in ({}, {'how': 'lzma'}, {'how': 'zlib'}, {'how': 'bzip2'}, {'how': 'stored'}, {'version': '5.4.2', 'sha': hashlib.sha1, 'how': 'lzma'},
@@ -217,9 +268,9 @@ class Rated(unittest.TestCase):
             'Defender': [(31, DEFENDER, 0, 0)], 'fetched': [(41, FETCH, 0, 0)],
             'from a Run key': [(51, 0x80000001, RUN, 'x', FETCH, 1, 1)],
         }.items():
-            for how, solid in (('lzma', True), ('deflate', False)):
-                with self.subTest(name, how=how):
-                    r = rate(nsis(steps, how=how, solid=solid))
+            for how, solid, big in (('lzma', True, False), ('deflate', False, False), ('bzip2', False, False), ('lzma', True, True), ('deflate', False, True)):
+                with self.subTest(name, how=how, big=big):
+                    r = rate(nsis(steps, how=how, solid=solid, big=big))
                     self.assertGreaterEqual(r['score'], 20, r['reasons'])
                     self.assertTrue(any('script of the setup' in t for t in why(r)), r['reasons'])
 
@@ -250,6 +301,28 @@ class Rated(unittest.TestCase):
                 self.assertGreaterEqual(r['score'], 19, (name, r['reasons']))           # (as in any archive)
                 self.assertTrue(any(name in t for t in why(r)), r['reasons'])
 
+    def test_files_beside_a_setup_on_the_disk(self):
+        d = _env.work_dir('beside')
+        parts = inno(files=INNO_FILES + [('{app}\\invoice.pdf.exe', PROG)], disks=2)
+        for name, b in zip(('game.exe', 'game-1.bin', 'game-2.bin'), parts):
+            with open(os.path.join(d, name), 'wb') as f:
+                f.write(b)
+
+        def check():
+            ctx = E.new_ctx()
+            ctx['aegis'] = False
+            r = E.analyze_file(os.path.join(d, 'game.exe'), ctx)
+            E.finalize(r)
+            return r
+        r = check()
+        self.assertTrue(any('invoice.pdf.exe' in t for t in why(r)), r['reasons'])
+        self.assertFalse(r['incomplete'], r['details'])
+        os.remove(os.path.join(d, 'game-2.bin'))                        # (also shows that nothing holds it open)
+        r = check()
+        self.assertTrue(r['incomplete'], r['details'])
+        os.remove(os.path.join(d, 'game-1.bin'))
+        self.assertTrue(check()['incomplete'])
+
     def test_a_setup_in_a_setup(self):
         bad = nsis([(41, SHADOWS, 0, 0), (41, DEFENDER, 0, 0)])
         for r in (rate(inno(files=INNO_FILES + [('{tmp}\\more.exe', bad)])), rate(nsis(files=[('$TEMP\\more.exe', inno([('{cmd}', '/c ' + SHADOWS), ('{cmd}', '/c ' + DEFENDER)]))]))):
@@ -272,7 +345,7 @@ class Unreadable(unittest.TestCase):
         at = locked.rfind(b'zlb\x1a') + 4
         locked[at:at + 400] = random.Random(5).randbytes(400)
         big = bytearray(nsis())
-        big[big.find(U.NSIS_MARK) - 4] = 0x31
+        big[big.find(U.NSIS_MARK) - 4] = 0x31                           # (says it is NSISBI, and is not)
         for data in (bytes(locked), bytes(big), inno(beside=True)):
             r = rate(data)
             self.assertTrue(r['incomplete'], r['reasons'])
@@ -280,7 +353,7 @@ class Unreadable(unittest.TestCase):
 
     def test_damaged_ones(self):
         rnd, t = random.Random(7), time.time()
-        for good in (nsis([(41, SHADOWS, 0, 0)]), nsis(how='deflate'), nsis(how='none'), inno(), inno(how='zlib', kind=2)):
+        for good in (nsis([(41, SHADOWS, 0, 0)]), nsis(how='deflate'), nsis(how='bzip2'), nsis(how='bzip2', solid=True), nsis(big=True), nsis(big=True, solid=True), nsis(how='none'), inno(), inno(how='zlib', kind=2)):
             lo = len(STUB)
             for k in range(60):
                 b = bytearray(good)
@@ -298,7 +371,7 @@ class Unreadable(unittest.TestCase):
                             sum(len(c) for _, c, _ in x.files())
                         except (U.Bad, struct.error, IndexError):
                             pass
-        self.assertLess(time.time() - t, 40)
+        self.assertLess(time.time() - t, 60)
 
     def test_a_scan_of_damaged_ones(self):
         rnd = random.Random(8)
