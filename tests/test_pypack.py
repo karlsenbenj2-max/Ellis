@@ -133,6 +133,32 @@ class Reading(unittest.TestCase):
                 n += 1
         self.assertGreater(n, 40)
 
+    def test_code_of_older_versions_of_python(self):
+        """Python 3.6 to 3.10 write a function in another order. None of these is here to ask, so it is written by hand."""
+        def number(n):
+            return struct.pack('<i', n)
+
+        def text(s):
+            return b'z' + bytes([len(s)]) + s.encode()
+
+        def many(*x):
+            return b')' + bytes([len(x)]) + b''.join(x)
+
+        def function(version, name, names, consts, local=()):
+            out = b'c' + number(0) + (number(0) if version >= 308 else b'') + number(0) + number(len(local)) + number(2) + number(64)
+            out += b's' + number(2) + b'd\0' + many(*consts) + many(*map(text, names)) + many(*map(text, local)) + many() + many()
+            return out + text('a.py') + text(name) + number(1) + b's' + number(2) + b'\1\1'
+
+        for version in (306, 307, 308, 309, 310):
+            inner = function(version, 'go', ['getcwd'], [b'N', text('inside')], ['x', 'y'])
+            raw = function(version, '<module>', ['os', 'go'], [b'i' + number(7), inner, text('go'), many(text('deep'), b'T')])
+            head = b'\x42\x0d\r\n' + bytes(8 if version < 307 else 12)
+            for what, data in (('as it is', raw), ('with the header of a .pyc file', head + raw)):
+                got = K.read_code(data, version).parts()
+                self.assertEqual([c.names for c, _ in got], [('os', 'go'), ('getcwd',)], (version, what))
+                self.assertEqual([t for _, t in got], [['go', 'deep'], ['inside']], (version, what))
+                self.assertEqual(got[1][0].local, ('x', 'y'))
+
     def test_the_files_of_a_package(self):
         d = program(files=[('x', 'data\\a.txt', b'text')])
         k = K.find_package(d, 0, len(d))
@@ -296,8 +322,10 @@ class Rating(unittest.TestCase):
         self.assertEqual({len(v) for v in E.OWN_OLD_SETUPS.values()}, {64})
 
     def test_the_starters_on_the_list_are_whole_fingerprints(self):
-        self.assertTrue(K.STARTERS)
-        self.assertTrue(all(len(k) == 64 for k in K.STARTERS))
+        self.assertGreater(len(K.STARTERS), 200)
+        self.assertTrue(all(len(k) == 64 and set(k) <= set('0123456789abcdef') for k in K.STARTERS))
+        for v in ('3.6, 32-bit', '4.10, 64-bit', '5.13.2, 64-bit', '6.0.0, 64-bit', '6.22.3, 64-bit ARM', '6.22.3, 64-bit'):
+            self.assertTrue(any(x.startswith(v + ', with') or x.split(' to ')[-1].startswith(v + ', with') for x in K.STARTERS.values()), v)
         self.assertEqual(K.starter_id(b'MZ'), '')
         self.assertEqual(K.starter_id(bytes(2000)), '')
 

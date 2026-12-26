@@ -48,7 +48,7 @@ The rules are in the source code (`engine.py`, `syscheck.py` and `yara_rules/`),
 
 Many tools are written in Python and packed with PyInstaller: a small starter, the same in all of them, with the program's code behind it. Ellis reads that code and the files packed with it, without running them, and rates what it finds.
 
-- What the starter looks like no longer counts when it is exactly the one that PyInstaller 6.22.3 (64-bit) brings along, everything behind it could be read, and nothing in there speaks against it. The starters of other versions still count.
+- What the starter looks like no longer counts when it is exactly one that PyInstaller 3.6 to 6.22.3 brings along, everything behind it could be read, and nothing in there speaks against it. The starters of other versions, and ones that somebody built or changed themselves, still count.
 - Harmful Python code that no rule knows can then rate Low. The rules look for common ways to do harm, such as reading saved logins, or unpacking hidden code and running it.
 - Code encrypted with PyArmor cannot be read. The result says so.
 - Files that the program loads from its own folder or from the internet are not part of this check.

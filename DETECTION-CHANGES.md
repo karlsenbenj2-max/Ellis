@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-26.3
+
+**The starters of 63 PyInstaller versions are known,** 3.6 to 6.22.3 for 32-bit, 64-bit and ARM, instead of the two 64-bit ones of 6.22.3. Their fingerprints were made from the packages on PyPI, each checked against its published SHA-256. The list is `pystarters.py`; `assets/make_starters.py` makes it again. When the points for the starter are taken back has not changed, see 2026-12-26.2.
+
+Compiled code that is stored with the header of a `.pyc` file, as older versions do, is read as well.
+
 ## 2026-12-26.2
 
 **Programs packed with PyInstaller are opened.** Such a program is a starter with a package behind it: the program's own code, compiled, often Python itself, and other files. Ellis reads the package in memory. It runs nothing and writes nothing to disk.

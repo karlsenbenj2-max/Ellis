@@ -2,6 +2,10 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **More Python programs are judged by what is inside.** Ellis 1.8.2 knew the starters of one version of PyInstaller. It now knows those of all versions from 3.6 to 6.22.3, for 32-bit, 64-bit and ARM.
+
 ## 1.8.2
 
 - **Ellis now looks inside Python programs.** Many tools are made with Python and packed with PyInstaller. Until now Ellis saw only the small starter in front, which is the same in all of them, and its Aegis model takes that starter for malware. So harmless tools were called Suspicious, and harm inside such a program could go unnoticed. Ellis now reads the packed code and files without running them, and rates those. If the starter is PyInstaller's own, unchanged, and all that it starts was checked, the starter no longer counts.

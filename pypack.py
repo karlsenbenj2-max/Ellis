@@ -10,16 +10,12 @@ import re
 import struct
 import zlib
 
+from pystarters import STARTERS  # noqa: F401 (the engine looks it up here)
+
 COOKIE = b'MEI\014\013\012\013\016'
 COOKIE_SIZE = 88                        # since PyInstaller 2.1; before that 24
 ENTRIES_MAX = 50_000                    # files in a package; modules in its archive of modules
 CODE_MAX = 16 << 20                     # one module, unpacked
-# The starters that come with PyInstaller for Windows (starter_id). In a program with one of these, all that is the
-# program's own lies in the package. A version that is missing here only means that the starter is rated like any program.
-STARTERS = {
-    'cdcaf704b631fb3d6ab73f3f214527ca704d750be0fbbe9cf67cb13394517329': '6.22.3, 64-bit, with a console',
-    'acc3b49c24929b3b2973db2e6e907107c465e9c2643f2cf7837524adc601eb84': '6.22.3, 64-bit, with windows',
-}
 OBJECTS_MAX = 400_000                   # objects read from one module
 DEPTH_MAX = 100                         # functions, classes and tuples in each other
 TEXT_MAX = 8 << 20                      # letters kept of one module
@@ -235,6 +231,8 @@ def read_code(raw, version):
     """The compiled code of a module -> Code. version: 313 for Python 3.13. A wrong one is no way to hide: the others are
     tried as well."""
     why = None
+    if raw[2:4] == b'\r\n' and raw[:1] not in b'c\xe3':          # a .pyc file: its header first (12 bytes before Python 3.7)
+        raw = raw[12 if version < 307 else 16:]
     for v in dict.fromkeys((version, 313, 310, 307)):
         if not 300 <= v < 400:
             continue
