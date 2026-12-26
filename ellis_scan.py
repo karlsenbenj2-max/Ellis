@@ -17,7 +17,7 @@ import sys
 
 import agreement
 
-VERSION = '1.8.1'
+VERSION = '1.8.2'
 PRODUCT = 'ellis-scan'
 LEVEL_NAMES = {'clean': 'Allowed', 'low': 'Low', 'medium': 'Medium', 'high': 'High', 'critical': 'Critical'}
 

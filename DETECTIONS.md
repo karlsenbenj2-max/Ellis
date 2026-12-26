@@ -41,8 +41,17 @@ The rules are in the source code (`engine.py`, `syscheck.py` and `yara_rules/`),
 - **No hidden rules.** Every rule that affects a rating is in the public source code.
 - **Our own rules.** Every detection rule, including the YARA rules in `yara_rules/ellis.yar`, was written for Ellis and is under the same GPL-3.0-or-later licence. Rules from anywhere else would be listed with their source and licence in LICENSES.txt.
 - **Files, not people.** Reasons describe the file: "not signed", "signed by a certificate that was withdrawn", "is on the abuse.ch list of malware samples". They never say a person or company is malicious.
-- **Same rules for everyone.** A rating changes only when a rule changes, and that rule change applies to every file it matches. The one exception is Ellis's own program: the rules that read text skip the engine's own files, which contain those rules, as long as each file is exactly the one that came with this copy of Ellis (by its SHA-256), and Aegis skips Ellis's program files. All other checks still apply to them.
+- **Same rules for everyone.** A rating changes only when a rule changes, and that rule change applies to every file it matches. The one exception is Ellis's own program: the rules that read text skip the engine's own files, which contain those rules, as long as each file is exactly the one that came with this copy of Ellis (by its SHA-256), and Aegis skips Ellis's program files. All other checks still apply to them. Ellis's own setups up to version 1.6.1 hold the same rules in a form that can be read. They are recognised by the SHA-256 published on GitHub, and what is packed in them is not rated.
 - **A valid signature can only lower a score.** A broken, untrusted or false one raises it, and a program without any gets a few points more. A valid signature that Windows could check for withdrawal takes 15 points off, and the heuristic reasons then count for 60%. For a short list of large publishers it takes 25 points off and they count for 40%. That list is `TRUSTED_SIGNERS` in `engine.py`: the whole certificate name must match, and as with every rule, nobody can pay to be on it. If Windows accepts a signature but has no list to check whether the certificate was withdrawn, the signature takes 12 points off and the heuristic reasons count for 70%, or 22 points and 50% for those publishers, and the result says that this could not be checked. If Windows accepts it only with that check left out, it takes nothing off. What lies outside the signed part of a file, such as a program in an alternate data stream, counts in full. Hard evidence always counts for 100%, though the points for the signature still come off the total, and a file "Reported as malware" stays Critical whoever signed it. You can also choose your own trusted command launchers, as below.
+
+### Programs made with Python
+
+Many tools are written in Python and packed with PyInstaller: a small starter, the same in all of them, with the program's code behind it. Ellis reads that code and the files packed with it, without running them, and rates what it finds.
+
+- What the starter looks like no longer counts when it is exactly the one that PyInstaller 6.22.3 (64-bit) brings along, everything behind it could be read, and nothing in there speaks against it. The starters of other versions still count.
+- Harmful Python code that no rule knows can then rate Low. The rules look for common ways to do harm, such as reading saved logins, or unpacking hidden code and running it.
+- Code encrypted with PyArmor cannot be read. The result says so.
+- Files that the program loads from its own folder or from the internet are not part of this check.
 
 ### Code that runs
 

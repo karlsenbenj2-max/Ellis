@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.8.2
 
 - **Ellis now looks inside Python programs.** Many tools are made with Python and packed with PyInstaller. Until now Ellis saw only the small starter in front, which is the same in all of them, and its Aegis model takes that starter for malware. So harmless tools were called Suspicious, and harm inside such a program could go unnoticed. Ellis now reads the packed code and files without running them, and rates those. If the starter is PyInstaller's own, unchanged, and all that it starts was checked, the starter no longer counts.
 - **A new program is no longer called "changed" when it starts for the first time.** Windows itself marks a program at its first start, and Ellis took that for a change of the file. It then left out the program's valid signature and rated it too high, up to High.
