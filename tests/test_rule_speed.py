@@ -9,6 +9,7 @@ from unittest import mock
 
 from tests import _env  # noqa: F401
 import engine as E
+import yararules
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -162,6 +163,66 @@ class SameNumbers(unittest.TestCase):
         self.assertEqual(E.contains_any(b'xx w\x00a\x00l\x00l\x00e\x00t\x00 yy', [b'wallet', b'nothere']), ['wallet'])
         self.assertEqual(E.contains_any(b'my wallet.dat here', [b'wallet.dat', b'key4.db']), ['wallet.dat'])
         self.assertEqual(E.contains_any(b'plain text only', [b'wallet']), [])
+
+
+class OnePass(unittest.TestCase):
+    """A large program was searched once for every word of the rules, twice over (ASCII and UTF-16): half of the time it took.
+    YARA looks for all of them in one pass. It must find the same words, and Ellis must do without it as well."""
+    WORDS = frozenset(E.PUP_WORDS | {n for rule in E.STR_RULES for n in rule[2]})
+
+    @staticmethod
+    def slowly(data, words, wide=True):
+        return {w for w in words if w in data or wide and w.decode('latin1').encode('utf-16-le') in data}
+
+    def samples(self):
+        words, gap = sorted(self.WORDS), os.urandom(50) + bytes(20)
+        fill = os.urandom(E.ONE_PASS).lower()
+        yield fill
+        for part in (words[::3], words[1::3], words[2::3]):
+            yield fill + gap.join(part)
+            yield gap.join(w.decode('latin1').encode('utf-16-le') for w in part) + fill
+        yield fill + b' '.join(w[:-1] for w in words)                                       # all but the last letter
+        yield fill + b' '.join(w.decode('latin1').encode('utf-16-le')[:-1] for w in words)  # and without its last zero byte
+        yield fill + words[0] + words[1] * 5000 + words[2]
+
+    def both_ways(self):
+        yield 'one pass', mock.patch.object(yararules, 'words_in', wraps=yararules.words_in)
+        yield 'no answer', mock.patch.object(yararules, 'words_in', return_value=None)
+        yield 'no YARA', mock.patch.object(yararules, '_AVAILABLE', False)
+
+    def test_the_same_words_are_found(self):
+        for data in self.samples():
+            for how, change in self.both_ways():
+                with change:
+                    for wide in (True, False):
+                        self.assertEqual(E.words_in(data, self.WORDS, wide), self.slowly(data, self.WORDS, wide), (how, wide))
+
+    def test_short_words_and_other_alphabets_are_found_too(self):
+        other = '\u0434\u0430'.encode()
+        for how, change in self.both_ways():
+            with change:
+                self.assertEqual(E.words_in(bytes(E.ONE_PASS) + b'abc wallet ' + other, {b'abc', b'wallet', other, b'nothere'}), {b'abc', b'wallet', other}, how)
+
+    @unittest.skipUnless(yararules.available(), 'needs yara-python')
+    def test_yara_answers_and_all_words_go_in_one_pass(self):
+        data = os.urandom(E.ONE_PASS) + b'wallet.dat'
+        self.assertEqual(yararules.words_in(data, frozenset({b'wallet.dat', b'key4.db'})), {b'wallet.dat'})
+        with mock.patch.object(yararules, 'words_in', wraps=yararules.words_in) as asked:
+            E.pup_checks(E.new_result('x.exe'), data)
+        self.assertEqual(asked.call_count, 1)
+
+    def test_a_program_and_the_code_of_an_app_are_read_the_same_without_yara(self):
+        app = b'a' * E.ONE_PASS + b' '.join(b'"%b"' % w for w in sorted(E._APP_ALL))
+        seen = []
+        for how, change in self.both_ways():
+            with change:
+                code = E.AppCode()
+                code.feed(app)
+                seen.append((code.words, code.marks, ''.join(code.near)))
+        self.assertEqual(seen[0][0], set(E._APP_WORDS + E._APP_QUOTED))
+        self.assertTrue(seen[0][2])
+        self.assertEqual(seen[0], seen[1])
+        self.assertEqual(seen[0], seen[2])
 
 
 if __name__ == '__main__':

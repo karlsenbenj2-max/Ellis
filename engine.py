@@ -1087,17 +1087,38 @@ def far_hits(m, start, end, needles):
     found, left, pos = set(), set(needles), start
     while pos < end and left:
         piece = bytes(m[max(start, pos - 512):min(end, pos + 16 * MB)]).lower()
-        wide = b'\x00' in piece
-        for n in list(left):
-            if n in piece or wide and u16_variant(n) in piece:
-                found.add(n)
-                left.discard(n)
+        new = words_in(piece, needles if len(piece) >= ONE_PASS else left)
+        found |= new
+        left -= new
         pos += 16 * MB
     return found
 
 
-def contains_any(blob, needles):
-    """needles are lower-case bytes; blob already lower-cased. Checks ASCII and UTF-16 forms."""
+ONE_PASS = 64 * KB              # from this size on, all words are looked for in one pass
+
+
+def words_in(blob, needles, wide=True):
+    """Which of the needles (lower-case bytes) occur in blob (already lower-cased), in ASCII or (wide) UTF-16. One search for each
+    needle took half of the time of a large program."""
+    needles, found = frozenset(needles), set()
+    if len(blob) >= ONE_PASS:
+        easy = frozenset(n for n in needles if len(n) >= 4 and n.isascii())
+        try:
+            import yararules
+            got = yararules.words_in(blob, easy, wide) if len(easy) > 1 else None
+        except Exception:
+            got = None
+        if got is not None:
+            found, needles = got, needles - easy
+    wide = wide and b'\x00' in blob
+    return found | {n for n in needles if n in blob or wide and u16_variant(n) in blob}
+
+
+def contains_any(blob, needles, found=None):
+    """needles are lower-case bytes; blob already lower-cased. Checks ASCII and UTF-16 forms. `found`: what words_in() said
+    about this blob, for a list that these needles are part of."""
+    if found is not None:
+        return [n.decode('latin1') for n in needles if n in found]
     hits = []
     wide = b'\x00' in blob          # speed only: every UTF-16 form has a zero byte, so text without one has none
     for n in needles:
@@ -2192,11 +2213,16 @@ PUP_RULES = [
 ]
 
 
-def pup_checks(r, blob):
+PUP_WORDS = frozenset(n for rule in PUP_RULES for n in (*rule[2], *(rule[4] or ())))
+
+
+def pup_checks(r, blob, found=None):
     """blob: the file's lower-case bytes (a program's strings or a script's text)."""
+    if found is None and len(blob) >= ONE_PASS:
+        found = words_in(blob, PUP_WORDS)
     for pts, text, needles, need, also in PUP_RULES:
-        hits = contains_any(blob, needles)
-        if len(hits) >= need and (also is None or contains_any(blob, also)):
+        hits = contains_any(blob, needles, found)
+        if len(hits) >= need and (also is None or contains_any(blob, also, found)):
             add(r, pts, 'potentially unwanted: ' + text)
             r['pup'] = True
 
@@ -2531,23 +2557,24 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
     # strings
     blob = bytes(m[:min(str_end, STR_NEAR)]).lower()
     far = set()
+    listed = {n for rule in STR_RULES for n in rule[2]} | {x.encode() for x in IOCS['strings']}
+    near = words_in(blob, PUP_WORDS | listed)
     if str_end > STR_NEAR:                          # a very large program: the rest is searched a piece at a time
-        far = far_hits(m, STR_NEAR, min(str_end, STR_FAR),
-                       {n for rule in STR_RULES for n in rule[2]} | {x.encode() for x in IOCS['strings']})
+        far = far_hits(m, STR_NEAR, min(str_end, STR_FAR), listed)
         if str_end > STR_FAR:                       # said in the details; finalize() decides whether it matters
             r['text_cut'] = True
             d['text checked'] = f'the first {human(STR_FAR)} of {human(str_end)}'
     for pts, text, needles, need in STR_RULES:
-        hits = contains_any(blob, needles)
+        hits = contains_any(blob, needles, near)
         hits += [n.decode('latin1') for n in needles if n in far and n.decode('latin1') not in hits]
         if (bundle or host or clr) and hits == ['amsiscanbuffer']:
             continue                                # the .NET runtime asks antivirus (AMSI) to check what it loads
         if len(hits) >= need:
             add(r, pts, f'{text} ({", ".join(hits[:3])})')
-    pup_checks(r, blob)
-    wide = b'\x00' in blob          # .NET and many other programs keep their text as UTF-16
-    iocs = [s for s in IOCS['strings'] if s.encode() in blob or s.encode() in far
-            or wide and s.encode('utf-16-le') in blob]
+    pup_checks(r, blob, near)
+    # .NET and many other programs keep their text as UTF-16. (words_in() knows that form of plain English letters only.)
+    iocs = [s for s in IOCS['strings'] if s.encode() in near or s.encode() in far
+            or not s.isascii() and s.encode('utf-16-le') in blob]
     if iocs:
         add(r, 45, f'contains text found in malware samples ({", ".join(iocs[:3])})', True)
     # version info
@@ -7134,6 +7161,9 @@ _APP_FETCH_RUN = (Near(_DL, (200, 'line'), r'\s\|\s{0,20}(iex|invoke-expression)
                   Near(r'\b(iex|invoke-expression)\s{0,5}[(&"\'$]', (80, 'line'), _DL, (200, 'line'), r'https?:|\$\{'))
 
 
+_APP_ALL = frozenset(_APP_WORDS + _APP_QUOTED + _APP_NEAR)
+
+
 class AppCode:
     """Collects the signs in an app's code, fed to it a file or an archive at a time."""
 
@@ -7163,12 +7193,13 @@ class AppCode:
         return bytes.fromhex(s.replace(b'\\u00', b'').replace(b'\\x', b'').decode()).lower()
 
     def _search(self, t):
-        self.words.update(w for w in _APP_WORDS if w not in self.words and w in t)
+        here = words_in(t, _APP_ALL.union(self.known.values()), wide=False)
+        self.words |= here.intersection(_APP_WORDS)
         for w in _APP_QUOTED:
-            if w not in self.words and w in t and any(
+            if w not in self.words and w in here and any(
                     x in t for x in (b'"%b"' % w, b"'%b'" % w, b'`%b`' % w, b'\\' + w, b'/' + w)):
                 self.words.add(w)
-        self.marks.update(s for s, b in self.known.items() if b in t)
+        self.marks.update(s for s, b in self.known.items() if b in here)
         if t.count(b'_0x') >= 100:
             for m in re.finditer(rb'\b_0x[0-9a-f]{4,6}\b', t):
                 self.scrambled += 1
@@ -7176,7 +7207,7 @@ class AppCode:
                     self.names.add(m.group(0))
         spots = []
         for w in _APP_NEAR:
-            i = t.find(w)
+            i = t.find(w) if w in here else -1
             while i >= 0 and len(spots) < 100000:
                 spots.append(i)
                 i = t.find(w, i + 200)

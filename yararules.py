@@ -48,8 +48,33 @@ _own_rules = True               # False: the bundled rules file is there but cou
 _skipped = []                   # the user's own rule files that do not work, so they are not in use
 
 
+_finders = {}                   # (frozenset of words, also as UTF-16?) -> (the words in order, one compiled rule for each)
+
+
 def available():
     return _AVAILABLE
+
+
+def words_in(data, words, wide=True):
+    """Which of `words` (a frozenset of ASCII bytes) occur in `data`, as they are or (wide) as UTF-16. All are looked for in
+    one pass over the data. None when YARA is not there or gave no answer: then the caller has to look itself."""
+    if not _AVAILABLE:
+        return None
+    try:
+        known = _finders.get((words, wide))
+        if known is None:
+            order = sorted(words)
+            text = '\n'.join('rule w%d { strings: $a = "%s" ascii%s condition: $a }'
+                             % (i, ''.join('\\x%02x' % c for c in w), ' wide' if wide else '')
+                             for i, w in enumerate(order))
+            known = order, yara.compile(source=text, includes=False)
+            if len(_finders) >= 16:             # the word lists change with an update of the threat data only
+                _finders.clear()
+            _finders[words, wide] = known
+        order, rules = known
+        return {order[int(m.rule[1:])] for m in rules.match(data=data, fast=True, timeout=_MATCH_TIMEOUT)}
+    except Exception:
+        return None
 
 
 def status():
