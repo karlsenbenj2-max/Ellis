@@ -1322,7 +1322,10 @@ MOST_CODE = 1 << 17                                     # letters of one command
 def rate_command(r, cmd):
     """Rates a command that is stored somewhere: of a service, a start-up entry or the Run box."""
     E.analyze_command(r, cmd)
-    for kind, code in code_on_line(cmd):
+    given = code_on_line(cmd)
+    if any(kind in ('ps1', 'bat') for kind, _ in given):
+        C.add_signs(r, '\n'.join([cmd] + E.said(cmd)[0]))
+    for kind, code in given:
         E.rate_given(r, kind, code, E.new_ctx(seconds=2))
     C.once(r)
     E.finalize(r)

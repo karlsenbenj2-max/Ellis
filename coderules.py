@@ -139,6 +139,38 @@ SECURITY_SITES = (r'\b(?:virus~~total|malware~~bytes|kasper~~sky|bit~~defender|a
 SHOTS = (r'(?:\b(?:while|for)\s{0,5}\((?:[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\)){0,200}\)|\bdo|\.\.\s{0,3}\d{2,9}\s{0,3}\|\s{0,3}(?:%|foreach-object))'
          r'\s{0,5}\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\}){0,1500}?copyfrom~~screen')
 
+# Programs started without end, and without waiting for one of them. In every language only a loop that does nothing else: one that
+# waits, asks or decides is how a watchdog, a menu or a setup is written. The words "wait" and "true" (of Run) mean that it waits.
+_SELF = r'%~?[a-z]{0,6}0'
+_BAT_START = r'@?st~~art(?:-process)?\s(?![^\n&]{0,200}wait)[^\n&]{0,200}+[\r\n&)]{1,5}\s{0,20}'
+_BAT_ELSE = r'@?(?:echo|title|color|cls|rem|md|mkdir)\b[^\n&]{0,200}+[\r\n&]{1,5}\s{0,20}'
+_PS_START = r'(?:start-pro~~cess|saps|start|invoke-item|ii)\s(?![^\n;{}]{0,300}wait)[^\n;{}]{1,300}+(?:[\n;]\s{0,20}|(?=\}))'
+_PS_LOOP = r'\{\s{0,20}(?:' + _PS_START + r'){1,8}\}'
+_VB_START = (r'(?:call\s{1,3})?(?:\w{1,30}|createob~~ject\(\s?"[\w.]{1,40}"\s?\))\.(?:run|shellexec~~ute|exec)\b(?![^\n]{0,300},\s{0,3}true)'
+             r'(?:[^\n:]|:(?=[\\/])){1,300}+[\r\n:]\s{0,20}')
+_JS_START = (r'(?:(?:\w{1,30}|new activexob~~ject\([^()\n]{1,60}\))\.(?:run|shellexec~~ute)\(\s{0,3}(?=["\'`]|wscript\.)|'
+             r'(?:(?:cp|child_pro~~cess|require\(["\'](?:node:)?child_pro~~cess["\']\))\.|(?<![\w.]))(?:spawn|exec|execfile|fork)\(\s{0,3}(?=["\'`]|process\.|__filename))'
+             r'(?![^\n;{}]{0,300},\s{0,3}true)[^\n;{}]{1,300}+[\n;]{0,2}\s{0,20}')
+_PY_START = (r'(?:os\.fork\(|os\.startfile\(|os\.spawn\w{1,3}\(\s{0,3}os\.p_nowait|(?:subprocess\.)?popen\(|webbrowser\.open\w{0,8}\(|os\.system\(\s{0,3}f?["\']start\s)'
+             r'(?![^\n]{0,300}(?:wait\b|communicate|returncode))[^\n]{0,300}+')
+_EVER = r'(?:\$?true|1|!0|1\s?(?:-eq|==)\s?1)'
+ENDLESS = (
+    R(r'(?:^|[\r\n&(])[ \t]{0,20}' + _SELF + r'[ \t]{0,3}\|[ \t]{0,3}' + _SELF + r'\b'),
+    # :a / start "" "%~f0" / goto a. (Jumping to somewhere below is a setup that starts itself once more, as an administrator)
+    Same(r'(?:^|[\r\n&])[ \t]{0,20}:(\w{1,30})\b', 2_000, r'\bst~~art(?:-process)?\s[^\n&]{0,40}' + _SELF + r'"?[^\n&]{0,20}[\r\n&]{1,5}\s{0,20}(?:' + _BAT_ELSE + r'){0,3}goto\s{1,3}:?(\w{1,30})\b'),
+    R(r'(?:^|[\r\n&])[ \t]{0,20}:(\w{1,30})[ \t]{0,5}[\r\n&]{1,5}\s{0,20}(?:' + _BAT_ELSE + r'){0,5}(?:' + _BAT_START + r'){1,8}(?:' + _BAT_ELSE + r'){0,5}goto\s{1,3}:?\1\b'),
+    R(r'(?:^|[\r\n&])[ \t]{0,20}(?:st~~art(?:-process)?\s[^\n&()]{0,40}' + _SELF + r'"?[^\n&()]{0,20}(?:[\r\n&]{1,5}\s{0,20}|\Z)){2}'),
+    R(r'\bfor\s{1,3}/l\s{1,3}%{1,2}\w\s{1,3}in\s{0,3}\(\s{0,3}-?\d{1,9}\s{0,3}[,\s]\s{0,3}0\s{0,3}[,\s]\s{0,3}-?\d{1,9}\s{0,3}\)\s{0,3}do\s{0,3}[@(]{0,2}\s{0,3}'
+      r'st~~art(?:-process)?\s(?![^\n]{0,300}(?:wait|timeout|ping|exit))'),
+    R(r'\b(?:while\s{0,3}\(\s{0,3}' + _EVER + r'\s{0,3}\)|for\s{0,3}\(\s{0,3};\s{0,3};\s{0,3}\))\s{0,20}' + _PS_LOOP),
+    R(r'\bdo\s{0,20}' + _PS_LOOP + r'\s{0,20}while\s{0,3}\(\s{0,3}' + _EVER + r'\s{0,3}\)'),
+    R(r'(?:^|[\n;])\s{0,20}(?:start-pro~~cess\s[^\n;{}]{0,200}?\$(?:pscommandpath|myinvocation\.mycommand)[^\n;{}]{0,100}+(?:[\n;]\s{0,20}|\Z)){2}'),
+    R(r'\bdo[ \t]{0,3}[\r\n:]\s{0,20}(?:' + _VB_START + r'){1,8}loop\b(?!\s{1,3}(?:while|until))'),
+    R(r'\bwhile\s{1,3}\(?(?:true|1)\)?[ \t]{0,3}[\r\n:]\s{0,20}(?:' + _VB_START + r'){1,8}wend\b'),
+    R(r'\b(?:while\s{0,3}\(\s{0,3}' + _EVER + r'\s{0,3}\)|for\s{0,3}\(\s{0,3};\s{0,3};\s{0,3}\))\s{0,20}(?:\{\s{0,20}(?:' + _JS_START + r'){1,8}\}|' + _JS_START + ')'),
+    R(r'\bwhile\s{0,3}\(?\s{0,3}(?:true|1)\s{0,3}\)?\s{0,3}:[ \t]{0,5}' + _PY_START),
+    R(r'\bwhile\s{0,3}\(?\s{0,3}(?:true|1)\s{0,3}\)?\s{0,3}:[ \t]{0,5}\r?\n([ \t]{1,40})' + _PY_START + r'(?:\n\1' + _PY_START + r'){0,8}(?!\n\1\S)'),
+)
 # (points, reason, pattern as in engine.SCRIPT_RULES). A reason can stand here twice, the one with more points first.
 RULES = [
     (45, 'switches off parts of Microsoft Defender, or tells it to skip files', (
@@ -294,9 +326,7 @@ RULES = [
     (45, 'deletes Windows or the folders of all users', (
         R(r'\b(?:del|er~~ase|rd|rmdir)(?:\s{1,3}/[a-z]){1,5}\s{1,3}["\']?(?:c:|%system~~drive%)\\(?:windows\\system32|windows|users)?\\?(?:\*(?:\.\*)?)?["\']?\s{0,5}(?:[\n&|>]|\Z)'),
         Line(r'\bremove-item\b', r'["\'\s](?:c:|\$env:system~~drive)\\(?:windows\\system32|windows|users)?\\?\*?["\']?(?=\s|$)', but=r'-whatif'))),
-    (25, 'starts itself again and again until the PC stops responding', (
-        R(r'(?:^|\n)[ \t]{0,20}%~?[a-z]{0,6}0[ \t]{0,3}\|[ \t]{0,3}%~?[a-z]{0,6}0\b'),
-        R(r'\n[ \t]{0,20}st~~art\s[^\n]{0,20}%~?[a-z]{0,6}0"?[ \t]{0,5}\n[ \t]{0,20}goto\b'))),
+    (25, 'starts itself again and again until the PC stops responding', ENDLESS),
     (25, 'copies itself to where Windows starts programs from', near(300, r'specialfol~~ders\s*\(\s*["\']\w{0,8}start~~up["\']', r'\.co~~py(?:file)?\b', r'scriptfull~~name|\.getfile\(')),
     (25, 'runs text it fetched from the internet', N(r'xmlh~~ttp|winhttpreq~~uest', ALL, r'\b(?:ev~~al|exec~~ute|executeglobal)\b[\s(]{1,5}[\w.]{0,40}\.response~~text')),
     (45, 'switches off parts of Microsoft Defender, or tells it to skip files', (
@@ -312,6 +342,7 @@ PY_SEND = r'requests\.(?:po~~st|put)\(|\.sendm~~ail\(|\.send_mes~~sage\(|\.storb
 KEY_FILES = r'\.ss~~h[/\\]{1,2}id_\w|\.a~~ws[/\\]{1,2}creden~~tials|\bid_~~rsa["\']|\.git-creden~~tials|\.npm~~rc["\']'
 SESSIONS = r'\[\\w-\]\{2[46]\}|dqw4w9~~wgxcq'                             # what the token of a Discord user looks like
 PY_RULES = [
+    (25, 'starts itself again and again until the PC stops responding', ENDLESS),
     (45, 'reads the passwords saved in your browser', (
         both(r'\bcryptun~~protectdata\b', r'\blogin~~ data\b|\bos_cr~~ypt\b'),
         Every(r'\blogin~~ data\b', r'\bencrypted_~~key\b|\bpassword_~~value\b', PY_SEND))),
@@ -336,6 +367,7 @@ PY_RULES = [
 ]
 # And in JavaScript that runs outside a browser, such as the install script of a package
 JS_RULES = [
+    (25, 'starts itself again and again until the PC stops responding', ENDLESS),
     (45, 'reads the passwords saved in your browser', Every(r'\blogin~~ data\b', r'unpro~~tectdata|\bencrypted_~~key\b', r'\brequire\(|\bimport\b')),
     (25, 'collects keys and sends them away', (
         N(KEY_FILES, (400, 'any'), r'\.req~~uest\(|' + WEBHOOK, (300, 'any'), r'["\']po~~st["\']|\.wri~~te\('),
