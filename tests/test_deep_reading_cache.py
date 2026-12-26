@@ -253,6 +253,12 @@ class Remembered(unittest.TestCase):
         now = time.time() + hours * 3600
         return mock.patch.object(E.time, 'time', lambda: now)
 
+    def on(self, day, hour):
+        """That day of this week (1 is Monday), whatever day it is today: a new week starts the weekly full check."""
+        now = time.localtime()
+        at = time.mktime((now.tm_year, now.tm_mon, now.tm_mday - now.tm_wday + day - 1, hour, 0, 0, 0, 0, -1))
+        return mock.patch.object(E.time, 'time', lambda: at)
+
     def downloaded(self):
         return mock.patch.object(E, 'motw_checks', lambda r, path: r.update(downloaded=True))
 
@@ -290,11 +296,10 @@ class Remembered(unittest.TestCase):
 
     def test_a_large_scan_does_not_ask_every_day_about_every_downloaded_file(self):
         with self.downloaded():
-            self.scan(5000)
-            self.assertEqual(len(self.asked), 1)
-            with self.later(30):
-                self.scan(5000)
-        self.assertEqual(len(self.asked), 1)
+            for day, hour, asked in ((3, 9, 1), (4, 15, 1), (7, 23, 1), (8, 1, 2)):         # (the last is Monday of the next week)
+                with self.subTest(day=day), self.on(day, hour):
+                    self.scan(5000)
+                    self.assertEqual(len(self.asked), asked)
 
     def test_a_defender_that_is_switched_off_is_not_asked_about_every_file(self):
         """With another antivirus Defender's tool is there but fails every time."""

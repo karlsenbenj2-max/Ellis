@@ -1,0 +1,207 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Riza Karlsen
+"""Finds the files that a script or a web page carries in its own text: a program as base64, as hex or as a list of numbers, maybe cut
+into pieces, compressed, backwards, with some letters swapped, or scrambled with a repeated key. Works on the text alone. Nothing is
+run and nothing is written to disk; engine.py checks what comes out like a file inside an archive.
+
+Pictures, fonts and tables are carried the same way every day. So nothing is unpacked before its first bytes are known to be those of
+a program, a shortcut, an installer, a disk image or an archive, and a program has to have its second mark in the right place too."""
+import base64
+import binascii
+import bz2
+import itertools
+import lzma
+import re
+import struct
+import time
+import zlib
+
+import undisguise as U
+
+MOST, ROOM, SIZE = 20, 64 << 20, 32 << 20           # files of one script, bytes of all of them, and of one
+TEXT = 24_000_000                                   # letters of one text looked at
+_STARTS = ((b'MZ', 'exe'), (b'L\0\0\0\x01\x14\x02\0', 'lnk'), (b'MSCF\0\0\0\0', 'cab'), (b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1', 'ole'), (b'7z\xbc\xaf\x27\x1c', '7z'),
+           (b'Rar!\x1a\x07', 'rar'), (b'PK\x03\x04', 'zip'))
+_PACKED = (b'\x1f\x8b\x08', b'BZh', b'\xfd7zXZ\0', b'\x5d\0\0')
+_ZLIB = (b'\x78\x01', b'\x78\x5e', b'\x78\x9c', b'\x78\xda')
+# Long runs of the letters of base64 (hex has some of the same). Shorter ones are names and words
+_RUN = re.compile(r'(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40,}+={0,2}')
+_TAIL = re.compile(r'[A-Za-z0-9+/]{1,39}+={0,2}(?![A-Za-z0-9+/=])')
+_GAP = 120                                          # letters between two pieces: quotes, a plus, a name, "echo"
+_NUMBER = r'(?:0x[0-9a-f]{1,2}|&h[0-9a-f]{1,2}|-?\d{1,3})'
+# (any length from 8 on, or a crafted text of short lists would be read again from every number in them)
+_LIST = re.compile(r'(?<![\w.-])(?:' + _NUMBER + r'(?:[ \t]{0,3}[,;:|_][ \t]{0,3}(?:_?\r?\n[ \t]{0,40})?|[ \t]{1,3}|-)){8,}+(?:' + _NUMBER + ')?', re.I)
+_PAIRS = re.compile(r'(?:(?:\\x|0x|%)?[0-9a-f]{2}[ \t,:-]{1,3}(?:\\?\r?\n[ \t]{0,40})?|\\x[0-9a-f]{2}){8,}+(?:(?:\\x|0x|%)?[0-9a-f]{2})?', re.I)
+_VALUES = re.compile(r'0x[0-9a-f]{1,2}|&h[0-9a-f]{1,2}|-?\d{1,3}', re.I)
+
+
+def _is_program(b):
+    at = struct.unpack_from('<I', b, 0x3c)[0] if len(b) >= 0x40 else 0
+    return b[:2] == b'MZ' and 0x40 <= at < len(b) and b[at:at + 4] == b'PE\0\0'
+
+
+def kind_of(b, whole=True):
+    """'exe', 'zip' ... for the bytes of a file, or ''. whole: False when these are only the first ones."""
+    for start, kind in _STARTS:
+        if b.startswith(start):
+            return kind if kind != 'exe' or not whole or _is_program(b) else ''
+    return 'iso' if b[0x8001:0x8006] == b'CD001' else ''
+
+
+def _unpacked(b, most):
+    """What compressed bytes hold, at most that much of it, or b''."""
+    try:
+        if b.startswith(b'\x1f\x8b'):
+            return zlib.decompressobj(31).decompress(b, most)
+        if b.startswith(b'BZh'):
+            return bz2.BZ2Decompressor().decompress(b, most)
+        if b.startswith((b'\xfd7zXZ\0', b'\x5d\0\0')):
+            return lzma.LZMADecompressor(memlimit=64 << 20).decompress(b, most)
+        if b.startswith(_ZLIB):
+            return zlib.decompressobj(15).decompress(b, most)
+        return zlib.decompressobj(-15).decompress(b, most) if len(b) > 100 else b''
+    except (zlib.error, OSError, EOFError, ValueError, lzma.LZMAError):
+        return b''
+
+
+def _key(b):
+    """The repeated key that these bytes were scrambled with, when a program or compressed bytes come out, or b''. No key has to be
+    read from the script: the start of every program has a long row of zeros, and there the key itself stands in the open."""
+    if len(b) < 200:
+        return b''
+    one = b[0] ^ 0x1f
+    if one and b[1] ^ one == 0x8b and b[2] ^ one == 8:
+        return bytes([one])
+    zeros = b[0x1c:0x3c]
+    for n in range(1, 33):
+        if any(zeros[i] != zeros[i + n] for i in range(len(zeros) - n)):
+            continue
+        key = bytes(zeros[(i - 0x1c) % n] for i in range(n))
+        if b[0] ^ key[0] == 0x4d and b[1] ^ key[1 % n] == 0x5a:
+            return key if any(key) else b''
+    return b''
+
+
+def _xor(b, key):
+    n = len(b)
+    long = (key * (n // len(key) + 1))[:n]
+    return (int.from_bytes(b, 'big') ^ int.from_bytes(long, 'big')).to_bytes(n, 'big')
+
+
+def _file(b, how):
+    """(how it was hidden, kind, bytes) of the file that these bytes are, or None."""
+    if kind := kind_of(b):
+        return how, kind, b
+    if b.startswith(_PACKED + _ZLIB) or len(b) > 300 and kind_of(_unpacked(b[:4096], 64), False):
+        x = _unpacked(b, SIZE)
+        return (how + ', compressed', kind_of(x), x) if kind_of(x) else None
+    key = _key(b)
+    if key:
+        x = _xor(b[:SIZE], key)
+        x = x if kind_of(x) else _unpacked(x, SIZE)
+        if kind := kind_of(x):
+            return how + ', scrambled with a key', kind, x
+    return None
+
+
+def _from_letters(s, how):
+    """The same for a string of base64 or hex. Only its start is decoded unless that is the start of something."""
+    try:
+        if not re.search('[^0-9a-fA-F]', s[:400]):
+            head = bytes.fromhex(s[:400 - 400 % 2])
+            if _worth(head) and len(s) % 2 == 0:
+                return _file(bytes.fromhex(s), how + 'hex')
+        s = s.rstrip('=')
+        if _worth(base64.b64decode(s[:len(s[:4000]) // 4 * 4])) or len(s) > 45_000:             # (a disk image has its mark further on)
+            s = s[:-1] if len(s) % 4 == 1 else s
+            return _file(base64.b64decode(s + '=' * (-len(s) % 4)), how + 'base64')
+    except (ValueError, binascii.Error):
+        pass
+    return None
+
+
+def _worth(head):
+    return bool(kind_of(head, False) or head.startswith(_PACKED + _ZLIB) or _key(head) or kind_of(_unpacked(head, 64), False))
+
+
+_BEGINS = ('TVqQ', 'TVpQ', 'TVoA', 'TVpB', 'TVro', 'TVrf', 'H4sI', 'UEsDB', 'TAAAAAEU', '0M8R4KGx', '4d5a90', '4D5A90', 'N3q8rycc', 'UmFyIRoH', 'TVNDRgAAAA')
+
+
+def _runs(text):
+    """The long runs of a text, with those that stand close together put together: the pieces of one string."""
+    group, before, end = [], '', 0
+
+    def close():
+        if group:
+            m = before and text.startswith(before, end) and _TAIL.match(text, end + len(before))
+            return ''.join(group) + (m[0] if m and not group[-1].endswith('=') else '')
+    for m in _RUN.finditer(text):
+        x = m[0]
+        if group and (m.start() - end > _GAP or group[-1].endswith('=') or x.startswith(_BEGINS)):
+            yield close()
+            group, before = [], ''
+        elif group:
+            before = text[end:m.start()]
+        group.append(x)
+        end = m.end()
+    if group:
+        yield close()
+
+
+def _swapped(text):
+    """The text with the letters swapped back that the script swaps."""
+    if 'replace' not in text.lower():
+        return ''
+    out = text
+    for m in dict.fromkeys((m[1] or m[2][1:-1], m[3][1:-1] if m[3] else '') for m in itertools.islice(U._SWAPS.finditer(text), 40)):
+        a, b = m
+        if a and a != b and (len(a) > 1 or not a.isalnum()) and len(b) <= len(a) + 2 and not re.search(r'\s|["\'(),;=]', a) and out.count(a) > 20:
+            out = out.replace(a, b)
+    return out if out != text else ''
+
+
+def files(texts, until=None):
+    """[(how it was hidden, kind, bytes)] of the files that these texts carry."""
+    out, seen, room = [], set(), ROOM
+
+    def found(f):
+        nonlocal room
+        if f and hash(f[2]) not in seen and len(f[2]) <= room:
+            seen.add(hash(f[2]))
+            room -= len(f[2])
+            out.append(f)
+    for text in dict.fromkeys(texts):
+        text = text[:TEXT]
+        if '\\' in text:                                                # "...\\n..." and "\\/" inside a string
+            text = text.replace('\\/', '/').replace('\\r', '  ').replace('\\n', '  ')
+        for t, how in ((text, ''), (_swapped(text), 'with letters swapped, ')):
+            for s in _runs(t):
+                if len(out) >= MOST or until and time.time() > until:
+                    return out
+                if len(s) >= 300:
+                    f = _from_letters(s, how)
+                    found(f or _from_letters(s[::-1].lstrip('='), how + 'backwards, '))
+        for rx, hexed in ((_LIST, False), (_PAIRS, True)):
+            for m in itertools.islice((m for m in rx.finditer(text) if m.end() - m.start() >= 400), 200):
+                if len(out) >= MOST or until and time.time() > until:
+                    return out
+                b = _pairs(m[0]) if hexed else _numbers(m[0])
+                if b:
+                    found(_file(b, 'hex' if hexed else 'numbers') or _file(b[::-1], 'backwards, ' + ('hex' if hexed else 'numbers')))
+    return out
+
+
+def _numbers(s):
+    def values(part):
+        return [int(x[2:], 16) if x[:2].lower() in ('0x', '&h') else int(x) for x in _VALUES.findall(part.replace('-', ' ') if '-' in part and not re.search(r'[,;]\s*-', part) else part)]
+    if any(not -128 <= x <= 255 for x in values(s[:1200])[:-1]):
+        return b''
+    nums = values(s)
+    return bytes(x & 255 for x in nums) if all(-128 <= x <= 255 for x in nums) else b''
+
+
+def _pairs(s):
+    try:
+        return bytes.fromhex(re.sub(r'\\x|0x|[^0-9a-fA-F]', '', s, flags=re.I))
+    except ValueError:
+        return b''

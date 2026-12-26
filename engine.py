@@ -3629,11 +3629,13 @@ def rate_code(r, text, ext='', ctx=None):
 
 
 def hidden_code(r, text, ext, ctx=None):
-    """Undoes the disguises of a script (undisguise.py: only by working on its text, nothing is run) and rates what comes out."""
+    """Undoes the disguises of a script (undisguise.py: only by working on its text, nothing is run) and rates what comes out.
+    Returns the texts that were hidden."""
     import coderules as C
     import undisguise as U
     own, ways = new_result(''), {}
-    for how, x in U.layers(text, ext, ctx and ctx['deadline']):
+    found = U.layers(text, ext, ctx and ctx['deadline'])
+    for how, x in found:
         if out_of_time(ctx):
             incomplete(r, 'not all of the script code in this file was checked (time limit)')
             break
@@ -3649,6 +3651,47 @@ def hidden_code(r, text, ext, ctx=None):
         serious = any(pts >= 25 and why not in C.EVERYDAY for pts, why, _ in own['reasons'])
         add(r, 20 if serious else 10, 'hides what it does (' + '; '.join(list(ways)[:2]) + ')')
     C.once(r)
+    return [x for _, x in found]
+
+
+CARRIES = 'carries a program in its own text'
+CARRIES_HIDDEN = 'carries a program in its own text and hides it'
+STARTS_CARRIED = 'starts the program it carries'
+_STARTS_IT = re.compile(
+    r'start-process|invoke-item|invoke-expression|\b(?:saps|iex|ii)\b|\.start\(|\.shellexecute|\.run\b|\.exec\b|\bshell\(|\brun(?:wait)?\b[ ,(]|createprocess|'
+    r'startfile|subprocess|popen|os\.system|child_process|execfile|spawn|rundll32|regsvr32|msiexec|::load\(|\.load\(|entrypoint|loadlibrary|dllcall|'
+    r'virtualalloc|virtualprotect|createthread|&\s{0,3}["$(]|^[ \t@]*(?:start\b|call\s|["%a-z][^\r\n>|]{0,200}\.(?:exe|com|scr)\b)', re.M)
+
+
+def carried_files(r, data, name, texts, ctx, depth):
+    """Checks the files that a script carries in its own text (carried.py takes them out, nothing is run) like files in an archive."""
+    import carried
+    import coderules as C
+    text = get_text(data, 24 * MB, True)
+    texts = texts or []
+    found = carried.files([text] + texts, ctx['deadline'])
+    members, how = [], ''
+    for way, kind, b in found if depth < MAX_NEST else ():
+        if ctx_expired(ctx):
+            incomplete(r, 'not all of the files that this script carries were checked (time or size limit)')
+            break
+        ctx['budget'] -= len(b)
+        kind = {'ole': 'msi'}.get(kind, kind)
+        sub = new_result(f'{r["path"]}!carried file {len(members) + 1}.{kind}', len(b))
+        listed_hash(sub, b)
+        analyze_blob(sub, f'carried file {len(members) + 1}.{kind}', b, ctx, depth + 1, size=len(b))
+        finalize(sub)
+        members.append(sub)
+        if kind in ('exe', 'lnk'):                      # (documents and archives are carried as templates every day)
+            how = max(how, way, key=lambda x: (bool(re.search('scrambled|backwards|swapped', x)), len(x)))
+    if how:
+        hidden = re.search('scrambled|backwards|swapped', how)
+        add(r, 35 if hidden else 15, f'{CARRIES_HIDDEN if hidden else CARRIES} ({how})')
+        said = C.DOWNLOADS | {SCRIPT_RULES[0][1], SCRIPT_RULES[14][1], DOWNLOAD_AND_STARTS[1]}       # (the same in other words)
+        if not said & {x[1] for x in r['reasons']} and any(_STARTS_IT.search(x.lower()) for x in [text] + texts):
+            add(r, 15, STARTS_CARRIED)
+    if members:
+        merge_members(r, members)
 
 
 def rate_given(r, kind, code, ctx=None):
@@ -3684,8 +3727,10 @@ def handed_commands(r, data, name, ctx=None):
 
 
 def analyze_script(r, data, name, ctx=None):
+    """Rates a script. Returns the texts that were hidden in it."""
     full = get_text(data, 32 * MB)
     ext = ext_of(name)
+    texts = []
     if ext in ('ahk', 'au3'):
         # "ahk_exe chrome.exe" names a window, it starts nothing. And these two languages have no other way to ask a web
         # service something than the objects that count as a sign of a downloader in a Windows script, so here they are
@@ -3735,7 +3780,7 @@ def analyze_script(r, data, name, ctx=None):
     if ext in ('py', 'pyw', 'js', 'mjs', 'cjs', 'lua', 'au3', 'ahk') and not (ext.endswith('js') and browser_extension(r['path'], full)):
         handed_commands(r, data, name, ctx)
     if ext in _SHELL_RUNS | {'py', 'pyw', 'mjs', 'cjs', 'lua', 'au3', 'ahk'} and not (ext.endswith('js') and browser_extension(r['path'], full)):
-        hidden_code(r, get_text(data, 8 * MB, True), ext, ctx)
+        texts = hidden_code(r, get_text(data, 8 * MB, True), ext, ctx)
     pup_checks(r, t.encode('utf-8', 'replace'))
     # The script host runs all of a script, so a payload after megabytes of comments must be read too. The rules are
     # linear, so the rest is checked in overlapping 4 MB windows.
@@ -3771,6 +3816,7 @@ def analyze_script(r, data, name, ctx=None):
         add(r, 5, 'Windows script file (.{}) - a favourite malware format'.format(ext))
     if ext == 'vbe' or ext == 'jse':
         add(r, 10, 'encoded script (.' + ext + ') - hides its code on purpose')
+    return texts or []
 
 
 # (not past another cmd, which is then the one that counts: a text full of that word would be read 300 times over)
@@ -7397,8 +7443,10 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         analyze_chm(r, data)
     elif kind == 'web':
         analyze_web(r, data, name, ctx, depth)
+        if ext == 'hta':                                # (runs as a program; what a page in a browser builds: webcode.py)
+            carried_files(r, data, name, [], ctx, depth)
     elif kind in ('script', 'urlfile'):
-        analyze_script(r, data, name, ctx)
+        carried_files(r, data, name, analyze_script(r, data, name, ctx), ctx, depth)
         if ext == 'lua' and bytes(data[:3]) in (b'\x1bLu', b'\x1bLJ'):       # Lua's and LuaJIT's compiled form
             unread_code(r, name)
     elif kind == 'class':
@@ -7419,7 +7467,10 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     if ext in DRESSED_EXT and kind not in ('script', 'urlfile', 'web'):
         before = list(r['reasons'])
         add(r, 15, f'.{ext} file whose content is dressed up as another kind of file ({kind})')
-        (analyze_web if ext in WEB else analyze_script)(r, data, name, ctx)
+        if ext in WEB:
+            analyze_web(r, data, name, ctx)
+        else:
+            carried_files(r, data, name, analyze_script(r, data, name, ctx), ctx, depth)
         if 'outside the signature' in r['details']:     # a signed program with room for a script in its signature block
             not_covered(r, before)
     # The same for a shortcut and for zip-based files (.zip, .jar, Office): Windows, Java and unzip tools go by the
