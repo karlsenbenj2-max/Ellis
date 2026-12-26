@@ -68,6 +68,11 @@ False alarms fixed: a keyboard hook counts as recording only when something is w
 - A certificate or key that holds a program, an archive or something packed: 20 more.
 - A Full scan looks at the first 4 KB of every other file to find them. Large logs are only read closely where they look like data.
 
+**Scripts under a harmless name** (`codetext.py`): a text, log, data, settings or picture file, or one without an ending, in which at least 70% of the lines are PowerShell, batch, VBScript or JavaScript is rated like such a script.
+
+- When that gives 45 points or more: 40 points (Medium), or 50 (High) for the endings of pictures, documents, sound and video. With only one or two commands in it, it takes 70, because it may be a note.
+- What it scores as a script is not added a second time.
+
 **Setups made with NSIS and Inno Setup** are opened in memory (`setups.py`); nothing is run or written to disk. Before, only archives behind such a program were found.
 
 - The files inside are rated like files in an archive. Texts and data files are left out, unless a program or an archive hides under such a name.

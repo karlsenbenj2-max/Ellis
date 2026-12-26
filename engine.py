@@ -3780,6 +3780,7 @@ def hidden_code(r, text, ext, ctx=None):
 CARRIES = 'carries a program in its own text'
 CARRIES_HIDDEN = 'carries a program in its own text and hides it'
 IS_TEXT_OF = 'is a program written as text'
+IS_SCRIPT = 'is a script like harmful ones, under a harmless name'
 NO_CERTIFICATE = 'says it is a certificate or a key, but holds something else'
 STARTS_CARRIED = 'starts the program it carries'
 _STARTS_IT = re.compile(
@@ -3788,12 +3789,34 @@ _STARTS_IT = re.compile(
     r'virtualalloc|virtualprotect|createthread|&\s{0,3}["$(]|^[ \t@]*(?:start\b|call\s|["%a-z][^\r\n>|]{0,200}\.(?:exe|com|scr)\b)', re.M)
 
 
+def _is_text(head):
+    return b'\0' not in head or head[:2] in _UTF16_MARKS or bool(_unmarked_wide(head))
+
+
+def script_as_text(r, data, name, ctx, depth):
+    """A harmful script that is saved as notes.txt or photo.jpg, for another program to run. It is rated like a script; what counts
+    here is only whether that would be reported as harmful, because a text does nothing by itself."""
+    import codetext
+    ext = ext_of(name)
+    if ext not in codetext.ENDINGS or not 20 <= len(data) <= MB or not _is_text(bytes(data[:4 * KB])):
+        return
+    kind, long = codetext.script_in(get_text(data, MB, True))
+    if not kind or depth > MAX_NEST:
+        return
+    sub = new_result(r['path'] + '.' + kind, len(data))
+    analyze_blob(sub, 'text.' + kind, data, ctx, depth + 1)
+    finalize(sub)
+    if sub['score'] >= (45 if long else 70):
+        why = max(sub['reasons'], key=lambda x: x[0])[1]
+        add(r, 50 if ext in LOOKS_HARMLESS - {'txt', 'csv'} else 40, f'{IS_SCRIPT} ({codetext.NAMES[kind]}): {why}')
+
+
 def written_as_text(r, data, name, ctx, depth):
     """A program can be saved as plain text, or as what looks like a certificate, which nothing starts and hardly anything reads.
     One command of Windows makes the program of it again."""
     import carried
     head = bytes(data[:4 * KB])
-    if len(head) < 400 or b'\0' in head and head[:2] not in _UTF16_MARKS and not _unmarked_wide(head):
+    if len(head) < 400 or not _is_text(head):
         return
     text = get_text(data, carried.TEXT, True)
     parts = carried.like_data(text)
@@ -7752,6 +7775,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
             add(r, 20, 'text tells you to paste a command into Win+R or a terminal (ClickFix scam)')
     if kind == 'other' and ext not in DRESSED_EXT:
         written_as_text(r, data, name, ctx, depth)
+        script_as_text(r, data, name, ctx, depth)
     if ext in LAUNCHER and kind not in ('pe', 'zip'):
         analyze_launcher_file(r, data, ext, ctx)
     if ext in HANDS_OVER and kind in ('other', 'web'):
@@ -7858,6 +7882,9 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         for _y in _ym:
             if _y.get('overlaps') and any(t == _y['overlaps'] for p, t, h in r['reasons']):
                 r['details']['also matched'] = _y['rule']    # same finding as an Ellis check: not counted twice
+                continue
+            if any(t.startswith(IS_SCRIPT) for _, t, _ in r['reasons']):
+                r['details']['also matched'] = _y['rule']    # (it was rated with these rules, too)
                 continue
             if r.get('makers_own') and _y['rule'] == 'PowerShell_Download_And_Execute':
                 continue                                     # (the rule cannot see whose address it is)
@@ -8353,15 +8380,17 @@ def passed_over(name, path, quick):
 
 
 def starts_like_program(path):
-    """True when the file starts the way a Windows program or a shortcut does, also one that is written as text, whatever its
-    name says. Reads 4 KB."""
+    """True when the file starts the way a Windows program or a shortcut does, also one that is written as text, or like a script
+    under a harmless name. Reads 4 KB."""
     import carried
+    import codetext
     try:
         with open_shared(path) as f:
             h = f.read(4 * KB)
     except (OSError, ValueError):
         return False
-    return h[:2] == b'MZ' or h[:20] == LNK_MAGIC or carried.begins(h)
+    return (h[:2] == b'MZ' or h[:20] == LNK_MAGIC or carried.begins(h)
+            or ext_of(path) in codetext.ENDINGS and _is_text(h) and codetext.script_in(get_text(h, 4 * KB, True))[0] != '')
 
 
 LNK_MAGIC = b'L\x00\x00\x00\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00F'
