@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.8.3
 
 - **Scans recognise many more dangerous scripts before you start them.** Ellis already knew techniques such as switching off Defender, stealing saved passwords or opening your PC to someone else, but only noticed them once a script was running. It now finds them in script files, registry files and shortcuts as well. There are new rules for Python and JavaScript too.
 - **Ellis reads the commands inside other files.** A scheduled task, a build project, the install script of a package, the settings of VS Code, a style sheet, an Office macro or a program in Python, JavaScript, Lua, AutoIt or AutoHotkey can hand a harmful command to Windows. Ellis now cuts such commands out and checks them like a script of their own.

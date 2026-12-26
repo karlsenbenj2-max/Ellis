@@ -53,6 +53,15 @@ Many tools are written in Python and packed with PyInstaller: a small starter, t
 - Code encrypted with PyArmor cannot be read. The result says so.
 - Files that the program loads from its own folder or from the internet are not part of this check.
 
+### Scripts and setups
+
+Ellis reads scripts and setups without running them. It undoes common ways to hide a command (encoded, compressed, backwards, cut into pieces), and rates what comes out. It also checks a program that a script carries in its own text, and the files in setups made with NSIS or Inno Setup.
+
+- A setup that needs a password, or that was made in a way Ellis doesn't know, can't be opened. The result says so.
+- The rules know common ways to hide code and to do harm. New ones can get past them.
+- In a very large script, single words that also occur in malware count together only where they stand close together.
+- A text file with a command in it is not rated as a script unless its lines are built like one.
+
 ### Code that runs
 
 A command line does not always show what a command does. PowerShell can take its code from a file, a variable or the internet after it has started. So while "Programs and scripts as they start" is on, Ellis also looks at:
