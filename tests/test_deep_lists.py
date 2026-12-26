@@ -94,7 +94,7 @@ class ListsChangedWhileEllisWasClosed(Base):
         put(p, text)
         self.start()
         E.intel_reload()
-        self.assertEqual((set(E.INTEL_HASHES), self.told), ({H1}, []))
+        self.assertEqual((E.INTEL_HASHES, self.told), ({H1}, []))
         put(p, json.dumps(lists(sha256={H2: '2099-01-01'})))
         with mock.patch.object(seal, 'ENABLED', False):         # as while engine.py is loaded
             E.intel_reload()
@@ -267,18 +267,14 @@ class CutOff(Base):
         self.assertIn('not a threat list', feeds['URLhaus']['error'])
 
 
-class Watched(set):
+class Watched(E.Listed):
     """Notes after every change whether an entry that is in the old and the new list is there."""
     seen = ()
 
-    def _note(name):
-        def f(self, *a):
-            out = getattr(set, name)(self, *a)
-            self.seen += ('keep' in self,)
-            return out
-        return f
-    clear, update, intersection_update, difference_update = map(_note, (
-        'clear', 'update', 'intersection_update', 'difference_update'))
+    def __setattr__(self, name, value):
+        super().__setattr__(name, value)
+        if name == '_held':
+            self.__dict__['seen'] = self.seen + ('keep' in self,)
 
 
 
@@ -292,12 +288,12 @@ class WhileTheListsAreReloaded(Base):
         new = {'keep': '2099-01-01', 'new': '2099-01-01'}
         E._intel_apply(lists(sha256=new, urls=new, domains=new, c2=new))
         for name, s in sets.items():
-            self.assertEqual(set(s), {'keep', 'new'}, name)
+            self.assertEqual(s, {'keep', 'new'}, name)
             self.assertTrue(s.seen and all(s.seen), name)
 
     def test_the_family_names_follow_the_new_list(self):
         self.addCleanup(E.intel_reload)
-        self.patch(E, 'INTEL_FAMILY', {H1: 'Old', 'gone': 'Old'})
+        self.patch(E, 'INTEL_FAMILY', E.Listed({H1: 'Old', 'gone': 'Old'}, named=True))
         E._intel_apply(lists(family={H1: 'New', H2: 'Other'}))
         self.assertEqual(E.INTEL_FAMILY, {H1: 'New', H2: 'Other'})
 

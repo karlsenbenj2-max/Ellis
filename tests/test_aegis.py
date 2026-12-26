@@ -219,6 +219,29 @@ class Scorer(unittest.TestCase):
             self.assertEqual(self.model.raw_score(x), (total, None))
             self.assertEqual(self.model.raw_score(x, True), (total, why))
 
+    def test_the_model_is_kept_small(self):
+        """As lists of Python numbers it took 45 MB for as long as Ellis runs."""
+        import tracemalloc
+        with open(A.MODEL_FILE, 'rb') as f:
+            sha = hashlib.sha256(f.read()).hexdigest()
+        tracemalloc.start()
+        try:
+            m = A.load_model(os.path.join(os.path.dirname(A.MODEL_FILE), '.', 'aegis_model.json'), expect_sha256=sha)
+            held = tracemalloc.get_traced_memory()[0]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(len(m.trees), len(self.model.trees))
+        self.assertLess(held, 14 * 1024 * 1024)
+
+    def test_a_model_with_impossible_numbers_is_refused(self):
+        d = os.path.join(_env.work_dir('aegis-big'), 'aegis_model.json')
+        with open(A.MODEL_FILE, 'rb') as f:
+            blob = f.read()
+        with open(d, 'wb') as f:
+            f.write(blob.replace(b'"l":[', b'"l":[99999999999999999999,', 1))
+        self.assertIsNone(A.load_model(d, expect_sha256=''))
+        self.assertIn('too large', A.model_error())
+
     def test_a_model_that_counts_nothing_as_missing(self):
         """No model of Ellis does this so far; one that does is worked out the longer way."""
         t = {'f': [0], 't': [-5.0], 'm': [1 << 1 | 1], 'l': [-1], 'r': [-2], 'iv': [0.0], 'lv': [1.0, 2.0]}

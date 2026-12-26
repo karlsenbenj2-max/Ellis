@@ -8,6 +8,7 @@ Low / Medium / High / Critical level.
 """
 import os, re, io, sys, math, mmap, json, time, zlib, struct, bisect, shutil, hashlib, zipfile, bz2, lzma, tarfile
 import collections, http.client, itertools, ipaddress, subprocess, datetime, tempfile, threading, unicodedata, urllib.request, urllib.parse
+from array import array
 from concurrent.futures import ThreadPoolExecutor
 import elevate as V
 import diskimage
@@ -371,10 +372,58 @@ THREATFOX_API = 'https://threatfox-api.abuse.ch/api/v1/'
 INTEL_KINDS = ('sha256', 'urls', 'domains', 'c2', 'family')
 INTEL_KEEP_DAYS = {'sha256': 180, 'urls': 45, 'domains': 45, 'c2': 30}
 INTEL_MAX = {'sha256': 300000, 'urls': 200000, 'domains': 100000, 'c2': 50000}
-INTEL_DOMAINS, INTEL_C2, INTEL_FAMILY = set(), set(), {}
+
+
+class Listed:
+    """The entries of a threat list, or (named) entries with a name for each. A quarter of a million of them take 100 MB as
+    Python texts, for as long as Ellis runs. Here each is 16 bytes of its fingerprint, in order, and is looked up in a few
+    millionths of a second. That can only answer whether an entry is there, which is all Ellis asks."""
+    def __init__(self, items=(), named=False):
+        self.named = named
+        self.replace(items or {})
+
+    @staticmethod
+    def _key(x):
+        return hashlib.blake2b(str(x).encode('utf-8', 'surrogatepass'), digest_size=16).digest()
+
+    def replace(self, items):
+        """Puts these entries in the place of all others, in one step: whoever looks meanwhile sees the old ones or the new."""
+        names = {}                          # name -> its number
+        rows = sorted(self._key(x) + (names.setdefault(str(items[x]), len(names)).to_bytes(4, 'big') if self.named else b'') for x in items)
+        first, number = array('Q', b''.join(r[:8] for r in rows)), array('I', [int.from_bytes(r[16:], 'big') for r in rows] if self.named else ())
+        if sys.byteorder == 'little':
+            first.byteswap()
+        self._held = first, b''.join(r[8:16] for r in rows), number, list(names)
+
+    def _find(self, x):
+        first, rest, number, names = self._held
+        k = self._key(x)
+        n = int.from_bytes(k[:8], 'big')
+        i = bisect.bisect_left(first, n)
+        while i < len(first) and first[i] == n:
+            if rest[i * 8:i * 8 + 8] == k[8:]:
+                return True, names[number[i]] if number else None
+            i += 1
+        return False, None
+
+    def __contains__(self, x):
+        return self._find(x)[0]
+
+    def get(self, x, default=None):
+        there, name = self._find(x)
+        return name if there else default
+
+    def __len__(self):
+        return len(self._held[0])
+
+    def __eq__(self, other):                # with a set, or a dict of names
+        return len(self) == len(other) and all(x in self and (not self.named or self.get(x) == other[x]) for x in other)
+
+
+INTEL_DOMAINS, INTEL_C2, INTEL_FAMILY = Listed(), Listed(), Listed(named=True)
 _FAMILY_RX = re.compile(r'[A-Za-z0-9][A-Za-z0-9 ._()/+-]{0,47}')
 INTEL_MIN_GAP = 10 * 60                  # abuse.ch regenerates the files every 5 minutes; never fetch more often
-INTEL_HASHES, INTEL_URLS, INTEL_HOSTS = set(), set(), set()
+INTEL_HASHES, INTEL_URLS, INTEL_HOSTS = Listed(), Listed(), Listed()
 _intel = {'meta': {}}
 _intel_lock = threading.Lock()
 BIG_PLATFORMS = ('github.com', 'githubusercontent.com', 'google.com', 'googleusercontent.com', 'dropbox.com',
@@ -478,24 +527,17 @@ def _big_platform(h):
 
 
 def _intel_apply(d):
-    """Puts these lists into use. Scans and real-time protection read the sets meanwhile, without a lock, so what is
-    in both the old and the new list is never missing: new entries go in first, then the old ones go out."""
-    hashes = set(d['sha256'])
-    urls = set(d['urls'])
+    """Puts these lists into use. Scans and real-time protection read them meanwhile, without a lock, so what is
+    in both the old and the new list is never missing: each list is replaced in one step."""
     hosts = set()
-    for u in urls:
+    for u in d['urls']:
         h = _host_of(u)
         if h and not _big_platform(h):
             hosts.add(h)
     domains = {x for x in d.get('domains', {}) if not _big_platform(x) or _ONE_CUSTOMER.fullmatch(x)}
-    family = d.get('family', {})
-    INTEL_FAMILY.update(family)
-    for used, new in ((INTEL_HASHES, hashes), (INTEL_URLS, urls), (INTEL_HOSTS, hosts), (INTEL_DOMAINS, domains),
-                      (INTEL_C2, set(d.get('c2', {})))):
-        used.update(new)
-        used.intersection_update(new)
-    for x in [x for x in list(INTEL_FAMILY) if x not in family]:
-        INTEL_FAMILY.pop(x, None)
+    for used, new in ((INTEL_FAMILY, d.get('family', {})), (INTEL_HASHES, d['sha256']), (INTEL_URLS, d['urls']),
+                      (INTEL_HOSTS, hosts), (INTEL_DOMAINS, domains), (INTEL_C2, d.get('c2', {}))):
+        used.replace(new)
     _intel['meta'] = dict(d['meta'])
 
 
@@ -1508,7 +1550,7 @@ def hash_all(r, m, f=None):
 # Keyed by path + size + modified time, so any change to a file throws its entry away. Only facts about the bytes are
 # kept (hashes, Authenticode result); every risk rule still runs on every scan, so new rules and threat lists apply.
 CACHE_FILE = os.path.join(APP_DIR, 'scan-cache.json')
-CACHE_MAX = 30000                           # about 8 MB at most
+CACHE_MAX = 30000                           # about 12 MB at most
 SIG_CACHE_DAYS = 7                          # signatures are re-checked weekly, so a newly revoked certificate shows up
 _fc = {'data': None, 'dirty': 0}
 _fc_lock = threading.Lock()
@@ -1529,8 +1571,15 @@ def _fcache():
             _fc['dirty'] = 1
         elif state == seal.UNSEALED:
             seal.seal_now(CACHE_FILE)
-        _fc['data'] = d['f'] if isinstance(d, dict) and d.get('v') == 1 and isinstance(d.get('f'), dict) else {}
+        f = d['f'] if isinstance(d, dict) and d.get('v') == 1 and isinstance(d.get('f'), dict) else {}
+        for k in f:                         # each entry as text, the way it is saved: as Python objects they take several times as much
+            f[k] = json.dumps(f[k], separators=(',', ':'))
+        _fc['data'] = f
     return _fc['data']
+
+
+def _entry(e):
+    return json.loads(e) if isinstance(e, str) else e
 
 
 def _open_sharing_all(path, flags):
@@ -1627,7 +1676,7 @@ def _cache_key(st, path):
 
 def cache_get(path, st, part):
     with _fc_lock:
-        e = _fcache().get(path.lower())
+        e = _entry(_fcache().get(path.lower()))
         k = e.get('k') if e else None
         if not isinstance(k, list) or len(k) != 5 or k[:4] != _stat_key(st):
             return None                                     # cheap parts first: no file is opened for a miss
@@ -1647,11 +1696,11 @@ def cache_put(path, st, part, value, key=None):
     key = path.lower()
     with _fc_lock:
         f = _fcache()
-        e = f.pop(key, None)
+        e = _entry(f.pop(key, None))
         if not e or e.get('k') != k:
             e = {'k': k}
         e[part] = value
-        f[key] = e                          # re-inserted last: the oldest entries are dropped first when trimming
+        f[key] = json.dumps(e, separators=(',', ':'))   # re-inserted last: the oldest entries are dropped first when trimming
         _fc['dirty'] += 1
 
 
@@ -1670,7 +1719,8 @@ def _cache_save():
         f = _fc['data']
         for key in list(f)[:max(0, len(f) - CACHE_MAX)]:
             del f[key]
-        snap = json.dumps({'v': 1, 'f': f}, separators=(',', ':'))
+        snap = '{"v":1,"f":{' + ','.join(
+            f"{json.dumps(k)}:{e if isinstance(e, str) else json.dumps(e, separators=(',', ':'))}" for k, e in f.items()) + '}}'
         _fc['dirty'] = 0
     tmp = CACHE_FILE + '.tmp'
     try:

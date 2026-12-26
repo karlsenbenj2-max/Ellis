@@ -29,13 +29,12 @@ def texts(r):
 class WithLists(unittest.TestCase):
     """Fills the threat lists the way Ellis does from its stored file, and empties them again afterwards."""
     def lists(self, urls=(), domains=(), c2=None):
-        before = {n: getattr(E, n).copy() for n in LISTS}
+        before = {n: getattr(E, n)._held for n in LISTS}
         meta = E._intel['meta']
 
         def back():
             for n, v in before.items():
-                getattr(E, n).clear()
-                getattr(E, n).update(v)
+                getattr(E, n)._held = v
             E._intel['meta'] = meta
         self.addCleanup(back)
         E._intel_apply({'meta': {}, 'sha256': {}, 'urls': dict.fromkeys(urls, ''), 'domains': dict.fromkeys(domains, ''),
