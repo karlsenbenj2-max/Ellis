@@ -6113,6 +6113,137 @@ def _blank(data, lo, hi):
     return all(not data[p:min(p + 1 * MB, hi)].strip(b'\0') for p in range(lo, hi, 1 * MB))
 
 
+# Texts of a setup's script that are worth rating as a command: they name one of the tools that come with Windows.
+_SETUP_TOOL = re.compile(
+    r'(?i)(?<![\w.-])(?:cmd|powershell|pwsh|mshta|rundll32|regsvr32|certutil|bitsadmin|schtasks|reg|wmic|vssadmin|wbadmin|bcdedit|net1?|netsh|sc|'
+    r'[wc]script|curl|msiexec|attrib|icacls|takeown|taskkill|fodhelper|installutil|regasm|msbuild|forfiles|cipher|wevtutil|fsutil|diskpart)'
+    r'(?:\.exe)?["\']?\s+\S|\b(?:start-process|invoke-\w+|[as]et-mppreference|add-mppreference|new-object)\b')
+
+
+_RUN_KEY = re.compile(r'(?i)\\currentversion\\run(?:once)?$')
+STARTS_ITSELF = 'sets up automatic start (scheduled task, Run key, service or Startup folder)'
+SETUP_SECONDS = 20.0                    # for a setup that is signed: what is in it was signed as well
+SETUP_LIBS = {'941322a98820d73533bdfd8376db8567dfb9758e92867d36be5b9b1d08327b63'}     # AccessControl.dll, a plug-in of NSIS (packed)
+NOT_INNOS = "runs a program of its own in place of Inno Setup's"
+
+
+def setup_script(r, script, ctx):
+    """Rates what the script of a setup starts and writes, by the same rules as the commands of running programs.
+    script: [(what, text)], see setups.py. Returns the finished result, or None when it does nothing of note."""
+    sub = new_result(r['path'] + '!script of the setup', sum(len(x) if isinstance(x, str) else sum(map(len, x)) for _, x in script))
+    sub['name'], sub['kind'] = 'script of the setup', 'script'
+    for kind, x in script:
+        if ctx_expired(ctx):
+            incomplete(sub, 'not all of the script of this setup was checked (time limit)')
+            break
+        if kind == 'reg':
+            key, name, value = x
+            x = value if _RUN_KEY.search(key) else f'reg add "{key}" /v "{name}" /d "{value}" /f'
+        elif kind != 'run' and not _SETUP_TOOL.search(x[:8192]):
+            continue
+        analyze_command(sub, x)
+    # Setting up a program to start with Windows is what setups are for.
+    sub['reasons'][:] = [x for x in sub['reasons'] if x[1] != STARTS_ITSELF]
+    if not sub['reasons'] and not sub['incomplete']:
+        return None
+    finalize(sub)
+    return sub
+
+
+def setup_package(r, data, lo, hi, ctx, depth):
+    """Looks inside a setup made with NSIS or Inno Setup -> (finished results, [(start, end)] that was opened).
+    Nothing is run or unpacked to disk."""
+    import setups
+    at, inno = setups.find_nsis(data, lo, hi), -1
+    if at < 0:
+        inno = setups.find_inno(data, 0, hi)
+        if inno < 0:
+            return [], []
+    r['details'].setdefault('installer', 'setup made with ' + ('Inno Setup' if at < 0 else 'NSIS'))
+    if depth >= MAX_NEST or ctx_expired(ctx):
+        r.setdefault('packed_unread', []).append(UNOPENED)
+        return [], []
+    subs, count, left = [], 0, 0
+
+    def check(name, blob, size):
+        nonlocal count, left
+        # Pictures, texts and libraries of data are left out, unless a program or an archive hides under such a name.
+        if ext_of(name) not in INTERESTING_EXT and not is_program_start(blob[:20]) and not (blob[:4] == b'PK\x03\x04' or blob.startswith(tuple(s for s, _ in SFX_SIGS))):
+            return
+        if count >= 2000:
+            left += 1
+            return
+        count += 1
+        ctx['budget'] -= len(blob)
+        if size < 20000 and hashlib.sha256(blob).hexdigest() in SETUP_LIBS:
+            return
+        sub = new_result(r['path'] + '!' + name, size)
+        sub['name'] = name.replace('/', '\\').rsplit('\\', 1)[-1]
+        if len(blob) == size:
+            listed_hash(sub, blob)
+        try:
+            kind = sniff(blob, name)
+            # Setups bring what they need as an archive of its own every day, so these are opened like the ones behind a program.
+            packed = kind in ('7z', 'rar', 'cab') and len(blob) == size and _scan_carved(r, blob, kind, name, ctx, depth)
+            if packed:
+                sub = packed
+            else:
+                analyze_blob(sub, name, blob, ctx, depth + 1, size=size)
+                finalize(sub)
+                if (sub['incomplete'] or sub['error']) and sub['score'] < 20:   # said, without points, as for what lies behind a program
+                    r.setdefault('packed_unread', []).append(f'could not check all of "{name[:60]}"')
+                    sub['incomplete'], sub['error'] = False, ''
+        except Exception as e:
+            sub['error'] = str(e)[:100]
+            finalize(sub)
+        subs.append(sub)
+
+    all_time, signed = ctx['deadline'], False
+    try:
+        e = struct.unpack_from('<I', data, 0x3c)[0] + 24
+        signed = struct.unpack_from('<I', data, e + (112 if data[e:e + 2] == b'\x0b\x02' else 96) + 36)[0] > 0
+    except struct.error:
+        pass
+    if signed:                                                  # (whether the signature is good is only known later)
+        ctx['deadline'] = min(all_time, time.time() + SETUP_SECONDS)
+    late = 'not every file in this setup was checked (time or size limit)'
+    try:
+        stop = lambda: ctx_expired(ctx)                         # noqa: E731
+        s = setups.Nsis(data, at, stop) if at >= 0 else setups.Inno(data, inno, stop)
+        script = setup_script(r, s.script, ctx)
+        if script:
+            subs.append(script)
+        whole = not s.gap
+        if at < 0:
+            engine = s.engine()
+            if engine:
+                n = len(subs)
+                check('engine of the setup.exe', engine, len(engine))
+                # Inno Setup's own can do much that also malware does, so it only counts when there is more to it.
+                own = s.version.encode('latin-1') in engine
+                subs[n:] = [x for x in subs[n:] if x['score'] >= 45 or x['known_malware'] or not own]
+                if not own:
+                    add(r, 25, NOT_INNOS)
+            if not s.base:
+                incomplete(r, 'the files of this setup lie in other files beside it, so they were not checked here')
+        for name, blob, size in s.files():
+            if ctx_expired(ctx):
+                whole = False
+                break
+            check(name, blob, size)
+        if left or not whole:
+            r.setdefault('packed_unread', []).append(late)
+    except setups.Late:
+        r.setdefault('packed_unread', []).append(late)
+    except (setups.Bad, struct.error, IndexError) as e:
+        r.setdefault('packed_unread', []).append(f'the files in this setup could not all be opened ({e}), so they were not all checked'
+                                                 if isinstance(e, setups.Bad) else UNOPENED)
+        return subs, []
+    finally:
+        ctx['deadline'] = all_time
+    return subs, [(at, s.end) if at >= 0 else (s.start, s.end)]
+
+
 def installer_payloads(r, data, kind, ctx, depth, truncated):
     """Looks inside self-extracting programs (an archive glued after the program) and MSI packages (cabinets and
     programs stored inside), and scans the files they would install. Nothing is installed or run."""
@@ -6145,13 +6276,20 @@ def installer_payloads(r, data, kind, ctx, depth, truncated):
     elif kind == 'pe':
         if end and len(data) > end:
             subs, ranges = python_package(r, data, end, len(data), ctx, depth)
-            if ranges:
+            if not ranges:
+                subs, ranges = setup_package(r, data, end, len(data), ctx, depth)
+                if ranges:
+                    for a, b in _gaps(ranges, end, len(data)):
+                        more, opened = open_glued(r, data, a, b, ctx, depth) if b - a > 64 else ([], [])
+                        subs, ranges = subs + more, ranges + opened
+            elif ranges:
                 _only_a_starter(r, data, subs, ranges, end)
                 for a, b in _gaps(ranges, end, len(data)):
                     more, opened = open_glued(r, data, a, b, ctx, depth) if b - a > 64 else ([], [])
                     subs, ranges = subs + more, ranges + opened
-            else:
-                subs, ranges = open_glued(r, data, end, len(data), ctx, depth)
+            if not ranges:
+                more, ranges = open_glued(r, data, end, len(data), ctx, depth)
+                subs += more
             left = sum(b - a for a, b in _gaps(ranges, end, len(data))
                        if b - a > 4096 and entropy(sample(data, a, b - a)) > 7.6)
             if left > 1 * MB:                               # finalize() says so, unless a signature vouches for the file

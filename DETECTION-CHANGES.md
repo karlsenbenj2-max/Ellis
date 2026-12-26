@@ -44,6 +44,14 @@ False alarm fixed: a page that only shows a command got the points of a script t
 
 False alarms fixed: a keyboard hook counts as recording only when something is written down or sent, and asking for one named key no longer counts. Of the 96 ordinary counterparts 12 were Medium or High, and none is now. A program that writes down the memory of another program is 25 points instead of 45 unless it names the sign-in process of Windows, and none for its own memory. All 84 different real files with C# or these calls on one PC keep their rating.
 
+**Setups made with NSIS and Inno Setup** are opened in memory (`setups.py`); nothing is run or written to disk. Before, only archives behind such a program were found.
+
+- The files inside are rated like files in an archive. Texts and data files are left out, unless a program or an archive hides under such a name.
+- The script of the setup is rated like the commands of running programs: what it starts, what it hands to its plug-ins, what it writes to the registry, and the texts in its compiled code. Simple variables are filled in, so a command in two pieces is seen whole. Setting up a program to start with Windows gives no points here, because that is what setups do.
+- New reason: "runs a program of its own in place of Inno Setup's" (25). The starter of Inno Setup unpacks a program and runs it; the genuine one contains its own version mark.
+- Not opened, and said so without points: setups with a password, NSIS setups packed with its own bzip2 or made with the variant for packages over 2 GB, and Inno Setup files that lie beside the program.
+- A setup that carries a signature gets 20 seconds at most, others the time any file gets.
+
 **Endless starts.** "Starts itself again and again until the PC stops responding" knew two spellings, both in batch files of several lines. It now covers loops without end that do nothing but start programs without waiting for them, in batch files, PowerShell, VBScript, JavaScript and Python. Loops that wait, ask or decide are left alone, as watchdogs and menus are written that way. False alarm fixed: a batch file that starts itself once more and then jumps to its end. Commands of services, start-up entries, tasks and the Run box for PowerShell and `cmd` are now rated with the rules for running code, too.
 
 **Code on a command line.** What Python, Node.js, Bun, Deno, Lua, Perl, Ruby, PHP, `mshta` and `rundll32` are given as code on their own command line is rated with the rules for running code, and so is what a line for PowerShell or `cmd` hides. This goes for running programs, services, start-up entries, scheduled tasks and the Run box. Encoded code that Ellis could read in full and finds no harm in gives no warning. Of 60 known techniques on 14 kinds of command lines, 820 of 840 are recognised for what they do, and 68 were before.
