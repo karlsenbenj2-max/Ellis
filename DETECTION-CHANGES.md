@@ -80,6 +80,14 @@ False alarms fixed: a keyboard hook counts as recording only when something is w
 - New reason: "runs a program of its own in place of Inno Setup's" (25). The starter of Inno Setup unpacks a program and runs it; the genuine one contains its own version mark.
 - Not opened, and said so without points: setups with a password, NSIS setups packed with its own bzip2 or made with the variant for packages over 2 GB, and Inno Setup files that lie beside the program.
 - A setup that carries a signature gets 20 seconds at most, others the time any file gets.
+
+**Large programs in one JavaScript file (over 256 KB, nothing for the Windows script host in them)**
+
+- Signs worth less than 25 points count together only if they stand at most 32 KB apart (up to 96 KB). Before, all of a file counted, however large it is. Stronger signs count wherever they stand.
+- The 5 points for a Windows script file are given only from 30 points on.
+- "Local State" next to code that lists the profiles of a browser is no sign of a thief, also when the file mentions cookies elsewhere.
+- A text that the program itself puts into a line of PowerShell is not taken for a hidden command.
+- Measured on 186 large files of real programs: ten had 20 points or more, one of them 60. Harmful samples put into a real library of 1 MB are rated about like the same samples alone.
 - NSIS setups packed with its own form of bzip2, the ones made with NSISBI (for packages over 2 GB), and Inno Setup files that lie beside the program (`setup-1.bin`) are read as well.
 
 **Endless starts.** "Starts itself again and again until the PC stops responding" knew two spellings, both in batch files of several lines. It now covers loops without end that do nothing but start programs without waiting for them, in batch files, PowerShell, VBScript, JavaScript and Python. Loops that wait, ask or decide are left alone, as watchdogs and menus are written that way. False alarm fixed: a batch file that starts itself once more and then jumps to its end. Commands of services, start-up entries, tasks and the Run box for PowerShell and `cmd` are now rated with the rules for running code, too.

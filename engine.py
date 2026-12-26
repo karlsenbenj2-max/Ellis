@@ -3154,6 +3154,7 @@ TOOLS_EVERYDAY = (4, 'uses a Windows tool that can also run other code (msbuild,
 _LOOSE = (r'(?:%(?:temp|tmp|appdata|localappdata|public)%|\$\{?env:(?:temp|tmp|appdata|localappdata|public)\b|\\te?mp\\|'
           r'\\programdata\\|%programdata%|\\appdata\\|\\users\\public\\)[^\s"\'|&;<>]{0,200}')
 # Each rule is (points, reason, pattern); a pattern is a regex, or a tuple of regexes and Near chains (any one hits).
+Near.slow.add(_WIN_ARG + r'\s+1\b')              # (one letter behind a dash or slash: anywhere in a large script)
 SCRIPT_RULES = [
     (25, 'downloads something from the internet and runs it', (
         # the download is run straight from memory: iex (...download...)  /  download ... | iex
@@ -3356,6 +3357,7 @@ COMMAND_RULES = [
         _DAV + r'[^"\n|&<>]{0,300}?\.(?:exe|dll|cpl|scr|msi|ps1|bat|cmd|vbs|vbe|js|jse|wsf|hta|lnk|py|jar)\b')),
 ]
 
+_SCATTERED = {why for pts, why, _ in SCRIPT_RULES if pts < 25} | {DOWNLOAD_AND_STARTS[1], TOOLS_EVERYDAY[1]}      # (see rate_parts)
 _B64_GAPS = re.compile(r'[^a-z0-9+/]+')
 
 
@@ -3476,6 +3478,23 @@ def unbuild_strings(t, js=False):
     return t.replace('""', '')
 
 
+_PUT_TOGETHER = re.compile(r"""'\s*\+\s*'|"\s*[+&]\s*"|fromcharcode\(|\[char|\bchr[w$]?\s*\(|["']\s*-f\s|\$env:comspec|\$pshome|\$shellid|\$verbosepref|"""
+                           r"""\^(?<=[a-z]{2}\^)[a-z]{2}|""(?<=\w"")\w""")
+
+
+def unbuild_parts(t):
+    """unbuild_strings for a long JavaScript text: only the parts of it (4,000 letters on both sides) where a word is put together,
+    a twentieth of the text on average. Everywhere else the copy reads like the text itself."""
+    parts = []
+    for m in _PUT_TOGETHER.finditer(t):
+        a, b = max(m.start() - 4000, 0), m.end() + 4000
+        if parts and a <= parts[-1][1]:
+            parts[-1][1] = b
+        else:
+            parts.append([a, b])
+    return ('\n' + ' ' * 700 + '\n').join(unbuild_strings(t[a:b], True) for a, b in parts)
+
+
 # A dozen bare words in a row, in the middle of which nothing can be run: the list of names an editor colours, or a sentence
 _BARE_WORDS = re.compile(r'(?<![\w-])[a-z][\w-]{0,30}(?: [a-z][\w-]{0,30}){11,}+')
 _RUN_NAME = re.compile(r'(?<= )(?:iex|invoke-expression)(?= )')
@@ -3486,7 +3505,8 @@ def without_name_lists(t):
     return _BARE_WORDS.sub(lambda m: _RUN_NAME.sub('name', m[0]), t) if _RUN_NAME.search(t) else t
 
 
-def analyze_script_text(r, t, prefix='', ctx=None):
+def analyze_script_text(r, t, prefix='', ctx=None, rules=None):
+    """rules: only these of the SCRIPT_RULES (rate_parts has seen that the others are not in the text)."""
     hits, t = set(), without_name_lists(t)
     if len(t) < 256 * KB:                       # takes no time worth saving
         ctx = None
@@ -3496,11 +3516,12 @@ def analyze_script_text(r, t, prefix='', ctx=None):
     plain = t.replace('^', '').replace('""', '')
     if not js:
         plain = plain.replace('`', '')          # (backticks are ordinary string quotes in JavaScript)
-    built = unbuild_strings(t, js)
-    texts = [t] + [x for x in dict.fromkeys((plain, built)) if x != t]
+    long = js and len(t) > 256 * KB             # (speed only: two copies of a large program that hardly differ from it)
+    built = unbuild_parts(t) if long else unbuild_strings(t, js)
+    texts = [t] + [x for x in dict.fromkeys((built,) if long else (plain, built)) if x != t]
     seen = [{} for _ in texts]                  # per text: which chain patterns are in it at all (speed only)
     for text_in, memo in zip(texts, seen):
-        for pts, text, rx in SCRIPT_RULES:
+        for pts, text, rx in SCRIPT_RULES if rules is None else rules:
             if out_of_time(ctx):
                 incomplete(r, 'not all of the script code in this file was checked (time limit)')
                 return
@@ -3528,7 +3549,7 @@ def analyze_script_text(r, t, prefix='', ctx=None):
                r'winhttp\.|adodb\.stream|scripting\.filesystemobject|powershell|cmd(?:\.exe)?\s*/c|\.run\b|shellexecute)'
         prim = re.compile(prim)
         now, was = ({m.group(0) for a, b, last in spots(prim, x, {}) or [(0, len(x), len(x))] for m in prim.finditer(x, a, b) if m.start() <= last}
-                    for x in (built, plain))
+                    if x else set() for x in (built, built and plain))
         if now - was:
             add(r, 22, prefix + 'the disguise hides commands that download or start something ('
                 + ', '.join(sorted(x.strip() for x in now - was)[:3]) + ')')
@@ -3708,6 +3729,57 @@ def big_program(ext, t):
     """Is this .js (t: lower case) a whole program put into one file, for a browser or Node.js? Among its many words are lists of the
     names of commands, which are no commands. Anything that uses the Windows script host is none, however long it is."""
     return ext in ('js', 'mjs', 'cjs') and len(t) > 256 * KB and not _HOST_USED.search(t)
+
+
+_BLOCK = re.compile(r'[a-z0-9+/]{4096,}+')
+_PART, _LAP = 96 * KB, 32 * KB
+_LOCAL_STATE = re.compile(r'\blocal state\b')
+# (a program that writes a line of PowerShell and puts a text of its own into it this way, as VS Code does for its terminal)
+_OWN_TEXT = re.compile(r"frombase64" r"string(?=\(\\?'\$\{)")
+
+
+def _scattered(why):
+    """Is this a sign that means little by itself? A large program has the words for several of them, megabytes apart."""
+    return why in _SCATTERED or why.startswith(('heavily disguised code (', 'the disguise hides commands that '))
+
+
+def rate_parts(r, t, ctx=None):
+    """Rates the text (lower case) of a whole program in one file (big_program). The signs that mean little by themselves count
+    together only where they stand close together, as they do in the harmful part that somebody has put into such a program:
+    32 KB apart at most, or up to 96. The text is halved as long as both of them can still be in it."""
+    t = _BLOCK.sub(lambda m: m[0][:2048], t)            # (what such a block holds is looked at in carried_files and hidden_code)
+    t = _OWN_TEXT.sub('decode', t)
+    best = []
+
+    def points(rs):
+        return sum(x[0] for x in rs)
+
+    def part(a, b, rules):
+        nonlocal best
+        own = new_result('')
+        own['name'] = r['name']
+        analyze_script_text(own, t[a:b], ctx=ctx, rules=rules)
+        if own['incomplete']:
+            incomplete(r, 'not all of the script code in this file was checked (time limit)')
+        weak = []
+        for x in own['reasons']:
+            if _scattered(x[1]):
+                weak.append(x)
+            elif not own['incomplete'] or not x[1].startswith('not all of '):
+                add(r, *x)
+        if points(weak) <= points(best):
+            return
+        if len(weak) < 2 or points(weak) < 20 or b - a <= _PART or out_of_time(ctx):
+            best = weak
+            return
+        found, mid = {x[1] for x in own['reasons']}, (a + b) // 2
+        for lo, hi in (a, mid + _LAP // 2), (mid - _LAP // 2, b):
+            part(lo, hi, [x for x in SCRIPT_RULES if x[1] in found])
+
+    for i in range(0, max(len(t) - _LAP, 1), 4 * MB - _LAP):
+        part(i, min(i + 4 * MB, len(t)), None)
+    for x in best:
+        add(r, *x)
 
 
 def strong_signs(r, text, ctx=None):
@@ -3912,18 +3984,27 @@ def analyze_script(r, data, name, ctx=None):
             full = full.replace('local state', 'localstate')
     elif _LISTS_PROFILES.search(full) and not _STATE_KEY.search(full) and not _LOGIN_DATA.search(full):
         full = full.replace('local state', 'localstate')        # (Playwright and others: which profile was used last?)
+    big = big_program(ext, full)
+    if big and 'local state' in full:
+        # (the same in a large program, where the words for it may be about something else, megabytes away)
+        def named(m, s=full):
+            near = s[max(m.start() - 3000, 0):m.end() + 3000]
+            return 'localstate' if _LISTS_PROFILES.search(near) and not _STATE_KEY.search(near) and not _LOGIN_DATA.search(near) else m[0]
+        full = _LOCAL_STATE.sub(named, full)
     t = full[:4 * MB]
-    analyze_script_text(r, t, ctx=ctx)
     narrow = narrow_text(data, full, 32 * MB)
+    for x in (full, narrow):
+        if x and big:
+            rate_parts(r, x, ctx)
+        elif x or x is full:
+            analyze_script_text(r, x[:4 * MB], ctx=ctx)
     if narrow:
-        analyze_script_text(r, narrow[:4 * MB], ctx=ctx)
         t += '\n' + narrow[:4 * MB]
     if ext in ('bat', 'cmd') and data[:2] in (b'\xff\xfe', b'\xfe\xff'):
         # cmd.exe does not know this mark: it reads the file byte by byte and runs it, while a UTF-16 reader sees gibberish
         analyze_script_text(r, bytes(data[2:4 * MB]).replace(b'\0', b'').decode('latin1').lower(), ctx=ctx)
         if len(data) > 4 * MB:
             incomplete(r, 'only the first 4 MB of this batch file was read')
-    big = big_program(ext, full)
     if ext in _SHELL_RUNS and (ext != 'js' or _SCRIPT_HOST.search(full)) and not big:
         import coderules as C
         for x in (full, narrow):
@@ -3952,7 +4033,7 @@ def analyze_script(r, data, name, ctx=None):
     pup_checks(r, t.encode('utf-8', 'replace'))
     # The script host runs all of a script, so a payload after megabytes of comments must be read too. The rules are
     # linear, so the rest is checked in overlapping 4 MB windows.
-    for x in (full, narrow):
+    for x in (full, narrow) if not big else ():
         for i in range(4 * MB - 8 * KB, len(x), 4 * MB - 8 * KB):
             analyze_script_text(r, x[i:i + 4 * MB], ctx=ctx)
     if big and any(x[1] == SCRIPT_RULES[0][1] for x in r['reasons']):
@@ -3980,7 +4061,7 @@ def analyze_script(r, data, name, ctx=None):
     if ext == 'js' and browser_extension(r['path'], full):
         # A browser runs this, and what a browser runs can start no command. Lists of bad sites are full of such words.
         r['reasons'] = [x for x in r['reasons'] if x[1] not in _NEEDS_WINDOWS]
-    if ext in ('vbs', 'vbe', 'js', 'jse', 'wsf') and r['kind'] == 'script':
+    if ext in ('vbs', 'vbe', 'js', 'jse', 'wsf') and r['kind'] == 'script' and not (big and sum(x[0] for x in r['reasons']) < 30):
         add(r, 5, 'Windows script file (.{}) - a favourite malware format'.format(ext))
     if ext == 'vbe' or ext == 'jse':
         add(r, 10, 'encoded script (.' + ext + ') - hides its code on purpose')
