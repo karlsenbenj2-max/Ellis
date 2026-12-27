@@ -1975,6 +1975,7 @@ class Monitor(threading.Thread):
         self.retries, self.retry_due = {}, {}       # path key -> tries so far; path key -> (when, path, why)
         self.scan_thread = None
         self.script_starts, self.script_ready = collections.deque(), threading.Event()     # programs given a script file
+        self.online = {}                    # path -> (program, address): went online for the first time, waits for its scan
         self.script_text, self.script_q = {}, collections.deque()      # key -> Script: it can change or delete itself; keys to be rated
         self.script_seen = collections.OrderedDict()                    # versions of scripts that were taken already
         self.script_again, self.awaited = {}, []    # Scripts that could not be read; [since, next look, program] without its script yet
@@ -2094,7 +2095,8 @@ class Monitor(threading.Thread):
         return True
 
     def _scan_key(self, path, why):
-        return path.lower() + ('|script' if why == self.SCRIPT else '')         # as a script it is rated in its own way
+        return path.lower() + ('|script' if why == self.SCRIPT else         # as a script it is rated in its own way
+                               '|online' if why == self.ONLINE else '')
 
     def _scan_loop(self):
         background_thread(True)
@@ -2116,7 +2118,8 @@ class Monitor(threading.Thread):
                     self.scan_keys.discard(self._scan_key(path, why))
             self.busy['scan'] = path, time.monotonic()
             try:
-                self.scan_script(x) if x else self.scan_beside(path) if why == self.DLL_FOLDER else self.scan_one(path, why)
+                (self.scan_script(x) if x else self.scan_beside(path) if why == self.DLL_FOLDER else
+                 self.scan_online(path) if why == self.ONLINE else self.scan_one(path, why))
             except Exception as e:
                 try:                                    # whatever is wrong with this file, the next one is scanned
                     log_event('error', f'file scan: {e.__class__.__name__}: {e} [{path}]')
@@ -3213,11 +3216,23 @@ class Monitor(threading.Thread):
             self.chains.connected(c['pid'], p.get('path'), f'{c["remote"]}:{c["rport"]}')
         if path and E.user_writable(path) and ('net:' + path) not in self.checked_exes:
             self.checked_exes['net:' + path] = True
-            rs = list(E.scan_files([p['path']], dict(self.settings, defender=False), total=1))
-            if rs and not rs[0]['signed_valid']:
-                lvl = 'medium' if rs[0]['level'] == 'low' else rs[0]['level']
-                self.say(lvl, f'unsigned program from a user folder went online: {p["name"]} -> {c["remote"]}:{c["rport"]}',
-                         E.report(rs[0]), p['path'], rs[0])
+            self.online[path] = p, f'{c["remote"]}:{c["rport"]}'
+            self.queue_scan(p['path'], self.ONLINE, urgent=True)
+
+    ONLINE = 'Program that went online'
+
+    def scan_online(self, path):
+        """On the scan thread: a large program takes seconds, and after signing in many go online at once. The loop that looks for
+        new programs, files and ransomware does not wait for them."""
+        p, where = self.online.get(path.lower()) or (None, '')
+        if p is None:
+            return
+        rs = list(E.scan_files([path], dict(self.settings, defender=False), total=1))
+        self.online.pop(path.lower(), None)                 # (kept when the scan failed: it is tried again)
+        self.retries.pop(self._scan_key(path, self.ONLINE), None)
+        if rs and not rs[0]['signed_valid']:
+            lvl = 'medium' if rs[0]['level'] == 'low' else rs[0]['level']
+            self.say(lvl, f'unsigned program from a user folder went online: {p["name"]} -> {where}', E.report(rs[0]), path, rs[0])
 
     # --- new start-up entries, services, tasks, forced extensions
     def poll_persistence(self):
