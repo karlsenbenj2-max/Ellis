@@ -8,6 +8,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Macros in more places.** Ellis now reads the macros of LibreOffice and OpenOffice documents, and those of Word documents that were saved as a web page (`.mht`) or as XML. Links in `.xlsb` files that start a program are recognised too.
 - **Windows images (`.wim`) are opened and checked.** Those packed with LZX or LZMS cannot be read; Ellis then says that they were not checked.
 - **Code that Python runs by itself is read:** the `import` lines of `.pth` files, notebooks (`.ipynb`) and Python apps (`.pyz`). In archives and in a full scan, Ellis also looks at the commands that TypeScript, PHP, Ruby, Perl, Gradle and shell scripts hand to Windows.
+- **Web pages saved as one file (`.mht`) are really read.** Browsers write the page into such a file in an encoded form, which Ellis did not decode, so it missed what the page does. Files hidden in one, and files in the old `.uue` form, are checked too.
 
 ## 1.8.6
 

@@ -89,7 +89,7 @@ SCRIPT_COMPILED = set('a3x pyc jsc'.split())
 LAUNCHER = set('msc rdp iqy slk application appref-ms jnlp theme diagcab'.split())
 SHORTCUT = set('lnk url website'.split())
 ARCHIVE = set('zip gz tgz bz2 tbz tbz2 xz txz tar 7z rar cab iso img ima vfd vhd vhdx one onepkg eml msg ics asar '
-              'zst tzst lzma tlz cpio lzh lha pyz pyzw wim'.split())
+              'zst tzst lzma tlz cpio lzh lha pyz pyzw wim uue uu'.split())
 RAW_DISK_EXT = set('img ima vfd flp dd raw dsk bin'.split())       # names disk-copying tools give a bare disk
 WEB = set('html htm shtml xhtml svg mht mhtml'.split())
 OFFICE = set('doc docm docx dot dotm dotx xls xlsm xlsx xlsb xlt xltm xltx xlam ppt pptm pptx potm potx ppsm ppsx ppam '
@@ -7634,25 +7634,111 @@ def _mail_name(part):
     return re.sub(r'[\x00-\x1f!]', '', str(name).replace('\\', '/').rsplit('/', 1)[-1])[:200]
 
 
+def _mail_message(r, raw, ctx, what, left):
+    """An e-mail, or a web page saved in the same form, as Python reads it. None when it would take too much memory or time."""
+    from email.feedparser import BytesFeedParser
+    if raw.count(b'\n--') + raw.count(b'\r--') > 20000:       # each part takes memory, so the mail is not read at all
+        incomplete(r, f'this {what} has too many parts to read, so {left}')
+        return None
+    # Fed a piece at a time: the reader compares every line with every part that is still open, so a small mail with
+    # hundreds of parts inside each other could otherwise keep it busy for many minutes, past the time limit and Stop.
+    reader = BytesFeedParser()
+    for pos in range(0, len(raw), 16 * KB):
+        if ctx_expired(ctx):
+            incomplete(r, f'reading this {what} took too long, so {left}')
+            return None
+        reader.feed(raw[pos:pos + 16 * KB])
+    return reader.close()
+
+
+# What a browser never puts into a saved page: programs, scripts for Windows, shortcuts, archives and documents
+_NOT_OF_A_PAGE = {'pe', 'lnk', 'zip', '7z', 'rar', 'cab', 'iso', 'disk', 'ole', 'rtf', 'onenote', 'chm', 'class'}
+
+
+def analyze_saved_page(r, data, ctx, depth):
+    """A web page saved as one file (.mht). Browsers write the page and its scripts in an encoded form there, in which no rule
+    finds anything. They are decoded and rated like a page of their own, and files that do not belong in a page like attachments."""
+    import urllib.parse
+    raw = bytes(data[:16 * MB])
+    if b'content-type:' not in raw[:16 * KB].lower():
+        return
+    left = 'the page in it was not checked'
+    if depth > MAX_NEST:
+        incomplete(r, 'files are nested too deep here, so ' + left)
+        return
+    files, pages = [], 0
+    try:
+        msg = _mail_message(r, raw, ctx, 'saved web page', left)
+        for k, part in enumerate(msg.walk() if msg is not None else ()):
+            if k >= 5000 or ctx_expired(ctx):
+                incomplete(r, 'not every part of this saved web page was checked (time/size limit)')
+                break
+            if part.is_multipart():
+                continue
+            ctype, coded = part.get_content_type(), str(part.get('Content-Transfer-Encoding') or '').strip().lower()
+            page, code = ctype in ('text/html', 'application/xhtml+xml', 'image/svg+xml'), 'javascript' in ctype or 'ecmascript' in ctype
+            if ctype == 'text/css' or page and coded not in ('base64', 'quoted-printable'):      # (a plain one was rated already)
+                continue
+            blob = part.get_payload(decode=True) or b''
+            ctx['budget'] -= len(blob)
+            if page or code:
+                pages += 1
+                if pages > 400:                             # (a page can hold very many frames and scripts)
+                    incomplete(r, 'only the first 400 pages and scripts in this saved web page were checked')
+                    break
+                if coded in ('base64', 'quoted-printable'):
+                    analyze_web(r, b'<script>' + blob + b'</script>' if code else blob, 'a.svg' if 'svg' in ctype else 'a.html', ctx, depth)
+                continue
+            at = str(part.get('Content-Location') or '').strip()
+            name = _mail_name(part) or re.sub(r'[\x00-\x1f!]', '', urllib.parse.unquote(re.split('[?#]', at)[0]).replace('\\', '/').rsplit('/', 1)[-1])[:200]
+            if ext_of(name) in DANGEROUS or sniff(blob, name) in _NOT_OF_A_PAGE:
+                files.append((name or f'part {k}', blob))
+    except Exception:
+        incomplete(r, 'this saved web page could not be read, so ' + left)
+    if files:
+        check_attached(r, [(n, lambda b=b: b) for n, b in files], ctx, depth)
+
+
+_UU_START = re.compile(rb'(?:\A|\n)begin [0-7]{3,4} ([^\r\n]{1,255})\r?\n')
+
+
+def analyze_uue(r, data, ctx, depth):
+    """Files written as text in the old way of Unix (.uue). WinRAR and others open them like an archive."""
+    import binascii
+    b, files, i, damaged = bytes(data[:MAIL_READ]), [], 0, False
+    while (m := _UU_START.search(b, i)) and len(files) < 200 and not ctx_expired(ctx):
+        out, i, done = [], m.end(), False
+        while i < len(b) and not done:
+            end = b.find(b'\n', i) + 1 or len(b)
+            line, i = b[i:end].rstrip(b'\r\n'), end
+            done = line in (b'end', b'`', b'')
+            if not done:
+                try:
+                    out.append(binascii.a2b_uu(line))
+                except binascii.Error:                      # (some writers put a letter for checking behind each line)
+                    n = (line[0] - 32 & 63) + 2
+                    try:
+                        out.append(binascii.a2b_uu(line[:1 + n // 3 * 4]))
+                    except binascii.Error:
+                        damaged = done = True
+        damaged = damaged or not done
+        name = m[1].decode('utf-8', 'replace').replace('\\', '/').rsplit('/', 1)[-1]
+        files.append((re.sub(r'[\x00-\x1f!]', '', name), b''.join(out)))
+        i = max(i - 1, m.end())
+    if not files or damaged or len(data) > MAIL_READ or _UU_START.search(b, i):
+        incomplete(r, 'not everything in this .uue file could be read, so not all of it was checked')
+    if files:
+        check_attached(r, [(n, lambda d=d: d) for n, d in files], ctx, depth)
+
+
 def analyze_eml(r, data, ctx, depth):
     """An e-mail saved as a file (.eml): its attachments, and those of any message forwarded inside it, are decoded
     in memory and checked like the files in an archive."""
-    from email.feedparser import BytesFeedParser
     todo, sealed, parts = [], False, 0
-    raw = bytes(data[:MAIL_READ])
-    if raw.count(b'\n--') + raw.count(b'\r--') > 20000:       # each part takes memory, so the mail is not read at all
-        incomplete(r, 'this e-mail has too many parts to read, so its attachments were not checked')
-        return
     try:
-        # Fed a piece at a time: the reader compares every line with every part that is still open, so a small mail with
-        # hundreds of parts inside each other could otherwise keep it busy for many minutes, past the time limit and Stop.
-        reader = BytesFeedParser()
-        for pos in range(0, len(raw), 16 * KB):
-            if ctx_expired(ctx):
-                incomplete(r, 'reading this e-mail took too long, so its attachments were not checked')
-                return
-            reader.feed(raw[pos:pos + 16 * KB])
-        msg = reader.close()
+        msg = _mail_message(r, bytes(data[:MAIL_READ]), ctx, 'e-mail', 'its attachments were not checked')
+        if msg is None:
+            return
         for part in msg.walk():
             parts += 1
             if parts > 5000:
@@ -8451,6 +8537,13 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         packed_macros(r, data, ctx)
         if ext[:3] == 'fod' or ext == 'xml' and b'opendocument' in bytes(data[:4 * KB]):
             odf_macros(r, [get_text(data, 16 * MB, True)], ctx)
+    if ext in ('mht', 'mhtml') and kind == 'web':
+        analyze_saved_page(r, data, ctx, depth)
+    if ext in ('uue', 'uu') and kind == 'other':
+        if depth > MAX_NEST:
+            bomb(r, f'archives nested more than {MAX_NEST} levels deep')
+        else:
+            analyze_uue(r, data, ctx, depth)
     if ext in ('csv', 'tsv') and kind == 'other':
         dde_check(r, _DDE_CELL.findall(get_text(data, 8 * MB)), ctx)
     if ext in ('pth', 'ipynb') and kind == 'other' and size < 32 * MB and not truncated and (code := python_inside(data, ext)):

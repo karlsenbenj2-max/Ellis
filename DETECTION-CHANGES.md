@@ -20,6 +20,12 @@ Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wro
 
 **Commands that other languages hand to Windows.** What TypeScript, PHP, Ruby, Perl and Gradle files start, and lines of a shell script that start one of Windows' own tools, are rated with the rules for commands. Only the command counts, not the rest of the code.
 
+**Web pages saved as one file (`.mht`, `.mhtml`).** The page and its scripts are decoded (base64, quoted-printable) and rated like an `.html` file. Programs, scripts for Windows, shortcuts, archives and documents in one, which no browser puts there, are rated like attachments of a mail. 2,031 real pages packed this way get the same rating as the page itself.
+
+**`.uue` files.** The files in them are rated like attachments.
+
+**Left out on purpose:** mailboxes with many mails in one file (`.mbox`). One bad mail would mark all of them, and quarantine would take away the whole mailbox.
+
 On a real PC: 1,678 files of these kinds, none with 15 points or more. In 11,286 scripts the changed search for commands raised no rating.
 
 ## 2026-12-27.2

@@ -5,12 +5,14 @@ LibreOffice documents and of Word documents saved as a web page or as XML, links
 Python's .pth files and notebooks, and commands that other languages hand to Windows. Every sample is built here from
 inert text and is only rated in memory."""
 import base64
+import binascii
 import ctypes
 import hashlib
 import html
 import io
 import json
 import os
+import quopri
 import re
 import struct
 import sys
@@ -24,6 +26,7 @@ import engine as E
 import wimfile as W
 from tests.test_disguise import MACRO, PLAIN_MACRO, office_file
 from tests.test_running_code import BAD, plain
+from tests.test_webcode import COPIED, FINE, HARM
 
 SCRIPT = '\n'.join(plain(BAD[n]) for n in [n for n in BAD if 'cookies' in n or 'shadow' in n or 'Defender' in n][:3] or list(BAD)[:3])
 CLEAN = 'Get-Date\r\nWrite-Host "hello"\r\n'
@@ -115,6 +118,86 @@ class SavedAsWebPageOrXml(unittest.TestCase):
         for name, d in (('a.mht', self.page(b'\x89PNG' * 50)), ('a.xml', b'<a>' + base64.b64encode(b'nothing special' * 90) + b'</a>')):
             r = rate(name, d)
             self.assertEqual((r['score'], bool(r['incomplete'])), (0, False), why(r))
+
+
+def saved_page(parts):
+    """A web page as a browser saves it in one file: [(content type, encoding, address, contents)]."""
+    out = b'From: <Saved by Blink>\r\nSnapshot-Content-Location: https://example.com/\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary="b"\r\n\r\n'
+    for ctype, coded, at, d in parts:
+        d = base64.encodebytes(d) if coded == 'base64' else quopri.encodestring(d) if coded == 'quoted-printable' else d
+        out += f'--b\r\nContent-Type: {ctype}\r\nContent-Transfer-Encoding: {coded}\r\nContent-Location: {at}\r\n\r\n'.encode() + d + b'\r\n'
+    return out + b'--b--\r\n'
+
+
+class SavedPages(unittest.TestCase):
+    """Browsers write a page into an .mht file as base64 or quoted-printable."""
+    CODES = ('base64', 'quoted-printable', 'binary')
+
+    def test_the_page_is_rated_like_any_other(self):
+        for kind in ('base64', 'backwards', 'in an attribute'):
+            for coded in self.CODES:
+                for text, bad in ((HARM, True), (FINE, False)):
+                    p = COPIED[kind](text)
+                    r = rate('a.mht', saved_page([('text/html', coded, 'https://example.com/', p.encode())]))
+                    self.assertEqual(r['level'] in ('high', 'critical'), bad, (kind, coded, why(r)))
+                    self.assertEqual(r['level'], rate('a.html', p.encode())['level'], (kind, coded))
+
+    def test_a_page_without_parts(self):
+        p = base64.encodebytes(COPIED['base64'](HARM).encode())
+        r = rate('a.mhtml', b'MIME-Version: 1.0\r\nContent-Type: text/html\r\nContent-Transfer-Encoding: base64\r\n\r\n' + p)
+        self.assertIn(r['level'], ('high', 'critical'), why(r))
+
+    def test_files_that_do_not_belong_in_a_page(self):
+        page = ('text/html', 'base64', 'https://example.com/', b'<p>Hello</p>')
+        for name in ('run.ps1', 'https://example.com/a/run.ps1?x=1', 'file:///C:/a/run.ps1'):
+            r = rate('a.mht', saved_page([page, ('application/octet-stream', 'base64', name, SCRIPT.encode())]))
+            self.assertIn(r['level'], ('high', 'critical'), why(r))
+            self.assertIn('run.ps1', r['details']['attachments'])
+        z = zipped({'run.ps1': SCRIPT})
+        self.assertIn(rate('a.mht', saved_page([page, ('image/png', 'base64', 'https://example.com/a.png', z)]))['level'], ('high', 'critical'))
+
+    def test_an_ordinary_saved_page(self):
+        r = rate('a.mht', saved_page([
+            ('text/html', 'quoted-printable', 'https://example.com/', b'<html><body><h1>News</h1><img src="a.png"></body></html>'),
+            ('text/css', 'quoted-printable', 'cid:css@example.com', b'h1 { color: red }'), ('image/png', 'base64', 'https://example.com/a.png', b'\x89PNG\r\n\x1a\n' + bytes(500)),
+            ('font/woff2', 'base64', 'https://example.com/a.woff2', b'wOF2' + bytes(500)), ('application/javascript', 'base64', 'https://example.com/a.js', b'console.log("hello")')]))
+        self.assertEqual((r['score'], bool(r['incomplete'])), (0, False), why(r))
+        self.assertNotIn('attachments', r['details'])
+
+    def test_one_that_is_taken_to_be_too_much_is_said(self):
+        for d in (saved_page([('text/html', 'base64', 'a', b'<p>x</p>')] * 401), saved_page([]) + b'\r\n--b' * 20001):
+            t = time.time()
+            self.assertTrue(rate('a.mht', d)['incomplete'])
+            self.assertLess(time.time() - t, 20)
+
+
+def uue(name, d, check=b''):
+    return b'begin 644 ' + name + b'\n' + b''.join(binascii.b2a_uu(d[i:i + 45]).rstrip(b'\n') + check + b'\n' for i in range(0, len(d), 45)) + b'`\nend\n'
+
+
+class WrittenAsText(unittest.TestCase):
+    """.uue files, which WinRAR opens like an archive."""
+    def test_what_is_in_them_counts(self):
+        for check in (b'', b'x'):
+            bad = b'Hello\n\n' + uue(b'notes.txt', b'nothing', check) + b'\n' + uue(b'run.ps1', SCRIPT.encode(), check)
+            r = rate('a.uue', bad)
+            self.assertIn(r['level'], ('high', 'critical'), why(r))
+            self.assertFalse(r['incomplete'], why(r))
+            r = rate('a.uu', bad.replace(b'\n', b'\r\n'))
+            self.assertIn(r['level'], ('high', 'critical'), why(r))
+            self.assertEqual(rate('a.uue', uue(b'run.ps1', CLEAN.encode(), check))['level'], 'low')
+
+    def test_a_folder_scan_looks_at_them(self):
+        self.assertIn('uue', E.INTERESTING_EXT)
+
+    def test_damaged_ones_are_said(self):
+        for d in (b'nothing in here', uue(b'a.txt', b'x' * 90)[:-40], b'begin 644 a.txt\n\xff\xff\xff\xff\n'):
+            self.assertTrue(rate('a.uue', d)['incomplete'], d)
+
+    def test_many_beginnings_take_no_time(self):
+        t = time.time()
+        rate('a.uue', b'begin 644 a\n' * 200_000)
+        self.assertLess(time.time() - t, 10)
 
 
 class LibreOffice(unittest.TestCase):
