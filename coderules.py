@@ -629,6 +629,12 @@ _BARE_STARTER = re.compile(r'\b(?:commandline|system|exec|spawn)[ \t]{1,10}(?=["
 _CALL_NAME = re.compile(r'\(\s{0,5}\[?\s{0,5}([a-z_$][\w$]{0,40})\s{0,5}[,)\]]', re.I)
 _SET_TO = re.compile(r'(?<![\w$.])([a-z_$][\w$]{0,40})\s{0,5}:?=\s{0,5}(?=[\["\'`(]|[rbfu]{1,2}["\'])', re.I)
 _AHK_RUN = re.compile(r'^[ \t]*(?:run|runwait)[ \t]*,?[ \t]*(?!\()([^\n]{4,8000})', re.I | re.M)
+_AHK_NAME = re.compile(r'%[ \t]{0,3}(\w{1,40})\b')
+# `cmd ...` in PHP, Ruby and Perl, %x(...) in Ruby, qx{...} and system(q{...}) in Perl
+_TICKS = re.compile(r'(?<![\\`\w])`([^`\n]{8,8000})`|(?:(?<![\w%])%x|\bqx|\b(?:system|exec)\s{0,3}\(?\s{0,3}qq?)\s{0,2}(?:\{([^\n]{8,8000})\}|\(([^\n]{8,8000})\)|\[([^\n]{8,8000})\]|([/|!~#])([^\n]{8,8000}?)\5)')
+_NOTE = re.compile(r'^[ \t]*(?:#|//|\*|/\*)[^\n]*', re.M)
+# $f("...") and os["exe" .. "cute"]("..."): a function whose name is only put together when it runs
+_BY_NAME = {'php': re.compile(r'(?<![\w>:])\$\w{1,40}\s{0,3}(?=\(\s{0,3}["\'])'), 'lua': re.compile(r'\b(?:os|io|_G)\s{0,3}\[[^\]\n]{1,100}\]\s{0,3}(?=\(\s{0,3}(?:["\']|\[\[))')}
 _GETATTR = re.compile(r'\bgetattr\(\s{0,3}([\w.]{1,60})\s{0,3},\s{0,3}((?:["\']\w{0,30}["\']\s{0,3}(?:\+\s{0,3})?){1,20})\)')
 _CDATA = re.compile(r'<!\[cdata\[|\]\]>', re.I)
 _TASK = re.compile(r'<command>([^<]{1,4000})</command>\s{0,200}(?:<arguments>([^<]{0,40000})</arguments>)?', re.I)
@@ -873,6 +879,13 @@ def handed(name, text, most=200):
         names = set()
         if ext in ('py', 'pyw') and 'getattr(' in text:                 # getattr(os, "sys" + "tem")("...")
             text = _GETATTR.sub(lambda m: m[1] + '.' + re.sub(r'["\'\s+]', '', m[2]), text)
+        if ext == 'ahk':
+            import undisguise
+            text = undisguise.plain_ahk(text)
+        if ext in ('php', 'rb', 'pl'):
+            out += [next(x for i, x in enumerate(m.groups(), 1) if x and i != 5) for m in itertools.islice(_TICKS.finditer(_NOTE.sub('', text)), 500)]
+        if ext in _BY_NAME:
+            out += [_said_at(text, m.end()) for m in itertools.islice(_BY_NAME[ext].finditer(text), 1000)]
         if ext in ('gradle', 'groovy', 'rb', 'pl'):             # (these need no brackets round what is run)
             out += [_said_at(text, m.end()) for m in itertools.islice(_BARE_STARTER.finditer(text), 1000)]
         for m in itertools.islice(_STARTER.finditer(text), 5000):
@@ -880,11 +893,13 @@ def handed(name, text, most=200):
                 out.append(x)
             elif x := _CALL_NAME.match(text, m.end()):
                 names.add(x[1])
+        if ext == 'ahk':
+            runs = [m[1] for m in _AHK_RUN.finditer(text)]
+            out += runs
+            names.update(x for y in runs for x in _AHK_NAME.findall(y))
         for m in _SET_TO.finditer(text) if names else ():               # cmd = "..." and then os.system(cmd)
             if m[1] in names and len(out) < 5000:
                 out.append(_said_at(text, m.end()))
-        if ext == 'ahk':
-            out += [m[1] for m in _AHK_RUN.finditer(text)]
         if ext in ('gradle', 'groovy', 'rb', 'pl', 'php', 'kt'):            # (a dollar sign in a text of these is written \$)
             out = [x.replace('\\$', '$') for x in out]
         if ext in ('py', 'pyw', 'au3', 'ahk', 'js', 'mjs', 'cjs', 'lua'):   # what it does without a command

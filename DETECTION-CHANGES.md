@@ -4,6 +4,13 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.8
+
+**Disguises in AutoHotkey, Lua, PHP, Ruby and Perl are undone too.** Each of these puts texts together in its own way (a dot, two dots, a space, `implode`, `table.concat`, `pack`, `gsub`), and Ellis now knows them. It also reads commands in backticks, `%x(...)` and `qx{...}`, and functions that are called by a name put together first.
+- Tried with seven harmful commands in 69 disguises in six languages: before, 42 of these hid some or all of the commands, now none does. AutoIt was fine already.
+
+On 5,700 real scripts no rating changed.
+
 ## 2026-12-28.7
 
 **Commands in build files and in the code of programs.** Whoever builds, or only opens, a project that somebody else made runs what its files say. Ellis now takes the commands for a shell of Windows out of these as well, and rates them like the install script of a package:

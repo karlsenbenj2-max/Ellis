@@ -1758,7 +1758,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.7'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.8'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4055,6 +4055,9 @@ def hands_a_shell(data, name):
     return bool(C.build_kind(name) or name.lower().endswith('config') and not ext_of(name)) and _SHELL_NAMED.search(data[:4 * MB]) is not None
 
 
+_RUNS_SOMETHING = re.compile(r'\beval\b|\bexec|\bspawn|child_process|\bsystem\b|popen|passthru|shell_exec|proc_open|new Function|create_function|\bassert\s?\(|\$\w{1,40}\s?\(\s?["\']|\bqx\b|%x\W', re.I)
+
+
 def handed_commands(r, data, name, ctx=None):
     """Rates the commands that a scheduled task, a build, the install script of a package or a program in another language hands
     to Windows, with the rules for running code (coderules.handed cuts them out)."""
@@ -4067,6 +4070,8 @@ def handed_commands(r, data, name, ctx=None):
             rate_code(r, x, ctx=ctx)
             hidden_code(r, x, 'ps1', ctx)
         hidden_code(r, '\n'.join(found), 'ps1', ctx)
+    if ext_of(name) in ('php', 'rb', 'pl', 'ts', 'mts', 'cts') and _RUNS_SOMETHING.search(text):       # (the others come here from analyze_script, which does this itself)
+        hidden_code(r, text, ext_of(name), ctx)
     code = C.code_in(name, text)
     for pts, why in (C.csharp_signs(code) or C.table_signs(code, C.CS_RULES)) if code else ():
         add(r, pts, why)

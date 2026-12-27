@@ -21,12 +21,13 @@ LAYER = 1_000_000               # letters of one layer
 ROOM = 3_000_000                # letters of all layers of one file
 LAYERS, DEPTH = 300, 5
 SMALL = 300_000                 # only in a text up to this size are single words put together, and keys tried
-SLASHED = {'js', 'jse', 'mjs', 'cjs', 'py', 'pyw', 'lua', 'hta', 'wsf'}         # languages with \x41 in strings
+# languages with \x41 in strings; '10': \112 counts in tens; '"': only in double quotes
+SLASHED = {**dict.fromkeys(('js', 'jse', 'mjs', 'cjs', 'ts', 'mts', 'cts', 'py', 'pyw', 'hta', 'wsf'), 'all'), 'lua': '10', **dict.fromkeys(('php', 'pl', 'rb'), '"')}
 
 _CHAR = (r'(?:\bchr[wb$]?\(\s{0,3}(?:&h[0-9a-f]{1,4}|0x[0-9a-f]{1,4}|\d{1,5})\s{0,3}\)|\[char\]\s{0,3}\(?\s{0,3}(?:0x[0-9a-f]{1,4}|\d{1,5})\b\s{0,3}\)?|'
          r'string\.fromcharcode\(\s{0,3}(?:0x[0-9a-f]{1,4}|\d{1,5})\s{0,3}\))')
 _PLAIN = r'"(?:[^"\n]|"")*+"|\'(?:[^\'\n]|\'\')*+\''
-_CODES = re.compile(r'(?:\\x[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\[0-7]{3}){4}')
+_CODES = re.compile(r'(?:\\x[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\\d{3}){4}')
 _ECHO = re.compile(r'^[\s@(]*(?:(>>?)\s*("[^"\n]{1,300}"|[^\s>&|]{1,300})\s*)?echo[ .:(](.*)$', re.I)
 _INTO = re.compile(r'(?<!\^)>>?\s*("[^"\n]{1,300}"|[^\s>&|)]{1,300})\s*\)?\s*$')
 _BODY = {('"', True): r'"(?:[^"\\\n]|\\[\s\S]|"")*+("?)', ("'", True): r"'(?:[^'\\\n]|\\[\s\S]|'')*+('?)", ('"', False): r'"(?:[^"\n]|"")*+("?)', ("'", False): r"'(?:[^'\n]|'')*+('?)"}
@@ -36,11 +37,17 @@ _HERE = re.compile(r'@(["\'])[ \t]*\r?\n')
 _ONE_CHAR = re.compile(_CHAR, re.I)
 _CODE_OF = re.compile(r'(&h|0x)?([0-9a-f]{1,5})\s{0,3}\)?$', re.I)
 _ESCAPE = re.compile(r'\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|u\{([0-9a-fA-F]{1,6})\}|([0-7]{1,3})|(\r?\n)|([\s\S]))')
+_ESCAPE_10 = re.compile(_ESCAPE.pattern.replace('[0-7]{1,3}', r'\d{1,3}'))
 _SIMPLE = {'n': '\n', 'r': '\r', 't': '\t', '0': '\0', 'b': '\b', 'f': '\f', 'v': '\v', 'a': '\a'}
 _GAP = re.compile(r'\s{0,40}[+&]\s{0,40}(?:_\s{0,5}\n\s{0,40}|`\r?\n\s{0,40}|\\\r?\n\s{0,40})?|\s{0,3}(?:_|`)\s{0,3}\n\s{0,40}[+&]\s{0,40}')
 _LISTED = re.compile(r'\s{0,40},\s{0,40}')
-_JOINED = re.compile(r'[\s)\]]{0,10}(?:\.join\(\s{0,3}(?:""|\'\'|``)|-join\s{0,3}(?:""|\'\'))', re.I)
-_JOINS = re.compile(r'(?:-join[\s(\[@]{0,10}|(?:""|\'\')\.join\(\s{0,3}[\[(]\s{0,3}|\bjoin\(\s{0,3}array\(\s{0,3})$', re.I)
+# PHP and Perl put texts together with a dot, Lua with two, AutoHotkey with a dot or nothing at all
+_GAPS = {**dict.fromkeys(('php', 'pl'), re.compile(r'\s{0,40}\.\s{0,40}')), 'lua': re.compile(r'\s{0,40}\.\.\s{0,40}'), 'ahk': re.compile(r'\s{0,40}\.\s{0,40}|[ \t]{1,9}')}
+_ADDS_DOT = re.compile(r'(\$?\w{1,40})\s{0,3}(?:(\.=)|=\s{0,3}(\$?\w{1,40})\s{0,3}\.\.?)\s{0,3}(?=["\'])')
+_WORDS_DOT = re.compile(r'\$?\w{1,40}(?:\s{0,3}\.\.?\s{0,3}\$?\w{1,40}){1,200}|%\w{1,40}%(?:%\w{1,40}%){1,200}')
+_JOINED = re.compile(r'[\s)\]]{0,10}(?:\.join\(\s{0,3}(?:""|\'\'|``)|\]\.join(?=[ \t]{0,3}[);\r\n])|-join\s{0,3}(?:""|\'\'))', re.I)
+_JOINS = re.compile(r'(?:-join[\s(\[@]{0,10}|(?:""|\'\')\.join\(\s{0,3}[\[(]\s{0,3}|\bjoin\(\s{0,3}array\(\s{0,3}|\b(?:implode|join)\(\s{0,3}(?:""|\'\')\s{0,3},\s{0,3}(?:\[|array\()?\s{0,3}|\btable\.concat\(\s{0,3}\{\s{0,3})$', re.I)
+_JOINS_ALL = re.compile(r'(?<![\w.])join\s{0,3}\(?\s{0,3}$')            # Perl: join("", "a", "b")
 _ADDS = re.compile(r'(\$?\w{1,40})\s{0,3}(?:(\+=|&=)|=\s{0,3}(\$?\w{1,40})\s{0,3}[+&])\s{0,3}(?=["\'])')
 _SETS = re.compile(r'(?<![\w$.])(\$?[a-z_]\w{0,39})\s{0,3}=\s{0,3}(?=["\'@])', re.I)
 _WORDS = re.compile(r'\$?\w{1,40}(?:\s{0,3}[+&]\s{0,3}\$?\w{1,40}){1,200}')
@@ -48,10 +55,10 @@ _BASE64 = re.compile(r'[A-Za-z0-9+/_=\s-]{16,}\Z')
 _HEX = re.compile(r'(?:(?:0x|\\x|%)?[0-9a-fA-F]{2}[\s,:-]{0,2}){8,}\Z')
 _NUMBERS = re.compile(r'(?<![\w.])(?:(?:0x[0-9a-fA-F]{1,4}|\d{1,5})\s{0,3},\s{0,3}){9,}+(?:0x[0-9a-fA-F]{1,4}|\d{1,5})?')
 _OTHER_NUMBERS = re.compile(r'(?<![\w.])\d{2,3}([;:|_~ -])(?:\d{2,3}\1){9,}+(?:\d{2,3})?')
-_REVERSED = re.compile(r'reverse|\[::-1\]|\[-1\.\.|\.\.0\]', re.I)
+_REVERSED = re.compile(r'reverse|strrev|\[::-1\]|\[-1\.\.|\.\.0\]', re.I)
 _KEY = re.compile(r'(?:-bxor|\bxor|\^)\s{0,3}\(?\s{0,3}(0x[0-9a-fA-F]{1,2}|\d{1,3})\b', re.I)
 _LONG_KEY = re.compile(r'(?:-bxor|\bxor\b|\^)[^\n]{0,80}(?:%|\bmod\b|cycle)|cycle\([^\n]{0,80}\^', re.I)
-_SWAPS = re.compile(r'(?:\.replace\(\s{0,3}|-c?replace\s{0,3}\(?\s{0,3}|\breplace\([^"\'\n]{0,80},\s{0,3}|,\s{0,3})(?:/([^/\n]{1,40})/g?|(' + _PLAIN + r'))\s{0,3}(?:,\s{0,3}(' + _PLAIN + r'))?', re.I)
+_SWAPS = re.compile(r'(?:\.replace\(\s{0,3}|[.:]gsub!?\(\s{0,3}|\bstr_i?replace\(\s{0,3}|-c?replace\s{0,3}\(?\s{0,3}|\breplace\([^"\'\n]{0,80},\s{0,3}|,\s{0,3})(?:/([^/\n]{1,40})/g?|(' + _PLAIN + r'))\s{0,3}(?:,\s{0,3}(' + _PLAIN + r'))?', re.I)
 # "a#b".split("#").join(""), Join(Split("a#b", "#"), "") and "".join("a#b".split("#"))
 _SPLITS = re.compile(r'\.split\(\s{0,3}(' + _PLAIN + r')\s{0,3}\)\s{0,3}\.join\(\s{0,3}(' + _PLAIN + r'|``)\s{0,3}\)|'
                      r'\bjoin\(\s{0,3}split\(\s{0,3}(?:[\w$]{1,40}|' + _PLAIN + r')\s{0,3},\s{0,3}(' + _PLAIN + r')\s{0,3}\)\s{0,3},\s{0,3}(' + _PLAIN + r')|'
@@ -59,7 +66,7 @@ _SPLITS = re.compile(r'\.split\(\s{0,3}(' + _PLAIN + r')\s{0,3}\)\s{0,3}\.join\(
 # chr(n - 3), ChrW(Asc(Mid(s, i, 1)) - 3), String.fromCharCode(s.charCodeAt(i) - 3), [char]([int]$_ - 3)
 _MOVED = re.compile(r'(?:\bchr[wb$]?|fromcharcode|\[char\])\s{0,3}\(?\s{0,3}\(?\s{0,3}(?:\[int\]\s{0,2}(?:\[char\]\s{0,2})?)?(?:(?:ord|asc[wb]?|cint|clng|int)\s{0,2}\()?\s{0,3}'
                     r'[\w$.]{1,40}(?:[(\[][^()\n]{0,60}[)\]])?\s{0,3}\)?\s{0,3}([-+])\s{0,3}(\d{1,3})\b', re.I)
-_ROT13 = re.compile(r'\brot_?13\b', re.I)
+_ROT13 = re.compile(r'(?<![a-z0-9])rot_?13\b', re.I)
 _LISTS = re.compile(r'(?<![\w$.])(\$?[a-z_]\w{0,39})\s{0,3}=\s{0,3}(?:\[|@?\(|array\()\s{0,10}(?=["\'])', re.I)
 _PICK = r'(?<![\w$.])\$?[a-z_]\w{0,39}[\[(]\s?(?:0x[0-9a-f]{1,4}|\d{1,4})\s?[\])]'
 _PICKS = re.compile(_PICK + r'(?:\s{0,3}[+&]\s{0,3}' + _PICK + r'){1,300}', re.I)
@@ -138,13 +145,15 @@ def _from_bytes(b, how, keys):
 def _value(s, slashed):
     """What a string in quotes says."""
     q, s = s[0], s[1:-1]
+    if slashed == '"' and q == "'":
+        return s.replace("\\'", "'").replace('\\\\', '\\')
     if slashed and '\\' in s:
         def put(m):
             if m[1] or m[2] or m[3]:
                 n = int(m[1] or m[2] or m[3], 16)
                 return chr(n) if n < 0x110000 else ''
-            return chr(int(m[4], 8) & 255) if m[4] else '' if m[5] else _SIMPLE.get(m[6], m[6])
-        return _ESCAPE.sub(put, s)
+            return chr(int(m[4], 10 if slashed == '10' else 8) & 255) if m[4] else '' if m[5] else _SIMPLE.get(m[6], m[6])
+        return (_ESCAPE_10 if slashed == '10' else _ESCAPE).sub(put, s)
     return s.replace(q + q, q)
 
 
@@ -165,7 +174,7 @@ def _parts(text, slashed, chars):
     while True:
         usable = ''.join(q for q in shut if shut[q] <= i)
         upto = min((x for x in shut.values() if x > i), default=len(text))
-        m = _PARTS[usable, slashed, chars].search(text, i, upto)
+        m = _PARTS[usable, bool(slashed), chars].search(text, i, upto)
         if not m:
             if upto == len(text):
                 return
@@ -204,12 +213,12 @@ def _long_strings(text):
 
 def _strings(text, ext):
     """[(the whole string, how many pieces it was in)], with the pieces put together that the script puts together."""
-    slashed, small = ext in SLASHED, len(text) <= SMALL
+    slashed, small, gap = SLASHED.get(ext, ''), len(text) <= SMALL, _GAPS.get(ext, _GAP)
     out, at, run, end, start, commas = [], {}, [], 0, 0, False          # at: what the string that starts at a place says
 
     def close():
         whole = ''.join(run)
-        if commas and not (_JOINED.match(text, end) or _JOINS.search(text, max(start - 30, 0), start)):
+        if commas and not (_JOINED.match(text, end) or _JOINS.search(text, max(start - 30, 0), start) or not run[0] and _JOINS_ALL.search(text, max(start - 30, 0), start)):
             out.extend((x, 1) for x in run)                             # a list of strings, and nothing joins it
             whole = run[0]
         elif run:
@@ -219,7 +228,7 @@ def _strings(text, ext):
         x = m[0]
         v = _value(x, slashed) if x[0] in '"\'' else _char(x)
         near = run and m.start() - end < 100
-        plus = near and (_GAP.fullmatch(text, end, m.start()) or ext in ('py', 'pyw') and not text[end:m.start()].strip())
+        plus = near and (gap.fullmatch(text, end, m.start()) or ext in ('py', 'pyw') and not text[end:m.start()].strip())
         comma = near and small and _LISTED.fullmatch(text, end, m.start())
         if plus and not commas or comma and (commas or len(run) == 1):
             run.append(v)
@@ -238,33 +247,33 @@ def _strings(text, ext):
             if m.end() in at:
                 values.setdefault(m[1].lower(), []).append(at[m.end()])
                 grown[m[1].lower()] = [at[m.end()]]
-        for m in _ADDS.finditer(text):
+        for m in (_ADDS_DOT if ext in _GAPS else _ADDS).finditer(text):
             name = m[1].lower()
             if m.end() in at and (m[2] or m[3].lower() == name):
                 grown.setdefault(name, []).append(at[m.end()])
         out += [(''.join(v), len(v)) for v in grown.values() if len(v) > 1]
         once = {k: v[0] for k, v in values.items() if len(v) == 1}
         if len(once) > 1:                                               # $a + $b + $c
-            for m in itertools.islice(_WORDS.finditer(text), 2000):
-                names = [x.lower() for x in re.split(r'\s*[+&]\s*', m[0])]
+            for m in itertools.islice((_WORDS_DOT if ext in _GAPS else _WORDS).finditer(text), 2000):
+                names = [x.lower() for x in re.findall(r'\$?\w+', m[0])]
                 if all(x in once for x in names) and sum(len(once[x]) for x in names) < LAYER:
                     out.append((''.join(once[x] for x in names), len(names)))
         out += _picked(text, slashed)
         kind = {'pyw': 'py', 'mjs': 'js', 'cjs': 'js', 'psm1': 'ps1'}.get(ext, ext)
         if once and kind in _FILLED:                                    # f"{a}{b}", `${a}${b}`, "$a$b"
-            whole, gap = _FILLED[kind]
+            whole, hole = _FILLED[kind]
             room = LAYER
             for m in itertools.islice(whole.finditer(text), 5000):
-                names = [('$' if kind == 'ps1' else '') + x.lstrip('$').lower() for x in gap.findall(m[1])]
+                names = [('$' if kind == 'ps1' else '') + x.lstrip('$').lower() for x in hole.findall(m[1])]
                 if len(names) > 1 and all(x in once for x in names) and (room := room - len(m[1]) - sum(len(once[x]) for x in names)) > 0:
-                    out.append((gap.sub(lambda g: once[('$' if kind == 'ps1' else '') + g[1].lstrip('$').lower()], _value(m[1], slashed)), len(names)))
+                    out.append((hole.sub(lambda g: once[('$' if kind == 'ps1' else '') + g[1].lstrip('$').lower()], _value(m[1], slashed)), len(names)))
     return out
 
 
 def _picked(text, slashed):
     """p = ["sch", "tasks"] and then p[0] + p[1]: what the picked pieces make together."""
     chains = [m[0] for m in itertools.islice(_PICKS.finditer(text), 2000)]
-    lists, one = {}, re.compile('|'.join(_BODY[q, slashed] for q in '"\''), re.I)
+    lists, one = {}, re.compile('|'.join(_BODY[q, bool(slashed)] for q in '"\''), re.I)
     for m in itertools.islice(_LISTS.finditer(text), 200) if chains else ():
         row, i = [], m.end()
         while len(row) < 5000 and (x := one.match(text, i)) and (x[1] or x[2]):
@@ -333,9 +342,16 @@ def written(text):
     return ['\n'.join(x) for x in files.values()]
 
 
+def plain_ahk(text):
+    """An AutoHotkey script with its ways to write a quote and to give a name a value written as everywhere else."""
+    return text.replace('`"', '""').replace("`'", "''").replace('`%', '%').replace(':=', ' =')
+
+
 def _step(text, ext):
     """[(how, text)] one layer below this text."""
     small, out = len(text) <= SMALL, []
+    if ext == 'ahk':
+        text = plain_ahk(text)
     keys = [bytes([n]) for n in dict.fromkeys(map(_number, _KEY.findall(text))) if 0 < n < 256][:10] if small else []
     strings = _strings(text, ext)
     if small and _LONG_KEY.search(text):
@@ -347,7 +363,7 @@ def _step(text, ext):
         out += [('written line by line', x) for x in written(text) if len(x) > 15]
     backwards = small and _REVERSED.search(text)
     swaps = []
-    if small and 'replace' in text.lower():
+    if small and ('replace' in text.lower() or 'gsub' in text):
         for m in itertools.islice(_SWAPS.finditer(text), 200):
             a = m[1] or m[2][1:-1]
             b = m[3][1:-1] if m[3] else ''
@@ -362,7 +378,7 @@ def _step(text, ext):
     moved = [n if s == '+' else -n for s, n in dict.fromkeys((s, int(n)) for s, n in _MOVED.findall(text)) if 0 < n < 200][:5] if small else []
     rot = small and _ROT13.search(text)
     if ext in SLASHED and _CODES.search(text):                          # "\\x70\\x6f..."
-        out += [('as character codes', x) for m in _parts(text, True, False) if _CODES.search(m[0]) and _is_text(x := _value(m[0], True)) and len(x) < len(m[0]) / 2]
+        out += [('as character codes', x) for m in _parts(text, True, False) if _CODES.search(m[0]) and _is_text(x := _value(m[0], SLASHED[ext])) and len(x) < len(m[0]) / 2]
     for s, pieces in strings:
         if len(s) < 16:
             continue
