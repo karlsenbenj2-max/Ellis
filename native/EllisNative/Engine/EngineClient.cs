@@ -34,6 +34,9 @@ public sealed class EngineClient : IDisposable
 
     public string AppDir { get; private set; } = DataDir.Path;
     public bool Running => _proc is { HasExited: false };
+    int _working;
+    /// <summary>The engine is doing something the window asked for, such as moving a file to quarantine.</summary>
+    public bool Busy => Volatile.Read(ref _working) > 0;
 
     public EngineClient() { Instance = this; }
 
@@ -235,8 +238,11 @@ public sealed class EngineClient : IDisposable
         foreach (var x in args) a.Add(ToNode(x));
         Send(new JsonObject { ["id"] = id, ["m"] = name, ["a"] = a });
         JsonNode? r;
+        bool work = name != "poll";
+        if (work) Interlocked.Increment(ref _working);
         try { r = await tcs.Task.ConfigureAwait(true); }
         catch (Exception e) { return Err(e.Message); }
+        finally { if (work) Interlocked.Decrement(ref _working); }
         return r ?? new JsonObject { ["ok"] = true };
     }
 

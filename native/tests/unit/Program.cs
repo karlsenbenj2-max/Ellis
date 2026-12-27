@@ -58,6 +58,13 @@ static class Program
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/Ellis;component/Themes/Styles.xaml", UriKind.Relative) });
         Theme.Apply("modern");
+        if (a.Length > 3 && a[3] == "drawing")
+        {
+            DrawingTests.Run(app, Check);
+            Console.WriteLine(_failed == 0 ? "ALL PASSED" : _failed + " FAILED");
+            Console.Out.Flush();
+            Environment.Exit(_failed);
+        }
         app.DispatcherUnhandledException += (_, e) => { Check("no unhandled error", false, e.Exception); e.Handled = true; };
 
         // Akari's pictures are made by the release build; a blank one stands in for them here

@@ -94,6 +94,7 @@ public sealed class TrayIcon : IDisposable
     IntPtr Heard(IntPtr hwnd, int msg, IntPtr w, IntPtr l, ref bool handled)
     {
         if (msg == (int)_taskbarMade && _taskbarMade != 0) { _there = false; Tell(); }
+        else if (msg == 0x031E /* WM_DWMCOMPOSITIONCHANGED */) DrawingWatch.DisplayCameBack();
         else if (msg == Callback)
         {
             handled = true;

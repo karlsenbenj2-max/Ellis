@@ -252,6 +252,7 @@ public sealed class MainWindow : Window
         // Windows would then run without a window, an icon or a word.
         StartTray();
         WatchContact();
+        DrawingWatch.Watch(this, DrawAnew);
         Border? slow = null;
         var first = S.RefreshState();
         if (await Task.WhenAny(first, Task.Delay(FirstAnswerMs)) != first && !_quitting)
@@ -271,7 +272,11 @@ public sealed class MainWindow : Window
         }
         S.Scanning = J.Bool(S.State, "scanning");
         if (J.Bool(S.State, "checking")) S.BeginCheck(false);
-        if (!_tray && !J.Bool(S.State, "started_hidden")) PlayIntro();
+        var how = Environment.GetCommandLineArgs();
+        if (!_tray && how.Contains(DrawnAnew))
+            S.Notice("info", "The part of Windows that draws the screen had stopped and left this window blank, so Ellis closed and opened again."
+                + (how.Contains(ScanLost) ? " This ended the scan that was running. Please start it again." : ""), true);
+        else if (!_tray && !J.Bool(S.State, "started_hidden")) PlayIntro();
         foreach (var v in ViewKeys.All) ViewFor(v);
         Actions.OpenTimeZone = () => { Go("settings"); ((SettingsView)ViewFor("settings")).FocusTimeZone(); };
         Pending.Changed += () =>
@@ -782,6 +787,43 @@ public sealed class MainWindow : Window
             EngineClient.Instance.Quit();
         }
         Application.Current.Shutdown(0);
+    }
+
+    const string DrawnAnew = "--drawn-anew", ScanLost = "--scan-lost";
+    static readonly TimeSpan NotAgainWithin = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// The window stays blank for good (see DrawingWatch): closes Ellis and starts it again, in the tray if it was there. Not
+    /// more than once in two minutes, so an unstable graphics driver cannot keep Ellis starting. What the engine is just
+    /// doing for the window is finished first, and so is a scan when nobody has the window open.
+    /// </summary>
+    async void DrawAnew()
+    {
+        var early = NotAgainWithin - (DateTime.Now - Started());
+        if (early > TimeSpan.Zero) await Task.Delay(early);
+        while (!Open() && S.Scanning && !_quitting) await Task.Delay(1000);
+        for (int i = 0; i < 50 && EngineClient.Instance.Busy && !_quitting; i++) await Task.Delay(200);
+        if (_quitting) return;
+        _quitting = true;
+        var args = new List<string> { DrawnAnew };
+        if (!Open()) args.Add("--tray");
+        else if (S.Scanning) args.Add(ScanLost);
+        RemoveTray();
+        Hide();
+        await Task.Run(() => EngineClient.Instance.Quit());
+        App.FreeWindow();                               // the new one must not hand over to this one
+        try { System.Diagnostics.Process.Start(Environment.ProcessPath!, args)?.Dispose(); }
+        catch (Exception ex)
+        {
+            App.LogUi("start again", ex);
+            MessageBox.Show("Ellis had to close, because Windows no longer drew its window, and could not start again. Please open Ellis yourself: until then it does not protect this PC.",
+                            "Ellis", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        // Not Shutdown: closing its windows, WPF fails once more over its drawing, and Windows records that as a crash of Ellis.
+        Environment.Exit(0);
+
+        bool Open() => IsVisible && WindowState != WindowState.Minimized;
+        static DateTime Started() { using var p = System.Diagnostics.Process.GetCurrentProcess(); return p.StartTime; }
     }
 
     public void QuitAll()

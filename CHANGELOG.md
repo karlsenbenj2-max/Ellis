@@ -2,6 +2,10 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **The Ellis window no longer stays blank after Windows' display program crashed.** When `dwm.exe`, the part of Windows that draws the screen, crashes and starts again, a fault in Microsoft's window toolkit can leave a program's window blank until it is closed. Ellis now notices this, closes and opens again by itself, and tells you why. Protection pauses for the few seconds that takes.
+
 ## 1.8.4
 
 - **Fewer false alarms about apps made with Electron.** The Claude app was rated Suspicious in a scan. Many such apps hold the fingerprint of their own code in the signed program file. Ellis now checks it, and when all of the code is unchanged and a well-known publisher signed it, the signature counts for the code too. A command that an app only shows in an install guide no longer counts as one that it runs.

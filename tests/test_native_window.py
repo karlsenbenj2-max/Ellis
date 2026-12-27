@@ -72,6 +72,19 @@ class NativeWindow(unittest.TestCase):
         self.assertIn('ALL PASSED', p.stdout, p.stdout + p.stderr[-3000:])
 
 
+    def test_a_window_that_is_not_drawn_any_more_is_noticed(self):
+        """dwm.exe crashed on a real PC and the window of 1.8.4 stayed white: WPF stops drawing for good and says nothing."""
+        d = _env.work_dir('native-drawing')
+        env = dict(os.environ, ELLIS_DATA_DIR=os.path.join(d, 'data'), DOTNET_CLI_TELEMETRY_OPTOUT='1', DOTNET_NOLOGO='1')
+        os.makedirs(env['ELLIS_DATA_DIR'])
+        p = subprocess.run([dotnet(), build_unit(self, env), sys.executable, os.path.join(UNIT, 'fake_engine.py'), d, 'drawing'],
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', env=env, timeout=120)
+        self.assertNotIn('FAIL ', p.stdout, p.stdout + p.stderr[-3000:])
+        self.assertIn('ALL PASSED', p.stdout, p.stdout + p.stderr[-3000:])
+        if 'SKIP' in p.stdout:
+            self.skipTest('dwm.exe is not asked here, so drawing could not be ended')
+
+
 class NativeSource(unittest.TestCase):
     def test_only_a_unit_test_build_may_leave_out_the_engine(self):
         with open(os.path.join(NATIVE, 'Ellis.csproj'), encoding='utf-8') as f:

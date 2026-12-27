@@ -19,7 +19,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        DispatcherUnhandledException += (_, ex) => { LogUi("unhandled", ex.Exception); ex.Handled = true; };
+        DispatcherUnhandledException += (_, ex) => { if (!Core.DrawingWatch.Heard(ex.Exception)) LogUi("unhandled", ex.Exception); ex.Handled = true; };
         var args = e.Args;
         // Ellis.exe is also its own Setup (as Ellis-Setup-<version>.exe, or with --setup) and uninstaller (--uninstall)
         if (Setup.SetupMain.IsUninstall(args) || Setup.SetupMain.IsSetup(args))
