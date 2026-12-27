@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.14
+
+- **A script that reads or creates an ordinary shortcut in the start-up folder is left alone.** "makes a hidden script … start with Windows" took the Windows object `WScript.Shell` for the program `wscript`. The same goes for a VBScript that puts a program out of `Program Files` into the start-up list.
+- New in its place: a start-up entry whose folder a VBScript or macro asks Windows for (`ExpandEnvironmentStrings("%APPDATA%")`, `SpecialFolders("AppData")`).
+- The exception for makers' install commands also holds for stored commands, such as those of the Run box.
+
 ## 2026-12-28.13
 
 - **Installing well-known tools is no longer a reason for a warning when it runs.** Commands from the makers' own pages (uv, Scoop, Chocolatey, Ollama, Claude Code, .NET and others) were already Low as a script, but the same command as a running program was "downloads something from the internet and runs it". New makers' addresses: pixi, fly.io, Oh My Posh, Poetry, AWS, Miniconda, pyenv-win and nvm.

@@ -1758,7 +1758,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.13'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.14'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -3351,7 +3351,7 @@ def makers_own_download(t):
     t = _RUNS_SAVED.sub('& saved', t) if '&' in t else t
     for name in set(re.findall(r'&\s{0,5}(\$\w{1,40})\b', t)):          # $s = "...\install.ps1"; iwr ... -OutFile $s; & $s
         if len(re.findall(re.escape(name) + r'\s{0,5}[+*/%-]?=', t)) == 1 and re.search(r'-outfile\s{1,3}["\']?' + re.escape(name) + r'\b', t) and \
-                re.search(re.escape(name) + r'\s{0,5}=\s{0,5}(["\'])(?:\$env:te?mp\\)?[\w.\\:-]{1,200}\.(?:ps1|exe|msi)\1', t):
+                re.search(re.escape(name) + r'\s{0,5}=\s{0,5}(?:\(?join-path\s{1,3}(?:-path\s)?["\']?\$env:te?mp["\']?\s{1,3}(?:-childpath\s)?)?(["\']?)(?:\$env:te?mp\\)?[\w.\\:-]{1,200}\.(?:ps1|exe|msi)\1(?=[\s;)]|$)', t):
             t = re.sub(r'&\s{0,5}' + re.escape(name) + r'\b', '& saved', t)
     if re.search(r'frombase64|\[char|-join|-replace|\.replace\(|-f\s|certutil|bitsadmin|xmlhttp|http://|invoke-expression\s{1,5}\$|\biex\s{1,5}\$|'
                  r'set-variable|new-variable|-enc|&\s{0,5}\$|urllib|requests\.', t):

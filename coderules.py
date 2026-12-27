@@ -131,12 +131,14 @@ WALLET = (r'\\exo~~dus\\|exodus\.wal~~let|\\elec~~trum\\wal~~lets|\\ether~~eum\\
 WINAPI = r'virtual~~alloc(?:ex)?\b|write~~processmemory|create~~remotethread|ntunmapview~~ofsection|queueuser~~apc|rtlmove~~memory'
 WINAPI2 = r'create~~thread\b|create~~remotethread|ntunmapview~~ofsection|queueuser~~apc|resume~~thread|getdelegatefor~~functionpointer|virtual~~protect'
 RUNKEY = r'current~~version\\{1,2}ru~~n(?:once)?\b'
-SCRIPTED = (r'(?:\b(?:power~~shell|pwsh)(?:\.exe)?["\']?\s(?:[^\np]|p(?!wsh\b|ower~~shell\b)){0,200}?(?:-w[a-z]*\s{1,5}["\']?h|-e[nc][a-z]*\s{1,5}[a-z0-9+/=$]{8}|\bby~~pass\b)|\bms~~hta\b|\bw~~script\b)')
+SCRIPTED = (r'(?:\b(?:power~~shell|pwsh)(?:\.exe)?["\']?\s(?:[^\np]|p(?!wsh\b|ower~~shell\b)){0,200}?(?:-w[a-z]*\s{1,5}["\']?h|-e[nc][a-z]*\s{1,5}[a-z0-9+/=$]{8}|\bby~~pass\b)|\bms~~hta\b|\bw~~script\b(?!\.(?:shell|network|echo|sleep|quit|createobject|arguments)\b))')
 LOOSE = E._LOOSE + r'\.(?:exe|dll|scr|bat|cmd|ps1|vbs|js|hta|lnk)\b'
 POOR = SCRIPTED + '|' + LOOSE                                           # a hidden script, or a program where any program can write
 COPIES = r'copy-item|compress-arc~~hive|\bcopy\b|\bcp\b|readallbytes'
 FILES = r'get-child~~item|\bgci\b|enumerate~~files|getfiles'
 PAUSE = r'start-sl~~eep|thread\]::sl~~eep'
+# the folders of LOOSE, asked of Windows in VBScript, JScript or a macro
+ASKED_FOLDER = r'\b(?:expandenvironment~~strings|environ\$?|special~~folders)\s?\(\s?["\']%?(?:(?:local)?app~~data|te?mp|public|program~~data)%?["\']\s?\)'
 VARIABLE = r'\s*["\']?(\$\w{1,40})\b'
 ADMINS = '|'.join(['administrators', 's-1-5-32-544'] + group_names('S-1-5-32-544'))
 REMOTE = '|'.join(['administrators', 'remote desktop users'] + group_names('S-1-5-32-544', 'S-1-5-32-555'))
@@ -282,7 +284,7 @@ RULES = [
         N(r'\bnet1?(?:\.exe)?\s+local~~group\s+["\']?(?:' + REMOTE + ')', LINE, r'/ad~~d'),
         R(r'enable-local~~user\s+(?:-name\s+)?["\']?gu~~est\b'))),
     # (something has to be written: a list of the start-up entries and an uninstaller have the same words)
-    (25, 'makes a hidden script, or a program in a folder that any program can write to, start with Windows', near(300, RUNKEY, WRITE, POOR) + (
+    (25, 'makes a hidden script, or a program in a folder that any program can write to, start with Windows', near(300, RUNKEY, WRITE, POOR) + near(300, RUNKEY, WRITE, ASKED_FOLDER) + (
         N(r'createshort~~cut\(', L, r'start menu\\programs\\start~~up\\|\bstart~~up\b', (600, 'any'), r'\.(?:target~~path|arg~~uments)\s{0,5}=', L, SCRIPTED + r'|' + E._LOOSE + r'\.(?:exe|dll|scr|bat|cmd|ps1|vbs|js|hta)\b', first=1),
         N(r'>\s{0,5}["\']?[^\n"\'<>|]{0,200}start menu\\programs\\start~~up\\[^"\'\n]{1,100}\.(?:vbs|vbe|js|jse|bat|cmd|ps1|hta)\b'),
         N(WRITE, L, r'\bscrn~~save\.exe\b|\buserinitmpr~~logonscript\b|\\command processor\b[^\n]{0,80}?\bauto~~run\b|\bstub~~path\b|\\silentprocess~~exit\\|\\print\\moni~~tors\\', L, POOR, first=1),

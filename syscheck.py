@@ -1328,6 +1328,12 @@ MOST_CODE = 1 << 17                                     # letters of one command
 _HANDS_ON = re.compile(r'\s*"?(?:[^"\s]*\\)?(?:wmic|schtasks|forfiles|conhost|wt|wsl|pcalua)(?:\.exe)?\b', re.I)
 
 
+def _spare_makers(r, cmd):
+    """An installation as the maker's own page describes it is no reason for a warning, as in coderules.rating."""
+    if any(x[1] in C.FETCHES for x in r['reasons']) and C.from_the_maker([re.sub(r'\\+"', '"', cmd)]):
+        r['reasons'] = [x for x in r['reasons'] if x[1] not in C.FETCHES]
+
+
 def rate_command(r, cmd):
     """Rates a command that is stored somewhere: of a service, a start-up entry or the Run box."""
     E.analyze_command(r, cmd)
@@ -1337,6 +1343,8 @@ def rate_command(r, cmd):
     for kind, code in given:
         E.rate_given(r, kind, code, E.new_ctx(seconds=2))
     C.once(r)
+    if not E.said(cmd)[0]:
+        _spare_makers(r, str(cmd or ''))
     E.finalize(r)
 
 
@@ -1446,9 +1454,8 @@ def check_process(p, procs):
         for kind, code in given + [('ps1', v) for v in held]:
             E.rate_given(t, kind, code, E.new_ctx(seconds=2))
         C.once(t)                                           # (the line and the text in it can show the same act)
-        if any(x[1] in C.FETCHES for x in t['reasons']) and not held and not says and C.from_the_maker([re.sub(r'\\+"', '"', cmd)]):
-            # an installation as the maker's own page describes it, as in coderules.rating
-            t['reasons'] = [x for x in t['reasons'] if x[1] not in C.FETCHES]
+        if not held and not says:
+            _spare_makers(t, cmd)
         E.finalize(t)
         if t['score'] >= 20 and not (name == 'schtasks.exe' and E.plain_task_command(t, cmd)):
             if E.V.own_child(p['pid'], p.get('born')):

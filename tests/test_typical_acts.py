@@ -129,6 +129,24 @@ class TypicalActs(unittest.TestCase):
                 self.assertTrue([w for _, w, *_ in (C.rate(x) or (0, []))[1] if w.startswith('deletes')])
 
 
+    def test_the_object_for_shortcuts_is_no_hidden_script(self):
+        """WScript.Shell reads and makes ordinary shortcuts; the program wscript runs scripts. Found in a real command that only looked at the start-up folder."""
+        p = lambda x: x.replace('~~', '')               # noqa: E731
+        sh, run = p('WSc~~ript.She~~ll'), p('Software\\Microsoft\\Windows\\Current~~Version\\Ru~~n\\')
+        d = p("$d = [Environment]::GetFolderPath('Start~~up'); ")
+        link = d + f'$s = (New-Object -ComObject {sh}).CreateShortcut("$d\\a.lnk"); $s.TargetPath = '
+        vbs = f'Set w = CreateObject("{sh}")\r\n'
+        for ext, x in (('ps1', d + f'Get-ChildItem $d | % {{ (New-Object -ComObject {sh}).CreateShortcut($_.FullName).TargetPath }}'),
+                       ('ps1', link + '"C:\\Program Files\\App\\app.exe"; $s.Save()'), ('vbs', vbs + f'w.RegWrite "HKCU\\{run}App", "C:\\Program Files\\App\\app.exe"')):
+            with self.subTest(x):
+                self.assertEqual(rate(ext, x)['level'], 'low')
+        for ext, x in (('ps1', link + '"$env:APPDATA\\x\\a.exe"; $s.Save()'), ('ps1', link + p('"wsc~~ript.exe"; $s.Arguments = "C:\\x\\a.vbs"; $s.Save()')),
+                       ('vbs', vbs + f'w.RegWrite "HKCU\\{run}App", WScript.ScriptFullName'), ('vbs', vbs + f'w.RegWrite "HKCU\\{run}App", "wscript.exe //B " & p'),
+                       ('vbs', vbs + f'p = w.ExpandEnvironmentStrings("%LOCALAPPDATA%") & "\\a.vbs"\r\nw.RegWrite "HKCU\\{run}App", p'),
+                       ('vbs', vbs + f'p = w.SpecialFolders("AppData") & "\\a.vbs"\r\nw.RegWrite "HKCU\\{run}App", p')):
+            with self.subTest(x):
+                self.assertNotEqual(rate(ext, x)['level'], 'low')
+
     def test_asking_this_pc_is_no_download(self):
         """Found in a real workflow: it waits until the program answers on 127.0.0.1 and then starts a tool."""
         ask = 'while (1) { try { Invoke-RestMethod -Uri "http://127.0.0.1:30010/info" -TimeoutSec 4 | Out-Null; break } catch { Start-Sleep 3 } }; '
