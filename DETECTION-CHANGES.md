@@ -4,6 +4,17 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.35
+
+**Old Office files and `.msi` are read as Windows reads them.**
+
+- Such a file keeps its parts in pieces of 64 or 512 bytes that can lie anywhere in it. The source of a macro was read only as far as it lay in one piece. Now it is put together first; 225 of 236 real files have scattered parts, and none of the 236 is rated differently.
+- Macro source is also found by the project's own list of modules, so it no longer has to begin with the usual line.
+- A header value that Windows ignores no longer hides all larger parts. A chain that ends too early, and a false size, are followed as Windows does.
+- When parts are left unread because too many share the same place, Ellis says that the file was not checked completely.
+
+Compared with Windows' own reader on damaged harmless files: before, 2,814 of 51,474 that Windows could open were read differently; now 27 of 67,338, besides those where Windows only repeats the same piece.
+
 ## 2026-12-28.34
 
 **A shortcut's target is read in every place where it can stand.** There are three, and Windows believes the path with variables and the list of folders first, while Ellis read only the third:

@@ -1766,7 +1766,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.34'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.35'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -5324,6 +5324,31 @@ def vba_decompress(b, start, limit=4 * MB):
     return bytes(out)
 
 
+def vba_listed(b, limit=300):
+    """The macro source found by the project's own list of modules (its "dir" stream, MS-OVBA 2.3.4.2), which says in which
+    stream each module is and where its source begins: Office goes by that and not by how the source begins."""
+    at, places, out = [], set(), []
+    for d in ole_big_streams(b, 20, name='dir'):
+        d, i, name = vba_decompress(d, 0), 0, ''
+        while i + 6 <= len(d) and len(places) < limit:
+            kind, size = struct.unpack_from('<HI', d, i)
+            if kind == 9:                                           # (the one record whose size is not that of what follows)
+                size = 6
+            v, i = d[i + 6:i + 6 + size], i + 6 + size
+            if kind == 0x32:                                        # the name of the stream, and then where in it
+                name = v.decode('utf-16-le', 'replace').lower()
+            elif kind == 0x31 and size == 4 and name:
+                places.add((name, struct.unpack('<I', v.ljust(4, b'\0'))[0]))
+    if places:
+        names = {n for n, _ in places}
+        got = ole_big_streams(b, limit, small=True, want=lambda n, head: n.lower() in names, at=at)
+        for x, entry in zip(got, at[1:]):
+            e = at[0][entry * 128:entry * 128 + 66]
+            called = e[:max(0, struct.unpack_from('<H', e, 64)[0] - 2)].decode('utf-16-le', 'replace').lower()
+            out += [vba_decompress(x, o) for n, o in places if n == called and x[o:o + 1] == b'\x01']
+    return [x for x in out if x]
+
+
 def vba_source(b, limit=16 * MB):
     """vba_text in lower case."""
     return vba_text(b, limit).lower()
@@ -5339,7 +5364,11 @@ def vba_text(b, limit=16 * MB):
         s = vba_decompress(b, m.start(), min(4 * MB, limit - total))
         out.append(s)
         total += len(s)
-    return b'\n'.join(out).decode('latin1')
+    for s in vba_listed(b):
+        if total < limit:
+            out.append(s)
+            total += len(s)
+    return b'\n'.join(dict.fromkeys(out)).decode('latin1')
 
 
 _HIDDEN = _WIN_ARG + r'\s{1,20}["\']?(?:h[a-z]{0,20}|1)\b'
@@ -5397,6 +5426,11 @@ _MACRO_LATE = (b'autoclose', b'autoexit', b'autonew', b'document_close', b'docum
 def analyze_ole(r, data, name, ctx=None):
     b = bytes(data[:32 * MB])
     ext = ext_of(name)
+    # (parts that lie scattered over the file: once more, in one piece, or nothing in them is found)
+    missed = []
+    b += b''.join(b'\0' * 64 + x for x in ole_big_streams(b, 4000, missed=missed, small=True, split=True))
+    if missed and ext not in ('msi', 'msp'):
+        incomplete(r, 'some parts of this document could not be read: there are too many of them, or several share the same place')
     if ext in ('msi', 'msp'):
         r['details']['type'] = 'Windows installer package'
         if re.search(rb'(powershell|mshta|cmd\.exe /c|frombase64string)', b, re.I):
@@ -6844,17 +6878,19 @@ def dotnet_bundle(m, end_img, manifest=None):
         return None
 
 
-def ole_big_streams(b, limit=8, starts=b'', missed=None, small=False, want=None, name='', at=None):
+def ole_big_streams(b, limit=8, starts=b'', missed=None, small=False, want=None, name='', at=None, split=False):
     """The contents of the larger streams (4 KB and up) in a Compound File (.msi, old Office), up to `limit` of them;
     only those that begin with `starts`. missed: a list that gets the size of every such stream that was not read.
     small: the streams under 4 KB as well; those are kept together in one stream of their own (the "mini stream").
     want: a function that is given a stream's name and first bytes and says whether to read it.
     at: a list that gets the list of entries first, and then the number of the entry each stream belongs to.
     name (lower case): only the streams with that name, small ones as well; one that is cut short counts as not read.
-    A minimal reader: it follows the sector chains, so a stream split across the file is read whole. A chain that
-    comes back to a sector it already had is damaged and ends there, and all streams together are never longer than
-    the file, so entries that share their sectors cannot fill the memory."""
-    out, total, mini, mini_fat = [], 0, b'', ()
+    split: only the streams that do not lie in the file in one piece.
+    A minimal reader: it follows the sector chains as Windows does, so a stream split across the file is read whole. A
+    chain that ends before the size is reached goes on with the next sector of the file; one that comes back to a sector it
+    already had only repeats itself from there on, and ends. After four times the size of the file no more streams are
+    read, so entries that share sectors cannot fill the memory."""
+    out, total, mini, mini_fat, jumps, mini_split = [], 0, b'', (), [], False
     if name:
         small, want = True, lambda n, head: n.lower() == name
     try:
@@ -6864,7 +6900,6 @@ def ole_big_streams(b, limit=8, starts=b'', missed=None, small=False, want=None,
         if ssz not in (512, 4096):
             return out
         n_fat, dir_start = struct.unpack_from('<I', b, 44)[0], struct.unpack_from('<I', b, 48)[0]
-        cutoff = struct.unpack_from('<I', b, 56)[0]
         difat_start, n_difat = struct.unpack_from('<I', b, 68)[0], struct.unpack_from('<I', b, 72)[0]
         sec = lambda i: 512 + i * ssz if ssz == 512 else ssz * (i + 1)
         fat_secs = [x for x in struct.unpack_from('<109I', b, 76) if x < 0xFFFFFFFA]
@@ -6881,37 +6916,45 @@ def ole_big_streams(b, limit=8, starts=b'', missed=None, small=False, want=None,
                 break
             fat += struct.unpack_from(f'<{ssz // 4}I', b, sec(f))
 
-        def chain(start, size_cap, fat=fat, sec=sec, ssz=ssz, b=b):
+        def chain(start, size_cap, size=0, again=False):          # (again: in the area for small streams the place counts)
             data, cur, been = [], start, set()
-            while cur < 0xFFFFFFFA and cur < len(fat) and cur not in been:
+            while cur < len(fat) and (cur not in been or again and len(data) * ssz < size and len(data) < n_sec):
                 data.append(bytes(b[sec(cur):sec(cur) + ssz]))
                 been.add(cur)
-                if len(been) * ssz >= size_cap:
+                if len(data) * ssz >= size_cap:
                     break
-                cur = fat[cur]
+                after = cur + 1 if fat[cur] == 0xFFFFFFFE and len(data) * ssz < size else fat[cur]
+                if after != cur + 1 and after < 0xFFFFFFFA or after != fat[cur]:
+                    jumps.append(cur)
+                cur = after
             return b''.join(data)[:size_cap]
 
         def mini_chain(start, size):
             data, cur, been = [], start, set()
-            while cur < len(mini_fat) and cur not in been and len(been) * 64 < size:
+            while cur < len(mini_fat) and cur not in been and len(data) * 64 < size:
                 data.append(mini[cur * 64:cur * 64 + 64])
                 been.add(cur)
-                cur = mini_fat[cur]
+                after = cur + 1 if mini_fat[cur] == 0xFFFFFFFE and len(data) * 64 < size else mini_fat[cur]
+                if mini_split or after != cur + 1 and after < 0xFFFFFFFA or after != mini_fat[cur]:
+                    jumps.append(cur)
+                cur = after
             return b''.join(data)[:size]
         dirdata = chain(dir_start, 64 * MB)
         if at is not None:
             at.append(dirdata)
         if small and len(dirdata) >= 128:                     # the first entry says where the mini stream is
-            mini = chain(*struct.unpack_from('<IQ', dirdata, 116))
+            del jumps[:]
+            mini = chain(struct.unpack_from('<I', dirdata, 116)[0], len(b), struct.unpack_from('<I', dirdata, 120)[0], True)
+            mini_split = bool(jumps)
             table = chain(struct.unpack_from('<I', b, 60)[0], len(mini) // 16 + ssz)
             mini_fat = struct.unpack(f'<{len(table) // 4}I', table[:len(table) & ~3])
         for i in range(0, len(dirdata) - 127, 128):
             ent = dirdata[i:i + 128]
             if ent[66] != 2:                                  # streams only
                 continue
-            start, size = struct.unpack_from('<I', ent, 116)[0], struct.unpack_from('<Q', ent, 120)[0]
+            start, size = struct.unpack_from('<I', ent, 116)[0], struct.unpack_from('<I' if ssz == 512 else '<Q', ent, 120)[0]
             read = chain
-            if size < max(cutoff, 4096):
+            if size < 4096:                                   # (the header has a field for this limit; Windows does not look at it)
                 read = mini_chain
                 if not size or start >= len(mini_fat) or mini[start * 64:start * 64 + len(starts)] != starts:
                     continue
@@ -6920,16 +6963,20 @@ def ole_big_streams(b, limit=8, starts=b'', missed=None, small=False, want=None,
             if want and not want(ent[:max(0, struct.unpack_from('<H', ent, 64)[0] - 2)].decode('utf-16-le', 'replace'),
                                  mini[start * 64:start * 64 + min(size, 64)] if read is mini_chain else bytes(b[sec(start):sec(start) + min(size, 512)])):
                 continue
-            if len(out) >= limit or size > 512 * MB or total > len(b):
+            if len(out) >= limit or total > 4 * len(b):
                 if missed is None:
                     break
                 missed.append(size)
                 continue
-            got = read(start, size)
-            total += len(got)                                 # (also what is cut short: thousands of entries can share a chain)
-            if name and missed is not None and len(got) < size:
-                missed.append(size)
+            del jumps[:]
+            got = mini_chain(start, size) if size < 4096 else chain(start, size, size)
+            if split and not jumps:
                 continue
+            total += len(got)                                 # (also what is cut short: thousands of entries can share a chain)
+            if missed is not None and len(got) < size and (name or size > 512 * MB):
+                missed.append(size)
+                if name:
+                    continue
             out.append(got)
             if at is not None:
                 at.append(i // 128)

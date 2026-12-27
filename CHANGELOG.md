@@ -13,6 +13,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Macros in more places.** Ellis now reads the macros of LibreOffice and OpenOffice documents, and those of Word documents that were saved as a web page (`.mht`) or as XML. Links in `.xlsb` files that start a program are recognised too.
 - **Provisioning packages (`.ppkg`) are opened**, and the command they run while they set up Windows is rated.
 - **Disc images (`.iso`) made with Windows' own tools are opened and checked.** Ellis could not read the list of files that Windows shows (UDF) and only said "not checked".
+- **Macros in old Office files are read even when their pieces lie scattered over the file.**
 - **Shortcuts that show one program and start another are recognised.**
 - **Zips that hide files from their own list no longer look empty.** Windows' Explorer unpacked some of them although Ellis saw nothing inside.
 - **Internet shortcuts that open a Windows tool or a file on another computer are recognised.** A shortcut to a file on your own PC is no longer called a network share.
