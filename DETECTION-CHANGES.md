@@ -4,6 +4,15 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.34
+
+**A shortcut's target is read in every place where it can stand.** There are three, and Windows believes the path with variables and the list of folders first, while Ellis read only the third:
+
+- Code in the arguments (for Python, Node.js, `cmd` and others) was not rated when the third place was empty, as it is for a target such as `%windir%\...`, or when it named a harmless program.
+- A shortcut whose places name different programs gets 25 points, and none of the exceptions for makers' shortcuts. Not one of 373 real shortcuts does that.
+
+Compared with what Windows itself reads from 13,000 harmless shortcuts with random damage.
+
 ## 2026-12-28.33
 
 **The UDF list of files in a disc image (`.iso`) is read** (`udffile.py`). It is the one Windows shows, and every image made with Windows' own tools has it. Until now Ellis read only the two older lists, or none, and said "not checked": a harmful script in such an image was never rated.

@@ -1766,7 +1766,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.33'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.34'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4464,11 +4464,51 @@ def lnk_parts(b, folder=False):
         for bit in (4, 8, 16, 32):                                  # description, relative path, working folder, arguments
             if flags & bit:
                 s, o = text(o, flags & 128)
-                args = s if bit == 32 else args
+                args = s.split('\0', 1)[0] if bit == 32 else args       # (Windows stops there, too)
                 works_in = s if bit == 16 else works_in
         return (target, args, works_in) if folder else (target, args)
     except (struct.error, ValueError):
         return None
+
+
+def _item_name(b):
+    """The file name in one entry of the list of folders and files that leads to a shortcut's target, or ''."""
+    if len(b) < 16 or b[2] & 0x70 != 0x30:
+        return ''
+    at, name = struct.unpack_from('<H', b, len(b) - 2)[0], b''
+    if 16 <= at <= len(b) - 20 and b[at + 4:at + 8] == b'\x04\0\xef\xbe':      # the long name; older Windows wrote less in front of it
+        form = struct.unpack_from('<H', b, at + 2)[0]
+        o = at + (46 if form >= 9 else 42 if form >= 8 else 38 if form >= 7 else 20)
+        name = re.match(rb'(?:[^\0]\0|[^\0][^\0]|\0[^\0])*', b[o:])[0]
+    if name:
+        return name.decode('utf-16-le', 'replace')
+    if b[2] & 4:
+        return re.match(rb'(?:[^\0]\0|[^\0][^\0]|\0[^\0])*', b[14:])[0].decode('utf-16-le', 'replace')
+    return b[14:].split(b'\0', 1)[0].decode('mbcs' if os.name == 'nt' else 'latin1', 'replace')
+
+
+def lnk_targets(b):
+    """Every program or file that a shortcut names as its target, in the order in which Windows believes them: the path with
+    %variables%, the list of folders and files (only the last name of it), the plain path. They can be made to differ."""
+    out = []
+    try:
+        flags, o, plain = struct.unpack_from('<I', b, 20)[0], 76, (lnk_parts(b) or ('',))[0]
+        last = ''
+        if flags & 1:
+            end = min(o + 2 + struct.unpack_from('<H', b, o)[0], len(b))
+            o += 2
+            while o + 2 <= end:
+                n = struct.unpack_from('<H', b, o)[0]
+                if n < 2:
+                    break
+                last, o = _item_name(b[o:o + n]), o + n
+        for i in [m.start() for m in itertools.islice(re.finditer(rb'\x14\x03\0\0\x01\0\0\xa0', b), 4)] if flags & 0x200 else ():
+            wide = re.match(rb'(?:[^\0]\0|[^\0][^\0]|\0[^\0])*', b[i + 268:i + 788])[0].decode('utf-16-le', 'replace')
+            out.append(wide or b[i + 8:i + 268].split(b'\0', 1)[0].decode('latin1'))
+        out += [last, plain]
+    except (struct.error, IndexError):
+        pass
+    return list(dict.fromkeys(x for x in out if x))
 
 
 # What the makers of tools put into the Start menu: a prompt that runs one batch file, or loads one library of its own, or
@@ -4500,12 +4540,15 @@ def code_of_shortcut(r, target, args, ctx=None):
 def analyze_lnk(r, data, ctx=None):
     b = bytes(data[:2 * MB])
     target, args = lnk_parts(b) or ('', None)
+    targets = lnk_targets(b) or [target]
+    names = {re.split(r'[\\/]', x)[-1].lower() for x in targets}
+    target = target or targets[0]
     # tabs and line breaks count as part of a string: shortcuts in the wild pad their command with those, not only
     # with spaces, and a string that stopped at the first one lost the command that follows the padding
     strs = [s.decode('utf-16-le', 'replace') for s in re.findall(rb'(?:[\x09-\x0d\x20-\x7e]\x00){4,}', b)]
     strs += [s.decode('latin1') for s in re.findall(rb'[\x09-\x0d\x20-\x7e]{6,}', b)]
     # (first the command as Windows puts it together: the program and its arguments can lie far apart, in either order)
-    t = ' '.join(([target + ' ' + args] if target and args else []) + strs).lower()
+    t = ' '.join(([x + ' ' + args for x in targets if x] if args else []) + strs).lower()
     r['details']['shortcut text'] = ' | '.join(' '.join(s.split()) for s in strs if len(s.strip()) > 3)[:300]
     # cmd takes other switches before the one that runs a command (/q /c, /v:on /c, /d /s /c), /r means /c, and a
     # real shortcut keeps its working folder between the program and its arguments. Searched with every run of spaces as
@@ -4513,7 +4556,7 @@ def analyze_lnk(r, data, ctx=None):
     flat = re.sub(r'\s+', ' ', t)
     hosted = re.search(r'(powershell|pwsh|' + _CMD_RUNS + r'|mshta|wscript|cscript|rundll32|regsvr32|certutil|bitsadmin|'
                        r'curl(\.exe)?|msiexec|forfiles|conhost)', flat)
-    if hosted and not (args is not None and (
+    if hosted and not (args is not None and len(names) == 1 and (
                      not args.strip() or target.lower().endswith('\\msiexec.exe') and _REMOVES.fullmatch(args))):
         # (without arguments it only opens that program, like the PowerShell in everybody's Start menu)
         # "powershell -File C:\Scripts\backup.ps1" or "wscript C:\Scripts\logon.vbs" is how people make a shortcut to
@@ -4528,20 +4571,23 @@ def analyze_lnk(r, data, ctx=None):
         tricks = re.search(r'\s-e(nc|ncodedcommand)?\s|\s-c(ommand)?\s|-w(indowstyle)?\s+h|\biex\b|invoke-|https?:|'
                            r'frombase64|downloadstring|mshta|rundll32|regsvr32|certutil|bitsadmin|curl|msiexec|forfiles|'
                            r'conhost|' + _CMD_RUNS + r'|[|&;]', flat)
-        if alone or plain and not tricks:
+        if len(names) == 1 and (alone or plain and not tricks):
             add(r, 10, 'shortcut that runs a script file')
         else:
             add(r, 35, 'shortcut that runs a command line instead of opening a file')
     analyze_script_text(r, t, 'shortcut: ', ctx)
     if args and args.strip():
-        strong_signs(r, (target + ' ' + args).lower(), ctx)
-        encoded_commands(r, (target + ' ' + args).encode('utf-8', 'replace'), ctx)
-        code_of_shortcut(r, target, args, ctx)
+        for x in targets:
+            strong_signs(r, (x + ' ' + args).lower(), ctx)
+            encoded_commands(r, (x + ' ' + args).encode('utf-8', 'replace'), ctx)
+            code_of_shortcut(r, x, args, ctx)
+    if len(names) > 1:
+        add(r, 25, 'shortcut that names one program as its target but starts another: ' + ', '.join(x[-60:] for x in targets))
     if len(data) > 64 * KB:
         add(r, 12, f'unusually large shortcut ({human(len(data))}) - may carry a hidden payload')
     if re.search(r'\s{100}', t):
         add(r, 15, 'shortcut command padded with a long run of spaces, which pushes the real command out of view in Properties')
-    if any(_HIDDEN_PROGRAM.search(_MENU.sub(' ', x.lower())) for x in strs) and not (_signed_target(r, target) and not (args or '').strip()):
+    if any(_HIDDEN_PROGRAM.search(_MENU.sub(' ', x.lower())) for x in strs) and not (len(names) == 1 and _signed_target(r, target) and not (args or '').strip()):
         add(r, 10, 'shortcut target is a program in a hidden user folder')
 
 
