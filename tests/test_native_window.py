@@ -14,6 +14,7 @@ import unittest
 import zipfile
 
 from tests import _env
+import updater
 
 UNIT = os.path.join(_env.ROOT, 'native', 'tests', 'unit')
 NATIVE = os.path.join(_env.ROOT, 'native', 'EllisNative')
@@ -88,6 +89,13 @@ class NativeSource(unittest.TestCase):
         with open(os.path.join(NATIVE, 'Engine', 'EngineClient.cs'), encoding='utf-8') as f:
             src = f.read()
         self.assertLess(src.index('Whole(info, dir)) return dir;'), src.index('using var s = open();'))
+
+    def test_the_program_is_not_compressed(self):
+        """.NET unpacks the libraries of a compressed program into memory and keeps them there, about 70 MB."""
+        with open(os.path.join(NATIVE, 'Ellis.csproj'), encoding='utf-8') as f:
+            self.assertIn('<EnableCompressionInSingleFile>false<', f.read())
+        # ... and the updater of every version since 1.7.0 takes a setup of this size (about 180 MB)
+        self.assertGreaterEqual(updater.MAX_SETUP, 300 * 2**20)
 
     def test_the_limit_for_new_objects_reaches_dotnet(self):
         """.NET ignores a setting that it does not know without a word. The test program has the same one, and looks

@@ -8,7 +8,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Ellis no longer rates its own program Suspicious.** Its installer had a kilobyte in it that Ellis could not place. It is a harmless leftover of the tool that packs .NET programs, and Ellis now recognises it.
 - **Stop works at once,** also while Ellis is reading a very large file. It could take several seconds.
 - **Ellis needs less memory the longer it runs.** After checking large programs it kept word lists that took over 10 MB each, up to 16 of them. Each now takes less than 1 MB.
-- **The Ellis window needs less memory.** The icon beside the clock is made with Windows' own functions instead of a whole second window toolkit, Akari's pictures are only kept while she can be seen, and the packed engine is only loaded when it has to be unpacked (once after an update). Ellis.exe is about 8 MB smaller, too.
+- **The Ellis window needs less memory.** The icon beside the clock is made with Windows' own functions instead of a whole second window toolkit, Akari's pictures are only kept while she can be seen, and the packed engine is only loaded when it has to be unpacked (once after an update). The program is also no longer compressed: Windows can use its parts straight from the file instead of keeping unpacked copies in memory. In a test the window took 156 MB instead of 297. The download is bigger for it, about 180 MB instead of 118.
 
 ## 1.8.3
 
