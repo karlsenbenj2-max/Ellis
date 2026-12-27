@@ -4,6 +4,29 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-27.4
+
+**New rules for scripts and running commands.** With 45 points, High by themselves:
+
+- copies itself to USB sticks or other computers
+- opens a back door on the sign-in screen (another program in the place of the sticky keys and the like)
+- keeps a security program from starting
+- has a library loaded into every program (25 when it is not in a folder that any program can write to), or puts one into the sign-in of Windows
+- loads a driver out of a folder that any program can write to
+- mails itself to your contacts
+- reads the Wi-Fi passwords and sends them away
+- sends all environment variables away (Python and JavaScript)
+- collects the keys of a cloud service and of another service, and sends them away (25 for a single one, as before)
+- copies browser cookies or game logins and sends them away (25 without sending, as before)
+
+With 25 points, Medium by themselves: reads the passwords of all Wi-Fi networks, opens Remote Desktop to the internet through a tunnel, sends internet traffic through a computer on the internet, trusts a certificate out of a folder that any program can write to, installs a browser extension that is not from the store, locks the Task Manager or the registry editor, hides many files, changes the password of the person using the PC, puts a file of its own in the place of a part of Windows.
+
+**Counts less:** the password of one Wi-Fi network (45 before, now nothing), and Windows' setting for a debugger when it names a real one (25 before, now nothing; the 12 points for the setting itself stay).
+
+**No reason on purpose:** switching off the updates of Windows and choosing another DNS server. Many people do both themselves.
+
+On a real PC the new rules found nothing in 106,359 different scripts.
+
 ## 2026-12-27.3
 
 **Kinds of files that were left out of a folder scan.** `.xla`, `.xlw`, `.pps`, `.pot`, `.ppa`, `.wbk`, `.wiz`, `.sldm`, `.pub`, `.mpp`, Visio files, LibreOffice documents, `.pyz` and `.wim` are now looked at. The points for macros are the same as in a `.doc`. Access databases are still left out, because Ellis cannot read the macros in them.

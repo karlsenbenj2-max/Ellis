@@ -9,6 +9,9 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Windows images (`.wim`) are opened and checked.** Those packed with LZX or LZMS cannot be read; Ellis then says that they were not checked.
 - **Code that Python runs by itself is read:** the `import` lines of `.pth` files, notebooks (`.ipynb`) and Python apps (`.pyz`). In archives and in a full scan, Ellis also looks at the commands that TypeScript, PHP, Ruby, Perl, Gradle and shell scripts hand to Windows.
 - **Web pages saved as one file (`.mht`) are really read.** Browsers write the page into such a file in an encoded form, which Ellis did not decode, so it missed what the page does. Files hidden in one, and files in the old `.uue` form, are checked too.
+- **17 more harmful acts are recognised in scripts and commands,** among them: a script that copies itself to USB sticks or other computers, back doors on the sign-in screen, stopping a security program from starting, drivers and libraries out of folders that any program can write to, sending internet traffic through a stranger's computer, and locking the Task Manager.
+- **Stolen keys and logins count more.** A script that sends away the keys of several services, all environment variables, or browser cookies and game logins is now High instead of Medium.
+- **Fewer false alarms:** looking up the password of your own Wi-Fi network was rated High and is no reason any more. Setting a debugger for a program of your own counts less.
 
 ## 1.8.6
 

@@ -113,8 +113,17 @@ TOKENS = r'(?:\.npm~~rc|\.git-creden~~tials|\.pypi~~rc|\.kube[\\/]con~~fig|\.doc
 # (?=\s): the option may be the first one. curl -f alone only means "fail". (Not past the next curl, which is looked at itself: a text
 # full of that word would be read 200 times over. SCRIPTED does the same.)
 CURL_SEND = r'\bcurl(?:\.exe)?["\']?(?=\s)(?:[^\nc]|c(?!url\b)){0,200}?\s-(?:(?:t|d|-form|-upload-file|-data\S{0,10})\s|f\s{1,5}["\']?\w{1,40}=)'
+WEBHOOK = r'disc~~ord(?:app)?\.com/api/web~~hooks|api\.tele~~gram\.org/bot'
 SEND = (r'upload~~(?:file|data|string|values)|\.post~~async\(|\.send~~async\(|\.sendmail~~message|send-mail~~message|-method[\s:]{1,6}["\']?p(?:o~~s|u~~)t\b|'
         r'-in~~file\b|') + CURL_SEND
+# Where the keys of cloud services lie, and those of other services: a thief takes several, a tool only the one it needs
+CLOUD_KEYS = r'[\\/]?\.a~~ws[\\/]{1,2}(?:creden~~tials|con~~fig)\b|["\'\\/]\.a~~ws["\']'
+OTHER_KEYS = r'\bid_(?:~~rsa|~~ed25519)\b(?!\.pub\b)|["\'\\/]\.ss~~h["\']|\.git-creden~~tials\b|\.np~~mrc\b|\.pyp~~irc\b|\.kube[\\/]{1,2}con~~fig\b|\.docker[\\/]{1,2}con~~fig\b'
+# An address on the internet that is only a number, and not the PC itself or one at home
+PUBLIC_IP = (r'(?<![\d.])(?!(?:0|10|127|255)\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.)\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?![\d.])')
+ITSELF = r'%~?[a-z]{0,6}0\b|\$pscommand~~path|\$myinvocation\.mycommand\.(?:path|definition)|scriptfull~~name'
+IFEO = r'image file exec~~ution options\\{1,2}'
+AT_SIGN_IN = r'(?:set~~hc|util~~man|osk|magnify|narrator|displayswitch|atbroker)\.exe'      # what the buttons of the sign-in screen start
 WALLET = (r'\\exo~~dus\\|exodus\.wal~~let|\\elec~~trum\\wal~~lets|\\ether~~eum\\keystore|\\ato~~mic\\|\\led~~ger live|\\coin~~omi\\|'
           r'nkbihfbeogaeaoehlefnkodbefgpgknn')
 WINAPI = r'virtual~~alloc(?:ex)?\b|write~~processmemory|create~~remotethread|ntunmapview~~ofsection|queueuser~~apc|rtlmove~~memory'
@@ -223,15 +232,20 @@ RULES = [
         R(r'\bproc~~dump(?:64)?(?:\.exe)?["\']?\s[^\n]{0,80}\bls~~ass\b'), N(r'\bntds~~util\b', LINE, r'\bifm\b'),
         N(r'\breg(?:\.exe)?["\']?\s+save\s', LINE, r'(?:hklm|hkey_local_machine)\\(?:s~~am|sec~~urity)\b', first=1),
         N(r'com~~svcs(?:\.dll)?', LINE, r'mini~~dump|#24\b|#\+?0*24\b'), both(r'minidumpwrite~~dump', r'\bls~~ass\b|\bls~~a\b'),
-        N(r'netsh', L, r'wlan\s+show\s+pro~~file', L, r'key\s*=\s*cl~~ear'),
         N(COPIES, L, r'\\microsoft\\(?:prot~~ect|creden~~tials|va~~ult)\b', first=1))),
+    # (to look up the password of one's own network is an everyday thing, so only: of all networks, or sent away)
+    (45, 'reads the Wi-Fi passwords and sends them away', N(r'netsh', L, r'wlan\s+(?:show|export)\s+pro~~file', L, r'key\s*=\s*cl~~ear', ALL, SEND + '|' + WEBHOOK, first=1)),
+    (25, 'reads the passwords of all Wi-Fi networks', N(r'\bfor(?:each)?(?:-object)?\b|%\s?\{', L, r'wlan\s+show\s+pro~~file', L, r'key\s*=\s*cl~~ear', first=1)),
     # (a program that writes down its own memory when it crashes has no other program to name)
     (25, 'copies the memory of other programs', both(r'minidumpwrite~~dump', r'getprocess(?:es)?by|get-pro~~cess\b|\bopenprocess\b')),
+    (45, 'copies browser cookies or game logins', N(
+        r'network\\cook~~ies|\\config\\login~~users\.vdf|tele~~gram desktop\\tda~~ta|cook~~ies\.sqlite', ALL, SEND + '|' + WEBHOOK)),
     (25, 'copies browser cookies or game logins', (
         N(COPIES + r'|robocopy|\bfile\]::open', L, r'network\\cook~~ies|\\config\\login~~users\.vdf|tele~~gram desktop\\tda~~ta|cook~~ies\.sqlite', first=1),)),
     (25, 'opens your own browser profile to other programs (debugging port)', near(300, r'--remote-debugging-~~p(?:ort|ipe)\b', r'\\user data\b')),
     (45, 'puts an extension into the shortcuts of the browser', N(r'\.arg~~uments\s*=', LINE, r'--load-exten~~sion\b')),
     (25, 'reads crypto wallets', (R(WALLET),)),
+    (45, 'collects keys and sends them away', near(600, CLOUD_KEYS, OTHER_KEYS, SEND + '|' + WEBHOOK)),
     (25, 'collects keys and sends them away', both(SECRET, SEND) + (
         # tokens of developer tools are in files that every release script writes: only when that file itself is sent
         Line(r'-in~~file\s|upload~~file\(|-body\s{1,5}\(?(?:get-content|gc|cat|type)\s', TOKENS, end=r'[\n;|]'), N(r'\bcurl\b', L, r'@["\']?', (200, 'url'), TOKENS),
@@ -266,7 +280,18 @@ RULES = [
         R(r'(?:set-wmi~~instance|new-cim~~instance)\b[^\n;]{0,200}?(?:commandline|activescript)~~eventconsumer'))),
     (25, 'changes what Windows runs at sign-in', (
         N(r'(?:set|new)-item~~property|\breg(?:\.exe)?\s+add', L, r'currentversion\\{1,2}win~~logon', L, r'\b(?:user~~init|sh~~ell)\b', first=1),
-        N(r'(?:set|new)-item~~property|\breg(?:\.exe)?\s+add', L, r'image file exec~~ution options', L, r'debug~~ger|monitor~~process', first=1))),
+        N(r'(?:set|new)-item~~property|\breg(?:\.exe)?\s+add', L, r'image file exec~~ution options', L, r'\bdebug~~ger\b(?![^\n]{0,80}\b(?:vsjitdebugger|devenv|windbgx?|cdb|ntsd|gflags)\b)|monitor~~process', first=1))),
+    (45, 'opens a back door on the sign-in screen', (
+        N(IFEO + AT_SIGN_IN, L, r'debug~~ger', (120, 'line'), r'\b(?:cmd|power~~shell|pwsh|explorer|taskmgr)\b'),
+        N(r'\b(?:copy|copy-item|cp|move|move-item|ren|xcopy)\b', LINE, r'\b(?:cmd|power~~shell)\.exe\b', LINE, r'\\' + AT_SIGN_IN, first=2))),
+    (45, 'keeps a security program from starting', (
+        N(IFEO + AVP, L, r'debug~~ger'), N(r'\\policies\\explorer\\disallow~~run', L, AVP))),
+    (45, 'has a library loaded into every program', N(WRITE, L, r'\bappinit_~~dlls\b', L, LOOSE, first=1)),
+    (25, 'has a library loaded into every program', N(WRITE, L, r'\bappinit_~~dlls\b', L, r'\.dll\b', first=1)),
+    (45, 'puts a library into the sign-in of Windows', (
+        N(WRITE, L, r'\\control\\l~~sa\b', L, r'\b(?:security|notification|authentication) pack~~ages\b', L, r'\.dll\b', first=2),
+        N(WRITE, L, r'\\win~~logon\\{1,2}notify\\|\\control\\networkprovider\\order', L, r'\.dll\b', first=1))),
+    (25, 'puts a file of its own in the place of a part of Windows', near(300, r'(?:hkcu|hkey_current_user)[^\n]{0,40}\\classes\\(?:wow6432node\\)?clsid\\\{[^\n]{0,60}\\inprocserver~~32', WRITE, LOOSE)),
     (45, 'gets around the administrator prompt', (
         R(r'(?:ms-set~~tings|mscfile|exefile)\\{1,2}sh~~ell\\{1,2}open\\{1,2}command|ms-set~~tings\\{1,2}curver\b'),
         # Windows' own clean-up task runs with full rights and takes its folder from this value of the user
@@ -339,11 +364,29 @@ RULES = [
     (45, 'switches off parts of Microsoft Defender, or tells it to skip files', (
         N(r'\breg(?:\.exe)?["\']?\s+a~~dd\b|(?:set|new)-item~~property\b', L, r'\bdisable(?:antispy~~ware|antivi~~rus|realtime~~monitoring|behavior~~monitoring)\b[^\n]{0,40}?\b(?:0x)?1\b', first=1),
         R(r'"disable(?:antispy~~ware|antivi~~rus|realtime~~monitoring|behavior~~monitoring)"\s?=\s?dword:0{7}1'))),
+    (45, 'copies itself to USB sticks or other computers', near(400, r'\bdrive~~type["\']?\s{0,3}(?:-eq|=)\s{0,3}["\']?(?:1|2|removable)\b', r'\bcopy-it~~em\b|\.co~~py(?:file)?\b|\bco~~py\s', ITSELF) + (
+        # for %%d in (D E F) do copy "%~f0" "%%d:\..."
+        R(r'\b(?:x?co~~py|robo~~copy)\s(?:/\w{1,3}\s){0,5}["\']?%~?[a-z]{0,6}0["\']?\s{1,3}["\']?%{1,2}\w:?\\'),
+        N(r'\b(?:x?co~~py|copy-it~~em)\b|\.co~~py(?:file)?\b', LINE, ITSELF, LINE, r'\\\\[^\s"\'\\]{1,80}\\(?:\w|admin)\$', first=2))),
+    (45, 'loads a driver out of a folder that any program can write to', (
+        N(r'\bsc(?:\.exe)?\s+cre~~ate\s', LINE, E._LOOSE + r'\.sys\b', LINE, r'type\s?=\s{0,3}["\']?(?:ker~~nel|filesys)\b', first=1),
+        N(r'\bsc(?:\.exe)?\s+cre~~ate\s', LINE, r'type\s?=\s{0,3}["\']?(?:ker~~nel|filesys)\b', LINE, E._LOOSE + r'\.sys\b', first=2))),
+    (45, 'mails itself to your contacts', Every(r'\bout~~look\.application\b', r'\.address~~(?:lists|entries)\b|\.getdefaultfolder\(\s?10\s?\)', r'\.attach~~ments\.add\b[\s(]{1,3}[^\n]{0,60}(?:' + ITSELF + ')')),
+    (25, 'opens Remote Desktop to the internet', N(r'\b(?:ngr~~ok|cloud~~flared|frpc|chis~~el|playit|pinggy|serveo|localtonet)\b', ALL, r'\b33~~89\b', first=1)),
+    (25, 'sends your internet traffic through a computer on the internet', N(r'\bproxy~~server\b|\bautoconfig~~url\b|\bset~~\s+proxy\b', (120, 'line'), PUBLIC_IP, first=1)),
+    (25, 'makes Windows trust a certificate out of a folder that any program can write to', (
+        N(r'\bcert~~util(?:\.exe)?["\']?\s[^\n]{0,60}-add~~store\b', LINE, r'\b(?:ro~~ot|authroot)\b', LINE, E._LOOSE + r'\.(?:cer|crt|der|pem|p7b)\b'),
+        near(300, r'import-certif~~icate\b', r'cert:\\{1,2}\w{1,20}\\{1,2}(?:auth)?ro~~ot\b', E._LOOSE + r'\.(?:cer|crt|der|pem|p7b)\b'))),
+    (25, 'makes browsers install an extension that is not from their store', N(
+        WRITE, L, r'\\extensioninstall~~forcelist\b', L, r'\b[a-p]{32};https?://(?!clients2\.google\.com/|edge\.microsoft\.com/|extensionupdater\.brave\.com/)', first=1)),
+    (25, 'locks the Task Manager or the registry editor', (
+        N(WRITE, L, r'\bdisable(?:task~~mgr|registry~~tools)\b[^\n]{0,40}?\b(?:0x)?[12]\b', first=1), R(r'"disable(?:task~~mgr|registry~~tools)"\s?=\s?dword:0{7}[12]'))),
+    (25, 'hides many files', R(r'\bfor\s/[rd]\b[^\n]{0,300}?\battr~~ib\s(?=[^\n]{0,30}\+s)(?=[^\n]{0,30}\+h)[^\n]{0,30}%|\battr~~ib\s(?=[^\n]{0,30}\+s)(?=[^\n]{0,30}\+h)[^\n]{0,60}\\\*(?:\.\*)?["\']?\s{0,3}/s\b')),
+    (25, 'changes the password you sign in with', R(r'\bnet1?(?:\.exe)?\s+us~~er\s+["\']?(?:%user~~name%|\$env:user~~name)["\']?\s+["\']?[^\s"\'/*%$|&>]')),
 ]
 
 # The same acts in Python, which many thieves are written in. A file that only has the words is no reason: it has to send, start or
 # delete as well. (Tried on the Python files of a developer's PC.)
-WEBHOOK = r'disc~~ord(?:app)?\.com/api/web~~hooks|api\.tele~~gram\.org/bot'
 PY_RUN = r'(?:sub~~process\.\w{1,20}|os\.(?:sys~~tem|po~~pen)|\bex~~ec|\bev~~al)\(\s{0,5}(?:\[[^\]\n]{0,60}?)?'
 PY_SEND = r'requests\.(?:po~~st|put)\(|\.sendm~~ail\(|\.send_mes~~sage\(|\.storbin~~ary\(|\bdhooks\b|\bdiscord_?web~~hook|' + WEBHOOK
 KEY_FILES = r'\.ss~~h[/\\]{1,2}id_\w|\.a~~ws[/\\]{1,2}creden~~tials|\bid_~~rsa["\']|\.git-creden~~tials|\.npm~~rc["\']'
@@ -365,7 +408,10 @@ PY_RULES = [
      N(r'os\.wa~~lk\(|\.rgl~~ob\(|glob\.gl~~ob\(', (800, 'any'), r'\.encr~~ypt\(', (400, 'any'), r'os\.(?:rem~~ove|unl~~ink)\(|\.unl~~ink\(', first=1)),
     (45, 'leaves a ransom note', near(1000, r'files?\s(?:have\sbeen|are|were)\s(?:\w+\s){0,2}encr~~ypted', r'bit~~coin|mon~~ero|\bran~~som\b', r'\.wri~~te\(|message~~box|showi~~nfo\(')),
     (45, 'records the keyboard and sends it away', both(r'\bpyn~~put\b|\bkeyboard\.(?:on_~~press|on_~~release|ho~~ok)\(|\bpy(?:win)?ho~~ok\b', PY_SEND)),
-    (25, 'collects keys and sends them away', both(KEY_FILES, r'requests\.(?:po~~st|put)\(|' + WEBHOOK)),
+    (45, 'collects keys and sends them away', near(600, CLOUD_KEYS, OTHER_KEYS, r'requests\.(?:po~~st|put)\(|url~~open\([^\n]{0,200}\bdata\s?=|' + WEBHOOK)),
+    (45, 'sends all environment variables away, in which programs keep their keys', near(
+        300, r'requests\.(?:po~~st|put)\(|url~~open\(|' + WEBHOOK, r'(?:json\.dumps|str|dict)\(\s{0,3}(?:dict\(\s{0,3})?os\.envi~~ron\s{0,3}\)|(?:json|data)\s?=\s?os\.envi~~ron\b(?!\s{0,3}[.\[])')),
+    (25, 'collects keys and sends them away', Every(KEY_FILES, r'requests\.(?:po~~st|put)\(|' + WEBHOOK, r'\bopen\(|\.read_(?:text|bytes)\(|\bshutil\.|\bzipfile\b')),
     (25, 'reads crypto wallets', both(WALLET, PY_SEND)),
     (25, 'takes pictures of the screen and sends them', Every(r'imagegr~~ab\.grab\(|pyautogui\.screen~~shot\(|\bmss\(\)', WEBHOOK)),
     (45, 'goes after the sessions of Discord and sends them away', Every(r'lev~~eldb', SESSIONS, PY_SEND)),
@@ -376,9 +422,13 @@ PY_RULES = [
 JS_RULES = [
     (25, 'starts itself again and again until the PC stops responding', ENDLESS),
     (45, 'reads the passwords saved in your browser', Every(r'\blogin~~ data\b', r'unpro~~tectdata|\bencrypted_~~key\b', r'\brequire\(|\bimport\b')),
-    (25, 'collects keys and sends them away', (
-        N(KEY_FILES, (400, 'any'), r'\.req~~uest\(|' + WEBHOOK, (300, 'any'), r'["\']po~~st["\']|\.wri~~te\('),
-        N(r'\.req~~uest\(', (300, 'any'), r'json\.stringify\(\s{0,3}process\.e~~nv\s{0,3}\)'))),
+    (45, 'collects keys and sends them away', tuple(
+        N(a, (200, 'any'), b, (400, 'any'), r'\.req~~uest\(|\bfe~~tch\(|axios\.po~~st\(|' + WEBHOOK, (300, 'any'), r'["\']po~~st["\']|\.wri~~te\(|axios\.po~~st\(')
+        for a, b in ((CLOUD_KEYS, OTHER_KEYS), (OTHER_KEYS, CLOUD_KEYS)))),
+    (45, 'sends all environment variables away, in which programs keep their keys',
+     N(r'\.req~~uest\(|\bfe~~tch\(|axios\.po~~st\(|' + WEBHOOK, (300, 'any'), r'json\.stringify\(\s{0,3}process\.e~~nv\s{0,3}\)', first=1)),
+    (25, 'collects keys and sends them away',
+     N(KEY_FILES, (400, 'any'), r'\.req~~uest\(|' + WEBHOOK, (300, 'any'), r'["\']po~~st["\']|\.wri~~te\(')),
     (45, 'goes after the sessions of Discord and sends them away', Every(r'lev~~eldb', SESSIONS, WEBHOOK)),
     (25, 'reads crypto wallets', both(WALLET, WEBHOOK)),
     (45, 'starts a hidden command of PowerShell',
