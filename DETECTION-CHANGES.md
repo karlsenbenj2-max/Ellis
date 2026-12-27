@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.11
+
+- **Fewer false alarms:** asking a program on this very PC something (`localhost`, `127.0.0.1`) is no download from the internet any more. It still counts when the answer is saved to a file or run.
+- Repaired: a mistake in 2026-12-28.10 (never released) kept Ellis from finding the script file that some started commands run.
+
 ## 2026-12-28.10
 
 **Hidden commands on the command line of a running program**, as in `python -c`, `node -e`, `mshta vbscript:` and `powershell -c`:

@@ -2,6 +2,9 @@
 # Copyright (C) 2026 Riza Karlsen
 """What may be published. The repository holds the app, its rules and the trained Aegis model, never the training
 tools or data, keys, or anything personal. Runs on every release build, so a slip fails the build before publishing."""
+import ast
+import collections
+import glob
 import hashlib
 import os
 import re
@@ -125,6 +128,23 @@ class Published(unittest.TestCase):
         found = {(p, m.group(1)) for p, t in self.texts() for m in USER_DIR.finditer(t)
                  if m.group(1).lower() not in USER_OK}
         self.assertEqual(sorted(found), [])
+
+    def test_no_name_is_given_twice(self):
+        """A second pattern or function of the same name at the top of a module silently replaces the first (this happened)."""
+        for path in glob.glob(os.path.join(ROOT, '*.py')):
+            with open(path, encoding='utf-8') as f:
+                body = ast.parse(f.read()).body
+            seen = collections.defaultdict(list)
+            for x in body:
+                if isinstance(x, (ast.FunctionDef, ast.ClassDef)):
+                    seen[x.name].append(x.lineno)
+                elif isinstance(x, ast.Assign):
+                    used = {y.id for y in ast.walk(x.value) if isinstance(y, ast.Name)}
+                    for y in (y for t in x.targets for y in ast.walk(t) if isinstance(y, ast.Name) and isinstance(y.ctx, ast.Store)):
+                        if y.id not in used:                                    # (NAME = NAME | {...} builds on the first)
+                            seen[y.id].append(x.lineno)
+            with self.subTest(os.path.basename(path)):
+                self.assertEqual({k: v for k, v in seen.items() if len(v) > 1}, {})
 
 
 class Patterns(unittest.TestCase):

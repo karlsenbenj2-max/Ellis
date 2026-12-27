@@ -318,6 +318,7 @@ class ShortLived(unittest.TestCase):
     def test_thread_is_started_again(self):
         m = P.Monitor.__new__(P.Monitor)
         m.settings, m.stop_ev = {'rt_processes': False}, threading.Event()
+        m.script_ready, m.script_starts, m.awaited = threading.Event(), [], []      # (its helper that reads scripts starts too)
         m.commands = mock.Mock()
         m.commands.is_alive.return_value = False
         with mock.patch.object(P, 'log_event') as log:

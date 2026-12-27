@@ -1344,13 +1344,13 @@ _CODE_KIND = {'python': 'py', 'pypy': 'py', 'py': 'py', 'pyw': 'py', 'node': 'js
 _ADDRESS_CODE = re.compile(r'(?:^|["\s])(?:(vbscript|javascript|jscript):|about:\s*<)', re.I)
 
 
-_QUOTED = re.compile(r'(?<!\\)(\\*)"')
+_QUOTE_MARKS = re.compile(r'(?<!\\)(\\*)"')
 
 
 def _argument(word):
     """A word of a command line as the program gets it: \\" is a quote, and so is "" inside quotes; other quotes only hold it together."""
     out, inside, i = [], False, 0
-    for m in _QUOTED.finditer(word):
+    for m in _QUOTE_MARKS.finditer(word):
         if m.start() < i:                                               # (the second of two)
             continue
         n = len(m[1])

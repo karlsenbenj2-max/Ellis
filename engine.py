@@ -1758,7 +1758,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.10'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.11'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -3591,9 +3591,24 @@ def without_name_lists(t):
     return _BARE_WORDS.sub(lambda m: _RUN_NAME.sub('name', m[0]), t) if _RUN_NAME.search(t) else t
 
 
+# Asking a program on this very PC ("is the server up?") fetches nothing from the internet. It still counts when the answer is
+# saved or run, because a program can pass on there what it got from elsewhere.
+_HERE = r'https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?(?=[/?"\'\s)]|$)'
+_ASKS_HERE = re.compile(r'\b(?:invoke-webrequest|invoke-restmethod|iwr|irm|curl(?:\.exe)?|wget(?:\.exe)?)(?=\s[^\n;|&{}]{0,300}?' + _HERE + r')'
+                        r'(?![^\n;|&{}]{0,600}?(?:\s-outf|\s--output|\s--remote-name|\s-[a-z]{0,6}o\s{0,3}(?!\s|/dev/null|nul\b|\$null)|>|https?://(?!localhost|127\.0\.0\.1|\[::1\])))')
+_RUNS_ANSWER = re.compile(r'\biex\b|invoke-expression|scriptblock|\|\s{0,20}(?:sudo\s{1,5})?(?:cmd|powershell|pwsh|sh|bash|python[\d.]{0,5}|py|node|perl|ruby|php)\b')
+
+
+def without_own_pc(t):
+    """The script (lower case) without the names of the commands that only ask a program on this PC something."""
+    if ('://localhost' in t or '://127.0.0.1' in t or '://[::1]' in t) and not _RUNS_ANSWER.search(t.translate({94: None, 96: None})):
+        return _ASKS_HERE.sub('asks-here', t)
+    return t
+
+
 def analyze_script_text(r, t, prefix='', ctx=None, rules=None):
     """rules: only these of the SCRIPT_RULES (rate_parts has seen that the others are not in the text)."""
-    hits, t = set(), without_name_lists(t)
+    hits, t = set(), without_own_pc(without_name_lists(t))
     if len(t) < 256 * KB:                       # takes no time worth saving
         ctx = None
     # cmd.exe drops carets and PowerShell drops backticks before running a line (po^wer^shell, i`ex), and "" inside a
@@ -3930,11 +3945,12 @@ _FETCHED_RUN, _FETCHED_OPENLY = re.compile(_TO_A_SHELL % 'https?://'), re.compil
 
 def handed_signs(r, command, hidden=False):
     """The rules for running commands that also count for one that a script hands to Windows. hidden: the script hid it, tool and all."""
+    import coderules as C
     low = command.lower()
     for pts, why, rx in (COMMAND_RULES[0], COMMAND_RULES[1], COMMAND_RULES[-1]):
         if rule_hit(rx, low):
             add(r, pts, why)
-    if (_FETCHED_RUN if hidden else _FETCHED_OPENLY).search(low):
+    if (_FETCHED_RUN if hidden else _FETCHED_OPENLY).search(low) and not any(x[1] in C.DOWNLOADS for x in r['reasons']):     # (not said yet)
         add(r, *SCRIPT_RULES[0][:2])
 
 
