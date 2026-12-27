@@ -148,6 +148,45 @@ class OneOddThingDoesNotHideTheRest(unittest.TestCase):
         self.assertEqual(len(looked), 3)
         self.assertEqual(len([e for e in said if e['level'] == 'high']), 2)
 
+    def test_no_list_of_programs_does_not_make_all_of_them_new(self):
+        m, said = self.monitor()
+        procs = {4: {'pid': 4, 'ppid': 0, 'name': 'System', 'path': '', 'cmd': ''},
+                 100: {'pid': 100, 'ppid': 4, 'name': 'some.exe', 'path': '', 'cmd': ''}}
+        m.known_pids, started = set(procs), []
+        m.judge_started = lambda p, full: started.append(p['pid'])
+        with mock.patch.object(S, 'list_processes', return_value={}):
+            self.assertRaisesRegex(OSError, 'list of running programs', m.poll_processes)
+        with mock.patch.object(S, 'list_processes', return_value={**procs, 104: dict(procs[100], pid=104)}):
+            m.poll_processes()
+        self.assertEqual(started, [104])
+
+    def test_programs_are_only_listed_again_when_one_started_or_ended(self):
+        m, said = self.monitor()
+        lists, started = [], []
+        row = {n: {'pid': n, 'ppid': 4, 'name': f'{n}.exe', 'path': '', 'cmd': ''} for n in (4, 100)}
+        m.known_pids = set(row)
+        m.judge_started = lambda p, full: started.append(p['pid'])
+
+        def full(**k):
+            lists.append(1)
+            return {n: dict(p) for n, p in row.items()}
+        with mock.patch.object(S, 'list_processes', full), mock.patch.object(S, 'pid_list', lambda room: list(row)):
+            for i in range(3):
+                m.poll_processes()
+            self.assertEqual((len(lists), started), (1, []))
+            row[104] = dict(row[100], pid=104)
+            m.poll_processes()
+            self.assertEqual((len(lists), started), (2, [104]))
+            m.poll_processes()
+            self.assertEqual((len(lists), started), (2, [104]))
+            del row[100]
+            m.poll_processes()
+            self.assertEqual((len(lists), m.known_pids), (3, {4, 104}))
+            # a command that already ended leaves the numbers as they were, but its starter is looked up in a fresh list
+            m.commands = mock.Mock(notes=[1], seen={}, error='', lost=0, take=lambda: [])
+            m.poll_processes()
+            self.assertEqual(len(lists), 4)
+
     def test_noted_commands(self):
         m, said = self.monitor()
         m.commands = mock.Mock(error='', lost=0, notes=[])

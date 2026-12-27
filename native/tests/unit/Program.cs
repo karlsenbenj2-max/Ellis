@@ -144,6 +144,15 @@ static class Program
         var uncovered = typeof(Motion).GetMethod("Uncovered", Any);
         Check("a window that is nowhere on top is covered", !(bool)uncovered.Invoke(null, new object[] { src.Handle }), "uncovered");
         Check("no answer from Windows counts as seen", (bool)uncovered.Invoke(null, new object[] { IntPtr.Zero }), "covered");
+        // Behind a game WPF says that a window is active although Windows keeps the game in front: Ellis then drew for nobody.
+        var behind = new Window { Width = 60, Height = 60, ShowInTaskbar = false };
+        var handle = new System.Windows.Interop.WindowInteropHelper(behind).EnsureHandle();      // there, but not on top anywhere
+        typeof(Window).GetMethod("HandleActivate", Any)?.Invoke(behind, new object[] { true });
+        bool says = behind.IsActive;
+        bool can = (bool)typeof(Motion).GetMethod("CanBeSeen", Any).Invoke(null, new object[] { handle });
+        behind.Close();
+        Check("WPF can be made to say that the window is active", says, says);
+        Check("... which does not make a window visible that is nowhere on top", !can, can);
     }
 
     /// <summary>What .NET has not cleaned up yet is given back while nobody can see the window, and never while it can be seen.</summary>

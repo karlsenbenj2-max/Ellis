@@ -949,12 +949,13 @@ _ntq.NtQueryInformationProcess.argtypes = ntdll.NtQueryInformationProcess.argtyp
 _pids = (wintypes.DWORD * 8192)()
 
 
-def pid_list():
-    """The numbers of the programs running now, in Windows' order. For one thread only (CommandWatch)."""
+def pid_list(room=_pids):
+    """The numbers of the programs running now, in Windows' order. The room is for one thread only: CommandWatch has this one,
+    another thread brings its own."""
     got = wintypes.DWORD()
-    if not _k32q.K32EnumProcesses(_pids, ctypes.sizeof(_pids), ctypes.byref(got)):
+    if not _k32q.K32EnumProcesses(room, ctypes.sizeof(room), ctypes.byref(got)):
         raise ctypes.WinError()
-    return _pids[:got.value // 4]
+    return room[:got.value // 4]
 
 
 def proc_path_cmd(pid, want_cmd=True):

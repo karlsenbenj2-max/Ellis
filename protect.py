@@ -2932,10 +2932,22 @@ class Monitor(threading.Thread):
             raise PartlyWorking('there is no bait file to watch')
 
     # --- every new process
+    procs, procs_of = None, None            # the last list of programs, and the numbers it belongs to
+
+    def programs(self):
+        """{number: name and parent} of what runs now. The list costs about 14 ms of processor time and most of the time nothing
+        started or ended since the last one: the numbers alone (0.3 ms) show that."""
+        now = S.pid_list((wintypes.DWORD * 8192)())         # before the list: what starts in between is noticed next time
+        if not self.procs or now != self.procs_of or (self.commands is not None and self.commands.notes):
+            self.procs, self.procs_of = S.list_processes(want_cmd=False, want_path=False), now
+        return self.procs
+
     def poll_processes(self):
-        procs = S.list_processes(want_cmd=False, want_path=False)       # cheap: names and parents only
+        procs = self.programs()
         new = [p for pid, p in procs.items() if pid not in self.known_pids]
-        self.known_pids = set(procs)
+        unlisted = not procs and self.known_pids            # Windows gave no list: that does not make every program a new one
+        if not unlisted:
+            self.known_pids = set(procs)
         full = {}
         E.each([lambda: self.judge_commands(procs)] + [lambda p=p: self.judge_started(p, full) for p in new] + [self.judge_code],
                lambda f: f())
@@ -2943,6 +2955,8 @@ class Monitor(threading.Thread):
             raise PartlyWorking('commands that end within 2 seconds may be missed: ' + self.commands.error)
         if self.code is not None and (why := self.code.error or self.code.unreadable()):
             raise PartlyWorking('what PowerShell runs could not be read: ' + why)
+        if unlisted:
+            raise OSError('Windows did not give the list of running programs')
 
     def judge_started(self, p, full):
         """One program that started since the last round. full: the process list with paths, read once when needed."""

@@ -120,7 +120,7 @@ public static class Motion
         {
             bool open = w.IsVisible && w.WindowState != WindowState.Minimized;
             if (open) timer.Start(); else timer.Stop();
-            Set(open && (w.IsActive || Uncovered(new WindowInteropHelper(w).Handle)));
+            Set(open && CanBeSeen(new WindowInteropHelper(w).Handle));
         }
         timer.Tick += (_, _) => Look();
         w.Activated += (_, _) => Look();
@@ -128,6 +128,12 @@ public static class Motion
         w.IsVisibleChanged += (_, _) => Look();
         Look();
     }
+
+    /// <summary>
+    /// Asks Windows, not Window.IsActive: when Ellis starts behind a game, Windows keeps the game in front, and WPF still says
+    /// that the window is active, until somebody has used it.
+    /// </summary>
+    static bool CanBeSeen(IntPtr window) => (window != IntPtr.Zero && GetForegroundWindow() == window) || Uncovered(window);
 
     /// <summary>Is a window of this program the top one at any of about a hundred places spread over this window?</summary>
     static bool Uncovered(IntPtr window)
@@ -148,6 +154,7 @@ public static class Motion
 
     [StructLayout(LayoutKind.Sequential)] struct Spot { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] struct Box { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Spot p);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Box r);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out int pid);
