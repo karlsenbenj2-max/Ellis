@@ -235,7 +235,8 @@ RULES = [
         N(COPIES, L, r'\\microsoft\\(?:prot~~ect|creden~~tials|va~~ult)\b', first=1))),
     # (to look up the password of one's own network is an everyday thing, so only: of all networks, or sent away)
     (45, 'reads the Wi-Fi passwords and sends them away', N(r'netsh', L, r'wlan\s+(?:show|export)\s+pro~~file', L, r'key\s*=\s*cl~~ear', ALL, SEND + '|' + WEBHOOK, first=1)),
-    (25, 'reads the passwords of all Wi-Fi networks', N(r'\bfor(?:each)?(?:-object)?\b|%\s?\{', L, r'wlan\s+show\s+pro~~file', L, r'key\s*=\s*cl~~ear', first=1)),
+    (25, 'reads the passwords of all Wi-Fi networks', (N(r'\bfor(?:each)?(?:-object)?\b|%\s?\{', L, r'wlan\s+show\s+pro~~file', L, r'key\s*=\s*cl~~ear', first=1),)
+     + both(r'\bkey\s{0,3}=\s{0,3}cl~~ear\b', r'\ball user pro~~file')),
     # (a program that writes down its own memory when it crashes has no other program to name)
     (25, 'copies the memory of other programs', both(r'minidumpwrite~~dump', r'getprocess(?:es)?by|get-pro~~cess\b|\bopenprocess\b')),
     (45, 'copies browser cookies or game logins', N(
@@ -393,6 +394,8 @@ KEY_FILES = r'\.ss~~h[/\\]{1,2}id_\w|\.a~~ws[/\\]{1,2}creden~~tials|\bid_~~rsa["
 SESSIONS = r'\[\\w-\]\{2[46]\}|dqw4w9~~wgxcq'                             # what the token of a Discord user looks like
 PY_RULES = [
     (25, 'starts itself again and again until the PC stops responding', ENDLESS),
+    (45, 'reads the Wi-Fi passwords and sends them away', Every(r'\bkey\s{0,3}=\s{0,3}cl~~ear\b', r'\bwl~~an\b', PY_SEND + r'|url~~open\([^\n]{0,200}\bdata\s?=')),
+    (25, 'reads the passwords of all Wi-Fi networks', both(r'\bkey\s{0,3}=\s{0,3}cl~~ear\b', r'\ball user pro~~file')),
     (45, 'reads the passwords saved in your browser', (
         both(r'\bcryptun~~protectdata\b', r'\blogin~~ data\b|\bos_cr~~ypt\b'),
         Every(r'\blogin~~ data\b', r'\bencrypted_~~key\b|\bpassword_~~value\b', PY_SEND))),
@@ -421,6 +424,8 @@ PY_RULES = [
 # And in JavaScript that runs outside a browser, such as the install script of a package
 JS_RULES = [
     (25, 'starts itself again and again until the PC stops responding', ENDLESS),
+    (45, 'reads the Wi-Fi passwords and sends them away', Every(r'\bkey\s{0,3}=\s{0,3}cl~~ear\b', r'\bwl~~an\b', r'\.req~~uest\(|\bfe~~tch\(|axios\.po~~st\(|' + WEBHOOK)),
+    (25, 'reads the passwords of all Wi-Fi networks', both(r'\bkey\s{0,3}=\s{0,3}cl~~ear\b', r'\ball user pro~~file')),
     (45, 'reads the passwords saved in your browser', Every(r'\blogin~~ data\b', r'unpro~~tectdata|\bencrypted_~~key\b', r'\brequire\(|\bimport\b')),
     (45, 'collects keys and sends them away', tuple(
         N(a, (200, 'any'), b, (400, 'any'), r'\.req~~uest\(|\bfe~~tch\(|axios\.po~~st\(|' + WEBHOOK, (300, 'any'), r'["\']po~~st["\']|\.wri~~te\(|axios\.po~~st\(')
@@ -686,6 +691,9 @@ def handed(name, text, most=200):
                 out.append(_said_at(text, m.end()))
         if ext == 'ahk':
             out += [m[1] for m in _AHK_RUN.finditer(text)]
+        if ext in ('py', 'pyw', 'au3', 'ahk'):                          # what it does without a command
+            import apicalls
+            out = apicalls.commands(ext, text) + out
     elif ext in ('sh', 'bash'):
         out = [m[0].strip() for m in itertools.islice(_SHELL_LINE.finditer(text), 1000)]
     elif ext in MARKUP:

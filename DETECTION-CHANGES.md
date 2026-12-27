@@ -4,6 +4,14 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-27.5
+
+**What a script does without a command.** New in `apicalls.py`: calls that write to the registry or copy a file, in Python (`winreg`, `shutil`, `win32file`), AutoIt and AutoHotkey (`RegWrite`, `FileCopy`), are written as the command that would do the same, and that is rated with the rules for running code. So the same reasons and points count in all these languages. Nothing of the script is run; names, folders and text put together are worked out as far as the script itself gives them.
+
+**Wi-Fi passwords** that are read and sent away count in Python and JavaScript too (45 points), and so does reading those of all networks (25 points).
+
+On a real PC these rules found nothing in 56,338 different Python files. There were no AutoIt or AutoHotkey files to try them on.
+
 ## 2026-12-27.4
 
 **New rules for scripts and running commands.** With 45 points, High by themselves:
