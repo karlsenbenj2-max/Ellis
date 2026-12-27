@@ -1766,7 +1766,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.29'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.30'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4374,10 +4374,20 @@ def analyze_script(r, data, name, ctx=None):
         add(r, 0, 'has words for downloading and for starting programs, as many large programs do')
     if ext in ('url', 'website', 'scf') or 'iconfile=' in t:
         for u in re.findall(r'(?:url|iconfile)\s*=\s*(\S+)', t):
-            if u.startswith(('file:', '\\\\', '//')) or re.match(r'^\\\\', u):
+            if _LOCAL_FILE.match(u):
+                if ext_of(re.split(r'[?#]', u)[0]) in DANGEROUS:
+                    add(r, 10, 'internet shortcut that starts a program or script on this PC instead of opening a website')
+            elif u.startswith(('file:', '\\\\', '//')) or re.match(r'^\\\\', u):
                 add(r, 25, 'points to a network share - opening the folder can leak your Windows login hash')
             elif u.startswith('http'):
                 judge_url(r, u, 'opens', True)
+    if ext in ('url', 'website'):
+        for u in re.findall(r'^[^\S\n]{0,20}url[^\S\n]{0,20}=[^\S\n]{0,20}([^\r\n]{1,2000})', t, re.M)[:20]:
+            found = tool_link(u)
+            if found and (found[1] or 'search' not in found[0]):            # (a saved search on this PC is nothing to report)
+                add(r, 30, f'internet shortcut that opens a Windows tool through a "{found[0]}:" address'
+                           + (' with a file on another computer' if found[1] else '') + ' - used to run or disguise malware')
+                break
     if ext in ('search-ms', 'library-ms', 'searchconnector-ms', 'settingcontent-ms'):
         if re.search(r'(https?:|\\\\|webdav|@ssl)', t):
             add(r, 30, f'.{ext} file that opens a remote folder - used to make malware look like a local folder')
@@ -4399,6 +4409,27 @@ def analyze_script(r, data, name, ctx=None):
     if ext == 'vbe' or ext == 'jse':
         add(r, 10, 'encoded script (.' + ext + ') - hides its code on purpose')
     return texts or []
+
+
+# Addresses that open a tool of Windows instead of a page, and such an address that names a file on another computer: Windows
+# then signs in there by itself. (A name with a dot only: "\\\\server" is one in your own network. Text in lower case.)
+_TOOL_LINK = re.compile(r'(ms-msdt|search-ms|ms-officecmd|ms-search|ms-appinstaller)\s{0,3}:')
+_FAR_LINK = re.compile(r'(search(?:-ms)?|shell|ms-[a-z]{2,30}|microsoft-edge)\s{0,3}:(?:[^"\'<>\r\n]{0,300}?[=:|])??'
+                       r'(?:(?:\\|%5c){2,4}|file:(?://|/{4,5})(?!/))([\w-]{1,63}(?:\.[\w-]{1,63}){1,9})')
+_LOCAL_FILE = re.compile(r'file:(?://localhost/|/{0,3})[a-z][:|]')
+
+
+_PAGE_LINK = re.compile(r'(?:href|src|url|location(?:\.href)?|window\.open)\s{0,5}[=(]\s{0,5}["\']?\s{0,5}'
+                        r'((?:search|shell|ms-|microsoft-edge)[^"\'<>\r\n]{1,600})')
+
+
+def tool_link(u):
+    """(the tool, does the address name a file on another computer?) for an address that opens a tool of Windows, else None."""
+    far = _FAR_LINK.match(u)
+    if far and not private_ip(far[2]) and not far[2].endswith(('.local', '.localhost', '.lan', '.internal')):
+        return far[1], True
+    m = _TOOL_LINK.match(u)
+    return (m[1], False) if m else None
 
 
 # (not past another cmd, which is then the one that counts: a text full of that word would be read 300 times over)
@@ -4702,6 +4733,12 @@ def analyze_web(r, data, name, ctx=None, depth=0):
                   r'(ms-msdt|search-ms|ms-officecmd|ms-search|ms-appinstaller)\s{0,3}:', t)
     if m:
         add(r, 30, f'web page opens a Windows tool through a "{m.group(1)}:" link - used to run or disguise malware')
+    else:
+        for m in itertools.islice(_PAGE_LINK.finditer(t), 200):
+            if (found := tool_link(m[1].replace('&amp;', '&'))) and found[1]:
+                add(r, 20, f'web page opens a Windows tool through a "{found[0]}:" link with a file on another computer, which '
+                           f'can send your Windows sign-in there')
+                break
     if ext_of(name) == 'svg' and re.search(r'<script|onload\s*=|javascript:', _EMPTY_SCRIPT.sub('', t)):
         add(r, 20, 'picture (.svg) that contains script code')
     if '<input' in t and re.search(r'type\s*=\s*["\']?password', t) and re.search(r'action\s*=\s*["\']https?:', t):

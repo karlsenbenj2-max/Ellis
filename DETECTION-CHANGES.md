@@ -4,6 +4,16 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.30
+
+Addresses that open a tool of Windows instead of a website:
+
+- **Internet shortcuts (`.url`) with such an address** give 30 points, as a link in a web page already did. A search on your own PC gives none.
+- **Such an address that names a file on another computer** (`search:`, `shell:`, `microsoft-edge:` and every `ms-…:`) is recognised in shortcuts (30 points) and web pages (20), since Windows then sends your sign-in there. A computer in your own network does not count.
+- **A shortcut to a file on your own PC** is no longer called a network share. It gives 10 points when that file is a program or script, else none.
+
+Known gaps: links that open Office documents straight from a website (`ms-word:` and its relatives) say nothing, because company websites use them every day. `rdp:`, `jnlp:` and `ldap:` say nothing either.
+
 ## 2026-12-28.29
 
 Every kind of file that a Windows 11 opens on a double-click was compared with the kinds that Ellis knows. New in a folder scan and inside archives:
