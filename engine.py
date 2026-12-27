@@ -1766,7 +1766,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.32'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.33'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -7852,9 +7852,9 @@ def analyze_libarchive(r, path, kind, ctx, depth, others=None):
 
 
 def analyze_iso(r, data, ctx, depth, truncated=False):
-    """ISO-9660 reader. Reads the plain file list and the Joliet one (the long names Windows shows), because the two
-    can be made to list different files. A UDF file list, which Windows prefers when there is one, is not read:
-    the result then says so instead of reading as checked."""
+    """Disc images. Reads the plain file list of ISO 9660, the Joliet one (long names) and the UDF one (udffile.py), which
+    Windows prefers when there is one, because they can be made to list different files."""
+    import udffile
     try:
         roots, udf = [], False
         for sec in range(16, 64):
@@ -7871,7 +7871,15 @@ def analyze_iso(r, data, ctx, depth, truncated=False):
             elif typ == 2 and bytes(data[off + 88:off + 91]) in (b'%/@', b'%/C', b'%/E'):
                 roots.append((off + 156, 'utf-16-be'))
         udf = udf or any(bytes(data[s * 2048 + 1:s * 2048 + 6]) in (b'BEA01', b'NSR02', b'NSR03') for s in range(16, 64))
-        if not roots:
+        listed = None
+        if udf:
+            try:
+                listed, whole = udffile.files(data)
+                if not whole:
+                    incomplete(r, 'the disk image is damaged, or its list of files too long, so not everything was checked')
+            except (udffile.Broken, struct.error, IndexError):
+                pass
+        if not roots and listed is None:
             add(r, 3, 'disk image contents not inspected (UDF/other format)')
             _incomplete(r, 'this disk image format is not opened, so its contents were not checked')
             return
@@ -7913,7 +7921,8 @@ def analyze_iso(r, data, ctx, depth, truncated=False):
                 off += rl
                 if len(out) > 5000:
                     raise OverflowError
-        trees, stopped = [], False
+        udf_files = []
+        trees, stopped = [('udf', udf_files)] if listed else [], False
         lists_cut = udf                             # with a UDF list Windows shows that one, not these two
         # Each list has a limit of its own, so a long or damaged one does not keep the other from being read.
         starts = [(struct.unpack_from('<I', data, root + 2)[0] + data[root + 1], struct.unpack_from('<I', data, root + 10)[0], enc)
@@ -7934,23 +7943,27 @@ def analyze_iso(r, data, ctx, depth, truncated=False):
             _incomplete(r, 'the disk image is damaged, so not all of it was checked')
         if cut['long']:
             incomplete(r, 'a folder in the disk image has too long a list of files to read whole')
-        if udf:
-            incomplete(r, 'the disk image also has a UDF file list (the one Windows uses), which Ellis does not read')
-        # Joliet names first (they are what Windows shows), then anything only the plain list has. Two names may share
+        if udf and listed is None:
+            incomplete(r, 'the disk image also has a UDF file list (the one Windows uses), which Ellis could not read')
+        for name, pieces, size, hidden in listed or ():
+            if len(pieces) == 1 and pieces[0][0] >= 0 and pieces[0][0] % 2048 == 0 and pieces[0][1] == size:
+                pieces = pieces[0][0] // 2048                       # in one piece, as in the other two lists
+            udf_files.append((name, pieces, size, hidden))
+        # UDF and Joliet names first (they are what Windows shows), then anything only the plain list has. Two names may share
         # one piece of data, and what counts is what Windows would do with each: README.TXT must not hide RUN.BAT.
         # The plain list cuts endings to three letters, so that much of them is compared between the two lists (PAGE.HTM
         # is page.html); a harmless RUN.BATX does not stand for a RUN.BAT.
-        trees.sort(key=lambda t: t[0] != 'utf-16-be')
+        trees.sort(key=lambda t: ('udf', 'utf-16-be', 'latin1').index(t[0]))
         have, short = set(), set()
         for enc, out in trees:
             for e in out:
                 ext = ext_of(e[0])
-                if e[2] == 0 or (e[1], e[2], ext) not in have and (enc == 'utf-16-be' or (e[1], e[2], ext) not in short):
+                if e[2] == 0 and (e[0].lower(), 0) not in have or e[2] and (e[1], e[2], ext) not in have and (enc != 'latin1' or (e[1], e[2], ext) not in short):
                     entries.append(e)
-                have.add((e[1], e[2], ext))
-                if enc == 'utf-16-be' and (ext in INTERESTING_EXT or ext[:3] not in INTERESTING_EXT):
+                have.add((e[1], e[2], ext) if e[2] else (e[0].lower(), 0))
+                if enc != 'latin1' and (ext in INTERESTING_EXT or ext[:3] not in INTERESTING_EXT):
                     short.add((e[1], e[2], ext[:3]))
-        beyond = sum(1 for e in entries if e[2] and e[1] * 2048 + e[2] > len(data))
+        beyond = sum(1 for e in entries if e[2] and (e[1] * 2048 + e[2] if isinstance(e[1], int) else max((a + n for a, n in e[1]), default=0)) > len(data))
         if truncated:
             incomplete(r, f'only the first {human(len(data))} of this disk image was read')
         elif beyond or cut['short']:
@@ -7966,8 +7979,12 @@ def analyze_iso(r, data, ctx, depth, truncated=False):
         add(r, 6, 'disk image is damaged')
         _incomplete(r, 'the disk image is damaged, so not all of it was checked')
         return
-    image_files(r, entries, lambda e: bytes(data[e[1] * 2048: e[1] * 2048 + min(e[2], 64 * MB)]), ctx, depth,
-                peek=lambda e: bytes(data[e[1] * 2048: e[1] * 2048 + min(e[2], 20)]))
+
+    def part(e, most):
+        if isinstance(e[1], int):
+            return bytes(data[e[1] * 2048: e[1] * 2048 + min(e[2], most)])
+        return udffile.read(data, e[1], min(e[2], most))
+    image_files(r, entries, lambda e: part(e, 64 * MB), ctx, depth, peek=lambda e: part(e, 20))
 
 
 PEEK_MAX = 20000                # files in one image whose first bytes are read to see what they really are

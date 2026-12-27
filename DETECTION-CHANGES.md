@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.33
+
+**The UDF list of files in a disc image (`.iso`) is read** (`udffile.py`). It is the one Windows shows, and every image made with Windows' own tools has it. Until now Ellis read only the two older lists, or none, and said "not checked": a harmful script in such an image was never rated.
+
+UDF 1.02 to 2.50 are compared with images that Windows' own component writes: 2,601 files each, all the same byte for byte. 249,711 damaged images caused no error. Not read, and said so: discs written bit by bit (with a virtual partition).
+
 ## 2026-12-28.32
 
 An entry of a tar archive whose type nobody knows is checked as a file. Windows' `tar.exe` unpacks it as one, and Ellis passed over it without a word. Of 39 tricks tried in tar, gz, bz2 and xz it was the only one that got through.
