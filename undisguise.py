@@ -9,6 +9,7 @@ patterns are linear, and there is a limit for the size, the number and the depth
 import base64
 import binascii
 import bz2
+import codecs
 import itertools
 import lzma
 import re
@@ -39,7 +40,7 @@ _SIMPLE = {'n': '\n', 'r': '\r', 't': '\t', '0': '\0', 'b': '\b', 'f': '\f', 'v'
 _GAP = re.compile(r'\s{0,40}[+&]\s{0,40}(?:_\s{0,5}\n\s{0,40}|`\r?\n\s{0,40}|\\\r?\n\s{0,40})?|\s{0,3}(?:_|`)\s{0,3}\n\s{0,40}[+&]\s{0,40}')
 _LISTED = re.compile(r'\s{0,40},\s{0,40}')
 _JOINED = re.compile(r'[\s)\]]{0,10}(?:\.join\(\s{0,3}(?:""|\'\'|``)|-join\s{0,3}(?:""|\'\'))', re.I)
-_JOINS = re.compile(r'(?:-join[\s(\[@]{0,10}|(?:""|\'\')\.join\(\s{0,3}[\[(]\s{0,3})$', re.I)
+_JOINS = re.compile(r'(?:-join[\s(\[@]{0,10}|(?:""|\'\')\.join\(\s{0,3}[\[(]\s{0,3}|\bjoin\(\s{0,3}array\(\s{0,3})$', re.I)
 _ADDS = re.compile(r'(\$?\w{1,40})\s{0,3}(?:(\+=|&=)|=\s{0,3}(\$?\w{1,40})\s{0,3}[+&])\s{0,3}(?=["\'])')
 _SETS = re.compile(r'(?<![\w$.])(\$?[a-z_]\w{0,39})\s{0,3}=\s{0,3}(?=["\'@])', re.I)
 _WORDS = re.compile(r'\$?\w{1,40}(?:\s{0,3}[+&]\s{0,3}\$?\w{1,40}){1,200}')
@@ -51,6 +52,20 @@ _REVERSED = re.compile(r'reverse|\[::-1\]|\[-1\.\.|\.\.0\]', re.I)
 _KEY = re.compile(r'(?:-bxor|\bxor|\^)\s{0,3}\(?\s{0,3}(0x[0-9a-fA-F]{1,2}|\d{1,3})\b', re.I)
 _LONG_KEY = re.compile(r'(?:-bxor|\bxor\b|\^)[^\n]{0,80}(?:%|\bmod\b|cycle)|cycle\([^\n]{0,80}\^', re.I)
 _SWAPS = re.compile(r'(?:\.replace\(\s{0,3}|-c?replace\s{0,3}\(?\s{0,3}|\breplace\([^"\'\n]{0,80},\s{0,3}|,\s{0,3})(?:/([^/\n]{1,40})/g?|(' + _PLAIN + r'))\s{0,3}(?:,\s{0,3}(' + _PLAIN + r'))?', re.I)
+# "a#b".split("#").join(""), Join(Split("a#b", "#"), "") and "".join("a#b".split("#"))
+_SPLITS = re.compile(r'\.split\(\s{0,3}(' + _PLAIN + r')\s{0,3}\)\s{0,3}\.join\(\s{0,3}(' + _PLAIN + r'|``)\s{0,3}\)|'
+                     r'\bjoin\(\s{0,3}split\(\s{0,3}(?:[\w$]{1,40}|' + _PLAIN + r')\s{0,3},\s{0,3}(' + _PLAIN + r')\s{0,3}\)\s{0,3},\s{0,3}(' + _PLAIN + r')|'
+                     r'(?:""|\'\')\.join\(\s{0,3}(?:[\w.]{1,40}|' + _PLAIN + r')\.split\(\s{0,3}(' + _PLAIN + r')\s{0,3}\)', re.I)
+# chr(n - 3), ChrW(Asc(Mid(s, i, 1)) - 3), String.fromCharCode(s.charCodeAt(i) - 3), [char]([int]$_ - 3)
+_MOVED = re.compile(r'(?:\bchr[wb$]?|fromcharcode|\[char\])\s{0,3}\(?\s{0,3}\(?\s{0,3}(?:\[int\]\s{0,2}(?:\[char\]\s{0,2})?)?(?:(?:ord|asc[wb]?|cint|clng|int)\s{0,2}\()?\s{0,3}'
+                    r'[\w$.]{1,40}(?:[(\[][^()\n]{0,60}[)\]])?\s{0,3}\)?\s{0,3}([-+])\s{0,3}(\d{1,3})\b', re.I)
+_ROT13 = re.compile(r'\brot_?13\b', re.I)
+_LISTS = re.compile(r'(?<![\w$.])(\$?[a-z_]\w{0,39})\s{0,3}=\s{0,3}(?:\[|@?\(|array\()\s{0,10}(?=["\'])', re.I)
+_PICK = r'(?<![\w$.])\$?[a-z_]\w{0,39}[\[(]\s?(?:0x[0-9a-f]{1,4}|\d{1,4})\s?[\])]'
+_PICKS = re.compile(_PICK + r'(?:\s{0,3}[+&]\s{0,3}' + _PICK + r'){1,300}', re.I)
+_ONE_PICK = re.compile(r'(\$?\w{1,40})[\[(]\s?(0x[0-9a-f]{1,4}|\d{1,4})', re.I)
+_FILLED = {'py': (re.compile(r'\bf("(?:[^"\\\n]|\\.)*+"|\'(?:[^\'\\\n]|\\.)*+\')', re.I), re.compile(r'\{(\w{1,40})\}')), 'js': (re.compile(r'(`[^`]{0,4000}+`)'), re.compile(r'\$\{(\w{1,40})\}')),
+           'ps1': (re.compile(r'("[^"\n]*+")'), re.compile(r'(?:\$\{?(?=\w)|\$\((?=\$\w))(\$?\w{1,40})[)}]?'))}
 _FORMAT = re.compile(r'["\']((?:\{\d{1,2}\}){2,100})["\']\s{0,3}\)?\s{0,3}-f\s{0,3}\(?\s{0,3}', re.I)
 _BAT_SET = re.compile(r'^[\s@(]*set\s+(?:"([^"=]{1,60})=(.*)"[^"]*|([^"=/\s][^=]{0,60})=(.*))$', re.I)
 _AND = re.compile(r'(?:[^&"]++|"[^"]*+"?+)++')                           # the commands of a line; an "&" in quotes is text
@@ -234,7 +249,37 @@ def _strings(text, ext):
                 names = [x.lower() for x in re.split(r'\s*[+&]\s*', m[0])]
                 if all(x in once for x in names) and sum(len(once[x]) for x in names) < LAYER:
                     out.append((''.join(once[x] for x in names), len(names)))
+        out += _picked(text, slashed)
+        kind = {'pyw': 'py', 'mjs': 'js', 'cjs': 'js', 'psm1': 'ps1'}.get(ext, ext)
+        if once and kind in _FILLED:                                    # f"{a}{b}", `${a}${b}`, "$a$b"
+            whole, gap = _FILLED[kind]
+            room = LAYER
+            for m in itertools.islice(whole.finditer(text), 5000):
+                names = [('$' if kind == 'ps1' else '') + x.lstrip('$').lower() for x in gap.findall(m[1])]
+                if len(names) > 1 and all(x in once for x in names) and (room := room - len(m[1]) - sum(len(once[x]) for x in names)) > 0:
+                    out.append((gap.sub(lambda g: once[('$' if kind == 'ps1' else '') + g[1].lstrip('$').lower()], _value(m[1], slashed)), len(names)))
     return out
+
+
+def _picked(text, slashed):
+    """p = ["sch", "tasks"] and then p[0] + p[1]: what the picked pieces make together."""
+    chains = [m[0] for m in itertools.islice(_PICKS.finditer(text), 2000)]
+    lists, one = {}, re.compile('|'.join(_BODY[q, slashed] for q in '"\''), re.I)
+    for m in itertools.islice(_LISTS.finditer(text), 200) if chains else ():
+        row, i = [], m.end()
+        while len(row) < 5000 and (x := one.match(text, i)) and (x[1] or x[2]):
+            row.append(_value(x[0], slashed))
+            y = _LISTED.match(text, x.end())
+            if not y:
+                break
+            i = y.end()
+        lists[m[1].lower()] = row
+    out = []
+    for x in chains if lists else ():
+        picks = [(a.lower(), _number(n)) for a, n in _ONE_PICK.findall(x)]
+        if all(a in lists and n < len(lists[a]) for a, n in picks) and sum(len(lists[a][n]) for a, n in picks) < LAYER // 10:
+            out.append((''.join(lists[a][n] for a, n in picks), len(picks)))
+    return out[:500]
 
 
 def strings(text, ext):
@@ -308,7 +353,14 @@ def _step(text, ext):
             b = m[3][1:-1] if m[3] else ''
             if a and (len(a) > 1 or not a.isalnum()):
                 swaps.append((a, b))
-        swaps = list(dict.fromkeys(swaps))[:20]
+    if small and 'split' in text.lower():
+        for m in itertools.islice(_SPLITS.finditer(text), 200):
+            a, b = next(((x[1:-1], (y or '``')[1:-1]) for x, y in ((m[1], m[2]), (m[3], m[4]), (m[5], '')) if x), ('', ''))
+            if a:
+                swaps.append((a, b))
+    swaps = list(dict.fromkeys(swaps))[:20]
+    moved = [n if s == '+' else -n for s, n in dict.fromkeys((s, int(n)) for s, n in _MOVED.findall(text)) if 0 < n < 200][:5] if small else []
+    rot = small and _ROT13.search(text)
     if ext in SLASHED and _CODES.search(text):                          # "\\x70\\x6f..."
         out += [('as character codes', x) for m in _parts(text, True, False) if _CODES.search(m[0]) and _is_text(x := _value(m[0], True)) and len(x) < len(m[0]) / 2]
     for s, pieces in strings:
@@ -316,6 +368,11 @@ def _step(text, ext):
             continue
         if pieces > 1 and _is_text(s):
             out.append(('cut into pieces', s))
+        if rot and _is_text(s):
+            out.append(('with letters moved', codecs.encode(s, 'rot13')))
+        for n in moved:
+            if len(s) < LAYER and all(0 < ord(c) + n < 0x10000 for c in s[:400]) and _is_text(t := ''.join(chr(max(ord(c) + n, 0) & 0xFFFF) for c in s)):
+                out.append(('with letters moved', t))
         ways = [(s, '')]
         if swaps:
             x = s
@@ -348,6 +405,9 @@ def _step(text, ext):
     if small or 'fromcharcode' in text.lower():
         for m in itertools.islice(itertools.chain(_NUMBERS.finditer(text), _OTHER_NUMBERS.finditer(text) if small else ()), 300):
             nums = [_number(x) for x in re.findall(r'0x[0-9a-fA-F]+|\d+', m[0][:LAYER])]
+            for n in moved:
+                if all(0 < x + n < 0x10000 for x in nums) and _is_text(t := ''.join(chr(x + n) for x in nums)):
+                    out.append(('as numbers', t))
             if max(nums) < 256:
                 out += _from_bytes(bytes(nums), 'as numbers', keys)
             elif max(nums) < 0x10000:

@@ -629,6 +629,7 @@ _BARE_STARTER = re.compile(r'\b(?:commandline|system|exec|spawn)[ \t]{1,10}(?=["
 _CALL_NAME = re.compile(r'\(\s{0,5}\[?\s{0,5}([a-z_$][\w$]{0,40})\s{0,5}[,)\]]', re.I)
 _SET_TO = re.compile(r'(?<![\w$.])([a-z_$][\w$]{0,40})\s{0,5}:?=\s{0,5}(?=[\["\'`(]|[rbfu]{1,2}["\'])', re.I)
 _AHK_RUN = re.compile(r'^[ \t]*(?:run|runwait)[ \t]*,?[ \t]*(?!\()([^\n]{4,8000})', re.I | re.M)
+_GETATTR = re.compile(r'\bgetattr\(\s{0,3}([\w.]{1,60})\s{0,3},\s{0,3}((?:["\']\w{0,30}["\']\s{0,3}(?:\+\s{0,3})?){1,20})\)')
 _CDATA = re.compile(r'<!\[cdata\[|\]\]>', re.I)
 _TASK = re.compile(r'<command>([^<]{1,4000})</command>\s{0,200}(?:<arguments>([^<]{0,40000})</arguments>)?', re.I)
 _BUILD = re.compile(r'<exec\b[^<>]{0,2000}?\bcommand\s{0,5}=\s{0,5}(?:"([^"]{1,40000})"|\'([^\']{1,40000})\')|<(?:pre|post|prelink)(?:build|link)?event>\s{0,200}(?:<command>)?([^<]{1,40000})<', re.I)
@@ -803,6 +804,8 @@ def handed(name, text, most=200):
     ext, out = E.ext_of(name), []
     if ext in LANGUAGES:
         names = set()
+        if ext in ('py', 'pyw') and 'getattr(' in text:                 # getattr(os, "sys" + "tem")("...")
+            text = _GETATTR.sub(lambda m: m[1] + '.' + re.sub(r'["\'\s+]', '', m[2]), text)
         if ext in ('gradle', 'groovy', 'rb', 'pl'):             # (these need no brackets round what is run)
             out += [_said_at(text, m.end()) for m in itertools.islice(_BARE_STARTER.finditer(text), 1000)]
         for m in itertools.islice(_STARTER.finditer(text), 5000):

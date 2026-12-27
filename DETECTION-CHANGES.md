@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.6
+
+**More disguises are undone** in VBScript, JavaScript, Python and PowerShell: pieces joined from an array or after a split, letters and numbers moved by a constant, `rot13`, pieces picked out of a list, texts with names filled in (`f"{a}{b}"`), and functions looked up by name (`getattr`). Tried with seven harmful commands in 61 disguises in four languages: before, nine of these hid all or some of the commands, now none does.
+
+On 1,400 real scripts no rating changed.
+
 ## 2026-12-28.5
 
 **Disguised names.** A command whose name is put together with `Replace`, written backwards, cut up or made of numbers, or called as a text in brackets, is now read by its real name before the rules for running code look at it. Tried with the example of every rule in 13 such disguises: before, the worst of them hid 39 of 53 acts.
