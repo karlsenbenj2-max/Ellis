@@ -12,7 +12,7 @@ import unittest
 from unittest import mock
 
 from tests import _env
-from tests.test_native_window import UNIT, dotnet
+from tests.test_native_window import UNIT, build_unit, dotnet
 
 UI = os.path.join(_env.ROOT, 'ui')
 
@@ -28,10 +28,7 @@ class NativeWindowMore(unittest.TestCase):
         d = _env.work_dir('native-more')
         env = dict(os.environ, ELLIS_DATA_DIR=os.path.join(d, 'data'), DOTNET_CLI_TELEMETRY_OPTOUT='1', DOTNET_NOLOGO='1')
         os.makedirs(env['ELLIS_DATA_DIR'])
-        b = subprocess.run([dotnet(), 'build', os.path.join(UNIT, 'UnitTests.csproj'), '-c', 'Debug', '--nologo', '-v', 'q'],
-                           capture_output=True, text=True, env=env, timeout=600)
-        self.assertEqual(b.returncode, 0, b.stdout[-4000:] + b.stderr[-2000:])
-        dll = os.path.join(UNIT, 'bin', 'Debug', 'net10.0-windows', 'UnitTests.dll')
+        dll = build_unit(self, env)
         p = subprocess.run([dotnet(), dll, sys.executable, os.path.join(UNIT, 'more_engine.py'), d, 'more'],
                            capture_output=True, text=True, encoding='utf-8', errors='replace', env=env, timeout=300)
         bad = [x for x in p.stdout.splitlines() if x.startswith('FAIL')]
