@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.28
+
+- **Windows images packed with LZX** (`.wim`, the smallest form) are opened. Windows offers no function for it, so Ellis has its own small unpacker, `lzx.py`; the codes are checked against what Microsoft's `makecab` writes, and every file against the SHA-1 in the image. Only LZMS is left, for which Ellis still says that it was not checked.
+
 ## 2026-12-28.27
 
 - **Provisioning packages (`.ppkg`)**: whoever opens one and agrees lets it set up Windows, and it can run a command with full rights. They are Windows images inside, so Ellis now opens them, rates the command and every program and script they bring, and names the command (15 points, no warning by itself). The 36 different packages that Windows itself brings stay at 0.

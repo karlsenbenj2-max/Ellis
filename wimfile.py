@@ -5,9 +5,9 @@ disk or run.
 
 An image holds every file once, named by its SHA-1, and a tree of folders that says which name belongs to which SHA-1.
 Files can be stored as they are, which is what 7-Zip makes, or packed with XPRESS, which is what Windows makes unless told
-otherwise and what Windows can unpack for us. The two other ways of packing (LZX and LZMS) are not read: such files are
-listed by name, and reading one raises an error, so that the caller says that it was not checked. The SHA-1 is compared
-too, so a file that was unpacked wrongly never passes as read. Every loop has a limit, because the images are expected to
+otherwise and what Windows can unpack for us, or with LZX, which lzx.py unpacks. The last way of packing (LZMS) is not read:
+such files are listed by name, and reading one raises an error, so that the caller says that it was not checked. The SHA-1 is
+compared too, so a file that was unpacked wrongly never passes as read. Every loop has a limit, because the images are expected to
 be hostile.
 """
 import ctypes
@@ -18,7 +18,7 @@ import sys
 MB = 1024 * 1024
 MARK = b'MSWIM\0\0\0'
 HEAD = 208
-XPRESS = 0x20000                        # in the header: how the packed parts are packed
+XPRESS, LZX = 0x20000, 0x40000          # in the header: how the packed parts are packed
 METADATA, PACKED, SPANNED, SOLID = 2, 4, 8, 16
 MAX_PARTS = 200000                      # files listed in the table
 MAX_FILES = 5000                        # names listed per image, as for the other disk images
@@ -60,6 +60,14 @@ def unpack_xpress(b, size):
     return out.raw
 
 
+def unpack_lzx(b, size, window):
+    import lzx
+    try:
+        return lzx.unpack(b, size, window)
+    except (ValueError, IndexError, struct.error):
+        raise Unread('damaged') from None
+
+
 class Image:
     def __init__(self, data):
         self.data = data
@@ -79,7 +87,8 @@ class Image:
                 raise Unread('damaged')
             out = bytes(self.data[at:at + want])
         else:
-            if not self.flags & XPRESS or not 4096 <= self.chunk <= 1 << 26 or self.chunk & self.chunk - 1:
+            lzx = self.flags & LZX
+            if not self.flags & (XPRESS | LZX) or self.chunk & self.chunk - 1 or not (1 << 15 <= self.chunk <= 1 << 21 if lzx else 4096 <= self.chunk <= 1 << 26):
                 raise Unread('packed')
             n = -(-full // self.chunk)
             wide = 8 if full > 0xFFFFFFFF else 4
@@ -96,7 +105,7 @@ class Image:
                 if not a < e <= size - head or e - a > left:
                     raise Unread('damaged')
                 piece = bytes(self.data[at + head + a:at + head + e])
-                out.append(piece if len(piece) == left else unpack_xpress(piece, left))
+                out.append(piece if len(piece) == left else unpack_lzx(piece, left, self.chunk.bit_length() - 1) if lzx else unpack_xpress(piece, left))
                 got += left
             out = b''.join(out)[:want]
         if sha1 and want == full and hashlib.sha1(out, usedforsecurity=False).digest() != sha1:
