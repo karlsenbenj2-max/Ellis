@@ -23,7 +23,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - Fewer false alarms about scripts with pictures in them (VS Code, Vite, Playwright), npm packages, and the installers of Forge and NeoForge.
 - No more warnings about the uninstallers (`unins000.exe`) of programs whose makers do not sign them.
 - A program that was not downloaded completely is said to be cut off.
-- Fewer false alarms about unsigned installers of Electron apps, unsigned games, and Java's own library.
+- Fewer false alarms about unsigned installers of Electron apps, unsigned games and Unity games, Java's own library, Git for Windows, and AI packages for Python.
 - Ellis checks the digital signature of programs inside archives and setups too, so a download with signed programs of a known maker gives fewer false alarms.
 
 ## 1.8.6

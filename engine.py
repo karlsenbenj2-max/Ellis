@@ -1473,7 +1473,7 @@ def tar_header(h):
     h = bytes(h[:512])
     if len(h) < 512:
         return False
-    if h[257:262] == b'ustar':
+    if h[257:262] == b'ustar' and h[262] in b'\0 ':                 # (a script that unpacks tar files may have the word there by chance)
         return True
     field = h[148:156].strip(b' \x00')
     if h[0] < 0x20 or not re.fullmatch(rb'[0-7]{1,8}', field) or not re.fullmatch(rb'[0-7 \x00]{12}|[\x80\xff].{11}', h[124:136], re.S):
@@ -1763,7 +1763,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.22'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.23'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2426,8 +2426,40 @@ def reproducible(m, where, secs):
 _BEFORE_NUMBER = re.compile(r'[a-z_]{4,}(?=\d)')
 
 
+_EMPTY_SCRIPT = re.compile(r'<script(?:\s{1,9}(?:xmlns|type)="[^"<>]{0,60}"){0,3}\s{0,9}(?:/>|>\s{0,99}</script>)')
+_CHROME_ELF = {x.encode() for x in ('SetMetricsClientId', 'DrainLog', 'GetApplyHookResult', 'GetUserDataDirectoryThunk', 'SignalChromeElf',
+                                    'RegisterLogNotification', 'GetBlockedModulesCount', 'GetInstallDetailsPayload', 'GetHandleVerifier',
+                                    'DumpProcessWithoutCrash', 'SignalInitializeCrashReporting', 'DisableHook', 'GetUniqueBlockedModulesCount',
+                                    'IsThirdPartyInitialized', 'CrashForException_ExportThunk', 'GetCrashReports_ExportThunk')}
+
+
+def known_library(names, dlls, size):
+    """Libraries whose work is to start other programs and prepare them, known by what they offer to others and what they take:
+    the one that gives Windows programs the "fork" of Unix (Cygwin's, and MSYS2's in Git for Windows), the start library of
+    Chrome in every app built on Chromium, and Python's module for the functions of Windows."""
+    names, dlls = set(names), {(x.decode('latin1') if isinstance(x, bytes) else x).lower() for x in dlls}
+    if len(names) >= 1500 and size >= 2 * MB and {b'cygwin_internal', b'cygwin_conv_path', b'cygwin_split_path', b'fork', b'vfork'} <= names:
+        return 'the library that runs Unix programs on Windows'
+    if len(names & _CHROME_ELF) >= 14 and dlls <= {'kernel32.dll', 'ntdll.dll'}:                 # (so it cannot reach the internet itself)
+        return "the start library of Chromium"
+    if len(names) <= 3 and any(x.startswith(b'PyInit_win32') for x in names) and any(re.fullmatch(r'pywintypes3\d+\.dll', x) for x in dlls) and \
+            not dlls & {'ws2_32.dll', 'wininet.dll', 'winhttp.dll', 'urlmon.dll'}:
+        return "Python's module for the functions of Windows"
+    return ''
+
+
+def cuda_library(names, dlls):
+    """One of NVIDIA's libraries for calculating on a graphics card. They come with every AI package for Python, and NVIDIA signs
+    only some. What it offers has the name of the library, and it does not reach the internet."""
+    named = sum(1 for x in names if re.match(rb'(?:__)?(?:cu(?:da|blas|fft|rand|solver|sparse|dnn|pti)|fftwf?_|nvrtc|nvJitLink|nvjitlink|nvjpeg|npp)', x))
+    return len(names) >= 20 and named >= 0.9 * len(names) and \
+        not {(x.decode('latin1') if isinstance(x, bytes) else x).lower() for x in dlls} & {'ws2_32.dll', 'wininet.dll', 'winhttp.dll', 'urlmon.dll'}
+
+
 def other_version(a, b):
     """Two names of the same library that differ in their version only: cudart64_12.dll, built as cudart64_128_57.dll."""
+    if a.endswith('.dll') and b.endswith('.dll') and len(re.sub(r'\d', '', a)) >= 8 and re.sub(r'\d', '', a) == re.sub(r'\d', '', b):
+        return True                             # glfw.dll, built as glfw3.dll; SDL2_ttf.dll, built as SDL_ttf.dll
     a, b = (_BEFORE_NUMBER.match(x) if x.endswith('.dll') else None for x in (a, b))
     return bool(a and b and a.group() == b.group())
 
@@ -2649,8 +2681,16 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
         d['built on'] = r['engine'] = engine
     # .NET's runtime as a library of its own. The one built into a single-file app is judged the same way.
     clr = is_dll and size >= 3 * MB and {b'coreclr_initialize', b'coreclr_execute_assembly'} <= set(export_names(m, dirs[0][0], rva2off, cstr))
+    lib = is_dll and exports and len(anyform & API_RULES[0][2]) >= API_RULES[0][3] and \
+        known_library(export_names(m, dirs[0][0], rva2off, cstr), dlls, size)
+    if lib:
+        d['is'] = lib
+        if wx == ['.autoloa']:                  # (there it writes down where Windows' functions are, when they are first used)
+            r['reasons'] = [x for x in r['reasons'] if not x[1].startswith('has code sections that can rewrite themselves')]
     for pts, text, names, need in API_RULES:
         if len(anyform & names) >= need:
+            if lib and text.startswith(('can write code into other running programs', 'checks whether it is being watched')):
+                pts, text = pts // 2, text + f' (normal for {lib}, so it counts less)'
             if toolkit and text in TOOLKIT_NORMAL:
                 pts, text = pts // 2, text + ' (normal for a window toolkit library, so it counts less)'
             elif text_window and text in TOOLKIT_NORMAL:
@@ -2724,6 +2764,10 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
             d['company'] = comp[:80]
             if not rebuilt:
                 r['company'] = comp[:80]
+        # What Visual Studio fills in as the company by itself on some PCs. Microsoft's own files say "Microsoft Corporation".
+        r['filled_in'] = comp == 'Microsoft' and dotnet and is_dll and bool(prod) and not re.search(r'microsoft|windows|office|\.net|\bsystem', f'{prod} {desc} {orig}', re.I)
+        r['cuda'] = is_dll and comp == 'NVIDIA Corporation' and (prod or '').startswith('NVIDIA CUDA ') and \
+            cuda_library(export_names(m, dirs[0][0], rva2off, cstr), dlls)
         if prod:
             d['product'] = prod[:80]
         if desc:
@@ -4201,8 +4245,11 @@ def python_inside(data, ext):
         return ''
 
 
+_SHOWS_COMMANDS = {'js', 'mjs', 'cjs', 'py'}
+
+
 def _without_makers_commands(data):
-    """JavaScript without the commands with which well-known tools are installed, word for word: pages about a tool show them. All else
+    """JavaScript or Python without the commands with which well-known tools are installed, word for word: pages about a tool show them. All else
     is rated as it stands."""
     global _MAKERS_COMMANDS
     if b'|' not in data or b'://' not in data:
@@ -4211,7 +4258,7 @@ def _without_makers_commands(data):
         address = '["\']?' + _MAKERS_OWN.pattern + _STAYS_THERE + r'[^\s"\'`|;$\\]{0,200}["\']?\s{0,5}\|\s{0,5}'
         _MAKERS_COMMANDS = tuple(re.compile(x.encode(), re.I) for x in (
             _APP_MAKERS.pattern,
-            r'\bcurl\s{1,5}(?:-(?:[fsl]{1,6}|o-|-fail|-silent|-show-error|-location|-tlsv1\.2)\s{1,5}){0,6}' + address + r'(?:ba|z)?sh\b(?!\s{0,5}[\w./-])'))
+            r'\bcurl\s{1,5}(?:-(?:[fsl]{1,6}|o-|-fail|-silent|-show-error|-location|-tlsv1\.2)\s{1,5}){0,6}' + address + r'(?:ba|z)?sh(?:\s{1,3}-s)?\b(?!\s{0,5}[\w./-])'))
     for x in _MAKERS_COMMANDS:
         data = x.sub(b' ', data)
     return data
@@ -4224,7 +4271,7 @@ def analyze_script(r, data, name, ctx=None):
     """Rates a script. Returns the texts that were hidden in it."""
     import embedded
     ext = ext_of(name)
-    if ext in ('js', 'mjs', 'cjs'):
+    if ext in _SHOWS_COMMANDS:
         data = _without_makers_commands(bytes(data[:32 * MB]))
     full = embedded.without(get_text(data, 32 * MB), data[:32 * MB])
     texts = []
@@ -4634,7 +4681,7 @@ def analyze_web(r, data, name, ctx=None, depth=0):
                   r'(ms-msdt|search-ms|ms-officecmd|ms-search|ms-appinstaller)\s{0,3}:', t)
     if m:
         add(r, 30, f'web page opens a Windows tool through a "{m.group(1)}:" link - used to run or disguise malware')
-    if ext_of(name) == 'svg' and re.search(r'<script|onload\s*=|javascript:', t):
+    if ext_of(name) == 'svg' and re.search(r'<script|onload\s*=|javascript:', _EMPTY_SCRIPT.sub('', t)):
         add(r, 20, 'picture (.svg) that contains script code')
     if '<input' in t and re.search(r'type\s*=\s*["\']?password', t) and re.search(r'action\s*=\s*["\']https?:', t):
         add(r, 20, 'local web page with a password form that sends to a website (phishing)')
@@ -8958,7 +9005,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         import webcode
         import yararules
         _ys = {}
-        _ym = yararules.scan(_without_makers_commands(bytes(data)) if kind == 'script' and ext_of(name) in ('js', 'mjs', 'cjs') else data, name, _ys)
+        _ym = yararules.scan(_without_makers_commands(bytes(data)) if kind == 'script' and ext_of(name) in _SHOWS_COMMANDS else data, name, _ys)
         if _ys.get('error'):
             r['incomplete'] = True
             r['details']['named rules'] = _ys.get('why') or 'could not finish on this file'
@@ -9231,8 +9278,10 @@ def apply_signature(r, st, cn, typ='', flags=None):
         # The short names only as a word of their own: "Intelligent Systems" and "Pineapple Studios" are other makers.
         if any(b in comp for b in ('microsoft', 'google', 'nvidia', 'mozilla', 'g.skill')) or \
                 re.search(r'(?<![^\W\d_])(?:adobe|apple|intel|valve|discord)(?![^\W\d_])', comp):
-            if open_build(r):
-                add(r, 5, f'is a build of {r["details"]["product"]}, which its maker gives out unsigned')
+            if open_build(r) or r.get('cuda'):
+                add(r, 4, f'is a build of {r["details"]["product"]}, which its maker gives out unsigned')
+            elif r.get('filled_in'):
+                add(r, 3, f'names "{r["company"]}" as its maker, which Visual Studio fills in by itself')
             elif re.match(r'[a-z]:\\program files( \(x86\))?\\', plain(r['path']).lower()):
                 # only an administrator can put a file there, and a few of every large maker's own files lack a signature
                 add(r, 10, f'says it is made by "{r["company"]}" but has no valid signature')

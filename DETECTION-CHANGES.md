@@ -4,6 +4,19 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.23
+
+79,000 libraries, Python files, pages and archives of an ordinary PC were rated; 34 gave a warning. Quiet now:
+
+- **Libraries whose work is to start other programs**, known by what they offer and what they import: the one that runs Unix programs on Windows (Cygwin, and MSYS2 in Git for Windows), the start library of Chromium in unsigned apps and games (only when it imports nothing that reaches the internet), and Python's module for the functions of Windows. Writing into other programs counts half there.
+- **NVIDIA's CUDA libraries**, which come unsigned with AI packages for Python, no longer count as passing themselves off as NVIDIA's, when nearly all they offer has the name of that library.
+- **A .NET library with "Microsoft" as its maker** (Unity's `UnityEngine.UI.dll`, for one): Visual Studio fills in this word by itself. Microsoft's own files say "Microsoft Corporation", and claiming that without a signature counts as before.
+- The named rule for double extensions took `r.doc.scrollTop`, which is in every program with a web editor, for a file name. The name must end there now.
+- A script that has the word of a TAR archive by chance at the same place is no archive.
+- A picture (SVG) whose script element is empty has no script.
+- A library whose name differs from the one it was built with only in a digit was not renamed.
+- The installation commands of well-known makers, word for word, also count for nothing in Python files that show them.
+
 ## 2026-12-28.22
 
 - **The signature of a program in an archive or a setup is checked.** Until now a real company's signed program looked there like any unsigned one, so its abilities alone could make the archive Medium. Ellis works out the program's fingerprint itself, and Windows' own certificate functions check the signature, the time stamp and the certificates, all in memory and without asking the internet. It counts as it does on the disk.

@@ -249,7 +249,7 @@ class Programs(unittest.TestCase):
         return sum(p for p, t, _ in r['reasons'])
 
     def test_builds_that_are_given_out_unsigned(self):
-        self.assertEqual(self.unsigned('Microsoft', 'OpenJDK Platform 21.0.7'), 10)         # (5 for each unsigned program)
+        self.assertEqual(self.unsigned('Microsoft', 'OpenJDK Platform 21.0.7'), 9)          # (5 for each unsigned program, 4 for the name)
         for company, product in (('Microsoft Corporation', 'Windows'), ('Microsoft', 'OpenJDK Platform'), ('Google LLC', 'Google Chrome for Testing'), ('Google LLC', 'Google Chrome')):
             with self.subTest(product):                                         # (the browser's engine does not lie beside it)
                 self.assertGreaterEqual(self.unsigned(company, product), 25)

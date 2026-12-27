@@ -199,14 +199,15 @@ rule Double_Extension_Executable
         reference   = "Ellis engine.py analyze_blob LOOKS_HARMLESS disguise check"
     strings:
         $mz  = { 4D 5A }                       // 'MZ' at offset 0
-        $e1  = ".pdf.exe"  nocase
-        $e2  = ".jpg.exe"  nocase
-        $e3  = ".doc.scr"  nocase
-        $e4  = ".png.exe"  nocase
-        $e5  = ".txt.vbs"  nocase
-        $e6  = ".pdf.lnk"  nocase
-        $e7  = ".jpg.scr"  nocase
-        $e8  = ".docx.exe" nocase
+        // the name must end there: "r.doc.scrollTop" is in every program with a web editor in it
+        $e1  = /\.pdf\.exe([^a-z0-9_]|$)/ nocase
+        $e2  = /\.jpg\.exe([^a-z0-9_]|$)/ nocase
+        $e3  = /\.doc\.scr([^a-z0-9_]|$)/ nocase
+        $e4  = /\.png\.exe([^a-z0-9_]|$)/ nocase
+        $e5  = /\.txt\.vbs([^a-z0-9_]|$)/ nocase
+        $e6  = /\.pdf\.lnk([^a-z0-9_]|$)/ nocase
+        $e7  = /\.jpg\.scr([^a-z0-9_]|$)/ nocase
+        $e8  = /\.docx\.exe([^a-z0-9_]|$)/ nocase
     condition:
         $mz at 0 and any of ($e*)
 }
