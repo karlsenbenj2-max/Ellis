@@ -4,6 +4,19 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-27.2
+
+**Files inside mails, notebooks, calendar entries and PDFs.** What such a file carries is now rated by itself, and counts like a file in an archive (90% of its points):
+
+- **Mails saved by Outlook (`.msg`):** every attachment, also those of a mail that is attached to the mail. Recognised by their contents, whatever the name.
+- **OneNote (`.one`):** every attached file. Its name is stored elsewhere in the notebook, so a file that does not show what it is (a script) is read under each kind of name that is used there. The 35 points for the name of a program or script stay.
+- **PDF:** every attached file, for example a Word document with macros. When the PDF is encrypted, Ellis says that the files were not checked, without points.
+- **Calendar entries (`.ics`):** the files Outlook would take over as attachments.
+
+**More archives.** `.tar.zst`, `.tzst`, `.cpio`, `.lzh` and `.lha` are opened with Windows' own `tar.exe`, `.lzma` by Ellis itself. A 7z, RAR or CAB archive inside another archive, a mail or a PDF is opened as well; before, it gave 10 points and "contents were not checked". A single file packed as `.zst` cannot be opened. That is said when its name promises a script, a document or an archive.
+
+On a real PC: 341 archives, PDFs and mails, no rating changed.
+
 ## 2026-12-27.1
 
 **Code whose fingerprint is in the signed program.** What an Electron app does is in files of its own, so a signature on the program took nothing off the points for that code. But many of these programs hold the SHA-256 of their code archive (`app.asar`), whose list names the SHA-256 of every file in it. Ellis now works all of these out itself. When the program is signed by one of the well-known publishers in `TRUSTED_SIGNERS`, every fingerprint matches, and there is no other code beside it, the points for the code count for 40% (50% when Windows couldn't check whether the certificate was withdrawn), like those for the program itself. One changed or added file, another signer, or a text known from malware, and everything counts in full as before.

@@ -87,7 +87,8 @@ SCRIPT_COMPILED = set('a3x pyc jsc'.split())
 # rules (analyze_launcher_file); they are not "dangerous" types, because an ordinary one is harmless.
 LAUNCHER = set('msc rdp iqy slk application appref-ms jnlp theme diagcab'.split())
 SHORTCUT = set('lnk url website'.split())
-ARCHIVE = set('zip gz tgz bz2 tbz tbz2 xz txz tar 7z rar cab iso img ima vfd vhd vhdx one eml asar'.split())
+ARCHIVE = set('zip gz tgz bz2 tbz tbz2 xz txz tar 7z rar cab iso img ima vfd vhd vhdx one onepkg eml msg ics asar '
+              'zst tzst lzma tlz cpio lzh lha'.split())
 RAW_DISK_EXT = set('img ima vfd flp dd raw dsk bin'.split())       # names disk-copying tools give a bare disk
 WEB = set('html htm shtml xhtml svg mht mhtml'.split())
 OFFICE = set('doc docm docx dot dotm dotx xls xlsm xlsx xlsb xlt xltm xltx xlam ppt pptm pptx potm potx ppsm ppsx ppam '
@@ -1383,6 +1384,11 @@ PDF_START = 1024 + 5                    # PDF readers accept the mark "%PDF-" an
 _PDF_OBJ_START = re.compile(rb'[0-9][\x00\t\n\x0c\r ]{1,20}[0-9]{1,5}[\x00\t\n\x0c\r ]{1,20}obj')
 
 
+PACKED_EXT = set('zst tzst lzma tlz cpio lzh lha'.split())
+PACKED_START = re.compile(rb'(?P<zst>\x28\xb5\x2f\xfd)|(?P<cpio>07070[127])|(?P<lha>..-lh[\w]-)|'
+                          rb'(?P<lzma>\x5d\0\0.{2}(?:\xff{8}|.{5}\0{3}))', re.S)
+
+
 def sniff(data, name=''):
     h = bytes(data[:600])
     ext = ext_of(name)
@@ -1414,6 +1420,8 @@ def sniff(data, name=''):
         return 'disk'
     if tar_header(h):
         return 'tar'
+    if ext in PACKED_EXT and (m := PACKED_START.match(h)):      # (games keep their own data in some of these forms)
+        return m.lastgroup
     if h[:4] == b'\x04\0\0\0' and h[16:17] == b'{' and (ext == 'asar' or h[17:].lstrip()[:7] == b'"files"'):
         return 'asar'
     try:
@@ -1744,7 +1752,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-27.1'          # bump whenever detection rules change
+RULES_REV = '2026-12-27.2'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4519,7 +4527,58 @@ def _pdf_on_opening(b, packed, ctx=None):
     return script, link
 
 
-def analyze_pdf(r, data, ctx=None):
+_PDF_EF = re.compile(rb'/EF\s{0,20}<<([^<>]{0,500})>>')
+_PDF_FILE_NAME = re.compile(rb'/U?F\s{0,20}(?:\(((?:\\.|[^\\()]){1,400})\)|<([0-9A-Fa-f\s]{2,1600})>)', re.S)
+
+
+def pdf_files(r, b, text, ctx, depth):
+    """The files attached to a PDF: a reader opens an attached document from the page that asks for it. b: the PDF, text:
+    the same with the objects of its packed parts."""
+    if b'/EF' not in text and b'/EmbeddedFile' not in text:
+        return
+    wanted, stop = {}, time.time() + 5
+
+    def title(x):
+        digits = re.sub(rb'\s', b'', x[2] or b'')
+        raw = bytes.fromhex(digits[:len(digits) & ~1].decode()) if x[2] else re.sub(rb'\\(.)', rb'\1', x[1], flags=re.S)
+        name = raw[2:].decode('utf-16-be', 'replace') if raw[:2] == b'\xfe\xff' else raw.decode('utf-8', 'replace')
+        return re.sub(r'[\x00-\x1f!]', '', name.replace('\\', '/').rsplit('/', 1)[-1])[:200]
+    for k, m in enumerate(_PDF_EF.finditer(text)):
+        if k >= 2000:
+            break
+        lo = max(0, m.start() - 600)
+        near = list(_PDF_FILE_NAME.finditer(text, lo, m.end() + 600))
+        name = title(min(near, key=lambda x: max(m.start() - x.end(), x.start() - m.end(), 0))) if near else ''
+        for x in _PDF_REF.finditer(m[1]):
+            wanted.setdefault(int(x[1]), name)
+    # (for a file whose name is written in an unusual way: the names of files that are in there, in their order)
+    others = [n for n in map(title, itertools.islice(_PDF_FILE_NAME.finditer(text), 200)) if ext_of(n) in INTERESTING_EXT]
+    todo, seen = [], set()
+    for n, at in _pdf_headers(b, stop):
+        if n not in wanted and b'/EmbeddedFile' not in _pdf_name(b[at:at + 600]):
+            continue
+        d = _pdf_dictionary(b, at, 6 * KB)
+        s = _PDF_STREAM_AT.match(b, d[2]) if d else None
+        if not s or s.end() in seen or n not in wanted and not re.search(rb'/Type\s{0,20}/EmbeddedFile', d[1]):
+            continue
+        seen.add(s.end())
+        size = re.search(rb'/Length\s{1,20}(\d{1,9})(?!\d|\s{1,20}\d)', d[1])
+        e = s.end() + int(size[1]) if size else 0
+        if not e or not re.match(rb'[\s\x00]{0,20}endstream', b[e:e + 30]):
+            e = b.find(b'endstream', s.end())
+        todo.append((wanted.get(n) or (others[min(len(todo), len(others) - 1)] if others else f'attachment {len(todo) + 1}'),
+                     lambda lo=s.end(), hi=e if e > 0 else len(b), head=d[1]: _pdf_unpack(b[lo:hi], head, 64 * MB)))
+    if not todo:
+        return
+    if b'/Encrypt' in text:
+        _incomplete(r, 'this PDF is encrypted, so the files attached to it could not be checked')
+    elif depth > MAX_NEST:
+        _incomplete(r, 'nested too deep, so the attached files were not checked')
+    else:
+        check_attached(r, todo, ctx or new_ctx(), depth)
+
+
+def analyze_pdf(r, data, ctx=None, depth=0):
     b = bytes(data[:16 * MB])
     packed = {}
     more, unread = pdf_object_streams(b, 16 * MB, report=True, objects=packed, ctx=ctx)
@@ -4532,6 +4591,7 @@ def analyze_pdf(r, data, ctx=None):
                       'not wholly read (damaged, or more than Ellis reads in one PDF)')
     if unread:
         packed[None] = []       # a newer copy of any object may be in there
+    plain = b
     b += more
     if b'#' in b:               # a name may spell any of its letters as #xx: /J#61vaScript is /JavaScript
         b = re.sub(rb'#([0-9a-fA-F]{2})', lambda m: bytes([int(m.group(1), 16)]), b)
@@ -4549,6 +4609,7 @@ def analyze_pdf(r, data, ctx=None):
         add(r, 25, 'PDF has an embedded program or script file')
     if link:
         add(r, 4, 'PDF opens a web link automatically')
+    pdf_files(r, plain, b, ctx, depth)
 
 
 def _pdf_a85(d):
@@ -5462,7 +5523,8 @@ class _Gunzip:
 
 # kind: (a new reader, the bytes each part starts with). A file can hold several parts one after the other.
 STREAMS = {'gz': (_Gunzip, b'\x1f\x8b'), 'bz2': (bz2.BZ2Decompressor, b'BZh'),
-           'xz': (lambda: lzma.LZMADecompressor(memlimit=XZ_MEMLIMIT), b'\xfd7zXZ\x00')}
+           'xz': (lambda: lzma.LZMADecompressor(memlimit=XZ_MEMLIMIT), b'\xfd7zXZ\x00'),
+           'lzma': (lambda: lzma.LZMADecompressor(lzma.FORMAT_ALONE, memlimit=XZ_MEMLIMIT), b'\x5d\0\0')}
 
 
 class _BadStream(Exception):
@@ -5582,7 +5644,7 @@ def analyze_stream(r, data, kind, name, ctx, depth, path=None):
     r['details']['archive'] = f'{human(csize)} packed -> {"more than " if stopped else ""}{human(total)}'
     if (stopped and ratio > 100) or (total > 500 * MB and ratio > 300):
         bomb(r, f'{kind} data expands {ratio:,.0f}x ({human(csize)} -> {"over " if stopped else ""}{human(total)})')
-    inner = re.sub(r'\.(gz|tgz|bz2|tbz2?|xz|txz)$', '', name, flags=re.I)
+    inner = re.sub(r'\.(gz|tgz|bz2|tbz2?|xz|txz|lzma|tlz)$', '', name, flags=re.I)
     if tar_header(head):
         analyze_tar(r, io.BytesIO(bytes(head)), ctx, depth, partial=stopped or total > len(head), packed=csize)
     elif head:
@@ -5856,11 +5918,12 @@ def dotnet_bundle(m, end_img, manifest=None):
         return None
 
 
-def ole_big_streams(b, limit=8, starts=b'', missed=None, small=False, want=None, name=''):
+def ole_big_streams(b, limit=8, starts=b'', missed=None, small=False, want=None, name='', at=None):
     """The contents of the larger streams (4 KB and up) in a Compound File (.msi, old Office), up to `limit` of them;
     only those that begin with `starts`. missed: a list that gets the size of every such stream that was not read.
     small: the streams under 4 KB as well; those are kept together in one stream of their own (the "mini stream").
     want: a function that is given a stream's name and first bytes and says whether to read it.
+    at: a list that gets the list of entries first, and then the number of the entry each stream belongs to.
     name (lower case): only the streams with that name, small ones as well; one that is cut short counts as not read.
     A minimal reader: it follows the sector chains, so a stream split across the file is read whole. A chain that
     comes back to a sector it already had is damaged and ends there, and all streams together are never longer than
@@ -5910,6 +5973,8 @@ def ole_big_streams(b, limit=8, starts=b'', missed=None, small=False, want=None,
                 cur = mini_fat[cur]
             return b''.join(data)[:size]
         dirdata = chain(dir_start, 64 * MB)
+        if at is not None:
+            at.append(dirdata)
         if small and len(dirdata) >= 128:                     # the first entry says where the mini stream is
             mini = chain(*struct.unpack_from('<IQ', dirdata, 116))
             table = chain(struct.unpack_from('<I', b, 60)[0], len(mini) // 16 + ssz)
@@ -5940,6 +6005,8 @@ def ole_big_streams(b, limit=8, starts=b'', missed=None, small=False, want=None,
                 missed.append(size)
                 continue
             out.append(got)
+            if at is not None:
+                at.append(i // 128)
     except (struct.error, IndexError):
         pass
     return out
@@ -5948,22 +6015,29 @@ def ole_big_streams(b, limit=8, starts=b'', missed=None, small=False, want=None,
 def _scan_carved(r, blob, kind, label, ctx, depth):
     """Scans an archive found inside another file (a self-extractor's payload, an installer's cabinet) with tar.exe,
     from a temporary copy that is deleted straight after. Returns the finished sub-result, or None."""
-    if depth >= MAX_NEST or not TAR_EXE or not os.path.isfile(TAR_EXE) or ctx_expired(ctx):
+    sub = new_result(r['path'] + '!' + label, len(blob))
+    sub['name'] = label
+    sub['kind'] = kind
+    if not _from_copy(sub, blob, kind, ctx, depth + 1):
         return None
+    finalize(sub)
+    return sub
+
+
+def _from_copy(r, blob, kind, ctx, depth):
+    """Opens an archive that is only in memory, from a temporary copy. False: not possible here."""
+    if depth > MAX_NEST or not TAR_EXE or not os.path.isfile(TAR_EXE) or ctx_expired(ctx):
+        return False
     d = tempfile.mkdtemp(prefix='unpack-', dir=APP_DIR)
     try:
         tmp = os.path.join(d, 'payload.' + kind)
         with open(tmp, 'wb') as f:
             f.write(blob)
-        sub = new_result(r['path'] + '!' + label, len(blob))
-        sub['name'] = label
-        sub['kind'] = kind
         if kind == 'cab':
-            analyze_cab(sub, tmp, ctx, depth + 1, own=True)
+            analyze_cab(r, tmp, ctx, depth, own=True)
         else:
-            analyze_libarchive(sub, tmp, kind, ctx, depth + 1)
-        finalize(sub)
-        return sub
+            analyze_libarchive(r, tmp, kind, ctx, depth)
+        return True
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -6752,6 +6826,7 @@ def analyze_libarchive(r, path, kind, ctx, depth, others=None):
             # ends in the wrong place, and with its usual small pieces that happens in ordinary installers.
             p = subprocess.Popen([TAR_EXE, *(['-b', '8192'] if kind == 'cab' else []), '-cf', '-', '--format', 'pax', '@-'],
                                  stdin=src_file, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 cwd=os.path.dirname(TAR_EXE),       # it looks for helper programs in the current folder
                                  creationflags=(0x08000000 | 0x00004000) if IS_WINDOWS else 0)   # no window, low priority
     except OSError as e:
         r['details']['note'] = f'{kind.upper()} contents could not be opened ({e.__class__.__name__})'
@@ -6873,6 +6948,12 @@ def analyze_libarchive(r, path, kind, ctx, depth, others=None):
         else:
             add(r, 20, 'password-protected archive (Ellis cannot look inside)')
         _incomplete(r, 'password-protected: contents not checked')
+    elif n == 0 and kind == 'zst' and (err or msg or p.returncode) and not timed_out.is_set():
+        # (a single packed file. Programs keep their own data like this, Blender for one: only noted, unless the name says more)
+        note = 'holds one packed file, which Ellis cannot open'
+        r['details']['note'] = note
+        if ext_of(r['name']) == 'tzst' or ext_of(os.path.splitext(r['name'])[0]) in INTERESTING_EXT:
+            _incomplete(r, note)
     elif n == 0 and (err or msg or p.returncode) and not timed_out.is_set():
         add(r, 20, f'Ellis could not open this {kind.upper()} archive (damaged, password-protected or an unusual '
                    f'variant) - check the files after extracting')
@@ -7331,17 +7412,22 @@ def analyze_eml(r, data, ctx, depth):
         incomplete(r, 'this e-mail has more than 5,000 parts; the rest were not checked')
     if sealed:
         incomplete(r, 'this e-mail is encrypted or sealed, so what it carries could not be checked')
+    check_attached(r, [(n, lambda p=p: p.get_payload(decode=True)) for n, p in todo], ctx, depth)
+
+
+def check_attached(r, todo, ctx, depth):
+    """Rates the files a mail, a calendar entry or a notebook carries. todo: (name, function that gives the contents)."""
     r['details']['attachments'] = ', '.join(n for n, _ in todo[:12]) + (' ...' if len(todo) > 12 else '') if todo else 'none'
     dangerous_names = [n for n, _ in todo if ext_of(n) in DANGEROUS]
     todo.sort(key=lambda x: (ext_of(x[0]) not in DANGEROUS, ext_of(x[0]) not in INTERESTING_EXT))
     members, unopened = [], []
-    for k, (name, part) in enumerate(todo):
+    for k, (name, read) in enumerate(todo):
         if k >= 200 or ctx_expired(ctx):
             incomplete(r, f'{len(todo) - k:,} of {len(todo):,} attachments were not opened ' + ('(limit of 200)' if k >= 200 else '(time/size limit)'))
             break
         name_checks(r, name, 'attachment: ')
         try:
-            blob = part.get_payload(decode=True)
+            blob = read()
             if not isinstance(blob, bytes):
                 raise ValueError('no content')
         except Exception:
@@ -7361,6 +7447,123 @@ def analyze_eml(r, data, ctx, depth):
         incomplete(r, f'could not open the attachment "{unopened[0][:60]}"' + (f' and {len(unopened) - 1:,} more' if len(unopened) > 1 else ''))
     if dangerous_names:
         add(r, 5, f'contains {len(dangerous_names)} program/script file(s), e.g. {dangerous_names[0][:60]}')
+    merge_members(r, members)
+
+
+_MSG_STREAM = re.compile(r'__substg1\.0_(3707|3704|3703|3701)(001f|001e|0102)', re.I)
+
+
+def analyze_msg(r, data, ctx, depth):
+    """A mail saved by Outlook (.msg, a Compound File): its attachments, also those of mails attached to it, are checked
+    like those of an .eml. False when it is no such mail, or holds something that only analyze_ole looks at."""
+    b = bytes(data[:32 * MB])
+    if u16_variant(b'__properties_version1.0') not in b:
+        return False
+    if depth > MAX_NEST:
+        _incomplete(r, 'mails and archives are nested too deep here, so the attachments were not checked')
+        return False
+    at, missed = [], []
+    got = ole_big_streams(b, 4000, missed=missed, small=True, want=lambda n, head: _MSG_STREAM.fullmatch(n), at=at)
+    if not at:
+        return False
+    rows = [at[0][i:i + 128] for i in range(0, len(at[0]) - 127, 128)]
+    title = lambda row: row[:max(0, struct.unpack_from('<H', row, 64)[0] - 2)].decode('utf-16-le', 'replace')
+    home, todo = {}, [(0, None)]                # entry -> the folder it is in. The entries of a folder hang together as a tree
+    todo = [(struct.unpack_from('<I', rows[0], 76)[0], 0)] if rows else []
+    while todo:
+        i, folder = todo.pop()
+        if i >= len(rows) or i in home:
+            continue
+        home[i] = folder
+        left, right, child = struct.unpack_from('<3I', rows[i], 68)
+        todo += [(left, folder), (right, folder)] + ([(child, i)] if rows[i][66] == 1 else [])
+    parts = {}
+    for i, blob in zip(at[1:], got):
+        m = _MSG_STREAM.fullmatch(title(rows[i]))
+        if i in home and m:
+            what, form = m[1], m[2].lower()
+            parts.setdefault(home[i], {})[what] = blob if what == '3701' else blob.decode(
+                'utf-16-le' if form == '001f' else 'cp1252', 'replace').strip('\0')
+    files = []
+    for p in parts.values():
+        if '3701' in p:
+            name = p.get('3707') or p.get('3704') or f'attachment {len(files) + 1}{p.get("3703", "")}'
+            files.append((re.sub(r'[\x00-\x1f!]', '', name.replace('\\', '/').rsplit('/', 1)[-1])[:200], lambda d=p['3701']: d))
+    if missed:
+        incomplete(r, f'{len(missed):,} parts of this e-mail could not be read')
+    r['details']['type'] = 'e-mail saved by Outlook'
+    check_attached(r, files, ctx, depth)
+    # (an attached mail and an embedded object are both a folder of their own; only the mail has properties of its own)
+    objects = [i for i, row in enumerate(rows) if i in home and row[66] == 1 and title(row).lower() == '__substg1.0_3701000d']
+    return bool(files) and all(any(home.get(k) == i and title(rows[k]) == '__properties_version1.0' for k in range(len(rows)))
+                               for i in objects[:50])
+
+
+_ICS_FILE = re.compile(rb'^ATTACH(;[^:\r\n]{0,2000}):([A-Za-z0-9+/=]{8,})', re.I | re.M)
+
+
+def analyze_ics(r, data, ctx, depth):
+    """Outlook and other calendars take over the files in a calendar entry as its attachments."""
+    import base64
+    text = re.sub(rb'\r?\n[ \t]', b'', bytes(data[:32 * MB]))              # long lines are folded
+    todo = []
+    for m in _ICS_FILE.finditer(text):
+        if b'base64' in m[1].lower():
+            name = re.search(rb'FILENAME="?([^";:]{1,200})', m[1], re.I)
+            todo.append((os.path.basename(name[1].decode('utf-8', 'replace').replace('\\', '/')) if name else f'attachment {len(todo) + 1}',
+                         lambda d=m[2]: base64.b64decode(d + b'=' * (-len(d) % 4))))
+    if todo:
+        if depth > MAX_NEST:
+            _incomplete(r, 'nested too deep, so the attachments were not checked')
+        else:
+            check_attached(r, todo, ctx, depth)
+
+
+_ONE_FILE = bytes.fromhex('e716e3bd65261145a4c48d4d0b7a9eac')        # begins an attached file or a picture
+_ONE_ANY_NAME = re.compile(rb'((?:[^\0-\x1f\\/:"<>|]\0){1,150}\.\0(?:[a-z0-9-]\0){2,20})\0\0', re.I)
+ONE_FILES, ONE_NAMES = 200, 6
+
+
+def onenote_files(r, data, ctx, depth):
+    """The files attached to the pages of a notebook. Their names are kept elsewhere, so what does not show by itself what
+    it is (a script) is read under every kind of name that is used in the notebook."""
+    b = bytes(data[:64 * MB])
+    blobs, i = [], b.find(_ONE_FILE)
+    while i >= 0:
+        size = int.from_bytes(b[i + 16:i + 24], 'little')
+        blob = b[i + 36:i + 36 + size] if 0 < size <= len(b) else b''
+        if blob and blob[:4] not in (b'\x89PNG', b'\xff\xd8\xff\xe0', b'\xff\xd8\xff\xe1', b'GIF8', b'\x01\0\0\0'):
+            blobs.append(blob)
+        i = b.find(_ONE_FILE, i + 36 + len(blob))
+    if not blobs:
+        return
+    if depth > MAX_NEST:
+        _incomplete(r, 'nested too deep, so the attached files were not checked')
+        return
+    names = {}
+    for m in _ONE_ANY_NAME.finditer(b):
+        n = m[1].decode('utf-16-le', 'replace')
+        if ext_of(n) in INTERESTING_EXT:
+            names.setdefault(ext_of(n), n)
+    names = sorted(names.values(), key=lambda n: ext_of(n) not in DANGEROUS)[:ONE_NAMES]
+    members = []
+    for k, blob in enumerate(blobs):
+        if k >= ONE_FILES or ctx_expired(ctx):
+            incomplete(r, f'{len(blobs) - k:,} files in this notebook were not checked (limit)')
+            break
+        ctx['budget'] -= len(blob)
+        subs, plain = [], f'attachment {k + 1}'
+        for n in [plain] if sniff(blob) != 'other' else [plain] + names:
+            sub = new_result(r['path'] + '!' + n, len(blob))
+            sub['name'] = n
+            listed_hash(sub, blob)
+            try:
+                analyze_blob(sub, n, blob, ctx, depth + 1, size=len(blob))
+            except Exception as e:
+                sub['error'] = str(e)[:100]
+            finalize(sub)
+            subs.append(sub)
+        members.append(worst_of(subs))
     merge_members(r, members)
 
 
@@ -7878,6 +8081,7 @@ def allow_id(r):
 
 
 ARCHIVE_KINDS = 'zip', 'gz', 'bz2', 'xz', 'tar', 'iso', '7z', 'rar', 'cab', 'ole'
+LIBARCHIVE = '7z', 'rar', 'zst', 'cpio', 'lha'         # opened with Windows' own tar.exe
 DRESSED_EXT = (SCRIPT | SCRIPT_MORE | WEB | {'url', 'website'}) - {'jar', 'chm'}
 READ_CAPS = {'script': SCRIPT_READ, 'urlfile': SCRIPT_READ, 'class': 4 * MB, 'lnk': 2 * MB, 'web': 16 * MB, 'pdf': 16 * MB,
              'chm': 16 * MB, 'ole': 32 * MB, 'onenote': 64 * MB, 'rtf': RTF_READ, 'eml': MAIL_READ}
@@ -7887,7 +8091,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     size = len(data) if size is None else size
     kind = kind or sniff(data, name)
     r['kind'] = kind
-    if kind in ('zip', 'gz', 'bz2', 'xz', 'tar', 'iso', 'eml', 'asar') and depth > MAX_NEST:
+    if kind in ('zip', 'gz', 'bz2', 'xz', 'lzma', 'tar', 'iso', 'eml', 'asar') and depth > MAX_NEST:
         bomb(r, f'archives nested more than {MAX_NEST} levels deep')
         return
     ext = ext_of(name)
@@ -7911,7 +8115,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         src = open_shared(path) if path else io.BytesIO(bytes(data))
         with src:
             analyze_zip(r, src, name, ctx, depth)
-    elif kind in ('gz', 'bz2', 'xz'):
+    elif kind in ('gz', 'bz2', 'xz', 'lzma'):
         analyze_stream(r, data, kind, name, ctx, depth, path)
     elif kind == 'tar':
         src = open_shared(path) if path else io.BytesIO(bytes(data))
@@ -7923,9 +8127,11 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         analyze_iso(r, data, ctx, depth, truncated)
     elif kind == 'cab' and path and os.path.isfile(TAR_EXE):
         analyze_cab(r, path, ctx, depth)
-    elif kind in ('7z', 'rar') and path and os.path.isfile(TAR_EXE):
+    elif kind in LIBARCHIVE and path and os.path.isfile(TAR_EXE):
         analyze_libarchive(r, path, kind, ctx, depth)
-    elif kind in ('7z', 'rar', 'cab'):
+    elif kind in LIBARCHIVE + ('cab',) and not path and not truncated and _from_copy(r, data, kind, ctx, depth):
+        pass
+    elif kind in LIBARCHIVE + ('cab',):
         r['details']['note'] = (f'{kind.upper()} inside another archive is not opened; Ellis checks it once you extract it'
                                 if not path or IS_WINDOWS else
                                 f'{kind.upper()} contents need bsdtar (on Linux, install libarchive-tools)')
@@ -7942,13 +8148,15 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     elif kind == 'lnk':
         analyze_lnk(r, data, ctx)
     elif kind == 'ole':
-        analyze_ole(r, data, name, ctx)
+        if ext in OFFICE or ext in ('msi', 'msp') or not analyze_msg(r, data, ctx, depth):
+            analyze_ole(r, data, name, ctx)
         if ext_of(name) in ('msi', 'msp'):
             installer_payloads(r, data, kind, ctx, depth, truncated)
     elif kind == 'pdf':
-        analyze_pdf(r, data, ctx)
+        analyze_pdf(r, data, ctx, depth)
     elif kind == 'onenote':
         analyze_onenote(r, data)
+        onenote_files(r, data, ctx, depth)
     elif kind == 'chm':
         analyze_chm(r, data)
     elif kind == 'web':
@@ -7971,6 +8179,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     if kind == 'other' and ext not in DRESSED_EXT:
         written_as_text(r, data, name, ctx, depth)
         script_as_text(r, data, name, ctx, depth)
+    if ext == 'ics' and kind == 'other':
+        analyze_ics(r, data, ctx, depth)
     if ext in LAUNCHER and kind not in ('pe', 'zip'):
         analyze_launcher_file(r, data, ext, ctx)
     if ext in HANDS_OVER and kind in ('other', 'web'):
@@ -8044,7 +8254,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         elif unread:
             _incomplete(r, f'the {what} could not be opened, so its contents were not checked')
     if ext == 'pdf' and kind not in ('pdf', 'pe') and b'%PDF-' in bytes(data[:PDF_START]):
-        analyze_pdf(r, data, ctx)
+        analyze_pdf(r, data, ctx, depth)
     if kind not in ('rtf', 'pe') and rtf_start(data[:64]):
         analyze_rtf(r, data, ctx, depth)
     # A mail program opens an .eml whatever is in its header lines or after its last part. (A web page saved as one

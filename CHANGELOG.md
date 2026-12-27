@@ -4,6 +4,8 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 
 ## Unreleased
 
+- **Files inside mails, notebooks and PDFs are now opened and checked.** Until now Ellis did not look at the attachments of a mail saved by Outlook (`.msg`), at the files on a OneNote page (only their names), at those attached to a PDF (only the names of programs and scripts) or in a calendar entry (`.ics`). They are now rated like any other file, also when the mail is inside an archive or attached to another mail.
+- **More kinds of archives are opened:** `.tar.zst` and `.tzst` (Windows 11 opens these itself), `.lzma`, `.cpio` and `.lzh`. A 7z, RAR or CAB archive inside another archive or a mail is now opened too, instead of only being reported as not checked.
 - **Ellis needs much less memory while its window is out of sight.** The driver of the graphics card keeps 60 to 100 MB in every program that draws with it. A minute after nobody can see the window any more, Ellis now lets go of the card, and it takes the card back as soon as the window can be seen.
 - **Ellis no longer draws for nobody when it starts behind a game.** Windows then keeps the game in front, but Ellis believed its own window was in use and went on drawing, at about 4.5% of one processor core. Now it asks Windows, and a covered window takes 0.4%.
 - **Real-time protection takes less processor time while nothing happens.** The list of running programs is only read again when a program started or ended.
