@@ -198,6 +198,7 @@ class Damaged(unittest.TestCase):
         guid = E._ONE_FILE
         start = time.perf_counter()
         rate('a.one', uuid.UUID('7B5C52E4-D88C-4DA7-AEB1-5378D02996D3').bytes_le + (guid + b'\1' + bytes(19)) * 100_000)
+        rate('a.one', uuid.UUID('7B5C52E4-D88C-4DA7-AEB1-5378D02996D3').bytes_le + guid + b'\1' + bytes(19) + b'a\0' * 4_000_000 + b'.\0a\0b\0' * 500_000)
         rate('a.pdf', b'%PDF-1.7\n' + b'/EF<</F 3 0 R>>/F(' * 50_000)
         rate('a.pdf', b'%PDF-1.7\n' + b'1 0 obj<</Type/EmbeddedFile>>stream\n' * 20_000)
         rate('a.ics', b'ATTACH;' * 100_000 + b'\nATTACH;ENCODING=BASE64:QUJDREVGRw==' * 5_000)

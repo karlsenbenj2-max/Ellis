@@ -5149,7 +5149,9 @@ _FIELD_XML = re.compile(r'<(?:\w{1,20}:)?(?:fldchar\b[^<>]{0,300}?fldchartype\s{
                         r'fldsimple\b[^<>]{0,300}?instr\s{0,5}=\s{0,5}(?:"([^"<>]{0,4000})"|\'([^\'<>]{0,4000})\'))', re.I)
 _DDE_LINK = re.compile(r'<(?:\w{1,20}:)?ddelink\b([^<>]{0,8000})>', re.I)
 _DDE_CELL = re.compile(r'(?:^|[,;\t"])\s{0,20}[=+@-][^,;\t\r\n|]{0,200}?\b(' + _DDE_NAMES + r'(?:\.exe)?|msexcel)\s{0,5}\|\s{0,5}([^!\r\n]{1,2000})!', re.I | re.M)
-_DDE_BOOK = re.compile(rb'(?<![a-z])(' + _DDE_NAMES.encode() + rb'(?:\.exe)?|msexcel)\x03([\x20-\x7e]{1,255})', re.I)
+_DDE_BOOK = re.compile(rb'(?:.*[^a-z])?(' + _DDE_NAMES.encode() + rb'(?:\.exe)?|msexcel)', re.I | re.S)
+_DDE_ASKED = re.compile(rb'\x03(?:(?<=[A-Za-z2]\x03)([\x20-\x7e]{1,255})|\0(?<=[A-Za-z2]\0\x03\0)((?:[\x20-\x7e]\0){1,255}))')
+DDE_LINKS = 5000                        # so many are read in one document
 
 
 def dde_fields(text):
@@ -5160,7 +5162,7 @@ def dde_fields(text):
         if new == text:
             break
         text = new
-    for m in itertools.islice(_DDE_FIELD.finditer(text), 200):
+    for m in itertools.islice(_DDE_FIELD.finditer(text), DDE_LINKS):
         w = _DDE_WORDS.match(m[1])
         if '\x13' in m[1]:
             yield None, m[1]
@@ -5170,7 +5172,7 @@ def dde_fields(text):
 
 def dde_check(r, found, ctx=None):
     """found: (service, what it is asked for) of the DDE links in a document."""
-    for service, topic in itertools.islice(found, 200):
+    for service, topic in itertools.islice(found, 2 * DDE_LINKS):
         if service is None:
             add(r, 30, 'document puts together the program for a DDE link out of other fields, so it cannot be seen which one')
         elif _DDE_SERVICE.fullmatch(service.strip()) or _DDE_TOPIC.search(topic):
@@ -5212,12 +5214,16 @@ def office_dde(r, zf, infos, ctx):
 def ole_dde(r, b, ctx):
     """The same in the old formats: a field in a .doc, a link to another program in an .xls."""
     found = []
-    for form, raw in ('latin1', re.finditer(rb'\x13\s{0,20}dde[^\x15]{1,2000}\x15?', b, re.I)), (
-            'utf-16-le', re.finditer(rb'\x13\0(?:\s\0){0,20}d\0d\0e\0(?:[^\x15]\0){1,2000}(?:\x15\0)?', b, re.I)):
-        for m in itertools.islice(raw, 200):
+    for form, raw in ('latin1', re.finditer(rb'\x13\s{0,20}[Dd][Dd][Ee][^\x15]{1,2000}\x15?', b)), (
+            'utf-16-le', re.finditer(rb'\x13\0(?:\s\0){0,20}[Dd]\0[Dd]\0[Ee]\0(?:[^\x15]\0){1,2000}(?:\x15\0)?', b)):
+        for m in itertools.islice(raw, DDE_LINKS):
             found += dde_fields(m[0].decode(form, 'replace'))
-    for blob in b, *(m[0].replace(b'\0', b'') for m in itertools.islice(re.finditer(rb'(?:[\x20-\x7e]\0){2,40}\x03\0(?:[\x20-\x7e]\0){1,255}', b), 200)):
-        found += [(m[1].decode(), m[2].decode()) for m in itertools.islice(_DDE_BOOK.finditer(blob), 50)]
+    # (searched from the 3 that stands between the name of the program and what it is asked for)
+    for m in itertools.islice(_DDE_ASKED.finditer(b), 200_000):
+        before = b[max(0, m.start() - 40):m.start()]
+        service = _DDE_BOOK.fullmatch(before.replace(b'\0', b'') if m[2] else before)
+        if service:
+            found.append((service[1].decode(), (m[1] or m[2].replace(b'\0', b'')).decode()))
     dde_check(r, found, ctx)
 
 
@@ -7619,7 +7625,8 @@ def analyze_ics(r, data, ctx, depth):
 
 
 _ONE_FILE = bytes.fromhex('e716e3bd65261145a4c48d4d0b7a9eac')        # begins an attached file or a picture
-_ONE_ANY_NAME = re.compile(rb'((?:[^\0-\x1f\\/:"<>|]\0){1,150}\.\0(?:[a-z0-9-]\0){2,20})\0\0', re.I)
+_ONE_ENDING = re.compile(rb'\.\0((?:[a-z0-9-]\0){2,20})\0\0', re.I)         # (searched from the ending: any text is a run of letters)
+_ONE_BEFORE = re.compile(rb'(?:[^\0-\x1f\\/:"<>|]\0){1,150}\Z')
 ONE_FILES, ONE_NAMES = 200, 6
 
 
@@ -7640,10 +7647,11 @@ def onenote_files(r, data, ctx, depth):
         _incomplete(r, 'nested too deep, so the attached files were not checked')
         return
     names = {}
-    for m in _ONE_ANY_NAME.finditer(b):
-        n = m[1].decode('utf-16-le', 'replace')
-        if ext_of(n) in INTERESTING_EXT:
-            names.setdefault(ext_of(n), n)
+    for m in _ONE_ENDING.finditer(b):
+        ending = m[1].decode('utf-16-le').lower()
+        if ending in INTERESTING_EXT and ending not in names:
+            before = _ONE_BEFORE.search(b, max(0, m.start() - 300), m.start())
+            names[ending] = (before[0].decode('utf-16-le', 'replace') if before else 'attachment') + '.' + ending
     names = sorted(names.values(), key=lambda n: ext_of(n) not in DANGEROUS)[:ONE_NAMES]
     members = []
     for k, blob in enumerate(blobs):

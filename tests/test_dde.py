@@ -65,6 +65,8 @@ class Dde(unittest.TestCase):
                 ('old document', 'a.doc', ole({'WordDocument': b'x\x13 ' + FIELD.encode() + b' \x14x\x15'})),
                 ('old document, two bytes a letter', 'a.doc', ole({'WordDocument': ('x\x13 ' + FIELD + ' \x14x\x15').encode('utf-16-le')})),
                 ('old workbook', 'a.xls', ole({'Workbook': b'\xae\x01' + SERVICE.encode() + b'\x03' + TOPIC.encode()})),
+                ('old workbook, two bytes a letter', 'a.xls', ole({'Workbook': b'\xae\x01' + (SERVICE + '\x03' + TOPIC).encode('utf-16-le')})),
+                ('behind many harmless ones', 'a.docx', docx(field(GOOD) * 1000 + field(FIELD))),
                 ('rtf', 'a.rtf', rtf(FIELD)),
                 ('rtf named .doc', 'a.doc', rtf(FIELD)),
                 ('table as text', 'a.csv', f"a,b\r\n1,=2+5+{SERVICE}|' {TOPIC}'!A0\r\n".encode())):
@@ -94,6 +96,7 @@ class Dde(unittest.TestCase):
         start = time.perf_counter()
         for n in (docx('<w:instrText>' * 100_000), docx(field('DDE') * 20_000), docx('<w:fldChar ' * 200_000), docx(field('QUOTE 1 1 1') * 20_000)):
             rate('a.docx', n)
+        rate('a.doc', ole({'WordDocument': b'a\0' * 3_000_000}))
         for text in b'\x13 dde', b'\x13\0d\0d\0e\0', b'a\0' * 8 + b'\x03\0', b'cmd\x03':
             rate('a.doc', ole({'WordDocument': text * 300_000}))
         rate('a.rtf', b'{\\rtf1' + b'{\\fldinst dde' * 100_000)
