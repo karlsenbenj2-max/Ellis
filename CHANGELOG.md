@@ -17,6 +17,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Attachments are found in saved e-mails that are not written by the rules.**
 - **Macros in old Office files are read even when their pieces lie scattered over the file.**
 - **Shortcuts that start a program in a folder on another computer are recognised.**
+- **Gatekeeper blocks a program's file also when its permissions change at that very moment.** Now and then blocking failed with "The data area passed to a system call is too small", most easily when several copies of the program were running.
 - **Shortcuts that show one program and start another are recognised.**
 - **Zips that hide files from their own list no longer look empty.** Windows' Explorer unpacked some of them although Ellis saw nothing inside.
 - **Internet shortcuts that open a Windows tool or a file on another computer are recognised.** A shortcut to a file on your own PC is no longer called a network share.

@@ -5,11 +5,12 @@
 Kept apart from gatekeeper.py and free of every other Ellis module, because the uninstaller uses it too: files that
 Gatekeeper stopped from running must be startable again once Ellis is gone.
 """
-import os, ctypes
+import os, ctypes, threading
 from ctypes import wintypes as W
 
 FILE_EXECUTE = 0x20
 EVERYONE = 'S-1-1-0'
+_changing = threading.Lock()              # one change at a time: each reads the list and writes a new one
 
 
 def _api():
@@ -60,14 +61,19 @@ def _api():
 def _dacl(adv, path):
     """(pointer to the file's permission list or a null pointer, the buffer that holds it). Read with the low call
     (GetFileSecurity): the usual one marks entries as inherited when they merely look like the folder's, and
-    writing that back would change the file."""
-    need = W.DWORD()
-    adv.GetFileSecurityW(path, 4, None, 0, ctypes.byref(need))
-    if not need.value:
-        raise ctypes.WinError(ctypes.get_last_error())
-    sd = ctypes.create_string_buffer(need.value)
+    writing that back would change the file. The list can grow between the question for its size and the reading (somebody
+    else changes it at that moment): then it is read again."""
+    need, sd = W.DWORD(), None
+    for _ in range(20):
+        if adv.GetFileSecurityW(path, 4, sd, len(sd) if sd else 0, ctypes.byref(need)):
+            break
+        if ctypes.get_last_error() != 122 or not need.value:              # 122: the buffer is too small
+            raise ctypes.WinError(ctypes.get_last_error())
+        sd = ctypes.create_string_buffer(need.value)
+    else:
+        raise ctypes.WinError(122)
     present, dacl, defaulted = W.BOOL(), ctypes.c_void_p(), W.BOOL()
-    if not adv.GetFileSecurityW(path, 4, sd, need, ctypes.byref(need)) or not adv.GetSecurityDescriptorDacl(
+    if not adv.GetSecurityDescriptorDacl(
             sd, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted)):
         raise ctypes.WinError(ctypes.get_last_error())
     return (dacl if present.value else ctypes.c_void_p()), sd
@@ -283,6 +289,11 @@ def has(path):
 
 def add(path):
     """Adds "Everyone: deny execute" to the file, as an entry of its own. (True, '') or (False, why)."""
+    with _changing:
+        return _add(path)
+
+
+def _add(path):
     adv, k32 = _api()
     sid, sd = ctypes.c_void_p(), ctypes.c_void_p()
     try:
@@ -309,6 +320,11 @@ def add(path):
 
 def remove(path):
     """Takes Gatekeeper's entry off the file again, and only that entry. (True, '') or (False, why)."""
+    with _changing:
+        return _remove(path)
+
+
+def _remove(path):
     adv, k32 = _api()
     sid, sd = ctypes.c_void_p(), ctypes.c_void_p()
     try:
