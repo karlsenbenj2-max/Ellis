@@ -142,6 +142,11 @@ class Release(unittest.TestCase):
         self.assertIn('    needs: [build, build-scan]\n', self.jobs['publish'])     # skipped with them
         self.assertNotIn('if: ', self.jobs['publish'])
 
+    def test_the_check_finds_both_kinds_of_tags(self):
+        """The tag of 1.8.6 had a message of its own, and the check stopped with "No commit found for SHA: tags/v1.8.6"."""
+        self.assertIn('/commits/refs/tags/$TAG"', self.jobs['already'])
+        self.assertNotIn('/commits/tags/', self.t)
+
     def test_the_check_only_reads_and_runs_none_of_the_code(self):
         job = self.jobs['already']
         for word in (': write', 'uses:', 'checkout', 'upload '):

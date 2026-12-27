@@ -52,7 +52,8 @@ jobs:
         run: |
           skip=false
           if [ "$EVENT" = release ]; then
-            commit="$(gh api "repos/$GH_REPO/commits/tags/$TAG" --jq .sha)"
+            # the tag's full name: GitHub does not find a tag with a message of its own under "tags/..."
+            commit="$(gh api "repos/$GH_REPO/commits/refs/tags/$TAG" --jq .sha)"
             have="$(gh release view "$TAG" --json assets --jq '.assets[] | select(.state == "uploaded") | .name')"
             notes="$(gh release view "$TAG" --json body --jq .body)"
             skip=true
