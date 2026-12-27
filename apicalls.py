@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
-"""What a script in Python, AutoIt, AutoHotkey, JavaScript or Lua does by itself, written as the command that would do the same.
+"""What code in Python, AutoIt, AutoHotkey, JavaScript, Lua or C# does by itself, written as the command that would do the same.
 
 coderules.py knows harmful changes of Windows as commands: "reg add ... /v DisableRealtimeMonitoring /d 1", "copy ... Startup". These
 languages need no command for that, they have functions of their own (winreg.SetValueEx, RegWrite, FileCopy, shutil.copy). Here such
@@ -21,13 +21,15 @@ _KNOWN = {
     'a_comspec': 'cmd.exe', '__file__': '%~f0', '__filename': '%~f0', 'sys.executable': '%~f0', 'sys.argv[0]': '%~f0', 'path(__file__)': '%~f0'}
 _ROOTS = {'hkey_current_user': 'hkcu', 'hkey_local_machine': 'hklm', 'hkey_classes_root': 'hkcr', 'hkey_users': 'hku', 'hkey_current_config': 'hkcc'}
 
-_WORDS = ('regwrite', 'filecopy', 'setvalue', 'putvalue', 'winreg', 'shutil.copy', 'shutil.move', 'copyfile', 'startup', 'createshortcut', 'hosts', 'arg[0]')
-_SETS = re.compile(r'^[ \t]{0,80}(?:(?:local|global|const|let|var|dim|static)[ \t]{1,5}){0,3}(\$?[a-z_]\w{0,60})[ \t]{0,20}:?=(?!=)[ \t]{0,20}([^\n]{1,400})', re.I | re.M)
+_WORDS = ('regwrite', 'filecopy', 'setvalue', 'putvalue', 'winreg', 'shutil.copy', 'shutil.move', 'copyfile', 'startup', 'createshortcut', 'hosts', 'arg[0]',
+          'file.copy', 'file.move', 'servicecontroller')
+_SETS = re.compile(r'^[ \t]{0,80}(?:(?:local|global|const|let|var|dim|static|public|private|internal|readonly|string)[ \t]{1,5}){0,3}(\$?[a-z_]\w{0,60})[ \t]{0,20}:?=(?!=)[ \t]{0,20}([^\n]{1,400})', re.I | re.M)
 _TOKEN = re.compile(
     r'''(?P<form>[rbfu]{0,2})(?P<text>"""[\s\S]{0,2000}?"""|"(?:\\.|[^"\\\n]){0,2000}"|'(?:\\.|[^'\\\n]){0,2000}')'''
     r'''|os\.(?:getenv\(|environ(?:\.get\(|\[))\s{0,5}["'](?P<env>\w{1,40})["'][^)\]\n]{0,80}[)\]]'''
-    r'''|\bprocess\.env(?:\.|\[["'`])(?P<jsenv>\w{1,40})(?:["'`]\])?|(?P<place>\bos\.(?:homedir|tmpdir)\(\))'''
-    r'''|(?P<self>process\.(?:execpath|argv\[[01]\])|\b__filename\b|(?<![\w.])arg\[0\]|sys\.argv\[0\]|\b__file__\b|sys\.executable|os\.path\.(?:abspath|realpath)\(\s{0,3}__file__\s{0,3}\))'''
+    r'''|\bprocess\.env(?:\.|\[["'`])(?P<jsenv>\w{1,40})(?:["'`]\])?|(?P<place>\bos\.(?:homedir|tmpdir)\(\)|\bpath\.gettemppath\(\))'''
+    r'''|\bgetfolderpath\(\s{0,5}(?:[\w.]{1,40}\.)?specialfolder\.(?P<folder>\w{1,30})\s{0,5}\)|\bgetenvironmentvariable\(\s{0,5}["'](?P<csenv>\w{1,40})["']\s{0,5}\)'''
+    r'''|(?P<self>\bassembly\.get(?:executing|entry)assembly\(\)\.(?:location|codebase)|\bapplication\.executablepath|\bmainmodule\.filename|process\.(?:execpath|argv\[[01]\])|\b__filename\b|(?<![\w.])arg\[0\]|sys\.argv\[0\]|\b__file__\b|sys\.executable|os\.path\.(?:abspath|realpath)\(\s{0,3}__file__\s{0,3}\))'''
     r'''|(?P<macro>@\w{1,40}|\ba_\w{1,40}\b)|(?P<name>(?<![\w.])\$?[a-z_]\w{0,60}\b(?!\s{0,3}(?:\(|\.(?!\.))))|(?P<number>(?<![\w.])(?:0x[0-9a-f]{1,8}|\d{1,10})\b)''', re.I)
 _PLAIN = re.compile(_TOKEN.pattern.replace(r'"(?:\\.|[^"\\\n]){0,2000}"', r'"[^"\n]{0,2000}"').replace(r"'(?:\\.|[^'\\\n]){0,2000}'", r"'[^'\n]{0,2000}'"),
                     re.I)                               # AutoIt and AutoHotkey: a backslash means nothing there
@@ -50,6 +52,13 @@ _JS_FIELDS = re.compile(r'''["'`](?P<key>hk\w{1,30}\\[^"'`\n]{1,500})["'`]\]?\s{
                         r'''(?:["']?type["']?\s{0,3}:[^,\n]{1,60},\s{0,60})?["']?value["']?\s{0,3}:\s{0,3}(?P<value>[^\n}]{1,400})''', re.I)
 _ROOT = re.compile(r'\bhk(?:ey_\w{1,30}|cu|lm|cr|cc|u)\b', re.I)
 # an object of Windows that scripts of every language use (WScript.Shell)
+_CS_OPENS = re.compile(r'\bregistry(?:hive)?\.(currentuser|localmachine|classesroot|users|currentconfig)\b[^;\n]{0,120}?\.(?:open|create)subkey\s{0,3}(?=\()', re.I)
+_CS_SETS = re.compile(r'(?:\b(registry))?\.setvalue\s{0,3}(?=\()', re.I)
+_CS_FILES = re.compile(r'\bfile\.(copy|move|writeallbytes|writealltext|appendalltext|writealllines|create)\s{0,3}(?=\()|\.(downloadfile)\w{0,9}\s{0,3}(?=\()', re.I)
+_CS_SERVICES = re.compile(r'\bservicecontroller\s{0,3}(?=\([^)\n]{1,200}\))', re.I)
+_CS_FOLDERS = {'startup': START_UP, 'commonstartup': START_UP, 'applicationdata': '%appdata%', 'localapplicationdata': '%localappdata%', 'commonapplicationdata': '%programdata%', 'system': r'c:\windows\system32',
+               'windows': r'c:\windows', 'userprofile': '%userprofile%', 'desktop': r'%userprofile%\Desktop', 'desktopdirectory': r'%userprofile%\Desktop', 'mydocuments': r'%userprofile%\Documents',
+               'personal': r'%userprofile%\Documents', 'programfiles': r'c:\program files', 'programfilesx86': r'c:\program files (x86)'}
 _SHELL_SETS = re.compile(r'[.:]regwrite\s{0,3}(?=\()', re.I)
 _LINKS = re.compile(r'[.:]createshortcut\s{0,3}(?=\()', re.I)
 _LINK_FIELDS = re.compile(r'\.(targetpath|arguments)\s{0,5}=(?!=)\s{0,5}([^\n;]{1,400})', re.I)
@@ -58,7 +67,7 @@ _HOSTS = re.compile(r'\\etc\\hosts$', re.I)
 _LUA_WRITES = re.compile(r'\bio\.open\s{0,3}(?=\()', re.I)
 _IN_START_UP = re.compile(r'start menu\\programs\\startup\\', re.I)
 _AHK_CALLS = re.compile(r'^[ \t{}]{0,40}(?:\w{1,40}[ \t]{0,5}:=[ \t]{0,5})?(regwrite|filecopy|fileappend|urldownloadtofile|download)\b[ \t]{0,5}(,|(?=\()|(?=[^\s=:]))([^\n]{0,2000})', re.I | re.M)
-_REMOVABLE = re.compile(r'''\bdrive_removable\b|\bgetdrivetype\w?\([^\n]{0,80}==\s{0,3}2\b|\bisremovable\b|\bisusb\b|\bdriveget(?:drive|list)?\b[^\n]{0,40}\bremovable\b|["']removable["']''', re.I)
+_REMOVABLE = re.compile(r'''\bdrive_removable\b|\bgetdrivetype\w?\([^\n]{0,80}==\s{0,3}2\b|\bdrivetype\.removable\b|\bisremovable\b|\bisusb\b|\bdriveget(?:drive|list)?\b[^\n]{0,40}\bremovable\b|["']removable["']''', re.I)
 
 
 def _call(text, i, python=False):
@@ -125,7 +134,11 @@ class _Reader:
             elif m['jsenv']:
                 out.append('%' + m['jsenv'] + '%')
             elif m['place']:
-                out.append('%temp%' if 'tmp' in m['place'].lower() else '%userprofile%')
+                out.append('%temp%' if 'tmp' in m['place'].lower() else '%temp%\\' if 'temp' in m['place'].lower() else '%userprofile%')
+            elif m['folder']:
+                out.append(_CS_FOLDERS.get(m['folder'].lower(), '%x'))
+            elif m['csenv']:
+                out.append('%' + m['csenv'] + '%')
             elif m['self']:
                 out.append('%~f0')
             elif m['macro']:
@@ -134,7 +147,7 @@ class _Reader:
                 out.append(m['number'] if not re.search(r'\[\s*$', x[:m.start()]) else '')       # (not the 0 of list[0])
             elif m['name'].lower() not in ('none', 'str', 'and', 'or', 'if', 'else', 'r', 'f'):
                 out.append(self.name(m['name'], deep))
-        return ('\\' if 'join(' in x or re.search(r'["\')\w]\s{0,3}/\s{0,3}["\']', x) else '').join(t for t in out if t)[:2000]
+        return ('\\' if 'join(' in x or 'combine(' in x.lower() or re.search(r'["\')\w]\s{0,3}/\s{0,3}["\']', x) else '').join(t for t in out if t)[:2000].replace('%temp%\\\\', '%temp%\\')
 
     def old(self, x):
         """AutoHotkey's older way to write: text as it stands, with %names% in it."""
@@ -247,6 +260,38 @@ def _javascript(text, say):
                 yield m.start(), _reg(key, x['name'] or x['word'] or '', say.say(_first(x['value'])))
 
 
+def _csharp(text, say):
+    opens = []
+    for m in say.finds(_CS_OPENS, text, MOST, 'subkey'):
+        a = _call(text, m.end(), True)
+        if a:
+            opens.append((m.start(), _key({'currentuser': 'hkcu', 'localmachine': 'hklm', 'classesroot': 'hkcr', 'users': 'hku'}.get(m[1].lower(), 'hkcc') + '\\' + say.say(a[0]))))
+    at = [x[0] for x in opens]
+    for m in say.finds(_CS_SETS, text, MOST, 'setvalue'):
+        a = _call(text, m.end(), True)
+        i = bisect.bisect_left(at, m.start()) - 1
+        if m[1] and len(a) >= 3:
+            yield m.start(), _reg(_key(say.say(a[0])), say.say(a[1]), say.say(a[2]))
+        elif not m[1] and i >= 0 and len(a) >= 2:
+            yield m.start(), _reg(opens[i][1], say.say(a[0]), say.say(a[1]))
+    for m in say.finds(_CS_FILES, text, MOST, 'startup', 'hosts', 'file.copy', 'file.move'):
+        a = _call(text, m.end(), True)
+        two = (m[1] or m[2]).lower() in ('copy', 'move', 'downloadfile')
+        if len(a) <= two:
+            continue
+        place = say.say(a[1 if two else 0])
+        if two and not m[2] and say.say(a[0]) == '%~f0':
+            if ':' not in place and place[:1] != '%' and _REMOVABLE.search(text, max(0, m.start() - 1500), m.start()):
+                place = '%d:\\' + place.lstrip('\\')
+            yield m.start(), f'copy "%~f0" "{place}"'
+        else:
+            yield from _written(m, place, text, say, '' if two or len(a) < 2 else say.say(a[1]))
+    for m in say.finds(_CS_SERVICES, text, 100, 'servicecontroller'):
+        a = _call(text, m.end(), True)
+        if a and re.search(r'\.stop\s{0,3}\(', text[m.end():m.end() + 800], re.I):
+            yield m.start(), f'net stop "{say.say(a[0])}"'
+
+
 def _first(x):
     """An expression up to the comma or bracket that ends it."""
     depth, quote = 0, ''
@@ -317,7 +362,7 @@ def commands(ext, text):
     if not any(x in low for x in _WORDS):
         return []
     say = _Reader(text, ext not in ('au3', 'ahk'), low)
-    calls = {'py': _python, 'pyw': _python, 'au3': _autoit, 'ahk': _autohotkey, 'lua': _lua}.get(ext, _javascript)(text, say)
+    calls = {'py': _python, 'pyw': _python, 'au3': _autoit, 'ahk': _autohotkey, 'lua': _lua, 'cs': _csharp}.get(ext, _javascript)(text, say)
     usb, out = None, []
     for at, line in sorted(calls):
         line = line.replace('\n', ' ')

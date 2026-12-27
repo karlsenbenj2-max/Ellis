@@ -4,6 +4,14 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.3
+
+**C# code that a script or a build file compiles while it runs** is read like the other languages: values it writes to the registry, files it copies or writes into the start-up folder, copies of itself on USB sticks, the `hosts` file and services it stops.
+
+**PowerShell and VBScript:** a path that is put together first (`Join-Path`, `[IO.Path]::Combine`, `[Environment]::GetFolderPath`) is written as one before the rules read it, also through names that stand for it. `[IO.File]::Copy` counts like `Copy-Item` for copies on USB sticks, and so does a script or program that VBScript writes into the start-up folder.
+
+On a real PC nothing of this met anything in 10,001 different C# files or 1,276 different PowerShell, batch and VBScript files.
+
 ## 2026-12-28.2
 
 **JavaScript and Lua without a command.** What a script changes through the packages for the registry (`winreg`, `regedit`, `native-reg`, `registry-js`) is written as the `reg add` that would do the same and rated like it. So are copies a script makes of itself on other drives. In Python, JavaScript and Lua the same goes for `WScript.Shell` (`RegWrite`, shortcuts) and for lines added to the `hosts` file.

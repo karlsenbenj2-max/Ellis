@@ -1758,7 +1758,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.2'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.3'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4002,7 +4002,7 @@ def handed_commands(r, data, name, ctx=None):
             hidden_code(r, x, 'ps1', ctx)
         hidden_code(r, '\n'.join(found), 'ps1', ctx)
     code = C.code_in(name, text)
-    for pts, why in C.table_signs(code, C.CS_RULES) if code else ():
+    for pts, why in (C.csharp_signs(code) or C.table_signs(code, C.CS_RULES)) if code else ():
         add(r, pts, why)
 
 

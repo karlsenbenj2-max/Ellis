@@ -282,6 +282,7 @@ RULES = [
         N(r'copy-item|\bcopy\b|\bcp\b|out-file|set-content|writeall', L, r'start menu\\programs\\start~~up\\[^"\'\n]{1,100}\.(?:vbs|vbe|js|jse|bat|cmd|ps1|hta|exe|scr)\b|'
           r'getfolderpath\(["\']start~~up["\']\)[^\n;]{0,60}?\.(?:vbs|vbe|js|jse|bat|cmd|ps1|hta|exe|scr)\b', first=1),
         N(r'getfolderpath\(["\']start~~up["\']\)', (400, 'any'), POOR),
+        near(300, r'specialfol~~ders\s?\(\s?["\']\w{0,8}start~~up["\']\s?\)[^\n]{0,60}\.(?:vbs|vbe|js|jse|wsf|bat|cmd|ps1|hta|exe|scr)\b', r'\bcreatetext~~file\b|\bsaveto~~file\b'),
         N(r'schedule\.ser~~vice', ALL, r'\.newtask~~\(', ALL, r'-w[a-z]*\s{1,5}["\']?h[i\b]|' + LOOSE),
         N(r'new-ser~~vice|\bsc(?:\.exe)?\s+cre~~ate\s', L, POOR + r'|\$env:programdata\\[^\s"\']{1,200}\.exe'),
         N(r'register-scheduled~~task|new-scheduledtask~~action|sch~~tasks(?:\.exe)?\s+/cre~~ate', L, POOR))),
@@ -374,7 +375,7 @@ RULES = [
     (45, 'switches off parts of Microsoft Defender, or tells it to skip files', (
         N(r'\breg(?:\.exe)?["\']?\s+a~~dd\b|(?:set|new)-item~~property\b', L, r'\bdisable(?:antispy~~ware|antivi~~rus|realtime~~monitoring|behavior~~monitoring)\b[^\n]{0,40}?\b(?:0x)?1\b', first=1),
         R(r'"disable(?:antispy~~ware|antivi~~rus|realtime~~monitoring|behavior~~monitoring)"\s?=\s?dword:0{7}1'))),
-    (45, 'copies itself to USB sticks or other computers', near(400, r'\bdrive~~type["\']?\s{0,3}(?:-eq|=)\s{0,3}["\']?(?:1|2|removable)\b', r'\bcopy-it~~em\b|\.co~~py(?:file)?\b|\bco~~py\s', ITSELF) + (
+    (45, 'copies itself to USB sticks or other computers', near(400, r'\bdrive~~type["\']?\s{0,3}(?:-eq|=)\s{0,3}["\']?(?:1|2|removable)\b', r'\bcopy-it~~em\b|\.co~~py(?:file)?\b|::co~~py\(|\bco~~py\s', ITSELF) + (
         # for %%d in (D E F) do copy "%~f0" "%%d:\..."
         R(r'\b(?:x?co~~py|robo~~copy)\s(?:/\w{1,3}\s){0,5}["\']?%~?[a-z]{0,6}0["\']?\s{1,3}["\']?%{1,2}\w:?\\'),
         N(r'\b(?:x?co~~py|copy-it~~em)\b|\.co~~py(?:file)?\b', LINE, ITSELF, LINE, r'\\\\[^\s"\'\\]{1,80}\\(?:\w|admin)\$', first=2))),
@@ -504,6 +505,22 @@ def tidy(text):
     return ''.join(out)
 
 
+_PLACES = {'startup': r'$env:appdata\microsoft\windows\start menu\programs\startup', 'commonstartup': r'$env:programdata\microsoft\windows\start menu\programs\startup',
+           'applicationdata': '$env:appdata', 'localapplicationdata': '$env:localappdata', 'commonapplicationdata': '$env:programdata', 'userprofile': '$env:userprofile'}
+_PLACE = re.compile(r'\[(?:system\.)?environment\]::getfolderpath\(\s?["\']?(?:\[[\w.+]{1,60}\]::)?(' + '|'.join(_PLACES) + r')["\']?\s?\)|(\[(?:system\.)?io\.path\]::gettemppath\(\))')
+_PART = r'(?:"([^"\n]{0,300})"|\'([^\'\n]{0,300})\'|(\$(?:env:)?\w{1,40})\b(?![\w.(\[:]))'
+_JOIN = re.compile(r'\(?\s?(?:\bjoin-path\s{1,5}(?:-path\s{1,5})?' + _PART + r'\s{1,5}(?:-childpath\s{1,5})?|\[(?:system\.)?io\.path\]::combine\(\s?' + _PART + r'\s?,\s?)' + _PART + r'(?:\s?\))?')
+
+
+def _joined(t):
+    """The text with folders and names that PowerShell puts together written as one: join-path $env:temp "a.exe" -> "$env:temp\\a.exe"."""
+    if 'getfolderpath(' in t or 'gettemppath(' in t:
+        t = _PLACE.sub(lambda m: '"' + (_PLACES[m[1]] if m[1] else '$env:temp') + '"', t)
+    if 'join-path' in t or '::combine(' in t:
+        t = _JOIN.sub(lambda m: ' "' + next((x for x in m.groups()[:6] if x is not None), '').rstrip('\\') + '\\' + next((x for x in m.groups()[6:] if x is not None), '').lstrip('\\') + '"', t)
+    return t
+
+
 def _filled(t):
     """The text with $name written out where the text gives it one value, a string. Not without end: a short text can ask for
     a very long one."""
@@ -540,7 +557,8 @@ def _signing(text):
     for x in dict.fromkeys([_GOES_ON.sub(' ', t)] + ([_end(tidy(t))] if '<#' in t else [])):       # (a string can hold a '<#', too)
         x = _SHORT.sub(lambda m: m[1] + SHORT[m[2]], x)
         plain = x.replace('^', '').replace('""', '').replace('`', '')
-        texts += [plain, E.unbuild_strings(x), _filled(plain)]
+        full = _filled(_joined(plain))
+        texts += [plain, E.unbuild_strings(x), _filled(_joined(full)) if full != plain else full]     # (twice: a name can stand for another)
     x = _GOES_ON.sub(' ', t).replace('\\"', '"').replace('^', '')
     if _OPENS.search(x):                                                # (what is handed over begins a line of its own there)
         x = _OPENS.sub('\n', x)
@@ -697,9 +715,10 @@ def csharp_signs(text):
     text = text.lower()
     if not CS_CODE.search(text):
         return []
+    import apicalls
+    commands = apicalls.commands('cs', text)                            # what it does without a command
     text = text.replace('@"', '"')
     out = {}
-    commands = []
     for x in dict.fromkeys((text, E.unbuild_strings(text))):
         for pts, why in table_signs(x, CS_RULES):
             out[why] = max(pts, out.get(why, 0))
