@@ -134,7 +134,8 @@ class TypicalActs(unittest.TestCase):
         ask = 'while (1) { try { Invoke-RestMethod -Uri "http://127.0.0.1:30010/info" -TimeoutSec 4 | Out-Null; break } catch { Start-Sleep 3 } }; '
         run = '& "C:\\Program Files\\Tool\\python.exe" -I "C:\\Work\\check.py"'
         why = 'downloads something from the internet and runs it'
-        for x in (ask + run, 'curl -s -o /dev/null http://localhost:8080/health; .\\build\\app.exe', 'iwr http://[::1]:3000 -UseBasicParsing; Start-Process C:\\x\\app.exe'):
+        named = '$py = "C:\\Program Files\\Tool\\python.exe"; & $py -I "C:\\Work\\check.py"'        # (this is how it was written there)
+        for x in (ask + run, ask + named, ask.replace('"', "'") + named, 'curl -s -o /dev/null http://localhost:8080/health; .\\build\\app.exe', 'iwr http://[::1]:3000 -UseBasicParsing; Start-Process C:\\x\\app.exe'):
             with self.subTest(x):
                 self.assertNotIn(why, [w for _, w, *_ in rate('ps1', x)['reasons']])
         i = 'i~~ex'.replace('~~', '')

@@ -1446,6 +1446,9 @@ def check_process(p, procs):
         for kind, code in given + [('ps1', v) for v in held]:
             E.rate_given(t, kind, code, E.new_ctx(seconds=2))
         C.once(t)                                           # (the line and the text in it can show the same act)
+        if any(x[1] in C.FETCHES for x in t['reasons']) and not held and not says and C.from_the_maker([re.sub(r'\\+"', '"', cmd)]):
+            # an installation as the maker's own page describes it, as in coderules.rating
+            t['reasons'] = [x for x in t['reasons'] if x[1] not in C.FETCHES]
         E.finalize(t)
         if t['score'] >= 20 and not (name == 'schtasks.exe' and E.plain_task_command(t, cmd)):
             if E.V.own_child(p['pid'], p.get('born')):

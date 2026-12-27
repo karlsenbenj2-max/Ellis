@@ -988,6 +988,11 @@ def _analyze(r, part):
     E.analyze_command(r, _GLUED.sub(' ', part) if part.count('://') > 200 else part)
 
 
+def from_the_maker(texts):
+    """Do these texts of one command fetch nothing but what lies at a maker's own address, written plainly?"""
+    return not any(re.search(r'\w[`^]\w|\w(["\'])\1\w', x) for x in texts) and all(E.makers_own_download(x.lower()) for x in texts)
+
+
 def rating(text):
     """rate(), as a generator that stops after each piece of a long text, so that its caller can do something else in between."""
     text = (E.V.unpacked(text) or text).replace('\r', '\n')
@@ -1007,7 +1012,7 @@ def rating(text):
         named = sum(bool(path) and shut and path.lower().endswith(('.dll', '.exe')) for path, shut in _named(text, 'c:\\', {}))
         if named and named == text.lower().count('assembly]::load'):
             r['reasons'] = [x for x in r['reasons'] if x[1] != E.SCRIPT_RULES[14][1]]
-    if any(x[1] in FETCHES for x in r['reasons']) and not re.search(r'\w[`^]\w|\w(["\'])\1\w', text) and all(E.makers_own_download(x.lower()) for x in {text, clean}):
+    if any(x[1] in FETCHES for x in r['reasons']) and from_the_maker({text, clean}):
         # an installation as the maker's own page describes it: no reason, as in a file (engine.rate_code)
         r['reasons'] = [x for x in r['reasons'] if x[1] not in FETCHES]
     return _told(r)

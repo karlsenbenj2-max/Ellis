@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.13
+
+- **Installing well-known tools is no longer a reason for a warning when it runs.** Commands from the makers' own pages (uv, Scoop, Chocolatey, Ollama, Claude Code, .NET and others) were already Low as a script, but the same command as a running program was "downloads something from the internet and runs it". New makers' addresses: pixi, fly.io, Oh My Posh, Poetry, AWS, Miniconda, pyenv-win and nvm.
+- **This exception is stricter.** It no longer holds when a second address stands behind the maker's, when the address climbs into another folder (`..`), or when an option sends the download through another server or takes any certificate (`-k`, `--resolve`, `-Proxy`, `-SkipCertificateCheck`). Scripts could use these gaps before.
+- Asking a program on this PC (`127.0.0.1`) with `-TimeoutSec` is no download either.
+
 ## 2026-12-28.12
 
 - **Shortcuts:** code that a shortcut gives Python, Node.js, `cmd` or `mshta` on its command line is read like that of a running program. In disguise, code for Python and Node.js in a shortcut got no points at all before.

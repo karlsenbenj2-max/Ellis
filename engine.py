@@ -1758,7 +1758,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.12'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.13'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -3321,17 +3321,38 @@ _MAKERS_OWN = re.compile(r'(?:https://)?(?:dl\.google\.com/|go\.microsoft\.com/f
                          r'msedge\.sf\.dl\.delivery\.mp\.microsoft\.com/|www\.python\.org/ftp/|nodejs\.org/dist/|'
                          r'get\.scoop\.sh(?![\w.-])|(?:community\.)?chocolatey\.org/install\.ps1(?![\w.-])|sh\.rustup\.rs(?![\w.-])|'
                          r'win\.rustup\.rs/|static\.rust-lang\.org/rustup/|bun\.sh/install(?:\.ps1)?(?![\w.-])|'
-                         r'(?:claude\.ai|astral\.sh/uv|deno\.land|get\.pnpm\.io|ollama\.com)/install\.(?:ps1|sh)(?![\w.-]))')
+                         r'(?:claude\.ai|astral\.sh/uv|deno\.land|get\.pnpm\.io|ollama\.com|pixi\.sh|fly\.io|ohmyposh\.dev)/install\.(?:ps1|sh|cmd)(?![\w.-])|'
+                         r'install\.python-poetry\.org/?(?![\w./@:-])|awscli\.amazonaws\.com/awscliv2|repo\.anaconda\.com/(?:miniconda|archive)/|'
+                         # (only by the name of a branch or a version: under the number of a change, GitHub shows anybody's copy there too)
+                         r'raw\.githubusercontent\.com/(?:pyenv-win/pyenv-win|nvm-sh/nvm)/(?:master|main|head|v\d{1,3}(?:\.\d{1,3}){0,2})/(?!\.))')
 # the words that only make the object the download is called on
 _DL_OBJECT = re.compile(r'(?:\(\s{0,5}|\b)new-object\s{1,5}(?:system\.)?net\.webclient\s{0,5}\)?')
-_DL_FROM = re.compile(r'\s{0,5}(?:\(\s{0,5}|(?:-(?:usebasicparsing|uri|useb|[fslg]{1,5})\s{1,5}){0,3})["\']{0,2}(\$\w{1,40}\b|[^\s"\'),;|]{4,400})')
+_DL_FROM = re.compile(r'\s{0,5}(?:\(\s{0,5}|(?:-(?:usebasicparsing|uri|useb|[fslg]{1,5}|(?:o|-output)\s{1,3}["\']?[\w.\\%-]{1,200}["\']?)\s{1,5}){0,3})["\']{0,2}(\$\w{1,40}\b|[^\s"\'),;|]{4,400})')
+
+
+# What may stand behind the address: with curl only these options (each other word would be one more address), with PowerShell's commands
+# anything but one more address and what sends the download elsewhere or takes any certificate
+_DL_REST = re.compile(r'["\']{0,2}((?:[^\n;|&)]|(?<=>)&(?=\d)){0,1500})')
+_CURL_REST = re.compile(r'(?:\s{1,20}(?:-(?:o|-output|outfile)\s{0,3}(?:"[^"\n]{1,250}"|\'[^\'\n]{1,250}\'|(?!-)[^\s"\']{1,250})|-[fslgo]{1,6}(?=\s|$)|'
+                        r'--(?:fail|silent|show-error|location|remote-name|compressed|progress-bar|create-dirs|ssl-no-revoke|ssl-revoke-best-effort|tlsv1\.[23])(?=\s|$)|'
+                        r'--(?:retry|retry-delay|connect-timeout|max-time)\s{1,3}\d{1,4}|-(?:usebasicparsing|useb)(?=\s|$)|\d?>{1,2}\s{0,2}(?:&\d|nul\b|/dev/null|\$null)))*["\'\s]*')
+_ELSEWHERE = re.compile(r'://|\\\\|\s-{1,2}(?:proxy|skip|resolve|config|insecure|k\b|x\b|certificate|session|allow)')
+_CLIMBS = re.compile(r'\.\.|\\|%(?!20)|[{}@]|(?<!^https)://')
+
+# & $env:TEMP\setup.exe: the program lies in the folder for temporary files under a plain name
+_RUNS_SAVED = re.compile(r'&\s{0,5}"?\$env:te?mp\\[\w.-]{1,100}\.(?:exe|msi|ps1)\b"?')
 
 
 def makers_own_download(t):
     """Does this script (lower case) fetch nothing but what lies at a maker's own address? Every download has to name such an
     address right behind it, or a variable that is set once, to one. Anything put together, decoded or run otherwise
     is a no."""
-    t = _DL_OBJECT.sub(' ', t.replace('\r', ''))
+    t = _DL_OBJECT.sub(' ', re.sub(r'[`^\\]\n', ' ', t.replace('\r', '')))
+    t = _RUNS_SAVED.sub('& saved', t) if '&' in t else t
+    for name in set(re.findall(r'&\s{0,5}(\$\w{1,40})\b', t)):          # $s = "...\install.ps1"; iwr ... -OutFile $s; & $s
+        if len(re.findall(re.escape(name) + r'\s{0,5}[+*/%-]?=', t)) == 1 and re.search(r'-outfile\s{1,3}["\']?' + re.escape(name) + r'\b', t) and \
+                re.search(re.escape(name) + r'\s{0,5}=\s{0,5}(["\'])(?:\$env:te?mp\\)?[\w.\\:-]{1,200}\.(?:ps1|exe|msi)\1', t):
+            t = re.sub(r'&\s{0,5}' + re.escape(name) + r'\b', '& saved', t)
     if re.search(r'frombase64|\[char|-join|-replace|\.replace\(|-f\s|certutil|bitsadmin|xmlhttp|http://|invoke-expression\s{1,5}\$|\biex\s{1,5}\$|'
                  r'set-variable|new-variable|-enc|&\s{0,5}\$|urllib|requests\.', t):
         return False
@@ -3347,7 +3368,10 @@ def makers_own_download(t):
             if not value:
                 return False
             at = value[2]
-        if not _MAKERS_OWN.match(at) or '$' in at or '`' in at:
+        rest = _DL_REST.match(t, x.end())[1]
+        if not _MAKERS_OWN.match(at) or '$' in at or '`' in at or _CLIMBS.search(at):
+            return False
+        if not _CURL_REST.fullmatch(rest) if m[0].startswith(('curl', 'wget')) else _ELSEWHERE.search(rest):
             return False
     return bool(found)
 
@@ -3595,7 +3619,7 @@ def without_name_lists(t):
 # saved or run, because a program can pass on there what it got from elsewhere.
 _HERE = r'https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?(?=[/?"\'\s)]|$)'
 _ASKS_HERE = re.compile(r'\b(?:invoke-webrequest|invoke-restmethod|iwr|irm|curl(?:\.exe)?|wget(?:\.exe)?)(?=\s[^\n;|&{}]{0,300}?' + _HERE + r')'
-                        r'(?![^\n;|&{}]{0,600}?(?:\s-outf|\s--output|\s--remote-name|\s-[a-z]{0,6}o\s{0,3}(?!\s|/dev/null|nul\b|\$null)|>|https?://(?!localhost|127\.0\.0\.1|\[::1\])))')
+                        r'(?![^\n;|&{}]{0,600}?(?:\s-outf|\s--output|\s--remote-name|\s-[fgiklnrsv#\d]{0,6}o\s{0,3}(?!\s|/dev/null|nul\b|\$null)|>|https?://(?!localhost|127\.0\.0\.1|\[::1\])))')
 _RUNS_ANSWER = re.compile(r'\biex\b|invoke-expression|scriptblock|\|\s{0,20}(?:sudo\s{1,5})?(?:cmd|powershell|pwsh|sh|bash|python[\d.]{0,5}|py|node|perl|ruby|php)\b')
 
 
