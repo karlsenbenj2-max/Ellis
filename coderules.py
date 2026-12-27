@@ -270,7 +270,14 @@ RULES = [
         R(r'enable-local~~user\s+(?:-name\s+)?["\']?gu~~est\b'))),
     # (something has to be written: a list of the start-up entries and an uninstaller have the same words)
     (25, 'makes a hidden script, or a program in a folder that any program can write to, start with Windows', near(300, RUNKEY, WRITE, POOR) + (
-        N(r'copy-item|\bcopy\b|\bcp\b|out-file|set-content|writeall|createshort~~cut\(', L, r'start menu\\programs\\start~~up\\[^"\'\n]{1,100}\.(?:vbs|vbe|js|jse|bat|cmd|ps1|hta|exe|lnk|scr)\b|'
+        N(r'createshort~~cut\(', L, r'start menu\\programs\\start~~up\\|\bstart~~up\b', (600, 'any'), r'\.(?:target~~path|arg~~uments)\s{0,5}=', L, SCRIPTED + r'|' + E._LOOSE + r'\.(?:exe|dll|scr|bat|cmd|ps1|vbs|js|hta)\b', first=1),
+        N(r'>\s{0,5}["\']?[^\n"\'<>|]{0,200}start menu\\programs\\start~~up\\[^"\'\n]{1,100}\.(?:vbs|vbe|js|jse|bat|cmd|ps1|hta)\b'),
+        N(WRITE, L, r'\bscrn~~save\.exe\b|\buserinitmpr~~logonscript\b|\\command processor\b[^\n]{0,80}?\bauto~~run\b|\bstub~~path\b|\\silentprocess~~exit\\|\\print\\moni~~tors\\', L, POOR, first=1),
+        N(WRITE, L, r'\\(?:user )?shell fol~~ders\b(?![^\n]{0,300}start menu\\)', (120, 'line'), r'\bstart~~up\b', first=1),
+        N(r'\bsetx\b|setenvironment~~variable|' + WRITE, L, r'\bcor(?:eclr)?_pro~~filer_path(?:_32|_64)?\b', L, LOOSE, first=1),
+        N(r'\bnetsh(?:\.exe)?\s+add\s+hel~~per\b', LINE, LOOSE),
+        N(r'(?:add|set)-cont~~ent\b|out-file\b|>', (80, 'line'), r'\$pro~~file\b', L, r'\b(?:ie~~x|invoke-expres~~sion)\b[^\n]{0,80}\b(?:net\.webcl~~ient|download~~string|iwr|irm|invoke-(?:web|rest))|' + POOR, first=1),
+        N(r'copy-item|\bcopy\b|\bcp\b|out-file|set-content|writeall', L, r'start menu\\programs\\start~~up\\[^"\'\n]{1,100}\.(?:vbs|vbe|js|jse|bat|cmd|ps1|hta|exe|scr)\b|'
           r'getfolderpath\(["\']start~~up["\']\)[^\n;]{0,60}?\.(?:vbs|vbe|js|jse|bat|cmd|ps1|hta|exe|scr)\b', first=1),
         N(r'getfolderpath\(["\']start~~up["\']\)', (400, 'any'), POOR),
         N(r'schedule\.ser~~vice', ALL, r'\.newtask~~\(', ALL, r'-w[a-z]*\s{1,5}["\']?h[i\b]|' + LOOSE),
@@ -450,6 +457,7 @@ UNPACKED = 'runs code it unpacked'
 DOWNLOADS = {why for pts, why, _ in RULES if 'download' in why or 'fetched' in why}
 STARTS = next(why for pts, why, _ in RULES if 'start with Windows' in why)
 EVERYDAY = DOWNLOADS | {STARTS} | {E.SCRIPT_RULES[i][1] for i in (0, 1, 3, 10)}
+FETCHES = DOWNLOADS | {E.SCRIPT_RULES[0][1], E.DOWNLOAD_AND_STARTS[1]}
 SERIOUS = {why for pts, why, _ in RULES} - EVERYDAY
 WINDOW, LAP, MOST = 100_000, 4_000, 4_000_000           # letters rated at a time; shared by two; of one text
 SHELL_ENDINGS = ('ps1', 'psm1', 'bat', 'cmd')
@@ -737,7 +745,7 @@ def handed(name, text, most=200):
                 out.append(_said_at(text, m.end()))
         if ext == 'ahk':
             out += [m[1] for m in _AHK_RUN.finditer(text)]
-        if ext in ('py', 'pyw', 'au3', 'ahk'):                          # what it does without a command
+        if ext in ('py', 'pyw', 'au3', 'ahk', 'js', 'mjs', 'cjs', 'lua'):   # what it does without a command
             import apicalls
             out = apicalls.commands(ext, text) + out
     elif ext in ('sh', 'bash'):
@@ -835,6 +843,9 @@ def rating(text):
         named = sum(bool(path) and shut and path.lower().endswith(('.dll', '.exe')) for path, shut in _named(text, 'c:\\', {}))
         if named and named == text.lower().count('assembly]::load'):
             r['reasons'] = [x for x in r['reasons'] if x[1] != E.SCRIPT_RULES[14][1]]
+    if any(x[1] in FETCHES for x in r['reasons']) and not re.search(r'\w[`^]\w|\w(["\'])\1\w', text) and all(E.makers_own_download(x.lower()) for x in {text, clean}):
+        # an installation as the maker's own page describes it: no reason, as in a file (engine.rate_code)
+        r['reasons'] = [x for x in r['reasons'] if x[1] not in FETCHES]
     return _told(r)
 
 

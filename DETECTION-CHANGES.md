@@ -4,6 +4,21 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.1
+
+**More ways to start with Windows.** "Makes a hidden script, or a program in a folder that any program can write to, start with Windows" (25 points) now also covers the screen saver, the sign-in script of a user, a command that every command window runs, Active Setup, print monitors, the program Windows starts when another one ends, helpers of `netsh`, a library loaded into every .NET program, the profile of PowerShell, and a start-up folder that is moved elsewhere. As before, a program in its own folder under `Program Files` is no reason.
+
+**Files written into the start-up folder** count the same whether a command, Python, JavaScript (Node.js), Lua, AutoIt, AutoHotkey or a .NET program puts them there.
+
+**A shortcut in the start-up folder** is how every program starts with Windows. It counts only when it starts something hidden or out of an open folder. Before, every such shortcut made by a PowerShell script was 25 points.
+
+**Two false alarms about commands:**
+
+- A download that Python, Node.js, Perl, Ruby or PHP only reads (`| python -c "..."`, `| python -m json.tool`, `| node -e "..."`) is no reason any more. One that is handed to them as the program to run still is, and now for all of them, not only for Python.
+- A command that installs a tool from its maker's own address gives no warning when it is run, as was already so in files. New among these addresses: the installers of uv, Bun, Deno, pnpm, Ollama and Rust, and that of Claude Code for other shells. A second download from anywhere else, a split name, an unencrypted address or a proxy in the same command, and it counts in full.
+
+On a real PC the new start-up rules found nothing in 1,276 different PowerShell, batch and VBScript files, 51,595 Python files, 27,568 JavaScript and Lua files and 484 .NET programs.
+
 ## 2026-12-27.6
 
 **The code of .NET programs.** New in `netcode.py`: it reads the tables of a .NET program, picks the methods that call something worth knowing, and goes through them step by step on paper. Texts, folders, settings and numbers are followed, also through the program's own helper methods; nothing is run. What comes out is rated in three ways:

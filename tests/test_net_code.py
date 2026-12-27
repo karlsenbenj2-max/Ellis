@@ -38,6 +38,8 @@ BAD = {
     'copies itself and starts with Windows': {'Main': [
         ('let', 0, JOIN(FOLDER(26), 'svc.exe')), ('c', 'File.Copy!', SELF, ('var', 0), 1), reg('CurrentUser', RUN, 'Update', ('var', 0)), ('c', 'Process.Start', ('var', 0))]},
     'copies itself to the start-up folder': {'Main': [('c', 'File.Copy!', ('c', 'Application.get_ExecutablePath'), JOIN(FOLDER(7), 'svc.exe'), 1)]},
+    'written into the start-up folder': {'Main': [('c', 'File.WriteAllBytes!', JOIN(FOLDER(7), 'svc.exe'), 0)]},
+    'fetched into the start-up folder': {'Main': [('m', 'WebClient.DownloadFile!', ('n', 'WebClient'), HOST, JOIN(FOLDER(7), 'svc.exe'))]},
     'task out of the settings': {'.cctor': [('set', 'Name', 'Update~~Svc'), ('set', 'File', 'svc.exe')], 'Main': [
         ('c', 'Process.Start', 'schta~~sks', ('c', 'String.Format', '/create /f /sc onlogon /rl highest /tn "{0}" /tr "{1}"', ('get', 'Name'), JOIN(('c', 'Path.GetTempPath'), ('get', 'File'))))]},
     'spreads to USB': {'Main': [('let', 0, ('n', 'DriveInfo', 'E')), ('m', 'DriveInfo.get_DriveType', ('var', 0)),
@@ -65,6 +67,7 @@ BAD = {
 OK = {
     'own setting': {'Main': [reg('CurrentUser', r'Software\MyApp', 'Theme', 'dark', True)]},
     'starts itself with Windows': {'Main': [reg('CurrentUser', RUN, 'MyApp', SELF)]},
+    'a link in the start-up folder': {'Main': [('c', 'File.WriteAllText!', JOIN(FOLDER(7), 'MyApp.url'), 'URL=file:///C:/x')]},
     'opens a web page': {'Main': [('c', 'Process.Start', 'https://example.org/help')]},
     'opens a folder': {'Main': [('c', 'Process.Start', 'explorer.exe', '/select,"C:\\x\\a.txt"')]},
     'updates itself': {'Main': [('let', 0, JOIN(('c', 'Path.GetTempPath'), 'MyAppSetup.msi')), ('m', 'WebClient.DownloadFile!', ('n', 'WebClient'), 'https://example.org/MyAppSetup.msi', JOIN(FOLDER(28), 'MyApp', 'update.zip'))]},

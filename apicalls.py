@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
-"""What a script in Python, AutoIt or AutoHotkey does by itself, written as the command that would do the same.
+"""What a script in Python, AutoIt, AutoHotkey, JavaScript or Lua does by itself, written as the command that would do the same.
 
 coderules.py knows harmful changes of Windows as commands: "reg add ... /v DisableRealtimeMonitoring /d 1", "copy ... Startup". These
 languages need no command for that, they have functions of their own (winreg.SetValueEx, RegWrite, FileCopy, shutil.copy). Here such
@@ -18,15 +18,16 @@ _KNOWN = {
     '@mydocumentsdir': r'%userprofile%\Documents', '@desktopdir': r'%userprofile%\Desktop', '@scriptfullpath': '%~f0', '@autoitexe': '%~f0', '@comspec': 'cmd.exe',
     'a_temp': '%temp%', 'a_appdata': '%appdata%', 'a_appdatacommon': '%programdata%', 'a_startup': START_UP, 'a_startupcommon': START_UP, 'a_windir': r'c:\windows',
     'a_mydocuments': r'%userprofile%\Documents', 'a_desktop': r'%userprofile%\Desktop', 'a_scriptdir': '.', 'a_scriptfullpath': '%~f0', 'a_username': '%username%',
-    'a_comspec': 'cmd.exe', '__file__': '%~f0', 'sys.executable': '%~f0', 'sys.argv[0]': '%~f0', 'path(__file__)': '%~f0'}
+    'a_comspec': 'cmd.exe', '__file__': '%~f0', '__filename': '%~f0', 'sys.executable': '%~f0', 'sys.argv[0]': '%~f0', 'path(__file__)': '%~f0'}
 _ROOTS = {'hkey_current_user': 'hkcu', 'hkey_local_machine': 'hklm', 'hkey_classes_root': 'hkcr', 'hkey_users': 'hku', 'hkey_current_config': 'hkcc'}
 
-_QUICK = re.compile(r'regwrite|filecopy|setvalue|shutil\.(?:copy|move)|copyfile', re.I)
+_QUICK = re.compile(r'regwrite|filecopy|setvalue|shutil\.(?:copy|move)|copyfile|start.?up', re.I)
 _SETS = re.compile(r'^[ \t]{0,80}(?:(?:local|global|const|dim|static)[ \t]{1,5}){0,3}(\$?[a-z_]\w{0,60})[ \t]{0,20}:?=(?!=)[ \t]{0,20}([^\n]{1,400})', re.I | re.M)
 _TOKEN = re.compile(
     r'''(?P<form>[rbfu]{0,2})(?P<text>"""[\s\S]{0,2000}?"""|"(?:\\.|[^"\\\n]){0,2000}"|'(?:\\.|[^'\\\n]){0,2000}')'''
     r'''|os\.(?:getenv\(|environ(?:\.get\(|\[))\s{0,5}["'](?P<env>\w{1,40})["'][^)\]\n]{0,80}[)\]]'''
-    r'''|(?P<self>sys\.argv\[0\]|\b__file__\b|sys\.executable|os\.path\.(?:abspath|realpath)\(\s{0,3}__file__\s{0,3}\))'''
+    r'''|\bprocess\.env(?:\.|\[["'`])(?P<jsenv>\w{1,40})(?:["'`]\])?|(?P<place>\bos\.(?:homedir|tmpdir)\(\))'''
+    r'''|(?P<self>process\.(?:execpath|argv\[[01]\])|\b__filename\b|sys\.argv\[0\]|\b__file__\b|sys\.executable|os\.path\.(?:abspath|realpath)\(\s{0,3}__file__\s{0,3}\))'''
     r'''|(?P<macro>@\w{1,40}|\ba_\w{1,40}\b)|(?P<name>(?<![\w.])\$?[a-z_]\w{0,60}\b(?!\s{0,3}[(.]))|(?P<number>(?<![\w.])(?:0x[0-9a-f]{1,8}|\d{1,10})\b)''', re.I)
 _PLAIN = re.compile(_TOKEN.pattern.replace(r'"(?:\\.|[^"\\\n]){0,2000}"', r'"[^"\n]{0,2000}"').replace(r"'(?:\\.|[^'\\\n]){0,2000}'", r"'[^'\n]{0,2000}'"),
                     re.I)                               # AutoIt and AutoHotkey: a backslash means nothing there
@@ -36,8 +37,13 @@ _OLD_NAME = re.compile(r'%(\w{1,60})%')
 _OPENS = re.compile(r'\b(?:create|open)key(?:ex)?\s{0,3}(?=\()', re.I)
 _PY_SETS = re.compile(r'\bsetvalue(ex)?\s{0,3}(?=\()', re.I)
 _PY_COPIES = re.compile(r'\b(?:shutil\.(?:copy(?:2|file)?|move)|(?:win32(?:file|api)|kernel32)\.copyfile\w{0,2}|copyfile2?)\s{0,3}(?=\()', re.I)
-_AU_CALLS = re.compile(r'\b(regwrite|filecopy)\s{0,3}(?=\()', re.I)
-_AHK_CALLS = re.compile(r'^[ \t{}]{0,40}(?:\w{1,40}[ \t]{0,5}:=[ \t]{0,5})?(regwrite|filecopy)\b[ \t]{0,5}(,|(?=\()|(?=[^\s=:]))([^\n]{0,2000})', re.I | re.M)
+_AU_CALLS = re.compile(r'\b(regwrite|filecopy|filewrite|inetget)\s{0,3}(?=\()', re.I)
+# files written or fetched: only where they go counts, and only the start-up folder {call: which argument is the place}
+_PY_WRITES = re.compile(r'\b(?:(open)|(?:urllib\.request\.)?(urlretrieve))\s{0,3}(?=\()', re.I)
+_JS_WRITES = re.compile(r'\.(copyfile|writefile|appendfile|rename|createwritestream)(?:sync)?\s{0,3}(?=\()', re.I)
+_LUA_WRITES = re.compile(r'\bio\.open\s{0,3}(?=\()', re.I)
+_IN_START_UP = re.compile(r'start menu\\programs\\startup\\', re.I)
+_AHK_CALLS = re.compile(r'^[ \t{}]{0,40}(?:\w{1,40}[ \t]{0,5}:=[ \t]{0,5})?(regwrite|filecopy|fileappend|urldownloadtofile|download)\b[ \t]{0,5}(,|(?=\()|(?=[^\s=:]))([^\n]{0,2000})', re.I | re.M)
 _REMOVABLE = re.compile(r'''\bdrive_removable\b|\bgetdrivetype\w?\([^\n]{0,80}==\s{0,3}2\b|\bdriveget(?:drive|list)?\b[^\n]{0,40}\bremovable\b|["']removable["']''', re.I)
 
 
@@ -98,6 +104,10 @@ class _Reader:
                 out.append(t)
             elif m['env']:
                 out.append('%' + m['env'] + '%')
+            elif m['jsenv']:
+                out.append('%' + m['jsenv'] + '%')
+            elif m['place']:
+                out.append('%temp%' if 'tmp' in m['place'].lower() else '%userprofile%')
             elif m['self']:
                 out.append('%~f0')
             elif m['macro']:
@@ -144,6 +154,32 @@ def _python(text, say):
         a = _call(text, m.end(), True)
         if len(a) >= 2:
             yield m.start(), f'copy "{say.say(a[0])}" "{say.say(a[1])}"'
+    for m in itertools.islice(_PY_WRITES.finditer(text), MOST):
+        a = _call(text, m.end(), True)
+        if len(a) >= 2 and (m[2] or re.match(r'''(?:mode\s{0,3}=\s{0,3})?["'][wax]''', a[1])):
+            yield from _written(m, say.say(a[1 if m[2] else 0]))
+
+
+def _written(m, place):
+    """A file that is written: worth a line only in the folder whose programs Windows starts."""
+    place = place.replace('/', '\\')
+    if _IN_START_UP.search(place):
+        yield m.start(), f'copy "%x" "{place}"'
+
+
+def _javascript(text, say):
+    for m in itertools.islice(_JS_WRITES.finditer(text), MOST):
+        a = _call(text, m.end(), True)
+        two = m[1].lower() in ('copyfile', 'rename')
+        if len(a) > two:
+            yield from _written(m, say.say(a[1 if two else 0]))
+
+
+def _lua(text, say):
+    for m in itertools.islice(_LUA_WRITES.finditer(text), MOST):
+        a = _call(text, m.end(), True)
+        if len(a) >= 2 and re.match(r'''["'][wa]''', a[1]):
+            yield from _written(m, say.say(a[0]))
 
 
 def _autoit(text, say):
@@ -153,6 +189,8 @@ def _autoit(text, say):
             yield m.start(), _reg(_key(say.say(a[0])), say.say(a[1]), say.say(a[3]))
         elif m[1].lower() == 'filecopy' and len(a) >= 2:
             yield m.start(), f'copy "{say.say(a[0])}" "{say.say(a[1])}"'
+        elif m[1].lower() in ('filewrite', 'inetget') and len(a) >= 2:
+            yield from _written(m, say.say(a[m[1].lower() == 'inetget']))
 
 
 def _autohotkey(text, say):
@@ -164,6 +202,9 @@ def _autohotkey(text, say):
         if m[1].lower() == 'filecopy':
             if len(a) >= 2:
                 yield m.start(), f'copy "{read(a[0])}" "{read(a[1])}"'
+        elif m[1].lower() != 'regwrite':                            # text or address, place
+            if len(a) >= 2:
+                yield from _written(m, read(a[1]))
         elif old:                                                   # type, root key with or without the rest of it, name, value
             a = a[1:]
             if len(a) >= 3 and '\\' not in a[0]:
@@ -179,8 +220,8 @@ def commands(ext, text):
     text = text[:4_000_000]
     if not _QUICK.search(text):
         return []
-    say = _Reader(text, ext in ('py', 'pyw'))
-    calls = _python(text, say) if ext in ('py', 'pyw') else _autoit(text, say) if ext == 'au3' else _autohotkey(text, say)
+    say = _Reader(text, ext not in ('au3', 'ahk'))
+    calls = {'py': _python, 'pyw': _python, 'au3': _autoit, 'ahk': _autohotkey, 'lua': _lua}.get(ext, _javascript)(text, say)
     usb, out = [m.start() for m in itertools.islice(_REMOVABLE.finditer(text), MOST)], []
     for at, line in sorted(calls):
         line = line.replace('\n', ' ')

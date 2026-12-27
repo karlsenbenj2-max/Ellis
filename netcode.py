@@ -506,15 +506,23 @@ class Program:
             self.line(f'copy "{_say(x)}" "{_say(y)}"')
         elif kind == 'file' and what in ('writeallbytes', 'writealltext') and args:
             self.show('file.' + what, args[:1] if what == 'writeallbytes' else args[:2])
+            self.written(first)
         elif kind == 'fileinfo' and new and args:
             return first
         elif kind == 'driveinfo' and what in ('get_name', 'tostring', 'get_rootdirectory'):
             return '%d:\\'
         if name in _SELF:
             return ITSELF
+        if kind == 'webclient' and what.startswith('downloadfile') and len(args) > 2:
+            self.written(args[2])
         if name in SHOWN:
             self.show(name.replace('..ctor', ''), args if new or len(args) < 2 or what in ('load_bytes', 'getprocessesbyname', 'create', 'unprotect', 'copy', 'settext', 'gettext', 'setattributes') else a)
         return Start() if new and kind == 'process' else UNKNOWN
+
+    def written(self, place):
+        """A file that is written: worth a line only in the folder whose programs Windows starts."""
+        if START_UP.lower() in _say(place).lower():
+            self.line(f'copy "%x" "{_say(place)}"')
 
     def go(self, i, given, deep):
         """Goes through method i, with what it was given. Returns what it gives back."""

@@ -1758,7 +1758,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-27.6'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.1'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -3198,7 +3198,10 @@ SCRIPT_RULES = [
         Near(r'\biex\b|invoke-expression', L, _DL),
         Near(_DL, L, r'\|\s{0,20}(iex|invoke-expression)\b'),
         Near(_DL, (300, 'any'), r'\biex\b|invoke-expression'),        # kept in a variable, run a line or two later
-        Near(_CURL + '|' + _WGET, L, r'https?:', L, r'\|\s{0,20}(iex|sh|bash|cmd|powershell|pwsh|python)\b'),
+        # (Python, node and the like run what comes in only when they are given nothing else to run. "curl ... | python -c ..." and
+        # "| python -m json.tool" read the answer of a web service: every coding assistant does that all day)
+        Near(_CURL + '|' + _WGET, L, r'https?:', L, r'\|\s{0,20}(?:sudo\s{1,5})?(?:(?:iex|sh|bash|cmd|powershell|pwsh)\b|(?:python[\d.]{0,5}|py|node|perl|ruby|php)(?:\.exe)?'
+             r'(?:\s{1,5}-(?:x\s?utf8|[a-z]|\d(?:\.\d{1,2})?)(?<!-[cmepr])(?=[\s"\'`;&|)]|$)){0,5}\s{0,5}(?:-(?=[\s"\'`;&|)]|$)|(?=["\'`;&|)\n]|$)))'),
         # what is downloaded is a program or script, and something is run afterwards
         Near(_DL_ANY, L, _PROG_EXT, A, _STARTS),
         Near(_DL_ANY, A, _PROG_URL, A, _STARTS),
@@ -3316,10 +3319,12 @@ _WSH_NAME = _PROG_NAME.replace('exe|scr|msi|bat|cmd', 'vbs|vbe|jse|wsf|hta')
 _MAKERS_OWN = re.compile(r'(?:https://)?(?:dl\.google\.com/|go\.microsoft\.com/fwlink/|aka\.ms/|download\.microsoft\.com/|'
                          r'download\.visualstudio\.microsoft\.com/|builds\.dotnet\.microsoft\.com/|dot\.net/v1/|'
                          r'msedge\.sf\.dl\.delivery\.mp\.microsoft\.com/|www\.python\.org/ftp/|nodejs\.org/dist/|'
-                         r'get\.scoop\.sh(?![\w.-])|(?:community\.)?chocolatey\.org/install\.ps1(?![\w.-])|claude\.ai/install\.ps1(?![\w.-]))')
+                         r'get\.scoop\.sh(?![\w.-])|(?:community\.)?chocolatey\.org/install\.ps1(?![\w.-])|sh\.rustup\.rs(?![\w.-])|'
+                         r'win\.rustup\.rs/|static\.rust-lang\.org/rustup/|bun\.sh/install(?:\.ps1)?(?![\w.-])|'
+                         r'(?:claude\.ai|astral\.sh/uv|deno\.land|get\.pnpm\.io|ollama\.com)/install\.(?:ps1|sh)(?![\w.-]))')
 # the words that only make the object the download is called on
 _DL_OBJECT = re.compile(r'(?:\(\s{0,5}|\b)new-object\s{1,5}(?:system\.)?net\.webclient\s{0,5}\)?')
-_DL_FROM = re.compile(r'\s{0,5}(?:\(\s{0,5}|(?:-(?:usebasicparsing|uri|useb)\s{1,5}){0,3})["\']{0,2}(\$\w{1,40}\b|[^\s"\'),;|]{4,400})')
+_DL_FROM = re.compile(r'\s{0,5}(?:\(\s{0,5}|(?:-(?:usebasicparsing|uri|useb|[fslg]{1,5})\s{1,5}){0,3})["\']{0,2}(\$\w{1,40}\b|[^\s"\'),;|]{4,400})')
 
 
 def makers_own_download(t):
