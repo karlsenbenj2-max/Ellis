@@ -85,7 +85,10 @@ public static class Fmt
         ["pe"] = "Windows program", ["ole"] = "Office document (old format)", ["zip"] = "ZIP archive", ["rar"] = "RAR archive", ["7z"] = "7-Zip archive",
         ["gz"] = "Gzip archive", ["bz2"] = "Bzip2 archive", ["xz"] = "XZ archive", ["tar"] = "TAR archive", ["cab"] = "Cabinet archive",
         ["lnk"] = "Shortcut", ["script"] = "Script", ["pdf"] = "PDF document", ["web"] = "Web page", ["iso"] = "Disk image", ["disk"] = "Disk image",
-        ["chm"] = "Compiled help file", ["onenote"] = "OneNote file", ["class"] = "Java class", ["asar"] = "Electron app code", ["other"] = "Other file", ["empty"] = "Empty file", ["cloud"] = "Cloud placeholder (not downloaded)",
+        ["chm"] = "Compiled help file", ["onenote"] = "OneNote file", ["class"] = "Java class", ["asar"] = "Electron app code",
+        ["urlfile"] = "Internet shortcut", ["rtf"] = "RTF document", ["eml"] = "E-mail", ["mso"] = "Packed Office macros", ["wim"] = "Windows image", ["rawdisk"] = "Disk image",
+        ["zst"] = "Zstandard archive", ["lzma"] = "LZMA archive", ["cpio"] = "CPIO archive", ["lha"] = "LHA archive",
+        ["other"] = "Other file", ["empty"] = "Empty file", ["cloud"] = "Cloud placeholder (not downloaded)",
     };
     public static string KindLabel(string? k) => k != null && Kind.TryGetValue(k, out var v) ? v : (string.IsNullOrEmpty(k) ? "Unknown" : k);
 

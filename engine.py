@@ -80,7 +80,8 @@ SCRIPT = set('ps1 psm1 psd1 bat cmd vbs vbe js jse mjs wsf wsh hta py pyw reg ja
 # brings along. Read like any script, but not "dangerous" types: game, mod and tool folders are full of them.
 SCRIPT_MORE = set('cjs lua au3 ahk'.split())
 # Text files that hold commands for another program: scheduled tasks, builds, style sheets, packages and editors
-HANDS_OVER = set('xml csproj vbproj fsproj vcxproj proj targets props xsl xslt ps1xml msc json code-workspace'.split())
+HANDS_OVER = set('xml csproj vbproj fsproj vcxproj proj targets props xsl xslt ps1xml msc json code-workspace '
+                 'ts mts cts php rb pl gradle groovy sh bash'.split())
 # The same kinds of script in compiled form, which Ellis cannot read (see unread_code)
 SCRIPT_COMPILED = set('a3x pyc jsc'.split())
 # Text files that open in a Windows tool and can make it run or fetch something. They are read by their own small
@@ -88,11 +89,12 @@ SCRIPT_COMPILED = set('a3x pyc jsc'.split())
 LAUNCHER = set('msc rdp iqy slk application appref-ms jnlp theme diagcab'.split())
 SHORTCUT = set('lnk url website'.split())
 ARCHIVE = set('zip gz tgz bz2 tbz tbz2 xz txz tar 7z rar cab iso img ima vfd vhd vhdx one onepkg eml msg ics asar '
-              'zst tzst lzma tlz cpio lzh lha'.split())
+              'zst tzst lzma tlz cpio lzh lha pyz pyzw wim'.split())
 RAW_DISK_EXT = set('img ima vfd flp dd raw dsk bin'.split())       # names disk-copying tools give a bare disk
 WEB = set('html htm shtml xhtml svg mht mhtml'.split())
 OFFICE = set('doc docm docx dot dotm dotx xls xlsm xlsx xlsb xlt xltm xltx xlam ppt pptm pptx potm potx ppsm ppsx ppam '
-             'rtf'.split())
+             'rtf wbk wiz xla xlw pps pot ppa sldm sldx pub mpp mpt vsd vss vst vsdm vsdx vssm vstm '
+             'odt ods odp odg odb ott ots otp otg fodt fods fodp fodg'.split())
 DANGEROUS = EXEC | SCRIPT | SHORTCUT
 INTERESTING_EXT = DANGEROUS | ARCHIVE | WEB | OFFICE | LAUNCHER | SCRIPT_MORE | {'pdf', 'a3x'}
 LOOKS_HARMLESS = set('pdf doc docx xls xlsx ppt pptx txt rtf jpg jpeg png gif bmp webp mp3 mp4 mov avi mkv wav csv'.split())
@@ -1343,7 +1345,7 @@ ZIP_EXT = set('zip jar docx docm dotx dotm xlsx xlsm xlsb xltx xltm pptx pptm pp
 
 
 ISO_MARKS = b'CD001', b'BEA01'                             # at 0x8001 in a disc image
-UNREADABLE_EXT = set('7z rar cab gz tgz bz2 xz txz tar iso vhd vhdx'.split())    # a name that promises an archive
+UNREADABLE_EXT = set('7z rar cab gz tgz bz2 xz txz tar iso vhd vhdx wim'.split())    # a name that promises an archive
 
 
 def zip_end_record(data, strict=False):
@@ -1414,6 +1416,10 @@ def sniff(data, name=''):
         return 'lnk'
     if h[:4] == b'ITSF':
         return 'chm'
+    if h[:10] == b'ActiveMime':
+        return 'mso'
+    if h[:8] == b'MSWIM\0\0\0':
+        return 'wim'
     if h[:16] == b'\xe4\x52\x5c\x7b\x8c\xd8\xa7\x4d\xae\xb1\x53\x78\xd0\x29\x96\xd3':
         return 'onenote'
     if h[:8] in (b'conectix', b'vhdxfile'):
@@ -1752,7 +1758,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-27.2'          # bump whenever detection rules change
+RULES_REV = '2026-12-27.3'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2224,13 +2230,13 @@ def motw_checks(r, path):
         r['details']['downloaded from'] = host or '(source not recorded)'
         if ref:
             r['details']['download page'] = ref
-        exec_like = r['kind'] in ('pe', 'script', 'lnk', 'urlfile', 'zip', '7z', 'rar', 'iso', 'disk', 'rawdisk', 'ole', 'cab',
+        exec_like = r['kind'] in ('pe', 'script', 'lnk', 'urlfile', 'zip', '7z', 'rar', 'iso', 'disk', 'rawdisk', 'wim', 'ole', 'cab',
                                   'onenote', 'chm', 'web') or ext_of(path) in DANGEROUS
         seen = set()
         for u, w in ((host, 'downloaded from'), (ref, 'download started on')):
             if u and not u.startswith(('about:', 'blob:about')):
                 judge_url(r, u, w, exec_like, seen)
-        if r['kind'] in ('iso', 'disk', 'rawdisk') or ext_of(path) in ('iso', 'img', 'vhd', 'vhdx'):
+        if r['kind'] in ('iso', 'disk', 'rawdisk', 'wim') or ext_of(path) in ('iso', 'img', 'vhd', 'vhdx', 'wim'):
             add(r, 15, 'disk image from the internet - often used to dodge Windows "downloaded file" warnings')
 
 
@@ -3979,6 +3985,20 @@ def handed_commands(r, data, name, ctx=None):
         add(r, pts, why)
 
 
+def python_inside(data, ext):
+    """The Python code in a file that is no .py: the lines of a .pth file that Python runs by itself every time it starts,
+    and the cells of a notebook."""
+    if ext == 'pth':
+        text = bytes(data).decode('utf-8', 'replace')
+        return '\n'.join(x for x in text.splitlines() if x.startswith(('import ', 'import\t')))
+    try:
+        book = json.loads(bytes(data).decode('utf-8', 'replace'))
+        cells = [c['source'] for c in book['cells'] if c.get('cell_type') == 'code']
+        return '\n'.join(''.join(c) if isinstance(c, list) else str(c) for c in cells)
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return ''
+
+
 def analyze_script(r, data, name, ctx=None):
     """Rates a script. Returns the texts that were hidden in it."""
     full = get_text(data, 32 * MB)
@@ -5181,12 +5201,125 @@ def dde_check(r, found, ctx=None):
             break
 
 
+def xlsb_links(b):
+    """(program, what it is asked for) of the DDE links in the binary form of an Excel link (.xlsb)."""
+    def text(i):
+        n = struct.unpack_from('<I', b, i)[0]
+        if n > 32767 or i + 4 + 2 * n > len(b):
+            raise ValueError
+        return b[i + 4:i + 4 + 2 * n].decode('utf-16-le', 'replace'), i + 4 + 2 * n
+    i, found = 0, []
+    for _ in range(200_000):
+        if i + 2 > len(b) or len(found) >= DDE_LINKS:
+            break
+        i += 1 + (b[i] >> 7)                            # the kind of record: one byte or two
+        size = 0
+        for k in range(4):                              # its size: up to four bytes of 7 bits
+            if i >= len(b):
+                return found
+            size |= (b[i] & 127) << 7 * k
+            i += 1
+            if b[i - 1] < 128:
+                break
+        if size >= 10 and b[i:i + 2] == b'\1\0':        # a link of kind 1, which is DDE
+            try:
+                service, at = text(i + 2)
+                found.append((service, text(at)[0]))
+            except (ValueError, struct.error):
+                pass
+        i += size
+    return found
+
+
+def active_mime(b):
+    """The macros in an ActiveMime block, in which Office packs them for a document saved as a web page or as XML: a short
+    head, then the same container as in a .doc, compressed. b'' when they cannot be read."""
+    for m in itertools.islice(re.finditer(rb'\x78[\x01\x5e\x9c\xda]', b[:4 * KB]), 100):
+        try:
+            if zlib.decompressobj().decompress(b[m.start():m.start() + 4 * KB], 4) == b'\xd0\xcf\x11\xe0':
+                return zlib.decompressobj().decompress(b[m.start():], 32 * MB)
+        except zlib.error:
+            continue
+    return b''
+
+
+# The start of an ActiveMime block, and of the container of macros itself, both as base64
+_MSO_TEXT = re.compile(rb'QWN0aXZlTWltZ[A-Za-z0-9+/=\s]{40,}')
+_MSO_XML = re.compile(rb'(?:QWN0aXZlTWltZ|0M8R4KGxGuE)[A-Za-z0-9+/=\s]{40,}')
+
+
+def packed_macros(r, data, ctx):
+    """The macros of a Word document that was saved as a web page (.mht) or as XML."""
+    import base64
+    b = bytes(data[:32 * MB])
+    xml = b'schemas.microsoft.com/office' in b
+    for m in itertools.islice((_MSO_XML if xml else _MSO_TEXT).finditer(b), 20):
+        raw = re.sub(rb'[^A-Za-z0-9+/]', b'', m[0])
+        try:
+            blob = base64.b64decode(raw[:len(raw) // 4 * 4])
+        except ValueError:
+            continue
+        if blob[:10] == b'ActiveMime':
+            analyze_mso(r, blob, ctx)
+        elif blob[:4] == b'\xd0\xcf\x11\xe0':
+            analyze_ole(r, blob, 'a.doc', ctx)
+
+
+def analyze_mso(r, b, ctx):
+    macros = active_mime(bytes(b[:32 * MB]))
+    if macros:
+        analyze_ole(r, macros, 'a.doc', ctx)
+    else:
+        incomplete(r, 'the packed macros of this document could not be read')
+
+
+_ODF_MODULE = re.compile(r'<script:module\b[^<>]{0,2000}>([^<]{1,4000000})<|<ooo:source-code\b[^<>]{0,300}>([^<]{1,4000000})<', re.I)
+_ODF_EVENT = re.compile(r'<[\w.-]{0,40}:?event-listener\b([^<>]{0,4000})>', re.I)
+_ODF_START = re.compile(r'event-name\s{0,5}=\s{0,5}["\'](?:dom:(?:load|unload|focus)|office:(?:load-finished|view-created|start-app|print|layout-finished))["\']', re.I)
+
+
+def odf_macros(r, texts, ctx):
+    """The macros of a LibreOffice or OpenOffice document. texts: its parts, or the whole file when it is one text."""
+    import html
+    code = '\n'.join(html.unescape(m[1] or m[2]) for t in texts for m in _ODF_MODULE.finditer(t))
+    if not code.strip():
+        return
+    add(r, 18, 'LibreOffice document with macros')
+    src = code.lower()
+    analyze_script_text(r, src, 'macro: ', ctx)
+    strong_signs(r, src, ctx)
+    hidden_code(r, code, 'vbs', ctx)
+    act = [w for w, rx in _MACRO_ACTS if rx.search(src.encode('utf-8', 'replace'))]
+    if act and any('vnd.sun.star.script:' in m[1].lower() and _ODF_START.search(m[1]) for t in texts for m in _ODF_EVENT.finditer(t)):
+        add(r, 30, f'macro runs by itself when opened and can launch programs or download ({", ".join(act[:3])})')
+
+
+def odf_parts(r, zf, infos, ctx):
+    texts = []
+    for zi in infos:
+        name = zi.filename.lower().replace('\\', '/')
+        if name not in ('content.xml', 'styles.xml') and not (name.startswith('basic/') and name.endswith('.xml')):
+            continue
+        if ctx_expired(ctx) or len(texts) >= 500:
+            incomplete(r, 'not every part of this document was read (time limit)')
+            break
+        try:
+            with zf.open(zi) as fh:
+                raw = fh.read(16 * MB)
+        except Exception:
+            continue                                    # (said when the files inside are opened)
+        ctx['budget'] -= len(raw)
+        texts.append(raw.decode('utf-8', 'replace'))
+    odf_macros(r, texts, ctx)
+
+
 def office_dde(r, zf, infos, ctx):
-    """The DDE fields of a .docx and the DDE links of an .xlsx."""
+    """The DDE fields of a .docx and the DDE links of an .xlsx or .xlsb."""
     import html
     for zi in infos:
         name = zi.filename.lower().replace('\\', '/')
-        if not name.endswith('.xml') or not (name.startswith('word/') and name.count('/') == 1 or 'externallinks/' in name):
+        binary = name.endswith('.bin') and 'externallinks/' in name
+        if not binary and (not name.endswith('.xml') or not (name.startswith('word/') and name.count('/') == 1 or 'externallinks/' in name)):
             continue
         if ctx_expired(ctx):
             incomplete(r, 'not every part of this document was read (time limit)')
@@ -5197,6 +5330,9 @@ def office_dde(r, zf, infos, ctx):
         except Exception:
             continue                                    # (said when the files inside are opened)
         ctx['budget'] -= len(raw)
+        if binary:
+            dde_check(r, xlsb_links(raw), ctx)
+            continue
         t = raw.decode('utf-16' if raw[:2] in (b'\xff\xfe', b'\xfe\xff') else 'utf-8', 'replace')
         if name.startswith('word/'):
             fields = []
@@ -5412,6 +5548,8 @@ def analyze_zip(r, src, name, ctx, depth):
                     add(r, 30, 'Office document loads a remote template/object from the internet when opened')
                     break
         office_dde(r, zf, infos, ctx)
+    if any(x.startswith('basic/') for x in names_low) and 'content.xml' in names_low:
+        odf_parts(r, zf, infos, ctx)
     if ext == 'jar' or any(x.endswith('.class') for x in names_low[:400]) or 'meta-inf/mods.toml' in names_low \
             or 'fabric.mod.json' in names_low:
         r['details']['type'] = 'Java archive / Minecraft mod'
@@ -7285,6 +7423,25 @@ def analyze_disk(r, data, ctx, depth, truncated=False, raw=False):
     image_files(r, entries, lambda e: e[1](64 * MB), ctx, depth, peek=lambda e: e[1](20))
 
 
+def analyze_wim(r, data, ctx, depth, truncated=False):
+    """A Windows image (.wim): 7-Zip opens one like an archive, and mails have carried programs in them."""
+    import wimfile
+    if depth > MAX_NEST:
+        bomb(r, f'archives nested more than {MAX_NEST} levels deep')
+        return
+    try:
+        files, notes = wimfile.files_in(data, lambda: ctx_expired(ctx))
+    except Exception:
+        incomplete(r, 'this Windows image could not be opened, so its contents were not checked')
+        return
+    for text in notes:
+        incomplete(r, text)
+    if truncated:
+        incomplete(r, f'only the first {human(len(data))} of this Windows image was read')
+    entries = [(nm, rd, size, hid and ext_of(nm) in DANGEROUS) for nm, size, hid, rd in files]
+    image_files(r, entries, lambda e: e[1](64 * MB), ctx, depth, peek=lambda e: e[1](20))
+
+
 RTF_READ = 32 * MB
 _RTF_TOKEN = re.compile(rb'([0-9a-fA-F]+)|\\bin(-?\d+) ?|\\[a-zA-Z]+(?:-?\d+)? ?|\\\'[0-9a-fA-F]{2}|\\.|[{}]|\\|[^0-9a-fA-F\\{}]+', re.S)
 
@@ -8248,6 +8405,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         analyze_disk(r, data, ctx, depth, truncated)
     elif kind == 'rawdisk':
         analyze_disk(r, data, ctx, depth, truncated, raw=True)
+    elif kind == 'wim':
+        analyze_wim(r, data, ctx, depth, truncated)
     elif kind == 'rtf':
         analyze_rtf(r, data, ctx, depth)
     elif kind == 'eml':
@@ -8266,6 +8425,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         onenote_files(r, data, ctx, depth)
     elif kind == 'chm':
         analyze_chm(r, data)
+    elif kind == 'mso':
+        analyze_mso(r, data, ctx)
     elif kind == 'web':
         analyze_web(r, data, name, ctx, depth)
         if ext == 'hta':                                # (runs as a program; what a page in a browser builds: webcode.py)
@@ -8286,8 +8447,15 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     if kind == 'other' and ext not in DRESSED_EXT:
         written_as_text(r, data, name, ctx, depth)
         script_as_text(r, data, name, ctx, depth)
+    if kind in ('web', 'other') and ext in OFFICE | {'mht', 'mhtml', 'xml'}:
+        packed_macros(r, data, ctx)
+        if ext[:3] == 'fod' or ext == 'xml' and b'opendocument' in bytes(data[:4 * KB]):
+            odf_macros(r, [get_text(data, 16 * MB, True)], ctx)
     if ext in ('csv', 'tsv') and kind == 'other':
         dde_check(r, _DDE_CELL.findall(get_text(data, 8 * MB)), ctx)
+    if ext in ('pth', 'ipynb') and kind == 'other' and size < 32 * MB and not truncated and (code := python_inside(data, ext)):
+        code = code.encode('utf-8', 'replace')
+        carried_files(r, code, name + '.py', analyze_script(r, code, name + '.py', ctx), ctx, depth)
     if ext == 'ics' and kind == 'other':
         analyze_ics(r, data, ctx, depth)
     if ext in LAUNCHER and kind not in ('pe', 'zip'):
@@ -8347,10 +8515,10 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
             bomb(r, f'archives nested more than {MAX_NEST} levels deep')
         else:
             analyze_iso(r, data, ctx, depth, truncated)
-    elif ext in UNREADABLE_EXT and kind not in ('pe', '7z', 'rar', 'cab', 'disk', 'rawdisk', 'asar') and not (
+    elif ext in UNREADABLE_EXT and kind not in ('pe', '7z', 'rar', 'cab', 'disk', 'rawdisk', 'asar', 'wim') and not (
             ext in ('vhd', 'vhdx') and diskimage.is_image(data)):       # (that one was opened just above)
         # Unpackers look for their mark past a few bytes in front, as in a self-extracting program.
-        subs, what = [], 'disk image' if ext in ('iso', 'vhd', 'vhdx') else 'archive'
+        subs, what = [], 'disk image' if ext in ('iso', 'vhd', 'vhdx', 'wim') else 'archive'
         unread = kind not in ARCHIVE_KINDS and (ext != 'tar' or bytes(data[:1 * MB]).strip(b'\0'))    # (only zeros: an empty tar)
         for k, rx in ARCHIVE_STARTS if ext in ('7z', 'rar', 'cab') and not truncated else ():
             m = rx.search(bytes(data[:8 * MB]))

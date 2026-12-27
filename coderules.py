@@ -508,8 +508,9 @@ _LITERAL = '|'.join([q * 3 + '[^%s]{0,20000}+(?:%s(?!%s%s)[^%s]{0,20000}+){0,200
                     [q + r'[^%s\\%s]{0,20000}+(?:\\[\s\S][^%s\\%s]{0,20000}+){0,2000}' % (q, end, q, end) + q for q, end in (('"', r'\n'), ("'", r'\n'), ('`', ''))] +
                     [r'\[\[[^\]]{0,20000}+(?:\](?!\])[^\]]{0,20000}+){0,200}\]\]'])
 _LITERALS = re.compile(r'(?:[\s\[({,+&.]{0,20}(?:[\w@.$%]{1,40}\s{0,5}[+&,.]{1,2}\s{0,5})?[rbfu]{0,2}(' + _LITERAL + '))', re.I)
-_STARTER = re.compile(r'\b(?:os\.(?:system|popen|execute|startfile|spawn\w{1,3}|exec\w{1,3})|io\.popen|subprocess\.\w{3,20}|popen|check_(?:call|output)|exec|execsync|execfile|'
+_STARTER = re.compile(r'\b(?:shell_exec|passthru|proc_open|system|os\.(?:system|popen|execute|startfile|spawn\w{1,3}|exec\w{1,3})|io\.popen|subprocess\.\w{3,20}|popen|check_(?:call|output)|exec|execsync|execfile|'
                    r'execfilesync|execasync|execpromise|execa|spawn|spawnsync|create_subprocess_\w{4,5}|winexec|createprocess\w?|run_?(?:cmd|command|powershell|ps|shell)|run|runas|runwait|runaswait|shellexecute(?:wait|a|w|ex)?)\s{0,5}(?=\()', re.I)
+_BARE_STARTER = re.compile(r'\b(?:commandline|system|exec|spawn)[ \t]{1,10}(?=["\'\[])', re.I)
 _CALL_NAME = re.compile(r'\(\s{0,5}\[?\s{0,5}([a-z_$][\w$]{0,40})\s{0,5}[,)\]]', re.I)
 _SET_TO = re.compile(r'(?<![\w$.])([a-z_$][\w$]{0,40})\s{0,5}:?=\s{0,5}(?=[\["\'`(]|[rbfu]{1,2}["\'])', re.I)
 _AHK_RUN = re.compile(r'^[ \t]*(?:run|runwait)[ \t]*,?[ \t]*(?!\()([^\n]{4,8000})', re.I | re.M)
@@ -523,7 +524,9 @@ _JSON_SCRIPTS = re.compile(r'"scripts"\s{0,20}:\s{0,20}\{((?:[^{}"]|"(?:\\.|[^"\
 _JSON_COMMAND = re.compile(r'"(?:command|\w{0,20}command|program|runtimeexecutable)"\s{0,20}:\s{0,20}' + _JSON_TEXT + r'(?:\s{0,20},\s{0,20}"(?:args|runtimeargs)"\s{0,20}:\s{0,20}\[((?:[^\[\]"]|"(?:\\.|[^"\\\n])*+"){0,2000})\])?', re.I)
 _JSON_FILES = ('package.json', 'tasks.json', 'launch.json', 'settings.json', 'settings.local.json', 'mcp.json', '.mcp.json', 'hooks.json', 'devcontainer.json')
 _CODE = re.compile(r'<(code|\w{1,20}:script)\b[^<>]{0,300}>', re.I)
-LANGUAGES = {'py', 'pyw', 'js', 'mjs', 'cjs', 'lua', 'au3', 'ahk'}
+LANGUAGES = {'py', 'pyw', 'js', 'mjs', 'cjs', 'lua', 'au3', 'ahk', 'ts', 'mts', 'cts', 'php', 'rb', 'pl', 'gradle', 'groovy'}
+# a line of a Linux script that starts one of Windows' own tools (Git, WSL and build machines run these on Windows)
+_SHELL_LINE = re.compile(r'^[^\n#]{0,200}?\b(?:powershell|pwsh|cmd|mshta|rundll32|regsvr32|certutil|bitsadmin|schtasks|reg|wmic|msiexec)(?:\.exe)?[ \t][^\n]{4,20000}', re.I | re.M)
 MARKUP = {'xml', 'csproj', 'vbproj', 'fsproj', 'vcxproj', 'proj', 'targets', 'props', 'xsl', 'xslt', 'ps1xml', 'msc'}
 # Code in a build file or a style sheet that Windows' own tools compile and run
 CODE_RULES = [
@@ -621,6 +624,8 @@ def handed(name, text, most=200):
     ext, out = E.ext_of(name), []
     if ext in LANGUAGES:
         names = set()
+        if ext in ('gradle', 'groovy', 'rb', 'pl'):             # (these need no brackets round what is run)
+            out += [_said_at(text, m.end()) for m in itertools.islice(_BARE_STARTER.finditer(text), 1000)]
         for m in itertools.islice(_STARTER.finditer(text), 5000):
             if x := _said_at(text, m.end()):
                 out.append(x)
@@ -631,6 +636,8 @@ def handed(name, text, most=200):
                 out.append(_said_at(text, m.end()))
         if ext == 'ahk':
             out += [m[1] for m in _AHK_RUN.finditer(text)]
+    elif ext in ('sh', 'bash'):
+        out = [m[0].strip() for m in itertools.islice(_SHELL_LINE.finditer(text), 1000)]
     elif ext in MARKUP:
         plain = _CDATA.sub('', text)
         found = [' '.join(x or '' for x in m.groups()) for m in _TASK.finditer(plain)]

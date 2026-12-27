@@ -4,6 +4,24 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-27.3
+
+**Kinds of files that were left out of a folder scan.** `.xla`, `.xlw`, `.pps`, `.pot`, `.ppa`, `.wbk`, `.wiz`, `.sldm`, `.pub`, `.mpp`, Visio files, LibreOffice documents, `.pyz` and `.wim` are now looked at. The points for macros are the same as in a `.doc`. Access databases are still left out, because Ellis cannot read the macros in them.
+
+**Macros in LibreOffice and OpenOffice documents (18 points, as for any macros).** The code is rated like that of an Office macro. 30 points more when the document starts a macro by itself and the macros can start programs or download.
+
+**Macros of a Word document saved as a web page or as XML.** They are in a packed block (`ActiveMime`) of `.mht` and `.xml` files, also when these are called `.doc`. Rated like the macros of a `.doc`. When the block cannot be unpacked, Ellis says so.
+
+**DDE links in `.xlsb` files (45 points),** as in `.xlsx` and `.xls` files.
+
+**Windows images (`.wim`).** Every file in one is rated like a file in a disk image. Files that are stored as they are, or packed with XPRESS, are read and compared with their SHA-1 in the image. LZX and LZMS are reported as not checked.
+
+**Python code outside `.py` files.** The lines of a `.pth` file that begin with `import`, which Python runs every time it starts, and the code cells of a notebook are rated like a Python script.
+
+**Commands that other languages hand to Windows.** What TypeScript, PHP, Ruby, Perl and Gradle files start, and lines of a shell script that start one of Windows' own tools, are rated with the rules for commands. Only the command counts, not the rest of the code.
+
+On a real PC: 1,678 files of these kinds, none with 15 points or more. In 11,286 scripts the changed search for commands raised no rating.
+
 ## 2026-12-27.2
 
 **Files inside mails, notebooks, calendar entries and PDFs.** What such a file carries is now rated by itself, and counts like a file in an archive (90% of its points):

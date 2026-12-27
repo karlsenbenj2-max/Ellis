@@ -2,6 +2,13 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **More kinds of Office files are looked at in a scan.** Excel add-ins (`.xla`), PowerPoint shows and templates (`.pps`, `.pot`, `.ppa`), Publisher, Visio and Project files, and LibreOffice documents were left out of the scan of a folder, although Ellis could already read the macros in most of them.
+- **Macros in more places.** Ellis now reads the macros of LibreOffice and OpenOffice documents, and those of Word documents that were saved as a web page (`.mht`) or as XML. Links in `.xlsb` files that start a program are recognised too.
+- **Windows images (`.wim`) are opened and checked.** Those packed with LZX or LZMS cannot be read; Ellis then says that they were not checked.
+- **Code that Python runs by itself is read:** the `import` lines of `.pth` files, notebooks (`.ipynb`) and Python apps (`.pyz`). In archives and in a full scan, Ellis also looks at the commands that TypeScript, PHP, Ruby, Perl, Gradle and shell scripts hand to Windows.
+
 ## 1.8.6
 
 - **Files inside mails, notebooks and PDFs are now opened and checked.** Until now Ellis did not look at the attachments of a mail saved by Outlook (`.msg`), at the files on a OneNote page (only their names), at those attached to a PDF (only the names of programs and scripts) or in a calendar entry (`.ics`). They are now rated like any other file, also when the mail is inside an archive or attached to another mail.
