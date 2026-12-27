@@ -757,17 +757,20 @@ NET_LOADS = r'\b(?:assembly|appdomain)\.load_by~~tes\('
 NET_INTO = r'\b(?:write~~processmemory|(?:nt|zw)write~~virtualmemory)\b'
 NET_FETCH = r'\bwebclient\.download~~data\w{0,12}\(|\bhttpclient\.getbytearray~~async\('
 WATCHERS = r'"(?:task~~mgr|process~~hacker|proc~~exp(?:64)?|proc~~mon(?:64)?|wire~~shark|sys~~informer|system~~informer|dn~~spy|x64~~dbg|olly~~dbg|fiddler|reg~~edit|tcp~~view|auto~~runs)(?:\.exe)?"'
+# Bytes that are put into memory. Not those that are read from it (the place to begin comes third there), and not a command of a few
+# bytes that stands in the program: that is how programs ask the processor for its clock and its kind.
+NET_PUTS = r'\bmarshal\.co~~py\((?!"%unknown", "%unknown", "\d)(?!"(?!%unknown)[^"\n]{1,80}", "\d{1,2}", )'
 NET_RULES = [
     (45, 'puts machine code into memory and starts it', (
         Every(NET_MEMORY, r'\bcreate~~thread\(|\bqueueuser~~apc\(|\benum(?:windows|systemlocales\w?|calendarinfo\w{0,3}|desktops\w?|fonts\w?|childwindows|uilanguages\w?|timeformats\w?)\(',
-              r'\bmarshal\.co~~py\('),
-        Every(NET_MEMORY, r'getdelegateforfunction~~pointer\(', r'\bmarshal\.co~~py\(', CS_FETCH + r'|frombase64~~string\('),
+              NET_PUTS),
+        Every(NET_MEMORY, r'getdelegateforfunction~~pointer\(', NET_PUTS, CS_FETCH + r'|frombase64~~string\('),
         Every(r'\b(?:nt|zw)(?:allocatevirtual~~memory|mapviewof~~section|createsec~~tion|protectvirtual~~memory)\b',
               r'\b(?:(?:nt|zw)(?:createthr~~eadex|queueapc~~thread|writevirtual~~memory)|rtlcreateuser~~thread)\b'))),
     # (functions of Windows that are looked up by their names while the program runs)
     (45, 'puts machine code into memory and starts it', Every(
         r'\bgetproc~~address\([^\n]{0,200}"virtual~~(?:alloc|protect)(?:ex)?"\)', r'\bgetproc~~address\([^\n]{0,200}"(?:create~~thread|queueuser~~apc)"\)',
-        r'getdelegateforfunction~~pointer\(', r'\bmarshal\.co~~py\(', NET_FETCH + r'|frombase64~~string\(')),
+        r'getdelegateforfunction~~pointer\(', NET_PUTS, NET_FETCH + r'|frombase64~~string\(')),
     (45, 'encrypts your files and asks for money', Every(
         r'\bsymmetricalgorithm\.create~~encryptor\(|\baes\.create\(|\b(?:rijndaelmanaged|aescryptoserviceprovider|aesmanaged)\(', r'\bdirectory\.(?:get|enumerate)files\(',
         r'\bfiles?\s(?:have\sbeen|are|were)\s(?:\w+\s){0,2}encr~~ypted', r'bit~~coin|mon~~ero|\bbtc\b|\.oni~~on\b|\bran~~som\b', r'\bfile\.(?:delete|writeallbytes|move)\(|\ncopy "')),

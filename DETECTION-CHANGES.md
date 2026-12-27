@@ -4,6 +4,16 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.25
+
+The rest of the same search (125,000 files). Quiet now:
+
+- **Chromium as a library** (CEF's `libcef.dll`, Qt's `Qt6WebEngineCore.dll`) in unsigned apps and games: what every browser can do counts a fifth there. The library is known by what it offers and its size, never by its name.
+- **Mono**, the .NET runtime that every older Unity game brings along: writing into other programs counts half.
+- **.NET programs that ask the processor for its clock or its kind** (hardware monitors) with a command of a few bytes were taken for loaders. The rule "puts machine code into memory and starts it" now wants a block of bytes that does not stand in the program as a few bytes, and no longer takes reading from memory for writing.
+- **What Windows keeps of .NET programs** in its own folder, where only an administrator can write: texts of the program count a third in the translated copies, and a maker's name without a signature counts as under Program Files.
+- Java's bridge to Windows (JNA), which is unpacked under a new name at every start, was not "renamed". Intel's Open Image Denoise, unsigned in Blender, does not count as passing itself off as Intel's.
+
 ## 2026-12-28.24
 
 - **Files packed with Zstandard, XZ or PPMd in a zip are opened.** Windows 11 opens such a zip with a double click, Ellis only said that it could not. A program in one is now checked like in any other zip, also behind damaged files and in a zip within a zip. Windows' own `tar.exe` unpacks them; no unpacked file is written to the disk, and size and checksum have to match the zip's own list. Where it cannot (Windows 10), the result stays "could not fully scan".

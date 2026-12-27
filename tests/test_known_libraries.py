@@ -4,9 +4,11 @@
 Chromium's start library, NVIDIA's CUDA, Unity's window library, and texts that only look like something else. Each with the
 harmful file that looks like it. All samples are made here and only read."""
 import struct
+import types
 import unittest
 
 from tests import _env  # noqa: F401
+import coderules as C
 import engine as E
 import yararules
 from tests.test_deep_programs import version
@@ -18,6 +20,7 @@ INJECTS = [P(x) for x in INJECTS]
 CAN = 'can write code into other running programs'
 UNIX = [b'cygwin_internal', b'cygwin_conv_path', b'cygwin_split_path', b'fork', b'vfork'] + [b'fn%d' % i for i in range(1600)]
 ELF = sorted(E._CHROME_ELF)
+MONO = [b'mono_jit_init', b'mono_runtime_invoke'] + [b'mono_f%d' % i for i in range(900)]
 
 
 def points(r, start):
@@ -53,11 +56,13 @@ class Known(unittest.TestCase):
     def test_known_library(self):
         two = 2 << 20
         self.assertTrue(E.known_library(UNIX, ['kernel32.dll'], two))
+        self.assertTrue(E.known_library(MONO + [b'GC_%d' % i for i in range(30)], ['ws2_32.dll'], two))
         self.assertTrue(E.known_library(ELF, ['KERNEL32.dll', 'ntdll.dll'], 9))
         self.assertTrue(E.known_library([b'PyInit_win32process'], ['kernel32.dll', 'pywintypes312.dll'], 9))
         for how, a in {'few functions': (UNIX[:900], [], two), 'a small file': (UNIX, [], 9000), 'without fork': (UNIX[:3] + UNIX[5:], [], two),
                        'reaches the internet': (ELF, ['kernel32.dll', 'ws2_32.dll'], 9), 'half of them': (ELF[:9], ['kernel32.dll'], 9),
                        'python, internet': ([b'PyInit_win32process'], ['pywintypes312.dll', 'wininet.dll'], 9), 'python, alone': ([b'PyInit_win32process'], ['kernel32.dll'], 9),
+                       'a small Mono': (MONO, [], 9000), 'Mono with much else': (MONO + UNIX[5:900], [], two), 'Mono without its start': (MONO[2:], [], two),
                        'another module': ([b'PyInit_tool'], ['pywintypes312.dll'], 9), 'nothing': ([], [], two)}.items():
             with self.subTest(how):
                 self.assertEqual(E.known_library(*a), '')
@@ -66,6 +71,21 @@ class Known(unittest.TestCase):
         self.assertEqual(points(scan('chrome_elf.dll', library(ELF, 'ntdll.dll')), CAN), [10])
         self.assertEqual(points(scan('chrome_elf.dll', library(ELF[:5], 'ntdll.dll')), CAN), [20])
         self.assertEqual(points(scan('chrome_elf.dll', library(ELF, 'ws2_32.dll')), CAN), [20])
+
+    def test_chromium_as_a_library(self):
+        cef, large = [b'cef_initialize', b'cef_execute_process'] + [b'cef_f%d' % i for i in range(180)], 100 << 20
+        self.assertEqual(E.chromium_library(cef, large), 'Chromium')
+        self.assertEqual(E.chromium_library([b'?f%d@QWebEnginePage@@' % i for i in range(400)], large), 'Chromium')
+        for a in ((cef, 5 << 20), (cef[2:], large), (cef[:100], large), ([], large), (ELF, large)):
+            self.assertEqual(E.chromium_library(*a), '')
+
+    def test_javas_bridge(self):
+        """Java programs unpack it under a new name at every start."""
+        jna = [b'Java_com_sun_jna_Native_f%d' % i for i in range(60)]
+        self.assertEqual(points(scan('jna8573124733765.dll', library(jna, OriginalFilename='jnidispatch.dll')), 'was renamed'), [])
+        for name, offers in (('jna8573124733765.dll', jna[:9]), ('update.dll', jna), ('jna.dll', jna), ('jna12.dll', [b'run%d' % i for i in range(60)])):
+            with self.subTest(name, n=len(offers)):
+                self.assertEqual(points(scan(name, library(offers, OriginalFilename='jnidispatch.dll')), 'was renamed'), [5])
 
     def test_names_with_another_number(self):
         for a, b in (('glfw3.dll', 'glfw.dll'), ('sdl_ttf.dll', 'sdl2_ttf.dll')):
@@ -94,6 +114,25 @@ class Makers(unittest.TestCase):
                 self.assertGreaterEqual(claim, 10)
                 self.assertEqual(build, 0)
 
+    def test_open_image_denoise(self):
+        offers, says = [b'?f%d@oidn@@' % i for i in range(9)], {'CompanyName': 'Intel', 'ProductName': 'Intel(R) Open Image Denoise'}
+        self.assertEqual(self.unsigned(library(offers, **says), 'OpenImageDenoise_core.dll'), (0, 4))
+        for b in (library([b'run', b'go'], **says), library([], **says), library(offers, CompanyName='Intel', ProductName='Intel Driver'), library(offers, 'ws2_32.dll', **says)):
+            self.assertGreaterEqual(self.unsigned(b, 'OpenImageDenoise_core.dll')[0], 10)
+
+    def test_what_windows_keeps_of_net_programs(self):
+        def rate(path):
+            r = E.new_result(path)
+            r.update({'kind': 'pe', 'company': 'Microsoft Corporation', 'looks': 1, 'reasons': [(20, 'contains commands to switch off or blind antivirus (a)', False), (40, 'contains commands (hard)', True)]})
+            E.apply_signature(r, 'NotSigned', '', '')
+            return [p for p, t, h in r['reasons']]
+        kept = 'C:\\Windows\\assembly\\NativeImages_v4.0.30319_64\\A\\8ff0\\'
+        self.assertEqual(rate(kept + 'A.ni.dll'), [6, 40, 5, 10])
+        self.assertEqual(rate('C:\\Windows\\Microsoft.NET\\assembly\\GAC_32\\A\\A.dll'), [20, 40, 5, 10])
+        for path in (kept + 'A.dll', 'C:\\Users\\Public\\Windows\\assembly\\NativeImages_v4\\A.ni.dll', 'C:\\Windows\\Temp\\A.ni.dll'):
+            with self.subTest(path):
+                self.assertEqual(rate(path)[0], 20)
+
     def test_what_visual_studio_fills_in(self):
         def rate(**more):
             r = E.new_result('UnityEngine.UI.dll')
@@ -107,6 +146,28 @@ class Makers(unittest.TestCase):
         """Only for a .NET library, only this word, and only when nothing else in it speaks of Microsoft."""
         r = scan('a.dll', library([b'a'], CompanyName='Microsoft', ProductName='guisystem'))
         self.assertFalse(r['filled_in'])                                # (no .NET library)
+
+
+class SmallCommands(unittest.TestCase):
+    """LibreHardwareMonitor asks the processor for its clock with a command of ten bytes that it puts into memory (.NET)."""
+    HEAD = [P('virtual~~alloc("0", "%unknown", "12288", "64")')]
+    TAIL = [P('getdelegate~~forfunctionpointer("%unknown")'), P('from~~base64string()')]
+
+    def signs(self, *copies):
+        text = [*self.HEAD, *(P('marshal.co~~py(') + x + ')' for x in copies), *self.TAIL]
+        return [w for p, w in C.net_signs(types.SimpleNamespace(commands=text, shown=[], said=lambda: []))]
+
+    def test_a_few_bytes_that_stand_in_it(self):
+        self.assertEqual(self.signs('"\x0f1abc", "0", "%unknown", "10"', '"abc\x0f\xa2de", "0", "%unknown", "31"'), [])
+
+    def test_only_reading(self):
+        self.assertEqual(self.signs('"%unknown", "%unknown", "0", "%unknown"'), [])
+
+    def test_a_block_that_is_not_known(self):
+        for x in ('"%unknown", "0", "%unknown", "%unknown"', '"%unknown", "%unknown", "%unknown", "%unknown"', '"' + 'a' * 300 + '", "0", "%unknown", "300"', '"%unknown", "0", "%unknown", "10"'):
+            with self.subTest(x[:40]):
+                self.assertTrue(self.signs(x))
+                self.assertTrue(self.signs('"abc", "0", "%unknown", "3"', x))
 
 
 class Texts(unittest.TestCase):

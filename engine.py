@@ -1763,7 +1763,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.24'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.25'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2442,10 +2442,21 @@ def known_library(names, dlls, size):
         return 'the library that runs Unix programs on Windows'
     if len(names & _CHROME_ELF) >= 14 and dlls <= {'kernel32.dll', 'ntdll.dll'}:                 # (so it cannot reach the internet itself)
         return "the start library of Chromium"
+    if len(names) >= 800 and size >= 2 * MB and sum(x.startswith(b'mono_') for x in names) >= 0.9 * len(names) and {b'mono_jit_init', b'mono_runtime_invoke'} <= names:
+        return 'the .NET runtime of Unity games'
     if len(names) <= 3 and any(x.startswith(b'PyInit_win32') for x in names) and any(re.fullmatch(r'pywintypes3\d+\.dll', x) for x in dlls) and \
             not dlls & {'ws2_32.dll', 'wininet.dll', 'winhttp.dll', 'urlmon.dll'}:
         return "Python's module for the functions of Windows"
     return ''
+
+
+_NETWORK = {'ws2_32.dll', 'wininet.dll', 'winhttp.dll', 'urlmon.dll'}
+
+
+def denoise_library(names, dlls):
+    """Intel's open library that removes noise from pictures, unsigned in Blender and other programs for pictures."""
+    return bool(names) and sum(b'oidn' in x for x in names) >= 0.5 * len(names) and \
+        not {(x.decode('latin1') if isinstance(x, bytes) else x).lower() for x in dlls} & _NETWORK
 
 
 def cuda_library(names, dlls):
@@ -2675,8 +2686,8 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
     # A debugging tool starts another program, steps through it and changes its memory. It works through Windows's
     # debugging calls and has none of the calls that start code inside a program that is already running.
     debugger = {'waitfordebugevent', 'continuedebugevent'} <= anyform and not INJECT_START & anyform
-    engine = not is_dll and any(nm == b'CPADinfo' for nm, *_ in secs) and \
-        chromium_engine(export_names(m, dirs[0][0], rva2off, cstr), size)
+    engine = any(nm == b'CPADinfo' for nm, *_ in secs) and \
+        (chromium_library if is_dll else chromium_engine)(export_names(m, dirs[0][0], rva2off, cstr), size)
     if engine:
         d['built on'] = r['engine'] = engine
     # .NET's runtime as a library of its own. The one built into a single-file app is judged the same way.
@@ -2737,6 +2748,9 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
             or not s.isascii() and s.encode('utf-16-le') in blob]
     if iocs:
         add(r, 45, f'contains text found in malware samples ({", ".join(iocs[:3])})', True)
+    if engine and is_dll:
+        r['reasons'] = [(p // 5, t.split(' (normal for')[0] + ' (normal for the browser engine that this library is, so it counts less)', h)
+                        if p > 0 and not h and t.startswith(BROWSER_NORMAL) else (p, t, h) for p, t, h in r['reasons']]
     # version info
     rs_lo, rs_hi = 0, 0
     for nm, vs, va, rs, rp, ch in secs:
@@ -2766,8 +2780,10 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
                 r['company'] = comp[:80]
         # What Visual Studio fills in as the company by itself on some PCs. Microsoft's own files say "Microsoft Corporation".
         r['filled_in'] = comp == 'Microsoft' and dotnet and is_dll and bool(prod) and not re.search(r'microsoft|windows|office|\.net|\bsystem', f'{prod} {desc} {orig}', re.I)
-        r['cuda'] = is_dll and comp == 'NVIDIA Corporation' and (prod or '').startswith('NVIDIA CUDA ') and \
-            cuda_library(export_names(m, dirs[0][0], rva2off, cstr), dlls)
+        r['cuda'] = is_dll and (comp == 'NVIDIA Corporation' and (prod or '').startswith('NVIDIA CUDA ') and
+                                cuda_library(export_names(m, dirs[0][0], rva2off, cstr), dlls) or
+                                (comp or '').startswith('Intel') and 'Open Image Denoise' in (prod or '') and
+                                denoise_library(export_names(m, dirs[0][0], rva2off, cstr), dlls))
         if prod:
             d['product'] = prod[:80]
         if desc:
@@ -2776,7 +2792,9 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
             d['original name'] = orig[:80]
             on, fn = orig.lower(), r['name'].lower()
             if on.endswith(('.exe', '.dll')) and os.path.splitext(on)[0] not in fn and \
-                    os.path.splitext(on)[0].replace(' ', '') not in fn.replace(' ', '') and not fn.startswith('~') and not other_version(on, fn):
+                    os.path.splitext(on)[0].replace(' ', '') not in fn.replace(' ', '') and not fn.startswith('~') and not other_version(on, fn) and \
+                    not (on == 'jnidispatch.dll' and re.fullmatch(r'jna\d{1,25}\.dll', fn) and
+                         sum(x.startswith(b'Java_com_sun_jna_') for x in export_names(m, dirs[0][0], rva2off, cstr)) >= 40):
                 add(r, 5, f'was renamed (built as "{orig}")')
                 if on in SYSTEM_PROC_NAMES or on in ('psexec.exe', 'procdump.exe', 'nc.exe', 'rclone.exe', 'anydesk.exe'):
                     add(r, 25, f'is a renamed copy of "{orig}" - attackers sometimes rename tools to avoid detection')
@@ -6592,6 +6610,19 @@ def chromium_engine(names, size):
     return ''
 
 
+def chromium_library(names, size):
+    """The same engine as a library that apps and games bring along: CEF (libcef.dll) or Qt's (Qt6WebEngineCore.dll)."""
+    if size >= ELECTRON_MIN and (sum(n.startswith(b'cef_') for n in names) >= 150 and {b'cef_initialize', b'cef_execute_process'} <= set(names) or
+                                 sum(b'QWebEngine' in n for n in names) >= 300):
+        return 'Chromium'
+    return ''
+
+
+# What every browser can do, and says in its texts. In the library of one it says nothing about the app.
+BROWSER_NORMAL = ('can write code into other running programs', 'can decrypt passwords Windows has saved', 'checks whether it is being watched', 'can record keystrokes',
+                  'can take screenshots and read the clipboard', 'mentions browser password/cookie databases', 'contains commands to start itself automatically')
+
+
 def dotnet_bundle(m, end_img, manifest=None):
     """The files of a .NET single-file app ([(name, offset, size, compressed_size, type)]), or None. The program part
     is Microsoft's .NET host (with the runtime built in) and the app's own files follow it. Valid only if the
@@ -9368,6 +9399,12 @@ def apply_signature(r, st, cn, typ='', flags=None):
     is treated as checked (the PowerShell fallback, which has no way to tell)."""
     r['sig_status'], r['signer'] = st, cn
     prog = r['kind'] in ('pe', 'ole')
+    kept = re.match(r'[a-z]:\\windows\\(?:microsoft\.net\\)?assembly\\(nativeimages_)?', plain(r['path']).lower())
+    if st == 'NotSigned' and kept and kept[1] and r['name'].lower().endswith(('.ni.dll', '.ni.exe')):
+        # Windows translates large .NET programs once and keeps the result there, where only an administrator can write. The
+        # translated file has the texts of the program, but not its signature.
+        r['reasons'] = [(p // 3, t + ' (in the copy of a .NET program that Windows has translated, so it counts less)', h) if p > 0 and not h and
+                        t.startswith(('contains commands', 'contains hidden / encoded')) else (p, t, h) for p, t, h in r['reasons']]
     if st == 'Valid':
         r['signed_valid'] = True
         part = flags is not None and 'o' in flags
@@ -9417,7 +9454,7 @@ def apply_signature(r, st, cn, typ='', flags=None):
                 add(r, 4, f'is a build of {r["details"]["product"]}, which its maker gives out unsigned')
             elif r.get('filled_in'):
                 add(r, 3, f'names "{r["company"]}" as its maker, which Visual Studio fills in by itself')
-            elif re.match(r'[a-z]:\\program files( \(x86\))?\\', plain(r['path']).lower()):
+            elif kept or re.match(r'[a-z]:\\program files( \(x86\))?\\', plain(r['path']).lower()):
                 # only an administrator can put a file there, and a few of every large maker's own files lack a signature
                 add(r, 10, f'says it is made by "{r["company"]}" but has no valid signature')
             elif st == 'NotSigned' and not r['downloaded'] and r.get('looks', 1) < LOOKS_CLEAN:
