@@ -99,6 +99,9 @@ class Rated(unittest.TestCase):
     def test_the_makers_exceptions_need_one_target(self):
         args = '/k "C:\\Program Files\\Tools\\vars64.bat"'
         self.assertEqual(rate('a.lnk', shortcut(args, CMD, CMD))['level'], 'low')
+        for name in ('%comspec%', '%ComSpec%', '%windir%\\system32\\cmd.exe'):          # Visual Studio's prompts
+            self.assertEqual(rate('a.lnk', shortcut(args, CMD, CMD, name))['level'], 'low')
+        self.assertNotEqual(rate('a.lnk', shortcut(args, NOTEPAD, NOTEPAD, '%comspec%'))['level'], 'low')
         self.assertNotEqual(rate('a.lnk', shortcut(args, 'C:\\Users\\Public\\other.exe', CMD))['level'], 'low')
 
     def test_ordinary_shortcuts(self):

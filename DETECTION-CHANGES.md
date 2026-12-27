@@ -9,7 +9,7 @@ Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wro
 **A shortcut's target is read in every place where it can stand.** There are three, and Windows believes the path with variables and the list of folders first, while Ellis read only the third:
 
 - Code in the arguments (for Python, Node.js, `cmd` and others) was not rated when the third place was empty, as it is for a target such as `%windir%\...`, or when it named a harmless program.
-- A shortcut whose places name different programs gets 25 points, and none of the exceptions for makers' shortcuts. Not one of 373 real shortcuts does that.
+- A shortcut whose places name different programs gets 25 points, and none of the exceptions for makers' shortcuts. Not one of 442 real shortcuts does that (`%comspec%` is `cmd.exe`).
 
 Compared with what Windows itself reads from 13,000 harmless shortcuts with random damage.
 

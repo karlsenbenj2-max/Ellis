@@ -4505,6 +4505,8 @@ def lnk_targets(b):
         for i in [m.start() for m in itertools.islice(re.finditer(rb'\x14\x03\0\0\x01\0\0\xa0', b), 4)] if flags & 0x200 else ():
             wide = re.match(rb'(?:[^\0]\0|[^\0][^\0]|\0[^\0])*', b[i + 268:i + 788])[0].decode('utf-16-le', 'replace')
             out.append(wide or b[i + 8:i + 268].split(b'\0', 1)[0].decode('latin1'))
+            if out[-1].lower() == '%comspec%':              # (the one variable of Windows that is a program)
+                out[-1] = '%windir%\\System32\\cmd.exe'
         out += [last, plain]
     except (struct.error, IndexError):
         pass
