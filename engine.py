@@ -1392,7 +1392,7 @@ _PDF_OBJ_START = re.compile(rb'[0-9][\x00\t\n\x0c\r ]{1,20}[0-9]{1,5}[\x00\t\n\x
 
 
 PACKED_EXT = set('zst tzst lzma tlz cpio lzh lha'.split())
-PACKED_START = re.compile(rb'(?P<zst>\x28\xb5\x2f\xfd)|(?P<cpio>07070[127])|(?P<lha>..-lh[\w]-)|'
+PACKED_START = re.compile(rb'(?P<zst>\x28\xb5\x2f\xfd|[\x50-\x5f]\x2a\x4d\x18)|(?P<cpio>07070[127])|(?P<lha>..-lh[\w]-)|'
                           rb'(?P<lzma>\x5d\0\0.{2}(?:\xff{8}|.{5}\0{3}))', re.S)
 
 
@@ -1763,7 +1763,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.25'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.26'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -6381,17 +6381,55 @@ def analyze_stream(r, data, kind, name, ctx, depth, path=None):
         incomplete(r, f'compressed data is damaged ({e}), so not all of it could be checked')
     except Exception as e:
         incomplete(r, f'compressed data could not be read ({e.__class__.__name__}), so not all of it was checked')
-    if stopped:
+    analyze_unpacked(r, data, kind, name, bytes(head), total, stopped, csize, ctx, depth)
+
+
+def analyze_zst(r, path, ctx, depth):
+    """A single file packed as .zst. False: nothing of it could be unpacked."""
+    import zstfile
+    total, head, stopped, why, d = 0, bytearray(), False, '', None
+    try:
+        d = tempfile.mkdtemp(prefix='unpack-', dir=APP_DIR)
+        with open_shared(path) as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+            csize, pieces = len(m), zstfile.unpack(m, TAR_EXE, d, lambda: min(UNPACK_SECONDS, ctx['deadline'] - time.time()))
+            try:
+                for c in pieces:
+                    if len(head) < 64 * MB:
+                        head += c[:64 * MB - len(head)]
+                    total += len(c)
+                    ctx['budget'] -= len(c)
+                    if total > 1 * GB or ctx_expired(ctx):
+                        stopped = True
+                        break
+            except zstfile.Broken as e:
+                why = str(e)
+            finally:
+                pieces.close()
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        why = e.__class__.__name__
+    finally:
+        if d:
+            shutil.rmtree(d, ignore_errors=True)
+    if not total:
+        return False
+    if why:
+        incomplete(r, f'compressed data could not all be unpacked ({why}), so not all of it was checked')
+    analyze_unpacked(r, b'', 'zst', r['name'], bytes(head), total, stopped or bool(why), csize, ctx, depth)
+    return True
+
+
+def analyze_unpacked(r, data, kind, name, head, total, stopped, csize, ctx, depth):
+    """What came out of a single packed file: head is its beginning, total its whole size as far as it was unpacked."""
+    if stopped and kind != 'zst' or stopped and total > len(head):
         incomplete(r, f'only the first {human(total)} was unpacked (time/size limit)')
     ratio = total / max(csize, 1)
     r['details']['archive'] = f'{human(csize)} packed -> {"more than " if stopped else ""}{human(total)}'
     if (stopped and ratio > 100) or (total > 500 * MB and ratio > 300):
         bomb(r, f'{kind} data expands {ratio:,.0f}x ({human(csize)} -> {"over " if stopped else ""}{human(total)})')
-    inner = re.sub(r'\.(gz|tgz|bz2|tbz2?|xz|txz|lzma|tlz)$', '', name, flags=re.I)
+    inner = re.sub(r'\.(gz|tgz|bz2|tbz2?|xz|txz|lzma|tlz|zst|tzst)$', '', name, flags=re.I)
     if tar_header(head):
         analyze_tar(r, io.BytesIO(bytes(head)), ctx, depth, partial=stopped or total > len(head), packed=csize)
     elif head:
-        head = bytes(head)
         names = [inner]
         stored = gz_stored_name(data) if kind == 'gz' else ''
         if ext_of(stored) != ext_of(inner) and ext_of(stored) in INTERESTING_EXT:
@@ -7710,6 +7748,9 @@ def analyze_libarchive(r, path, kind, ctx, depth, others=None):
         _incomplete(r, 'password-protected: contents not checked')
     elif n == 0 and kind == 'zst' and (err or msg or p.returncode) and not timed_out.is_set():
         # (a single packed file. Programs keep their own data like this, Blender for one: only noted, unless the name says more)
+        r['details'].pop('entries', None)
+        if ext_of(r['name']) in INTERESTING_EXT and analyze_zst(r, path, ctx, depth):
+            return
         note = 'holds one packed file, which Ellis cannot open'
         r['details']['note'] = note
         if ext_of(r['name']) == 'tzst' or ext_of(os.path.splitext(r['name'])[0]) in INTERESTING_EXT:

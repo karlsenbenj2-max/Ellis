@@ -159,7 +159,7 @@ class Opened(unittest.TestCase):
             self.skipTest('this tar.exe does not read zst')
         self.check('a.tar.zst', lambda d: zst(tarred(d)))
         self.check('a.tzst', lambda d: zst(tarred(d)))
-        for name, said in ('kernel.bin2.zst', False), ('run.ps1.zst', True), ('a.tzst', True):      # a single file
+        for name, said in ('kernel.bin2.zst', False), ('run.ps1.zst', False), ('a.tzst', False):    # a single file
             r = rate(name, zst(CLEAN))
             self.assertEqual((r['score'], r['incomplete']), (0, said), name)
         self.assertEqual(rate('data.pack', zst(CLEAN))['kind'], 'other')

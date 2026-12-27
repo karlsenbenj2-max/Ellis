@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.26
+
+- **A single file packed as `.zst`** (`run.ps1.zst`) is opened and what is in it is rated, also inside other archives, in several parts and when the file does not say how large its content is. New module `zstfile.py`; Windows' own `tar.exe` does the unpacking. Before, Ellis only said that it could not open it. Still not opened: files that need more than 128 MB of memory for it, or a dictionary.
+- A `.zst` that begins with a part which unpackers leave out was not recognised at all. That was true for `.tar.zst` as well.
+
 ## 2026-12-28.25
 
 The rest of the same search (125,000 files). Quiet now:
