@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.27
+
+- **Provisioning packages (`.ppkg`)**: whoever opens one and agrees lets it set up Windows, and it can run a command with full rights. They are Windows images inside, so Ellis now opens them, rates the command and every program and script they bring, and names the command (15 points, no warning by itself). The 36 different packages that Windows itself brings stay at 0.
+- The commands in the answers for Windows' own setup (`unattend.xml`) are rated like those of a scheduled task.
+
 ## 2026-12-28.26
 
 - **A single file packed as `.zst`** (`run.ps1.zst`) is opened and what is in it is rated, also inside other archives, in several parts and when the file does not say how large its content is. New module `zstfile.py`; Windows' own `tar.exe` does the unpacking. Before, Ellis only said that it could not open it. Still not opened: files that need more than 128 MB of memory for it, or a dictionary.

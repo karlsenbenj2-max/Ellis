@@ -80,7 +80,7 @@ SCRIPT = set('ps1 psm1 psd1 bat cmd vbs vbe js jse mjs wsf wsh hta py pyw reg ja
 # brings along. Read like any script, but not "dangerous" types: game, mod and tool folders are full of them.
 SCRIPT_MORE = set('cjs lua au3 ahk'.split())
 # Text files that hold commands for another program: scheduled tasks, builds, style sheets, packages and editors
-HANDS_OVER = set('xml csproj vbproj fsproj vcxproj proj targets props xsl xslt ps1xml msc json code-workspace '
+HANDS_OVER = set('xml provxml csproj vbproj fsproj vcxproj proj targets props xsl xslt ps1xml msc json code-workspace '
                  'ts mts cts php rb pl gradle groovy sh bash cdxml xaml jsonc'.split())
 # The same kinds of script in compiled form, which Ellis cannot read (see unread_code)
 SCRIPT_COMPILED = set('a3x pyc jsc'.split())
@@ -89,7 +89,7 @@ SCRIPT_COMPILED = set('a3x pyc jsc'.split())
 LAUNCHER = set('msc rdp iqy slk application appref-ms jnlp theme diagcab'.split())
 SHORTCUT = set('lnk url website'.split())
 ARCHIVE = set('zip gz tgz bz2 tbz tbz2 xz txz tar 7z rar cab iso img ima vfd vhd vhdx one onepkg eml msg ics asar '
-              'zst tzst lzma tlz cpio lzh lha pyz pyzw wim uue uu'.split())
+              'zst tzst lzma tlz cpio lzh lha pyz pyzw wim ppkg uue uu'.split())
 RAW_DISK_EXT = set('img ima vfd flp dd raw dsk bin'.split())       # names disk-copying tools give a bare disk
 WEB = set('html htm shtml xhtml svg mht mhtml'.split())
 OFFICE = set('doc docm docx dot dotm dotx xls xlsm xlsx xlsb xlt xltm xltx xlam ppt pptm pptx potm potx ppsm ppsx ppam '
@@ -1763,7 +1763,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.26'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.27'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -7894,11 +7894,11 @@ def is_program_start(head):
     return head[:2] == b'MZ' or head[:20] == LNK_MAGIC
 
 
-def image_files(r, entries, read, ctx, depth, peek=None):
+def image_files(r, entries, read, ctx, depth, peek=None, also=()):
     """The files found in a disk image (.iso, .vhd, .vhdx): what the layout says, then each file that could carry an
     attack is opened. entries: (name, anything `read` needs, size, hidden); read(entry) returns the file's bytes.
     peek(entry) returns a file's first 20 bytes: with it, a file whose name says "picture" but which starts like a
-    program or a shortcut is opened too."""
+    program or a shortcut is opened too. also: names of files that are opened whatever they are called."""
     r['details']['image files'] = ', '.join(e[0] for e in entries[:12]) + (' ...' if len(entries) > 12 else '')
     hidden = [e for e in entries if e[3]]
     exts = {ext_of(e[0]) for e in entries}
@@ -7910,9 +7910,9 @@ def image_files(r, entries, read, ctx, depth, peek=None):
     for e in entries:
         if ext_of(e[0]) in SCRIPT_COMPILED and '__pycache__/' not in e[0].replace('\\', '/'):
             unread_code(r, e[0])
-    todo = [e for e in entries if ext_of(e[0]) in INTERESTING_EXT]
+    todo = [e for e in entries if ext_of(e[0]) in INTERESTING_EXT or e[0] in also]
     if peek:
-        rest = [e for e in entries if ext_of(e[0]) not in INTERESTING_EXT and e[2] >= 64]
+        rest = [e for e in entries if ext_of(e[0]) not in INTERESTING_EXT and e[2] >= 64 and e[0] not in also]
         for k, e in enumerate(rest[:PEEK_MAX]):
             if ctx_expired(ctx):
                 rest = rest[:k] + rest      # so the count below says how many were not looked at
@@ -7926,7 +7926,7 @@ def image_files(r, entries, read, ctx, depth, peek=None):
                 todo.append(e)
         if len(rest) > PEEK_MAX:
             incomplete(r, f'{len(rest) - PEEK_MAX:,} files in the disk image were not looked at (limit of {PEEK_MAX:,})')
-    todo.sort(key=lambda e: (ext_of(e[0]) not in DANGEROUS and ext_of(e[0]) in INTERESTING_EXT, ext_of(e[0]) in SCRIPT_MORE))
+    todo.sort(key=lambda e: (e[0] not in also and ext_of(e[0]) not in DANGEROUS and ext_of(e[0]) in INTERESTING_EXT, ext_of(e[0]) in SCRIPT_MORE))
     if len(todo) > 100:
         incomplete(r, f'{len(todo) - 100:,} more files in the disk image were not opened (limit of 100)')
     for k, e in enumerate(todo[:100]):
@@ -7998,7 +7998,27 @@ def analyze_wim(r, data, ctx, depth, truncated=False):
     if truncated:
         incomplete(r, f'only the first {human(len(data))} of this Windows image was read')
     entries = [(nm, rd, size, hid and ext_of(nm) in DANGEROUS) for nm, size, hid, rd in files]
-    image_files(r, entries, lambda e: e[1](64 * MB), ctx, depth, peek=lambda e: e[1](20))
+    also = set()
+    if ext_of(r['name']) == 'ppkg' or any(ext_of(e[0]) == 'provxml' for e in entries):
+        import coderules as C
+        texts, lost, first = [e for e in entries if ext_of(e[0]) in ('xml', 'provxml')], 0, ''
+        for k, e in enumerate(texts):
+            if ctx_expired(ctx):
+                lost += len(texts) - k
+                break
+            try:
+                found = C.setup_commands(get_text(e[1](4 * MB), 4 * MB, True))
+            except Exception:
+                lost += 1
+                continue
+            if found:
+                also.add(e[0])
+                first = first or found[0]
+        if lost:
+            incomplete(r, f'{lost:,} of the settings in this provisioning package could not be read')
+        if first:
+            add(r, 15, f'is a provisioning package: whoever opens it and agrees lets it set up Windows and run a command with full rights ("{first[:60]}")')
+    image_files(r, entries, lambda e: e[1](64 * MB), ctx, depth, peek=lambda e: e[1](20), also=also)
 
 
 RTF_READ = 32 * MB

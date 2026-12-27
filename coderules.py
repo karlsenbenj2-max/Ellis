@@ -655,7 +655,11 @@ _CODE = re.compile(r'<(code|\w{1,20}:script)\b[^<>]{0,300}>', re.I)
 LANGUAGES = {'py', 'pyw', 'js', 'mjs', 'cjs', 'lua', 'au3', 'ahk', 'ts', 'mts', 'cts', 'php', 'rb', 'pl', 'gradle', 'groovy'}
 # a line of a Linux script that starts one of Windows' own tools (Git, WSL and build machines run these on Windows)
 _SHELL_LINE = re.compile(r'^[^\n#]{0,200}?\b(?:powershell|pwsh|cmd|mshta|rundll32|regsvr32|certutil|bitsadmin|schtasks|reg|wmic|msiexec)(?:\.exe)?[ \t][^\n]{4,20000}', re.I | re.M)
-MARKUP = {'xml', 'csproj', 'vbproj', 'fsproj', 'vcxproj', 'proj', 'targets', 'props', 'xsl', 'xslt', 'ps1xml', 'msc', 'cdxml', 'xaml'}
+# Commands that Windows itself runs while it is being set up: a provisioning package (.ppkg) and the answers for Windows' setup (unattend.xml)
+_SETUP = re.compile(r'<parm\b(?=[^<>]{0,300}?\bname\s{0,5}=\s{0,5}["\'][^"\'<>]{0,200}commandline)[^<>]{0,300}?\bvalue\s{0,5}=\s{0,5}(?:"([^"<]{1,20000})"|\'([^\'<]{1,20000})\')|'
+                    r'<commandline>\s{0,200}([^<]{1,20000})</commandline>|'
+                    r'<runsynchronouscommand\b(?:(?!</runsynchronouscommand)[\s\S]){0,3000}?<path>\s{0,200}([^<]{1,20000})</path>', re.I)
+MARKUP = {'xml', 'provxml', 'csproj', 'vbproj', 'fsproj', 'vcxproj', 'proj', 'targets', 'props', 'xsl', 'xslt', 'ps1xml', 'msc', 'cdxml', 'xaml'}
 # Build files, hooks of Git and settings, which hand whole lines to a shell; and program code that names the shell and its words in quotes
 LINES = {'makefile', 'gnumakefile', 'justfile', '.justfile', 'cmakelists.txt', 'taskfile.yml', 'taskfile.yaml', '.gitconfig', '.gitmodules', 'post-checkout', 'post-commit', 'post-merge', 'post-rewrite',
          'pre-commit', 'pre-push', 'pre-rebase', 'commit-msg', 'prepare-commit-msg', 'mk', 'mak', 'cmake', 'just'}
@@ -704,6 +708,11 @@ def _shell_lines(text, quoted):
             if x := _ONE.match(text, m.end()):
                 out.append(_unquoted(x[0]).replace('\\$', '$'))
     return out
+
+
+def setup_commands(text):
+    """[command] that Windows runs by itself because a provisioning package or the answers for its setup say so."""
+    return [next(x for x in m.groups() if x).strip() for m in itertools.islice(_SETUP.finditer(text), 200)] if 'command' in text.lower() else []
 
 
 def _xml_shells(text):
@@ -920,6 +929,7 @@ def handed(name, text, most=200):
         found = [' '.join(x or '' for x in m.groups()) for m in _TASK.finditer(plain)]
         found += [m[1] or m[2] or m[3] for m in _BUILD.finditer(plain)]
         found += [m[2] for m in _PS_XML.finditer(plain)] if ext in ('ps1xml', 'cdxml') else []
+        found += setup_commands(plain) if ext in ('xml', 'provxml') else []
         found += _xml_shells(plain) if ext in ('xml', 'xaml') else []
         found += [m[1] + ' ' + m[2] for m in _CONSOLE.finditer(plain)] if ext == 'msc' else []
         found += [code for script, code in _code_parts(plain) if script]
