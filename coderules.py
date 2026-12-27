@@ -186,6 +186,9 @@ ENDLESS = (
 KEEPS = (r'append~~all|writeall~~|streamwr~~iter|filestr~~eam|\.write(?:line|async)?\(|\.append\(|\.send\(|smtpcl~~ient|upload~~(?:file|data|string|values)|post~~async|'
          r'add-cont~~ent|set-cont~~ent|out-f~~ile|tounic~~ode|\+=\s{0,3}\(?\(?(?:keys|char)\)')
 # (points, reason, pattern as in engine.SCRIPT_RULES). A reason can stand here twice, the one with more points first.
+# Remove-Item with the folder as its own argument: not one that a later command of the same line names, or a part of a longer path
+DELETES = r'\bremove-item\b[^\n;|(){}]{0,200}?["\'\s,]'
+ONLY_SOME, ONE = r'-whatif|-(?:include|filter)\s{1,3}["\']?[^\s"\']{0,40}\.\w', r'[\n;|]'
 RULES = [
     (45, 'switches off parts of Microsoft Defender, or tells it to skip files', (
         N(r'\bdisable(?:realtime~~monitoring|ioav~~protection|behavior~~monitoring|blockat~~firstseen|script~~scanning|archive~~scanning|intrusionprevention~~system)["\']?\s*=\s*["\']?(?:\$true|1)\b', ALL, r'set-mp~~preference|msft_mp~~preference'),
@@ -343,7 +346,7 @@ RULES = [
     (25, 'takes pictures of the screen in a loop', Every(SHOTS, PAUSE)),
     (45, 'deletes everything in your user folder', (
         R(r'\b(?:del|er~~ase|rd|rmdir)(?=[^\n"%]{0,15}/s)(?:\s{1,3}/[a-z]){1,5}\s{1,3}["\']?%userpro~~file%\\?(?:(?:documents|pictures)\\?)?(?:\*(?:\.\*)?)?["\']?\s{0,5}(?:[\n&|>)}]|\Z)'),
-        Line(r'\bremove-item\b', r'["\'\s](?:\$env:userpro~~file|\$home)\\?(?:(?:documents|pictures)\\?)?\*?["\']?(?=\s|$)', but=r'-whatif'))),
+        Line(DELETES + r'(?:\$env:userpro~~file|\$home)\\?(?:(?:documents|pictures)\\?)?\*?["\']?(?=[\s;|]|$)', but=ONLY_SOME, end=ONE))),
     (25, 'sends data away hidden in the names of web addresses', (
         R(r'(?:resolve-dns~~name|nslo~~okup(?:\.exe)?)\s[^\n;|]{0,80}?\.subst~~ring\('),
         N(r'tobase64~~string\(', (500, 'any'), r'\.subst~~ring\(', (200, 'any'), r'(?:resolve-dns~~name|nslo~~okup(?:\.exe)?)\s[^\n;|]{0,40}\$'))),
@@ -386,7 +389,7 @@ RULES = [
     # The whole folder, not something in it, and the drive Windows is on
     (45, 'deletes Windows or the folders of all users', (
         R(r'\b(?:del|er~~ase|rd|rmdir)(?:\s{1,3}/[a-z]){1,5}\s{1,3}["\']?(?:c:|%system~~drive%)\\(?:windows\\system32|windows|users)?\\?(?:\*(?:\.\*)?)?["\']?\s{0,5}(?:[\n&|>)}]|\Z)'),
-        Line(r'\bremove-item\b', r'["\'\s](?:c:|\$env:system~~drive)\\(?:windows\\system32|windows|users)?\\?\*?["\']?(?=\s|$)', but=r'-whatif'))),
+        Line(DELETES + r'(?:c:|\$env:system~~drive)\\(?:windows\\system32|windows|users)?\\?\*?["\']?(?=[\s;|]|$)', but=ONLY_SOME, end=ONE))),
     (25, 'starts itself again and again until the PC stops responding', ENDLESS),
     (25, 'copies itself to where Windows starts programs from', near(300, r'specialfol~~ders\s*\(\s*["\']\w{0,8}start~~up["\']', r'\.co~~py(?:file)?\b', r'scriptfull~~name|\.getfile\(')),
     (25, 'runs text it fetched from the internet', N(r'xmlh~~ttp|winhttpreq~~uest', ALL, r'\b(?:ev~~al|exec~~ute|executeglobal)\b[\s(]{1,5}[\w.]{0,40}\.response~~text')),

@@ -116,5 +116,18 @@ class TypicalActs(unittest.TestCase):
                 self.assertLess(time.perf_counter() - a, 8)
 
 
+    def test_a_folder_that_another_command_names_is_not_deleted(self):
+        """Found in real build scripts: they delete their own folder and copy the result to Downloads, all in one line."""
+        r = 'Remove~~-Item'.replace('~~', '')
+        for x in (r + ' ".\\release\\stage" -Recurse -Force; $dest = Join-Path $env:USERPROFILE "Downloads\\App.zip"; Copy-Item $zip $dest',
+                  r + ' (Join-Path $env:USERPROFILE "Downloads\\App.zip") -Force', r + ' $stage -Recurse; Copy-Item a.zip $HOME',
+                  r + ' $HOME\\* -Include *.tmp', r + ' .\\build -Recurse; Get-ChildItem C:\\ | Select-Object Name', r + ' $x -Recurse; Set-Location C:\\Windows'):
+            with self.subTest(x):
+                self.assertFalse([w for _, w, *_ in (C.rate(x) or (0, []))[1] if w.startswith('deletes')])
+        for x in (r + ' $HOME -Recurse -Force', r + ' -Recurse -Force "$env:USERPROFILE\\*"; exit', 'cd x; ' + r + ' -Path $HOME\\Documents -Recurse', r + ' -Recurse C:\\Windows\\System32 -Force', r + ' a, C:\\Users\\ -Recurse'):
+            with self.subTest(x):
+                self.assertTrue([w for _, w, *_ in (C.rate(x) or (0, []))[1] if w.startswith('deletes')])
+
+
 if __name__ == '__main__':
     unittest.main()

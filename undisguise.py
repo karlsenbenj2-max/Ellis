@@ -44,6 +44,8 @@ _LISTED = re.compile(r'\s{0,40},\s{0,40}')
 # PHP and Perl put texts together with a dot, Lua with two, AutoHotkey with a dot or nothing at all
 _GAPS = {**dict.fromkeys(('php', 'pl'), re.compile(r'\s{0,40}\.\s{0,40}')), 'lua': re.compile(r'\s{0,40}\.\.\s{0,40}'), 'ahk': re.compile(r'\s{0,40}\.\s{0,40}|[ \t]{1,9}')}
 _ADDS_DOT = re.compile(r'(\$?\w{1,40})\s{0,3}(?:(\.=)|=\s{0,3}(\$?\w{1,40})\s{0,3}\.\.?)\s{0,3}(?=["\'])')
+# Execute "..." and eval("..."): the text is code itself, in one piece
+_RUN_AS_CODE = {s: re.compile(r'\b(?:execute(?:global)?|eval|exec|iex|invoke-expression|loadstring|load|function)\s{0,3}\(?\s{0,3}(?=["\'])(?:' + '|'.join(_BODY[q, s] for q in '"\'') + ')', re.I) for s in (True, False)}
 _WORDS_DOT = re.compile(r'\$?\w{1,40}(?:\s{0,3}\.\.?\s{0,3}\$?\w{1,40}){1,200}|%\w{1,40}%(?:%\w{1,40}%){1,200}')
 _JOINED = re.compile(r'[\s)\]]{0,10}(?:\.join\(\s{0,3}(?:""|\'\'|``)|\]\.join(?=[ \t]{0,3}[);\r\n])|-join\s{0,3}(?:""|\'\'))', re.I)
 _JOINS = re.compile(r'(?:-join[\s(\[@]{0,10}|(?:""|\'\')\.join\(\s{0,3}[\[(]\s{0,3}|\bjoin\(\s{0,3}array\(\s{0,3}|\b(?:implode|join)\(\s{0,3}(?:""|\'\')\s{0,3},\s{0,3}(?:\[|array\()?\s{0,3}|\btable\.concat\(\s{0,3}\{\s{0,3})$', re.I)
@@ -71,8 +73,8 @@ _LISTS = re.compile(r'(?<![\w$.])(\$?[a-z_]\w{0,39})\s{0,3}=\s{0,3}(?:\[|@?\(|ar
 _PICK = r'(?<![\w$.])\$?[a-z_]\w{0,39}[\[(]\s?(?:0x[0-9a-f]{1,4}|\d{1,4})\s?[\])]'
 _PICKS = re.compile(_PICK + r'(?:\s{0,3}[+&]\s{0,3}' + _PICK + r'){1,300}', re.I)
 _ONE_PICK = re.compile(r'(\$?\w{1,40})[\[(]\s?(0x[0-9a-f]{1,4}|\d{1,4})', re.I)
-_FILLED = {'py': (re.compile(r'\bf("(?:[^"\\\n]|\\.)*+"|\'(?:[^\'\\\n]|\\.)*+\')', re.I), re.compile(r'\{(\w{1,40})\}')), 'js': (re.compile(r'(`[^`]{0,4000}+`)'), re.compile(r'\$\{(\w{1,40})\}')),
-           'ps1': (re.compile(r'("[^"\n]*+")'), re.compile(r'(?:\$\{?(?=\w)|\$\((?=\$\w))(\$?\w{1,40})[)}]?'))}
+_FILLED = {'py': re.compile(r'\{(\w{1,40})\}'), 'js': re.compile(r'\$\{(\w{1,40})\}'), 'ps1': re.compile(r'(?:\$\{?(?=\w)|\$\((?=\$\w))(\$?\w{1,40})[)}]?')}
+_BACKTICKS = re.compile(r'`[^`]{0,4000}+`')
 _FORMAT = re.compile(r'["\']((?:\{\d{1,2}\}){2,100})["\']\s{0,3}\)?\s{0,3}-f\s{0,3}\(?\s{0,3}', re.I)
 _BAT_SET = re.compile(r'^[\s@(]*set\s+(?:"([^"=]{1,60})=(.*)"[^"]*|([^"=/\s][^=]{0,60})=(.*))$', re.I)
 _AND = re.compile(r'(?:[^&"]++|"[^"]*+"?+)++')                           # the commands of a line; an "&" in quotes is text
@@ -214,6 +216,7 @@ def _long_strings(text):
 def _strings(text, ext):
     """[(the whole string, how many pieces it was in)], with the pieces put together that the script puts together."""
     slashed, small, gap = SLASHED.get(ext, ''), len(text) <= SMALL, _GAPS.get(ext, _GAP)
+    quoted = []
     out, at, run, end, start, commas = [], {}, [], 0, 0, False          # at: what the string that starts at a place says
 
     def close():
@@ -227,6 +230,8 @@ def _strings(text, ext):
     for m in _parts(text, slashed, small):
         x = m[0]
         v = _value(x, slashed) if x[0] in '"\'' else _char(x)
+        if small and x[0] in '"\'' and ('{' in x or '$' in x):
+            quoted.append((m.start(), x))
         near = run and m.start() - end < 100
         plus = near and (gap.fullmatch(text, end, m.start()) or ext in ('py', 'pyw') and not text[end:m.start()].strip())
         comma = near and small and _LISTED.fullmatch(text, end, m.start())
@@ -261,12 +266,13 @@ def _strings(text, ext):
         out += _picked(text, slashed)
         kind = {'pyw': 'py', 'mjs': 'js', 'cjs': 'js', 'psm1': 'ps1'}.get(ext, ext)
         if once and kind in _FILLED:                                    # f"{a}{b}", `${a}${b}`, "$a$b"
-            whole, hole = _FILLED[kind]
+            hole = _FILLED[kind]
+            texts = (m[0] for m in _BACKTICKS.finditer(text)) if kind == 'js' else (x for i, x in quoted if (text[max(i - 1, 0):i] in ('f', 'F') if kind == 'py' else x[0] == '"'))
             room = LAYER
-            for m in itertools.islice(whole.finditer(text), 5000):
-                names = [('$' if kind == 'ps1' else '') + x.lstrip('$').lower() for x in hole.findall(m[1])]
-                if len(names) > 1 and all(x in once for x in names) and (room := room - len(m[1]) - sum(len(once[x]) for x in names)) > 0:
-                    out.append((hole.sub(lambda g: once[('$' if kind == 'ps1' else '') + g[1].lstrip('$').lower()], _value(m[1], slashed)), len(names)))
+            for t in itertools.islice(texts, 5000):
+                names = [('$' if kind == 'ps1' else '') + x.lstrip('$').lower() for x in hole.findall(t)]
+                if len(names) > 1 and all(x in once for x in names) and (room := room - len(t) - sum(len(once[x]) for x in names)) > 0:
+                    out.append((hole.sub(lambda g: once[('$' if kind == 'ps1' else '') + g[1].lstrip('$').lower()], _value(t, slashed)), len(names)))
     return out
 
 
@@ -379,6 +385,10 @@ def _step(text, ext):
     rot = small and _ROT13.search(text)
     if ext in SLASHED and _CODES.search(text):                          # "\\x70\\x6f..."
         out += [('as character codes', x) for m in _parts(text, True, False) if _CODES.search(m[0]) and _is_text(x := _value(m[0], SLASHED[ext])) and len(x) < len(m[0]) / 2]
+    for m in itertools.islice(_RUN_AS_CODE[ext in SLASHED].finditer(text), 200) if small else ():
+        s = re.sub(r'^[^"\']*', '', m[0])
+        if (m[1] or m[2]) and len(s) >= 18 and _is_text(x := _value(s, SLASHED.get(ext, ''))):
+            out.append(('code in a text', x))
     for s, pieces in strings:
         if len(s) < 16:
             continue

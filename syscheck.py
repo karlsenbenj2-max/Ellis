@@ -1325,11 +1325,14 @@ def command_kind(cmd, who, day=''):
 MOST_CODE = 1 << 17                                     # letters of one command line
 
 
+_HANDS_ON = re.compile(r'\s*"?(?:[^"\s]*\\)?(?:wmic|schtasks|forfiles|conhost|wt|wsl|pcalua)(?:\.exe)?\b', re.I)
+
+
 def rate_command(r, cmd):
     """Rates a command that is stored somewhere: of a service, a start-up entry or the Run box."""
     E.analyze_command(r, cmd)
     given = code_on_line(cmd)
-    if any(kind in ('ps1', 'bat') for kind, _ in given):
+    if any(kind in ('ps1', 'bat') for kind, _ in given) or _HANDS_ON.match(str(cmd or '')):
         C.add_signs(r, '\n'.join(dict.fromkeys([cmd] + E.said(cmd)[0] + E.hidden_commands(cmd))))
     for kind, code in given:
         E.rate_given(r, kind, code, E.new_ctx(seconds=2))
@@ -1341,19 +1344,34 @@ _CODE_KIND = {'python': 'py', 'pypy': 'py', 'py': 'py', 'pyw': 'py', 'node': 'js
 _ADDRESS_CODE = re.compile(r'(?:^|["\s])(?:(vbscript|javascript|jscript):|about:\s*<)', re.I)
 
 
+_QUOTED = re.compile(r'(?<!\\)(\\*)"')
+
+
 def _argument(word):
-    """A word of a command line as the program gets it, without the quotes around it."""
-    if len(word) > 1 and word[0] == word[-1] == '"':
-        return word[1:-1].replace('\\"', '"').replace('""', '"')
-    return re.sub(r'\\"|"', lambda m: m[0][1:], word)
+    """A word of a command line as the program gets it: \\" is a quote, and so is "" inside quotes; other quotes only hold it together."""
+    out, inside, i = [], False, 0
+    for m in _QUOTED.finditer(word):
+        if m.start() < i:                                               # (the second of two)
+            continue
+        n = len(m[1])
+        out.append(word[i:m.start()] + '\\' * (n // 2))
+        i = m.end()
+        if n % 2:
+            out.append('"')
+        elif inside and word[i:i + 1] == '"':
+            out.append('"')
+            i += 1
+        else:
+            inside = not inside
+    return ''.join(out) + word[i:]
 
 
 def code_on_line(cmd, name='', deep=0):
     """[(the ending a file with it would have, code)] of the code that a program is given on its own command line, as with python -c,
     node -e and mshta vbscript:. name: of the program, when it is known better than from the line."""
     cmd = str(cmd or '')[:MOST_CODE].strip()
-    word = re.match(r'"([^"]*)"?|([^\s"]*)', cmd)
-    first, rest = word[1] or word[2] or '', cmd[word.end():]
+    word = E._LINE_WORDS.match(cmd)
+    first, rest = (_argument(word[0]), cmd[word.end():]) if word else ('', cmd)
     if _stem(first) not in _RUN_AS and not _RUNTIMES.match(_stem(first)):       # (a path with blanks and no quotes)
         first, rest = _split_cmd(cmd)
     stem = _stem(name or first)
@@ -1368,7 +1386,7 @@ def code_on_line(cmd, name='', deep=0):
     if stem in ('mshta', 'rundll32'):
         m = _ADDRESS_CODE.search(rest)
         kind = 'vbs' if m and (m[1] or '')[:1] in 'vV' and m[1] else 'js'
-        return [(kind, rest[m.end():].replace('""', '"'))] if m else []
+        return [(kind, x) for x in dict.fromkeys((rest[m.end():], rest[m.end():].replace('""', '"')))] if m else []
     lang = _RUNTIMES.match(stem)
     lang = lang and (lang[1] or 'python')
     if not lang or lang in ('java', 'autoit', 'autohotkey'):
@@ -1415,6 +1433,10 @@ def check_process(p, procs):
         if name in SCRIPT_HOSTS:                            # (developers give Python and Node.js code all day: only strict rules there)
             E.analyze_command(t, cmd)
         read, says = E.read_in_full(cmd), E.said(cmd)[0]
+        if name in ('wmic.exe', 'schtasks.exe', 'forfiles.exe'):        # (what they start is in their own line)
+            for pts, why in C.signs(cmd):
+                if why in C.SERIOUS:
+                    E.add(t, pts, why)
         if name in ('powershell.exe', 'pwsh.exe', 'cmd.exe'):
             # (code can also be handed over in a variable. What is in it is not shown: it can be a password)
             held = [v for v in (p.get('vars') or {}).values() if len(v) >= 15 and _TEXT_RUN.search(cmd)]

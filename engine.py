@@ -1758,7 +1758,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.9'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.10'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -3921,12 +3921,29 @@ def rate_code(r, text, ext='', ctx=None):
         incomplete(r, 'not all of the script code in this file was checked (time limit)')
 
 
+# The programs of Windows that fetch or run something, by name; and what is fetched given straight to a shell
+_TOOL_NAMES = re.compile(r'(?<![\w.$-])(?:mshta|msiexec|rundll32|regsvr32|certutil|bitsadmin|powershell|pwsh|curl|wscript|cscript|iex|invoke-expression)\b')
+_HOSTS = re.compile(r'https?://([\w.-]{4,250})')
+_TO_A_SHELL = r'\b(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)(?:\.exe)?\s[^\n|]{0,500}?%s[^\n|]{0,500}\|\s{0,5}(?:cmd|powershell|pwsh|iex|invoke-expression)\b'
+_FETCHED_RUN, _FETCHED_OPENLY = re.compile(_TO_A_SHELL % 'https?://'), re.compile(_TO_A_SHELL % r'(?:http://(?!localhost|127\.)|https?://(?!127\.)(?:\d{1,3}\.){3}\d)')
+
+
+def handed_signs(r, command, hidden=False):
+    """The rules for running commands that also count for one that a script hands to Windows. hidden: the script hid it, tool and all."""
+    low = command.lower()
+    for pts, why, rx in (COMMAND_RULES[0], COMMAND_RULES[1], COMMAND_RULES[-1]):
+        if rule_hit(rx, low):
+            add(r, pts, why)
+    if (_FETCHED_RUN if hidden else _FETCHED_OPENLY).search(low):
+        add(r, *SCRIPT_RULES[0][:2])
+
+
 def hidden_code(r, text, ext, ctx=None):
     """Undoes the disguises of a script (undisguise.py: only by working on its text, nothing is run) and rates what comes out.
     Returns the texts that were hidden."""
     import coderules as C
     import undisguise as U
-    own, ways = new_result(''), {}
+    own, ways, low = new_result(''), {}, text.lower()
     found = U.layers(text, ext, ctx and ctx['deadline'])
     for how, x in found:
         if out_of_time(ctx):
@@ -3934,6 +3951,8 @@ def hidden_code(r, text, ext, ctx=None):
             break
         n = len(own['reasons'])
         rate_code(own, x, ext, ctx)
+        if len(x) < 4000 and any(y not in low for y in _TOOL_NAMES.findall(x.lower()) + _HOSTS.findall(x.lower())):     # (the tool or the site was hidden)
+            handed_signs(own, x, True)
         for y in C.handed('a.' + ext, x):
             rate_code(own, y, '', ctx)
         if len(own['reasons']) > n:
@@ -4037,6 +4056,8 @@ def rate_given(r, kind, code, ctx=None):
     if kind not in ('ps1', 'bat'):
         for x in [code] + C.handed('a.' + kind, code):
             rate_code(r, x, kind if x is code else '', ctx)
+            if x is not code:
+                handed_signs(r, x[:8000])
     hidden_code(r, code, kind, ctx)
     if {x[1] for x in r['reasons']} == {C.UNPACKED}:                # nothing but that it was encoded: no reason when all of it could be read
         import undisguise as U
@@ -4066,6 +4087,8 @@ def handed_commands(r, data, name, ctx=None):
     found = C.handed(name, text)
     if found:
         rate_code(r, '\n'.join(found), ctx=ctx)
+        for x in found:
+            handed_signs(r, x[:8000])
         for x in [hidden for x in found for hidden in hidden_commands(x, False)[:5]][:50]:
             rate_code(r, x, ctx=ctx)
             hidden_code(r, x, 'ps1', ctx)

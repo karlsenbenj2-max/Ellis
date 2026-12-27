@@ -4,6 +4,19 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.10
+
+**Hidden commands on the command line of a running program**, as in `python -c`, `node -e`, `mshta vbscript:` and `powershell -c`:
+- Quotes are read the way Windows reads them. Before, two quotes in a row (an empty text) could hide the rest of the line.
+- Code that is given as a text (`Execute "..."`, `eval("...")`) is read as code of its own.
+- `schtasks`, `wmic`, `forfiles` and others that start a command for somebody else are rated by what they start.
+
+**Commands that fetch something and run it** (`mshta`, `msiexec`, `regsvr32` or `rundll32` with a web address, `certutil`, a download given to a shell) also count when a script hides them: only if the name of the tool or of the site cannot be read in the script itself, because a program may start `msiexec` or `curl` openly.
+
+**Fewer false alarms:** `Remove-Item` counts as deleting your user folder or Windows only when that folder is what it deletes. A build script that deleted its own folder and named the user folder later in the same line was called High.
+
+Tried with 10 commands in 130 disguises. On 11,700 commands really run by developer tools, and on 1,600 real scripts, nothing changed.
+
 ## 2026-12-28.9
 
 **Fewer false alarms about web pages.** Fake "are you human" pages that have you paste a command were tried in 18 languages and with newer tricks (the address bar of Explorer, Windows Terminal): all were found as Critical already. Honest pages with the same words were not always left alone. Now these stay Low:
