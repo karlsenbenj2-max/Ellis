@@ -4,6 +4,18 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.7
+
+**Commands in build files and in the code of programs.** Whoever builds, or only opens, a project that somebody else made runs what its files say. Ellis now takes the commands for a shell of Windows out of these as well, and rates them like the install script of a package:
+- build files: Makefile, justfile, Taskfile, CMake, Gradle in Kotlin, Ant, Maven, SCons, Bazel, Ruby gems, Composer, Deno, Sublime Text
+- hooks of Git and the settings of a repository (`.git/config`, `.gitconfig`)
+- code in Rust, Go, Java, Kotlin, Scala, Nim, Swift, Dart, F#, C# scripts, R, Julia, Tcl, Vim and Emacs
+- PowerShell's `.cdxml`, windows in XAML, and service files with `<executable>`
+
+Files for a build server and for containers (GitHub Actions, Azure, Dockerfile) are left out: they do not run on your PC.
+
+On a real PC nothing of this met anything in 25,000 such files.
+
 ## 2026-12-28.6
 
 **More disguises are undone** in VBScript, JavaScript, Python and PowerShell: pieces joined from an array or after a split, letters and numbers moved by a constant, `rot13`, pieces picked out of a list, texts with names filled in (`f"{a}{b}"`), and functions looked up by name (`getattr`). Tried with seven harmful commands in 61 disguises in four languages: before, nine of these hid all or some of the commands, now none does.

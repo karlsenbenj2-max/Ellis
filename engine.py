@@ -81,7 +81,7 @@ SCRIPT = set('ps1 psm1 psd1 bat cmd vbs vbe js jse mjs wsf wsh hta py pyw reg ja
 SCRIPT_MORE = set('cjs lua au3 ahk'.split())
 # Text files that hold commands for another program: scheduled tasks, builds, style sheets, packages and editors
 HANDS_OVER = set('xml csproj vbproj fsproj vcxproj proj targets props xsl xslt ps1xml msc json code-workspace '
-                 'ts mts cts php rb pl gradle groovy sh bash'.split())
+                 'ts mts cts php rb pl gradle groovy sh bash cdxml xaml jsonc'.split())
 # The same kinds of script in compiled form, which Ellis cannot read (see unread_code)
 SCRIPT_COMPILED = set('a3x pyc jsc'.split())
 # Text files that open in a Windows tool and can make it run or fetch something. They are read by their own small
@@ -1758,7 +1758,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.6'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.7'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4043,6 +4043,16 @@ def rate_given(r, kind, code, ctx=None):
         found = U.layers(code, kind)
         if found and not any(_holds_data(x) for _, x in found):
             r['reasons'].clear()
+
+
+_SHELL_NAMED = re.compile(rb'powershell|pwsh|mshta|rundll32|regsvr32|certutil|bitsadmin|schtasks|wmic|msiexec|vssadmin|wbadmin|bcdedit|netsh|'
+                          rb'\b(?:cmd|reg|net|sc)(?:\.exe)?["\'`]?[ \t),]', re.I)
+
+
+def hands_a_shell(data, name):
+    """Whether this is a build file, a hook of Git or program code that names a shell of Windows (few do: a look that costs next to nothing)."""
+    import coderules as C
+    return bool(C.build_kind(name) or name.lower().endswith('config') and not ext_of(name)) and _SHELL_NAMED.search(data[:4 * MB]) is not None
 
 
 def handed_commands(r, data, name, ctx=None):
@@ -8636,7 +8646,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         analyze_ics(r, data, ctx, depth)
     if ext in LAUNCHER and kind not in ('pe', 'zip'):
         analyze_launcher_file(r, data, ext, ctx)
-    if ext in HANDS_OVER and kind in ('other', 'web'):
+    if kind in ('other', 'web') and (ext in HANDS_OVER or hands_a_shell(data, name)):
         handed_commands(r, data, name, ctx)
     # Windows runs a script by its extension whatever its first bytes are, so a script that starts like a PDF or an
     # archive is still read as a script.

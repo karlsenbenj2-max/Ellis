@@ -637,13 +637,75 @@ _PS_XML = re.compile(r'<((?:get|set)?scriptblock|script)>([^<]{1,200000})</\1>',
 _CONSOLE = re.compile(r'<task\b[^<>]{0,1000}?\bcommand\s{0,5}=\s{0,5}"([^"<>]{1,2000})"[^<>]{0,1000}>\s{0,200}<commandline\b[^<>]{0,1000}?\bparams\s{0,5}=\s{0,5}"([^"<>]{1,20000})"', re.I)
 _JSON_TEXT = r'"((?:\\.|[^"\\\n]){1,40000})"'
 _JSON_SCRIPTS = re.compile(r'"scripts"\s{0,20}:\s{0,20}\{((?:[^{}"]|"(?:\\.|[^"\\\n])*+")*+)\}')
+_JSON_TASKS = re.compile(r'"(?:scripts|tasks)"\s{0,20}:\s{0,20}\{((?:[^{}"]|"(?:\\.|[^"\\\n])*+")*+)\}')
 _JSON_COMMAND = re.compile(r'"(?:command|\w{0,20}command|program|runtimeexecutable)"\s{0,20}:\s{0,20}' + _JSON_TEXT + r'(?:\s{0,20},\s{0,20}"(?:args|runtimeargs)"\s{0,20}:\s{0,20}\[((?:[^\[\]"]|"(?:\\.|[^"\\\n])*+"){0,2000})\])?', re.I)
 _JSON_FILES = ('package.json', 'tasks.json', 'launch.json', 'settings.json', 'settings.local.json', 'mcp.json', '.mcp.json', 'hooks.json', 'devcontainer.json')
 _CODE = re.compile(r'<(code|\w{1,20}:script)\b[^<>]{0,300}>', re.I)
 LANGUAGES = {'py', 'pyw', 'js', 'mjs', 'cjs', 'lua', 'au3', 'ahk', 'ts', 'mts', 'cts', 'php', 'rb', 'pl', 'gradle', 'groovy'}
 # a line of a Linux script that starts one of Windows' own tools (Git, WSL and build machines run these on Windows)
 _SHELL_LINE = re.compile(r'^[^\n#]{0,200}?\b(?:powershell|pwsh|cmd|mshta|rundll32|regsvr32|certutil|bitsadmin|schtasks|reg|wmic|msiexec)(?:\.exe)?[ \t][^\n]{4,20000}', re.I | re.M)
-MARKUP = {'xml', 'csproj', 'vbproj', 'fsproj', 'vcxproj', 'proj', 'targets', 'props', 'xsl', 'xslt', 'ps1xml', 'msc'}
+MARKUP = {'xml', 'csproj', 'vbproj', 'fsproj', 'vcxproj', 'proj', 'targets', 'props', 'xsl', 'xslt', 'ps1xml', 'msc', 'cdxml', 'xaml'}
+# Build files, hooks of Git and settings, which hand whole lines to a shell; and program code that names the shell and its words in quotes
+LINES = {'makefile', 'gnumakefile', 'justfile', '.justfile', 'cmakelists.txt', 'taskfile.yml', 'taskfile.yaml', '.gitconfig', '.gitmodules', 'post-checkout', 'post-commit', 'post-merge', 'post-rewrite',
+         'pre-commit', 'pre-push', 'pre-rebase', 'commit-msg', 'prepare-commit-msg', 'mk', 'mak', 'cmake', 'just'}
+QUOTES = {'rs', 'go', 'java', 'kt', 'kts', 'scala', 'nim', 'nims', 'fsx', 'csx', 'linq', 'r', 'jl', 'tcl', 'vim', 'el', 'bzl', 'bazel', 'sublime-build', 'swift', 'dart'}
+LIKE = {'sconstruct': 'py', 'sconscript': 'py', 'wscript': 'py', 'gemspec': 'rb', 'gemfile': 'rb', 'rakefile': 'rb', 'rake': 'rb', 'vagrantfile': 'rb'}
+_SHELLS = r'(?:powershell|pwsh|cmd|mshta|rundll32|regsvr32|certutil|bitsadmin|schtasks|reg|wmic|msiexec|vssadmin|wbadmin|bcdedit|netsh|net|sc)(?:\.exe)?'
+_FROM_SHELL = re.compile(r'(?:^|(?<=[\s"\'`=!@(;&|]))(?:[^\s"\'`]{0,80}[\\/])?' + _SHELLS + r'[ \t][^\n]{4,20000}', re.I | re.M)
+_SHELL_WORD = re.compile(r'(["\'`])(?:[^"\'`\n]{0,80}[\\/])?(' + _SHELLS + r')\1', re.I)
+_SHELL_TEXT = re.compile(r'(?=(?<!\\)["`]{1,3}(?:[^\s"\'`]{0,80}[\\/])?' + _SHELLS + r'\s)', re.I)
+_NEXT = re.compile(r'(?:[\s\[\](){},+&.:!@%#]|\b(?:args?|arg|new|string|str|array|arrayof|listof|of|vec|r|run|quoted)\b){0,40}(?=["\'`])', re.I)
+_ONE = re.compile(r'"(?:[^"\\]|\\[\s\S]|""){0,20000}+"|\'(?:[^\'\\]|\\[\s\S]){0,20000}+\'|`[^`]{0,20000}+`')
+_REMARK = re.compile(r'^[ \t]*(?://|\*|/\*|--|;|#(?!!)|")[^\n]*', re.M)
+_XML_SHELL = re.compile(r'(?:>|=\s{0,3}["\'])\s{0,20}(?:[^<>"\'\n]{0,80}[\\/])?(' + _SHELLS + r')\s{0,20}(?=[<"\'])', re.I)
+_XML_ENDS = re.compile(r'</(?:exec|configuration|service|(?:\w{1,20}:)?objectdataprovider|java|execution)\s{0,5}>', re.I)
+_XML_WORDS = re.compile(r'\b(?:line|value|arguments)\s{0,3}=\s{0,3}(?:"([^"<]{1,20000})"|\'([^\'<]{1,20000})\')|>\s{0,200}([^<>\s][^<>]{0,20000})<', re.I)
+
+
+def build_kind(name):
+    """How handed() reads a file that builds a project or belongs to its tools: 'lines', 'quotes', the ending of a language, or ''."""
+    base, ext = name.replace('\\', '/').rpartition('/')[2].lower(), E.ext_of(name)
+    key = next((x for x in (base, ext) if x in LINES or x in QUOTES or x in LIKE), '')
+    return LIKE.get(key) or ('lines' if key in LINES else 'quotes' if key else '')
+
+
+def _plain_line(x):
+    """A line of a build file as the shell gets it: without what only the build file needs."""
+    x = x.replace('$$', '$').replace('\\$', '$').replace('`$', '$')
+    return x.replace('\\"', '"').replace('\\\\', '\\') if '\\"' in x else x
+
+
+def _shell_lines(text, quoted):
+    """What a build file, a hook or program code gives to a shell of Windows."""
+    out = []
+    if not quoted:
+        out += [_plain_line(m[0]) for m in itertools.islice(_FROM_SHELL.finditer(re.sub(r'^[ \t]*#(?!!)[^\n]*', '', text, flags=re.M)), 500)]
+    if quoted or '"' in text:
+        text = _REMARK.sub('', text) if quoted else text
+        for m in itertools.islice(_SHELL_WORD.finditer(text), 500):     # Command::new("cmd").args(["/C", "..."])
+            words, i = [m[2]], m.end()
+            while len(words) < 20 and (gap := _NEXT.match(text, i)) and (x := _ONE.match(text, gap.end())):
+                words.append(_unquoted(x[0]).replace('\\$', '$'))
+                i = x.end()
+            if len(words) > 1:
+                out.append(' '.join(words))
+        for m in itertools.islice(_SHELL_TEXT.finditer(text), 500):     # system("powershell ...")
+            if x := _ONE.match(text, m.end()):
+                out.append(_unquoted(x[0]).replace('\\$', '$'))
+    return out
+
+
+def _xml_shells(text):
+    """What Ant, Maven, a service file or a window (XAML) gives to a shell: <exec executable="cmd"><arg line="/c ..."/></exec>"""
+    out, low = [], text.lower()
+    for m in itertools.islice(_XML_SHELL.finditer(text), 200) if any(x in low for x in ('<exec', 'objectdataprovider')) else ():
+        end = _XML_ENDS.search(text, m.end(), m.end() + 40000)
+        words = [a or b or c for a, b, c in _XML_WORDS.findall(text, m.end(), end.start() + 1 if end else m.end() + 4000)][:20]
+        if words:
+            out.append(m[1] + ' ' + ' '.join(x.strip() for x in words))
+    return out
+
+
 # Code in a build file or a style sheet that Windows' own tools compile and run
 CODE_RULES = [
     (45, 'puts machine code into memory and starts it', Every(r'\bvirtual~~(?:alloc|protect)(?:ex)?\b', r'\bcreate(?:remote)?thr~~ead\b|getdelegateforfunction~~pointer|queueuser~~apc|\benum\w{1,30}\(', r'\bmarshal\.co~~py\b|writeprocess~~memory|rtlmove~~memory')),
@@ -802,7 +864,12 @@ def _code_parts(text):
 def handed(name, text, most=200):
     """[command] that a file which is no script of Windows itself hands to a shell or to another program."""
     ext, out = E.ext_of(name), []
-    if ext in LANGUAGES:
+    kind = build_kind(name) or 'lines' * (ext == '' and name.lower().endswith('config') and '[core]' in text)     # (.git/config)
+    if kind in LANGUAGES:
+        ext = kind
+    if kind in ('lines', 'quotes'):
+        out = _shell_lines(text, kind == 'quotes')
+    elif ext in LANGUAGES:
         names = set()
         if ext in ('py', 'pyw') and 'getattr(' in text:                 # getattr(os, "sys" + "tem")("...")
             text = _GETATTR.sub(lambda m: m[1] + '.' + re.sub(r'["\'\s+]', '', m[2]), text)
@@ -818,6 +885,8 @@ def handed(name, text, most=200):
                 out.append(_said_at(text, m.end()))
         if ext == 'ahk':
             out += [m[1] for m in _AHK_RUN.finditer(text)]
+        if ext in ('gradle', 'groovy', 'rb', 'pl', 'php', 'kt'):            # (a dollar sign in a text of these is written \$)
+            out = [x.replace('\\$', '$') for x in out]
         if ext in ('py', 'pyw', 'au3', 'ahk', 'js', 'mjs', 'cjs', 'lua'):   # what it does without a command
             import apicalls
             out = apicalls.commands(ext, text) + out
@@ -827,10 +896,14 @@ def handed(name, text, most=200):
         plain = _CDATA.sub('', text)
         found = [' '.join(x or '' for x in m.groups()) for m in _TASK.finditer(plain)]
         found += [m[1] or m[2] or m[3] for m in _BUILD.finditer(plain)]
-        found += [m[2] for m in _PS_XML.finditer(plain)] if ext == 'ps1xml' else []
+        found += [m[2] for m in _PS_XML.finditer(plain)] if ext in ('ps1xml', 'cdxml') else []
+        found += _xml_shells(plain) if ext in ('xml', 'xaml') else []
         found += [m[1] + ' ' + m[2] for m in _CONSOLE.finditer(plain)] if ext == 'msc' else []
         found += [code for script, code in _code_parts(plain) if script]
         out = [html.unescape(x) for x in found]
+    elif name.lower() in ('composer.json', 'deno.json', 'deno.jsonc'):
+        for m in _JSON_TASKS.finditer(text):
+            out += [_unquoted('"' + x + '"') for x in re.findall(r'[:\[,]\s{0,20}' + _JSON_TEXT, m[1])]
     elif ext in ('json', 'code-workspace') and (name.lower() in _JSON_FILES or ext != 'json'):
         for m in _JSON_SCRIPTS.finditer(text):
             out += [_unquoted('"' + x + '"') for x in re.findall(r':\s{0,20}' + _JSON_TEXT, m[1])]

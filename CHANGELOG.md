@@ -5,6 +5,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 ## Unreleased
 
 - **Commands that switch Microsoft Defender off, or have it skip a whole drive or all programs, are High by themselves.** Leaving out one folder of your own stays at Medium.
+- **Projects from the internet:** Ellis reads the commands in Makefiles, CMake, Gradle, Ant, Maven and other build files, in hooks of Git, and in program code (Rust, Go, Java and more).
 - **Disguised commands are read by their real name:** cut up, backwards, with swapped letters, made of numbers, or encoded several times.
 - **More typical acts of harmful scripts are recognised:** exchanged wallet addresses, documents packed and sent away, a remote shell in JavaScript, everything in the user folder deleted, and others.
 - **More kinds of Office files are looked at in a scan.** Excel add-ins (`.xla`), PowerPoint shows and templates (`.pps`, `.pot`, `.ppa`), Publisher, Visio and Project files, and LibreOffice documents were left out of the scan of a folder, although Ellis could already read the macros in most of them.
