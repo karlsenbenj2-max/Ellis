@@ -4,6 +4,20 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.39
+
+**Program headers are read as Windows reads them.** Three ways to hide what a program can do from the rules:
+
+- A section's place in the file that is up to 511 bytes too high. Windows rounds it down; Ellis took it at its word and then found almost none of the functions.
+- More than 96 sections. Ellis stopped there; now it reads up to 2,048.
+- Functions that are loaded only when they are first called stand in a list of their own, which was not read.
+
+The start library of Chromium does the last of these too: its exception names the libraries that it loads late, and none of them reaches the internet.
+
+Two faults of earlier changes of this day are repaired: a file written as text (`.uue`) with characters after the end of a line was not opened, and entries of an old Office file that share their sectors were copied up to four times the size of the file.
+
+None of 9,653 real programs on the test computer is rated higher in a complete scan.
+
 ## 2026-12-28.38
 
 **Internet shortcuts are read as Windows reads them.** Quotes or control characters round the address, and a path without `file:`, hid it from the rules.

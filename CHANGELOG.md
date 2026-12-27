@@ -16,6 +16,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Documents that attack the old Equation Editor or load an object from the web are recognised, also in RTF.**
 - **Attachments are found in saved e-mails that are not written by the rules.**
 - **Macros in old Office files are read even when their pieces lie scattered over the file.**
+- **Programs that hide what they can do behind odd headers are read as Windows reads them.** Functions that a program loads only when it needs them count as well.
 - **Shortcuts that start a program in a folder on another computer are recognised.**
 - **Gatekeeper blocks a program's file also when its permissions change at that very moment.** Now and then blocking failed with "The data area passed to a system call is too small", most easily when several copies of the program were running.
 - **Shortcuts that show one program and start another are recognised.**

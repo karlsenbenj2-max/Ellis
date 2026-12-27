@@ -1766,7 +1766,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.38'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.39'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2436,6 +2436,9 @@ _CHROME_ELF = {x.encode() for x in ('SetMetricsClientId', 'DrainLog', 'GetApplyH
                                     'IsThirdPartyInitialized', 'CrashForException_ExportThunk', 'GetCrashReports_ExportThunk')}
 
 
+_ELF_LOADS = {x + '.dll' for x in ('kernel32', 'ntdll', 'advapi32', 'dbghelp', 'ole32', 'shell32', 'user32', 'version', 'winmm', 'api-ms-win-core-winrt-l1-1-0')}
+
+
 def known_library(names, dlls, size):
     """Libraries whose work is to start other programs and prepare them, known by what they offer to others and what they take:
     the one that gives Windows programs the "fork" of Unix (Cygwin's, and MSYS2's in Git for Windows), the start library of
@@ -2443,7 +2446,7 @@ def known_library(names, dlls, size):
     names, dlls = set(names), {(x.decode('latin1') if isinstance(x, bytes) else x).lower() for x in dlls}
     if len(names) >= 1500 and size >= 2 * MB and {b'cygwin_internal', b'cygwin_conv_path', b'cygwin_split_path', b'fork', b'vfork'} <= names:
         return 'the library that runs Unix programs on Windows'
-    if len(names & _CHROME_ELF) >= 14 and dlls <= {'kernel32.dll', 'ntdll.dll'}:                 # (so it cannot reach the internet itself)
+    if len(names & _CHROME_ELF) >= 14 and dlls <= _ELF_LOADS:        # (so it cannot reach the internet itself)
         return "the start library of Chromium"
     if len(names) >= 800 and size >= 2 * MB and sum(x.startswith(b'mono_') for x in names) >= 0.9 * len(names) and {b'mono_jit_init', b'mono_runtime_invoke'} <= names:
         return 'the .NET runtime of Unity games'
@@ -2491,6 +2494,15 @@ def asm_tables(secs, entry, size_code, imports):
     return entry > 0 and not rights & 0x80000000 and small * 20 <= code and size_code >= code and imports > va
 
 
+SECTIONS_MAX = 2048                     # (Windows XP took 96; today it is what fits into the header)
+
+
+def file_place(rp, section_align):
+    """Where in the file Windows takes a section from: it rounds the stated place down to 512 bytes, except in programs that are
+    laid out in memory as they are in the file. A place that is a little too high misleads whoever takes it at its word."""
+    return rp & ~0x1FF if section_align >= 0x1000 else rp
+
+
 def analyze_pe(r, m, size, truncated=False, packed_in=False):
     """packed_in: the program lies inside an archive or an installer, not in a folder of its own."""
     d, before = r['details'], {x[1] for x in r['reasons']}
@@ -2509,12 +2521,12 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
         dirs = [struct.unpack_from('<II', m, nrva_off + 4 + 8 * i) for i in range(nrva)] + [(0, 0)] * (16 - nrva)
         secs = []
         so = opt + optsz
-        for i in range(min(nsec, 96)):
+        for i in range(min(nsec, SECTIONS_MAX)):
             s = so + 40 * i
             nm = bytes(m[s:s + 8]).rstrip(b'\x00')
             vs, va, rs, rp = struct.unpack_from('<IIII', m, s + 8)
             ch = struct.unpack_from('<I', m, s + 36)[0]
-            secs.append((nm, vs, va, rs, rp, ch))
+            secs.append((nm, vs, va, rs, file_place(rp, struct.unpack_from('<I', m, opt + 32)[0]), ch))
     except struct.error:
         add(r, 12, 'program header is damaged or deliberately malformed')
         return
@@ -2635,14 +2647,27 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
     try:
         off = rva2off(dirs[1][0]) if dirs[1][0] else None
         step, flag = (8, 1 << 63) if pe64 else (4, 1 << 31)
+        lists = []
         for i in range(512):
             if off is None:
                 break
             oft, _, _, namerva, ft = struct.unpack_from('<IIIII', m, off + 20 * i)
             if not (oft or namerva or ft):
                 break
+            lists.append((namerva, oft or ft))
+        # libraries that are loaded only when one of their functions is called for the first time have a list of their own
+        off = rva2off(dirs[13][0]) if dirs[13][0] else None
+        base = struct.unpack_from('<I', m, opt + 28)[0]
+        for i in range(512):
+            if off is None or off + 32 * i + 32 > len(m):
+                break
+            kind, namerva, _, iat, names = struct.unpack_from('<IIIII', m, off + 32 * i)
+            if not namerva or not names:
+                break
+            lists.append((namerva, names) if kind & 1 else (namerva - base & 0xFFFFFFFF, names - base & 0xFFFFFFFF))
+        for namerva, names in lists:
             dlls.append(cstr(rva2off(namerva)).decode('latin1').lower())
-            t = rva2off(oft or ft)
+            t = rva2off(names)
             for j in range(4096):
                 if t is None or left <= 0:
                     break
@@ -6796,7 +6821,7 @@ def pe_image_end(m):
             return 0
         nsec, optsz = struct.unpack_from('<H', m, e + 6)[0], struct.unpack_from('<H', m, e + 20)[0]
         end = 0
-        for i in range(min(nsec, 96)):
+        for i in range(min(nsec, SECTIONS_MAX)):
             o = e + 24 + optsz + 40 * i
             raw_size, raw_ptr = struct.unpack_from('<II', m, o + 16)
             end = max(end, raw_ptr + raw_size)
@@ -6942,8 +6967,8 @@ def ole_big_streams(b, limit=8, starts=b'', missed=None, small=False, want=None,
     split: only the streams that do not lie in the file in one piece.
     A minimal reader: it follows the sector chains as Windows does, so a stream split across the file is read whole. A
     chain that ends before the size is reached goes on with the next sector of the file; one that comes back to a sector it
-    already had only repeats itself from there on, and ends. After four times the size of the file no more streams are
-    read, so entries that share sectors cannot fill the memory."""
+    already had only repeats itself from there on, and ends. After as much as the size of the file
+    (four times that for split) no more streams are read, so entries that share sectors cannot fill the memory."""
     out, total, mini, mini_fat, jumps, mini_split = [], 0, b'', (), [], False
     if name:
         small, want = True, lambda n, head: n.lower() == name
@@ -7017,7 +7042,7 @@ def ole_big_streams(b, limit=8, starts=b'', missed=None, small=False, want=None,
             if want and not want(ent[:max(0, struct.unpack_from('<H', ent, 64)[0] - 2)].decode('utf-16-le', 'replace'),
                                  mini[start * 64:start * 64 + min(size, 64)] if read is mini_chain else bytes(b[sec(start):sec(start) + min(size, 512)])):
                 continue
-            if len(out) >= limit or total > 4 * len(b):
+            if len(out) >= limit or total > (4 if split else 1) * len(b):
                 if missed is None:
                     break
                 missed.append(size)
@@ -7404,9 +7429,10 @@ def resource_part(m):
         nsec, optsz = struct.unpack_from('<H', m, e + 6)[0], struct.unpack_from('<H', m, e + 20)[0]
         dirs = e + 24 + (112 if bytes(m[e + 24:e + 26]) == b'\x0b\x02' else 96)
         rva = struct.unpack_from('<I', m, dirs + 2 * 8)[0] if struct.unpack_from('<I', m, dirs - 4)[0] > 2 else 0
-        for i in range(min(nsec, 96) if rva else 0):
+        for i in range(min(nsec, SECTIONS_MAX) if rva else 0):
             vs, va, raw, at = struct.unpack_from('<IIII', m, e + 24 + optsz + 40 * i + 8)
             if va <= rva < va + max(vs, raw):
+                at = file_place(at, struct.unpack_from('<I', m, e + 56)[0])
                 return min(at, len(m)), min(at + raw, len(m))
     except struct.error:
         pass
@@ -8644,7 +8670,7 @@ def _uu_files(b, ctx):
             if done or line in (b'', b'`', b' '):
                 continue
             need = ((line[0] - 32 & 63) + 2) // 3 * 4               # (some writers put a letter for checking behind each line)
-            if len(line) - 1 > need + 2 or len(line.rstrip()) - 1 < need - 60 or max(line) > 96:
+            if len(line) - 1 > need + 2 or len(line.rstrip()) - 1 < need - 60 or max(line[:1 + need]) > 96:
                 damaged, wrong = True, wrong + 1
                 done = wrong > 3
                 continue

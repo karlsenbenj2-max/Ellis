@@ -49,8 +49,10 @@ class Tables:
             raise Broken
         n, opt = struct.unpack_from('<H', m, e + 6)[0], struct.unpack_from('<H', m, e + 20)[0]
         self.sections = []
-        for i in range(min(n, 96)):
+        aligned = struct.unpack_from('<I', m, e + 56)[0] >= 0x1000
+        for i in range(min(n, 2048)):
             vs, va, rs, rp = struct.unpack_from('<IIII', m, e + 24 + opt + 40 * i + 8)
+            rp = rp & ~0x1FF if aligned else rp                     # (as Windows does)
             self.sections.append((va, va + max(vs, rs), rp, rs))
         wide = struct.unpack_from('<H', m, e + 24)[0] == 0x20B
         head = self.at(struct.unpack_from('<I', m, e + 24 + (112 if wide else 96) + 14 * 8)[0])
