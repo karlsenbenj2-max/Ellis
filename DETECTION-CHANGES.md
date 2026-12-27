@@ -4,6 +4,14 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.40
+
+**Cabinets (`.cab`, also inside installers) that Windows opens and `tar.exe` calls damaged are read** (`cabgaps.py`). Windows does not mind gaps between the files, files inside one another, a packed part that claims more blocks than it has, or a wrong number of the cabinet. Ellis said that it could not open such a cabinet and gave it 20 points, whatever was inside. Now the files are cut out and checked like those of a zip.
+
+Compared with Windows' own `expand.exe` on 2,000 damaged harmless cabinets: no file that Windows unpacks is left out without a word, and of the cabinets that Windows unpacks whole, none stays closed.
+
+About 400 real cabinets and installers on the test computer: all rated Low, as before. Three that were read in part are now read further, one of them whole.
+
 ## 2026-12-28.39
 
 **Program headers are read as Windows reads them.** Three ways to hide what a program can do from the rules:

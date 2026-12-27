@@ -179,8 +179,13 @@ class Msi(Folder):
                 self.assertIs('run.bat' in why(r), level == 'critical', why(r))
 
     @unittest.skipUnless(E.IS_WINDOWS and os.path.isfile(E.TAR_EXE), "needs Windows' tar.exe")
-    def test_a_file_listed_inside_another_is_said(self):
-        r = self.rate('a.cab', cabinet([('a.txt', 0, noise(300)), ('b.txt', 100, noise(50))], noise(300)))
+    def test_a_file_listed_inside_another_is_opened(self):
+        b = cabinet([('a.txt', 0, noise(300)), ('b.js', 100, noise(50))], noise(300))
+        r = self.rate('a.cab', b)
+        self.assertFalse(r['incomplete'], why(r))
+        self.assertIn('b.js', names(r))
+        with mock.patch.object(E, 'cab_parts', side_effect=OSError):         # when that is not possible, it is said
+            r = self.rate('a.cab', b)
         self.assertTrue(r['incomplete'])
         self.assertIn('inside other files', str(r['details']) + why(r))
 

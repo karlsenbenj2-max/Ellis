@@ -6,7 +6,7 @@ Judges files by reading them. It never runs, opens with an app, or extracts anyt
 Every analyser adds (points, reason) pairs; finalize() turns them into a 0-100 score and a
 Low / Medium / High / Critical level.
 """
-import os, re, io, sys, math, mmap, json, time, zlib, struct, bisect, shutil, hashlib, zipfile, bz2, lzma, tarfile
+import copy, os, re, io, sys, math, mmap, json, time, zlib, struct, bisect, shutil, hashlib, zipfile, bz2, lzma, tarfile
 import collections, http.client, itertools, ipaddress, subprocess, datetime, tempfile, threading, unicodedata, urllib.request, urllib.parse
 from array import array
 from concurrent.futures import ThreadPoolExecutor
@@ -1766,7 +1766,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.39'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.40'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -7830,16 +7830,93 @@ def cab_file_list(f):
     return bytes(b), others, lost
 
 
+CAB_PARTS_MAX = 128 * MB
+
+
+def cab_parts(path, ctx):
+    """The files of a cabinet that tar.exe does not take but Windows does (see cabgaps.py), as a zip in memory, which is then
+    checked like any other: (the zip, how many files are in it from start to end, are those all?)."""
+    import cabgaps
+    d, box, n = tempfile.mkdtemp(prefix='unpack-', dir=APP_DIR), io.BytesIO(), 0
+    left = room = min(CAB_PARTS_MAX, max(ctx['budget'], 0))          # to unpack; to keep (files can lie inside one another)
+    try:
+        with open_shared(path) as f, zipfile.ZipFile(box, 'w') as z:
+            folders, files, whole = cabgaps.read(f, os.path.getsize(path))
+            for i, folder in folders.items():
+                mine = [x for x in files if x[1] == i]
+                need, data = max([start + length for _, _, start, length in mine], default=0), b''
+                if need:
+                    if ctx_expired(ctx) or left <= 0:
+                        whole = False
+                        break
+                    try:
+                        blob, size = cabgaps.part(f, 0, folder, min(need, left))
+                    except cabgaps.Broken:
+                        whole = False
+                        continue
+                    tmp = os.path.join(d, 'part.cab')
+                    with open(tmp, 'wb') as g:
+                        g.write(blob)
+                    del blob
+                    with open(tmp, 'rb') as g:
+                        try:
+                            data = subprocess.run([TAR_EXE, '-b', '8192', '-xOf', '-'], stdin=g, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                                  cwd=os.path.dirname(TAR_EXE), timeout=max(1.0, min(UNPACK_SECONDS, ctx['deadline'] - time.time())),
+                                                  creationflags=(0x08000000 | 0x00004000) if IS_WINDOWS else 0).stdout
+                        except subprocess.TimeoutExpired:
+                            whole = False
+                            break
+                left -= len(data)
+                for name, _, start, length in mine:
+                    piece = memoryview(data)[start:start + length]
+                    room -= len(piece)
+                    if len(piece) < length or room < 0:
+                        whole = False
+                        if not piece or room < 0:
+                            continue
+                    n += len(piece) == length
+                    z.writestr(zipfile.ZipInfo(name or '_'), piece)
+        return box, n, whole
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def analyze_cab(r, path, ctx, depth, own=False):
+    """A cabinet. When tar.exe gives up on it, its files are looked for as Windows does."""
+    import cabgaps
+    before = copy.deepcopy(r)
+    was = _analyze_cab(r, path, ctx, depth, own)
+    if not r['incomplete'] or before['incomplete'] or r['bomb'] or ctx_expired(ctx):
+        return
+    try:
+        if was:                                              # (the first try wrote a shorter list into our copy)
+            with open(path, 'r+b') as f:
+                f.write(was)
+        box, n, whole = cab_parts(path, ctx)
+    except (cabgaps.Broken, struct.error, OSError):
+        return
+    had = int(re.sub(r'\D', '', r['details'].get('entries', '')) or 0)
+    if n < max(1, had + (not whole)):                        # what the first try saw is worth more
+        return
+    r.clear()
+    r.update(before)
+    analyze_zip(r, box, r['name'], ctx, depth)
+    if not whole:
+        incomplete(r, 'only part of this CAB archive could be checked (damaged or unusual entries)')
+
+
+def _analyze_cab(r, path, ctx, depth, own=False):
     """A cabinet, put right first where tar.exe would refuse it. own: `path` is a temporary copy of ours, which may be
     changed. Any other cabinet that needs it is copied first, for the moment. (Not through a pipe: that hands tar.exe the
     cabinet in tiny pieces, see analyze_libarchive.)"""
-    d = None
+    d = was = None
     try:
         try:
             with open_shared(path) as f:
                 start, others, lost = cab_file_list(f) or (None, {}, 0)
                 if start and own:
+                    f.seek(0)
+                    was = f.read(len(start))
                     with open(path, 'r+b') as out:
                         out.write(start)
                 elif start:
@@ -7862,6 +7939,7 @@ def analyze_cab(r, path, ctx, depth, own=False):
         if lost:
             incomplete(r, f'{lost:,} entries of this CAB archive lie inside other files and were not opened')
         analyze_libarchive(r, path, 'cab', ctx, depth, others)
+        return was
     finally:
         if d:
             shutil.rmtree(d, ignore_errors=True)
