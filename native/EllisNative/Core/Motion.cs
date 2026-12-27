@@ -3,6 +3,7 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 
@@ -51,6 +52,7 @@ public static class Motion
     {
         if (seen == Seen) return;
         Seen = seen;
+        if (seen) UseGraphicsCard(true);
         Refresh();
         Changed?.Invoke();
         TidyLater();
@@ -78,10 +80,27 @@ public static class Motion
         if (_tidy == null)
         {
             _tidy = new DispatcherTimer(DispatcherPriority.Background);
-            _tidy.Tick += (_, _) => { _tidy.Interval = _tidyEvery; Tidy(); };
+            _tidy.Tick += (_, _) => { _tidy.Interval = _tidyEvery; UseGraphicsCard(false); Tidy(); };
         }
         _tidy.Interval = _tidyAfter;
         _tidy.Start();
+    }
+
+    /// <summary>
+    /// The driver of the graphics card keeps 60 to 100 MB in every program that draws with it, also while there is nothing
+    /// to draw. Out of sight Ellis draws without the card; it takes the card back at once when the window can be seen again
+    /// (about 20 ms, and the picture stays as it is meanwhile).
+    /// </summary>
+    static void UseGraphicsCard(bool on)
+    {
+        var mode = on ? RenderMode.Default : RenderMode.SoftwareOnly;
+        if (RenderOptions.ProcessRenderMode == mode) return;
+        RenderOptions.ProcessRenderMode = mode;
+        if (on) return;
+        // WPF gives up what it has on the card only when it draws again, and for a hidden window it draws nothing by itself
+        int left = 10;
+        void Frame(object? sender, EventArgs e) { if (--left <= 0) CompositionTarget.Rendering -= Frame; }
+        CompositionTarget.Rendering += Frame;
     }
 
     static void Tidy()

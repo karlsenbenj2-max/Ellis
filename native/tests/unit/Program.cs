@@ -154,19 +154,26 @@ static class Program
         after.SetValue(null, TimeSpan.FromMilliseconds(150)); every.SetValue(null, TimeSpan.FromMilliseconds(150));
         static void Litter(int mb) { for (int i = 0; i < mb * 1024; i++) GC.KeepAlive(new byte[1000]); }
         int Full() => GC.CollectionCount(GC.MaxGeneration);
+        bool Card() => System.Windows.Media.RenderOptions.ProcessRenderMode == System.Windows.Interop.RenderMode.Default;
         try
         {
             Motion.Set(true); Litter(40);
             int n = Full(); Pump(500);
             Check("memory is left alone while the window can be seen", Full() == n, Full() - n);
-            Motion.Set(false); Pump(500);
+            Check("... and the graphics card is used", Card());
+            Motion.Set(false); Pump(20);
+            Check("the graphics card is kept when the window is only covered for a moment", Card());
+            Pump(480);
+            Check("... and let go when it stays out of sight: its driver takes 60 to 100 MB", !Card());
             int once = Full();
             Check("... is given back when it cannot", once > n, once - n);
             Pump(700);
             Check("... not again when there is next to nothing", Full() == once, Full() - once);
             Litter(40); Pump(500);
             Check("... again when more has come together", Full() > once, Full() - once);
-            Motion.Set(true); Litter(40); int seen = Full(); Pump(500);
+            Motion.Set(true);
+            Check("the graphics card is back at once when the window is seen again", Card());
+            Litter(40); int seen = Full(); Pump(500);
             Check("... and no more once the window is seen again", Full() == seen, Full() - seen);
         }
         finally { Motion.Set(true); after.SetValue(null, was.Item1); every.SetValue(null, was.Item2); }
