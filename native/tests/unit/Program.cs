@@ -95,6 +95,7 @@ static class Program
             HandOver();
             StandStill();
             GiveBackMemory();
+            SmallReserve();
             PicturesLetGo();
             Icon();
             ManyFiles();
@@ -162,6 +163,15 @@ static class Program
             Check("... and no more once the window is seen again", Full() == seen, Full() - seen);
         }
         finally { Motion.Set(true); after.SetValue(null, was.Item1); every.SetValue(null, was.Item2); }
+    }
+
+    /// <summary>.NET cleans up after about 4 MB of new objects (Gen0MaxBudget), not only when the processor's cache is full.</summary>
+    static void SmallReserve()
+    {
+        int n = GC.CollectionCount(0);
+        for (int i = 0; i < 60 * 1024; i++) GC.KeepAlive(new byte[1000]);
+        n = GC.CollectionCount(0) - n;
+        Check("60 MB of new objects are cleaned up in small portions", n >= 10, n);
     }
 
     /// <summary>Akari's pictures (about 12 MB for each animation) are only kept while she can be seen.</summary>

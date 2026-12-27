@@ -89,6 +89,13 @@ class NativeSource(unittest.TestCase):
             src = f.read()
         self.assertLess(src.index('Whole(info, dir)) return dir;'), src.index('using var s = open();'))
 
+    def test_the_limit_for_new_objects_reaches_dotnet(self):
+        """.NET ignores a setting that it does not know without a word. The test program has the same one, and looks
+        whether .NET keeps to it (SmallReserve in native/tests/unit/Program.cs)."""
+        for p in (os.path.join(NATIVE, 'Ellis.csproj'), os.path.join(UNIT, 'UnitTests.csproj')):
+            with open(p, encoding='utf-8') as f:
+                self.assertIn('<RuntimeHostConfigurationOption Include="System.GC.Gen0MaxBudget" Value="0x400000" />', f.read())
+
     def test_what_is_in_the_packed_engine(self):
         spec = importlib.util.spec_from_file_location('pack_info', os.path.join(_env.ROOT, 'native', 'engine', 'pack_info.py'))
         m = importlib.util.module_from_spec(spec)

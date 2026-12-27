@@ -14,6 +14,7 @@
     <RootNamespace>EllisUnitTests</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.Gen0MaxBudget" Value="0x400000" />
     <ProjectReference Include="..\..\EllisNative\Ellis.csproj" SetConfiguration="Configuration=UnitTest" />
   </ItemGroup>
 </Project>
