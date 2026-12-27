@@ -151,7 +151,7 @@ static class MoreWindow
 
     static void Tray(Ellis.MainWindow w)
     {
-        void Click() { ((System.Windows.Forms.ToolStripMenuItem)Field(w, "_niToggle")).PerformClick(); Pump(400); }
+        void Click() { ((IReadOnlyList<TrayIcon.Item>)w.GetType().GetMethod("TrayMenu", Any).Invoke(w, null))[1].Click(); Pump(400); }
         Answer("set_realtime", """{"ok":false,"error":"cancelled"}""");
         Notices.Clear();
         int before = Calls("set_realtime");

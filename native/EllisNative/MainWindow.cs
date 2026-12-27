@@ -12,7 +12,6 @@ using System.Windows.Shapes;
 using System.Windows.Threading;
 using Ellis.Controls;
 using Ellis.Views;
-using WF = System.Windows.Forms;
 
 namespace Ellis;
 
@@ -41,8 +40,7 @@ public sealed class MainWindow : Window
     readonly Ellipse _sbDot = new() { Width = 8, Height = 8, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock _sbText = new() { FontWeight = FontWeights.Bold };
     readonly TextBlock _sbAv = new(), _sbJob = new(), _sbQ = new(), _sbScore = new();
-    WF.NotifyIcon? _ni;
-    WF.ToolStripMenuItem? _niToggle;
+    TrayIcon? _ni;
     bool _quitting;
 
     public MainWindow(bool tray)
@@ -243,7 +241,7 @@ public sealed class MainWindow : Window
             S.EngineStopped();
             S.Notice("critical", "The Ellis engine stopped (exit code " + code + "), so real-time protection is off. Close Ellis and open it again.", true);
             // the notice is inside the window, and most of the time Ellis is only an icon in the tray
-            _ni?.ShowBalloonTip(15000, "Ellis is not protecting this PC", "The Ellis engine stopped. Quit Ellis from its tray icon and open it again.", WF.ToolTipIcon.Warning);
+            _ni?.Notify("Ellis is not protecting this PC", "The Ellis engine stopped. Quit Ellis from its tray icon and open it again.", true);
         });
         S.Flushed += OnFlush;
         S.NoticeRaised += (l, t, s) => Notice(l, t, s);
@@ -261,7 +259,7 @@ public sealed class MainWindow : Window
             S.ContactLost();
             UpdateTray();
             slow = Notice("critical", NoAnswerText, true);
-            _ni?.ShowBalloonTip(15000, "Ellis is not protecting this PC", NoAnswerText, WF.ToolTipIcon.Warning);
+            _ni?.Notify("Ellis is not protecting this PC", NoAnswerText, true);
         }
         var st = await first;
         if (_quitting) return;
@@ -707,28 +705,28 @@ public sealed class MainWindow : Window
 
     void StartTray()
     {
-        _niToggle = new WF.ToolStripMenuItem("Pause protection");
-        _niToggle.Click += async (_, _) =>
-        {
-            bool on = J.Bool(S.State, "realtime_on");
-            // nothing is watched before the rules are agreed: the window shows them
-            if (!on && S.State?["rules_agreed"] is JsonValue ra && ra.TryGetValue(out bool agreed) && !agreed) { ShowFromTray(); return; }
-            var r = await S.Call("set_realtime", !on);
-            if (J.IsErr(r) && J.Str(r, "error") != "cancelled")
-                S.Notice("high", "Could not switch real-time protection " + (on ? "off" : "on") + ": " + J.ErrText(r));
-            await S.RefreshState();
-            S.Mark("side", "overview", "realtime");
-        };
-        var open = new WF.ToolStripMenuItem("Open") { Font = new System.Drawing.Font(WF.Control.DefaultFont, System.Drawing.FontStyle.Bold) };
-        open.Click += (_, _) => ShowFromTray();
-        var quit = new WF.ToolStripMenuItem("Quit");
-        quit.Click += (_, _) => QuitAll();
-        var menu = new WF.ContextMenuStrip();
-        menu.Items.AddRange(new WF.ToolStripItem[] { open, _niToggle, new WF.ToolStripSeparator(), quit });
-        menu.Opening += (_, _) => _niToggle.Text = J.Bool(S.State, "realtime_on") ? "Pause protection" : "Resume protection";
-        _ni = new WF.NotifyIcon { ContextMenuStrip = menu, Visible = ShowTray, Text = "Ellis" };
-        _ni.MouseClick += (_, e) => { if (e.Button == WF.MouseButtons.Left) ShowFromTray(); };
+        _ni = new TrayIcon(ShowFromTray, TrayMenu, ShowTray);
         UpdateTray();
+    }
+
+    IReadOnlyList<TrayIcon.Item> TrayMenu() => new TrayIcon.Item[]
+    {
+        new("Open", ShowFromTray, true),
+        new(J.Bool(S.State, "realtime_on") ? "Pause protection" : "Resume protection", () => _ = ToggleFromTray()),
+        new(null),
+        new("Quit", QuitAll),
+    };
+
+    async Task ToggleFromTray()
+    {
+        bool on = J.Bool(S.State, "realtime_on");
+        // nothing is watched before the rules are agreed: the window shows them
+        if (!on && S.State?["rules_agreed"] is JsonValue ra && ra.TryGetValue(out bool agreed) && !agreed) { ShowFromTray(); return; }
+        var r = await S.Call("set_realtime", !on);
+        if (J.IsErr(r) && J.Str(r, "error") != "cancelled")
+            S.Notice("high", "Could not switch real-time protection " + (on ? "off" : "on") + ": " + J.ErrText(r));
+        await S.RefreshState();
+        S.Mark("side", "overview", "realtime");
     }
 
     string _trayKey = "";
@@ -738,23 +736,19 @@ public sealed class MainWindow : Window
         var st = S.Protection().state;
         if (st == _trayKey) return;
         _trayKey = st;
-        var colour = st switch { "protected" => System.Drawing.Color.FromArgb(0xd9, 0x53, 0x2c), "off" => System.Drawing.Color.FromArgb(0x8a, 0x87, 0x80), _ => System.Drawing.Color.FromArgb(0xe6, 0xb8, 0x2e) };
-        var old = _ni.Icon;
-        _ni.Icon = MarkIcon.Make(32, colour);
-        old?.Dispose();
-        _ni.Text = st switch
+        var colour = st switch { "protected" => Color.FromRgb(0xd9, 0x53, 0x2c), "off" => Color.FromRgb(0x8a, 0x87, 0x80), _ => Color.FromRgb(0xe6, 0xb8, 0x2e) };
+        _ni.Set(colour, st switch
         {
             "protected" => "Ellis - real-time watch on",
             "checking" => "Ellis - checking protection",
             "partial" => "Ellis - partly protected: open Ellis to see why",
             _ => "Ellis - real-time watch off",
-        };
+        });
     }
 
     void RemoveTray()
     {
         if (_ni == null) return;
-        _ni.Visible = false;
         _ni.Dispose();
         _ni = null;
     }
@@ -769,7 +763,7 @@ public sealed class MainWindow : Window
             if (!NativePrefs.Get("tray_notice_shown"))
             {
                 NativePrefs.Set("tray_notice_shown", true);
-                _ni.ShowBalloonTip(6000, "Ellis is still running", "Real-time watch is still on. Right-click the tray icon to open Ellis or quit.", WF.ToolTipIcon.None);
+                _ni.Notify("Ellis is still running", "Real-time watch is still on. Right-click the tray icon to open Ellis or quit.", false);
             }
             return;
         }
@@ -814,38 +808,6 @@ public sealed class Mark : Viewbox
     }
 }
 
-/// <summary>Draws the tray icon in the protection colour, like app.py's draw_mark.</summary>
-public static class MarkIcon
-{
-    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
-
-    public static System.Drawing.Icon Make(int size, System.Drawing.Color colour)
-    {
-        using var bmp = new System.Drawing.Bitmap(size, size);
-        using (var g = System.Drawing.Graphics.FromImage(bmp))
-        {
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            float k = size / 24f;
-            using var path = new System.Drawing.Drawing2D.GraphicsPath();
-            // the squircle tile, approximated with a rounded rectangle
-            float r = 7f * k, x0 = 0.96f * k, x1 = 23.04f * k;
-            path.AddArc(x0, x0, r, r, 180, 90);
-            path.AddArc(x1 - r, x0, r, r, 270, 90);
-            path.AddArc(x1 - r, x1 - r, r, r, 0, 90);
-            path.AddArc(x0, x1 - r, r, r, 90, 90);
-            path.CloseFigure();
-            using var b = new System.Drawing.SolidBrush(colour);
-            g.FillPath(b, path);
-            using var pen = new System.Drawing.Pen(System.Drawing.Color.White, 2.4f * k) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round, LineJoin = System.Drawing.Drawing2D.LineJoin.Round };
-            g.DrawLines(pen, new[] { new System.Drawing.PointF(8.1f * k, 12.1f * k), new System.Drawing.PointF(10.85f * k, 14.85f * k), new System.Drawing.PointF(15.9f * k, 9.15f * k) });
-        }
-        var h = bmp.GetHicon();
-        var icon = (System.Drawing.Icon)System.Drawing.Icon.FromHandle(h).Clone();
-        DestroyIcon(h);
-        return icon;
-    }
-}
-
 /// <summary>The few things only this window remembers (%LOCALAPPDATA%\Ellis\native\native.json).</summary>
 public static class NativePrefs
 {
@@ -876,35 +838,34 @@ public static class Dialogs
         var kind = J.Str(d, "kind", "open");
         var dir = J.Str(d, "directory");
         var types = J.Arr(d, "file_types").Select(x => x?.ToString() ?? "").Where(x => x != "").ToList();
-        var owner = Application.Current.MainWindow is { IsVisible: true } w ? new WindowInteropHelper(w).Handle : IntPtr.Zero;
-        var wrap = new Win32Owner(owner);
+        var owner = Application.Current.MainWindow is { IsVisible: true } w ? w : null;
+        // (without a window of its own a dialog belongs to the desktop)
+        bool Chosen(Microsoft.Win32.CommonDialog x) => (owner != null ? x.ShowDialog(owner) : x.ShowDialog()) == true;
         if (kind == "folder")
         {
-            using var f = new WF.FolderBrowserDialog { UseDescriptionForTitle = true, Description = "Choose a folder", ShowNewFolderButton = false };
+            var f = new Microsoft.Win32.OpenFolderDialog { Title = "Choose a folder" };
             if (dir != "") f.InitialDirectory = dir;
-            return f.ShowDialog(wrap) == WF.DialogResult.OK ? new[] { f.SelectedPath } : null;
+            return Chosen(f) ? new[] { f.FolderName } : null;
         }
         string filter = string.Join("|", types.Select(PyFilter));
         if (kind == "save")
         {
-            using var s = new WF.SaveFileDialog { FileName = J.Str(d, "save_filename"), OverwritePrompt = true, AddExtension = true };
+            var s = new Microsoft.Win32.SaveFileDialog { FileName = J.Str(d, "save_filename"), OverwritePrompt = true, AddExtension = true };
             if (filter != "") s.Filter = filter;
             if (dir != "") s.InitialDirectory = dir;
-            return s.ShowDialog(wrap) == WF.DialogResult.OK ? new[] { s.FileName } : null;
+            return Chosen(s) ? new[] { s.FileName } : null;
         }
-        using var o = new WF.OpenFileDialog { Multiselect = J.Bool(d, "multiple"), CheckFileExists = true };
+        var o = new Microsoft.Win32.OpenFileDialog { Multiselect = J.Bool(d, "multiple"), CheckFileExists = true };
         if (filter != "") o.Filter = filter;
         if (dir != "") o.InitialDirectory = dir;
-        return o.ShowDialog(wrap) == WF.DialogResult.OK ? o.FileNames : null;
+        return Chosen(o) ? o.FileNames : null;
     }
 
-    /// <summary>pywebview's "Description (*.a;*.b)" becomes WinForms' "Description (*.a;*.b)|*.a;*.b".</summary>
+    /// <summary>pywebview's "Description (*.a;*.b)" becomes Windows' "Description (*.a;*.b)|*.a;*.b".</summary>
     static string PyFilter(string t)
     {
         var m = System.Text.RegularExpressions.Regex.Match(t, @"\(([^)]*)\)\s*$");
         var pat = m.Success ? m.Groups[1].Value.Replace(' ', ';') : "*.*";
         return t + "|" + pat;
     }
-
-    sealed class Win32Owner : WF.IWin32Window { public Win32Owner(IntPtr h) { Handle = h; } public IntPtr Handle { get; } }
 }

@@ -95,6 +95,8 @@ static class Program
             HandOver();
             StandStill();
             GiveBackMemory();
+            PicturesLetGo();
+            Icon();
             ManyFiles();
             QuarantinePages.Run(Check, Pump);
             Uninstall(Path.Combine(scratch, "sandbox"));
@@ -160,6 +162,95 @@ static class Program
             Check("... and no more once the window is seen again", Full() == seen, Full() - seen);
         }
         finally { Motion.Set(true); after.SetValue(null, was.Item1); every.SetValue(null, was.Item2); }
+    }
+
+    /// <summary>Akari's pictures (about 12 MB for each animation) are only kept while she can be seen.</summary>
+    static void PicturesLetGo()
+    {
+        var t = typeof(Ellis.Controls.Akari);
+        var after = t.GetField("_restAfter", Any); var was = after.GetValue(null);
+        after.SetValue(null, TimeSpan.FromMilliseconds(150));
+        var loading = (Dictionary<string, Task<System.Windows.Media.Imaging.BitmapSource[]>>)t.GetField("Loading", Any).GetValue(null);
+        static System.Windows.Media.Imaging.BitmapSource[] Pictures() => Enumerable.Range(0, 80).Select(i =>
+        {
+            var b = System.Windows.Media.Imaging.BitmapSource.Create(1, 1, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, new byte[] { (byte)i, 0, 0, 255 }, 4);
+            b.Freeze();
+            return b;
+        }).ToArray();
+        // (the pictures themselves are made by the release build)
+        loading["focus"] = Task.FromResult(Pictures());
+        loading["scan"] = Task.FromResult(Pictures());
+        var akari = new Ellis.Controls.Akari { Width = 20, Height = 20 };
+        using var src = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("Ellis unit test") { WindowStyle = unchecked((int)0x90000000), PositionX = -3000, PositionY = -3000, Width = 50, Height = 50 }) { RootVisual = akari };
+        try
+        {
+            bool Kept() => Field(akari, "_frames") != null;
+            bool Moves() { var s = akari.Source; Pump(300); return !ReferenceEquals(s, akari.Source); }
+            akari.Clip = "focus"; Pump(100);
+            Check("Akari moves", Moves() && Kept());
+            Pump(400);
+            Check("... and keeps her pictures while she can be seen", Moves() && Kept());
+            Motion.Set(false); Pump(500);
+            var last = akari.Source;
+            Check("out of sight they are let go", !Kept() && last != null);
+            akari.Clip = "scan"; Pump(500);
+            Check("... those of another animation, too", !Kept() && akari.Source != null);
+            Motion.Set(true); Pump(100);
+            Check("in sight again she goes on", Kept() && Moves());
+            akari.Visibility = Visibility.Collapsed; Pump(500);
+            Check("the same on a page that is not open", !Kept());
+            akari.Visibility = Visibility.Visible; Pump(100);
+            Check("... and when it opens again", Kept() && Moves());
+            Motion.Set(false); Pump(50); Motion.Set(true); Pump(400);
+            Check("a short look elsewhere changes nothing", Kept() && Moves());
+            akari.Clip = "still"; Pump(300);
+            Check("standing still she needs none", !Kept() && ReferenceEquals(akari.Source, Ellis.Controls.Akari.Still));
+        }
+        finally { Motion.Set(true); after.SetValue(null, was); loading.Remove("focus"); loading.Remove("scan"); }
+        var cache = (Dictionary<string, WeakReference<System.Windows.Media.Imaging.BitmapSource[]>>)t.GetField("Cache", Any).GetValue(null);
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        void Put() => cache["burst"] = new(Pictures());
+        Put();
+        GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+        Check("an animation that nobody plays takes no memory", !cache["burst"].TryGetTarget(out _));
+        cache.Remove("burst");
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr h, int msg, IntPtr w, IntPtr l);
+
+    /// <summary>The icon beside the clock is made with Windows' own functions. Here it is never shown.</summary>
+    static void Icon()
+    {
+        var names = typeof(Store).Assembly.GetReferencedAssemblies().Select(x => x.Name).ToList();
+        Check("Ellis does not load Windows Forms for its icon", !names.Any(x => x.StartsWith("System.Windows.Forms") || x.StartsWith("System.Drawing")), string.Join(" ", names));
+        int Size(string n) => System.Runtime.InteropServices.Marshal.SizeOf(typeof(TrayIcon).GetNestedType(n, Any));
+        Check("what Windows is given has the right size", Size("NotifyData") == 976 && Size("IconInfo") == 32, Size("NotifyData") + " " + Size("IconInfo"));
+
+        var orange = System.Windows.Media.Color.FromRgb(0xd9, 0x53, 0x2c);
+        var bits = new byte[32 * 32 * 4];
+        TrayIcon.Picture(32, orange).CopyPixels(bits, 32 * 4, 0);
+        string At(int x, int y) { int i = (y * 32 + x) * 4; return $"{bits[i + 3]:x2}{bits[i + 2]:x2}{bits[i + 1]:x2}{bits[i]:x2}"; }
+        Check("the icon: a tile in the colour, a white tick, nothing at the corners", At(16, 6) == "ffd9532c" && At(14, 19) == "ffffffff" && At(0, 0) == "00000000", At(16, 6) + " " + At(14, 19) + " " + At(0, 0));
+
+        int opened = 0, asked = 0;
+        using var icon = new TrayIcon(() => opened++, () => { asked++; return new TrayIcon.Item[0]; }, visible: false);
+        icon.Set(orange, new string('x', 500));                 // (longer than Windows takes)
+        Check("Windows makes an icon of it", (IntPtr)Field(icon, "_icon") != IntPtr.Zero);
+        var h = ((System.Windows.Interop.HwndSource)Field(icon, "_window")).Handle;
+        void Say(int what) => SendMessageW(h, (int)typeof(TrayIcon).GetField("Callback", Any).GetValue(null), IntPtr.Zero, (IntPtr)what);
+        Say(0x200); Say(0x201); Say(0x202); Say(0x204);
+        Check("moving over it and single buttons do nothing", opened == 0 && asked == 0, opened + " " + asked);
+        Say(0x400);
+        Check("a click opens Ellis", opened == 1 && asked == 0, opened);
+        Say(0x401);
+        Check("... Enter does, too", opened == 2, opened);
+        var data = typeof(TrayIcon).GetMethod("Data", Any).Invoke(icon, new object[] { 0u });
+        Check("a text that is too long is cut", ((string)Field(data, "Tip")).Length == 127, ((string)Field(data, "Tip")).Length);
+        Check("the number of the icon stays 1 (Windows remembers by it if the user wants to see it)", (uint)Field(data, "Id") == 1);
+        icon.Notify("a", "b", true);                            // not there: says nothing and breaks nothing
+        icon.Dispose(); icon.Dispose();
+        icon.Set(orange, "x");
+        Check("after its end it does nothing", (IntPtr)Field(icon, "_icon") == IntPtr.Zero);
     }
 
     static int Done()

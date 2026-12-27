@@ -61,6 +61,10 @@ public static class Motion
     const long TidyWorth = 16L << 20;
     static DispatcherTimer? _tidy;
     static long _tidied;
+    static bool _letGo;
+
+    /// <summary>Something large that .NET does not count itself (pictures) is not needed any more: the next tidying is worth it.</summary>
+    public static void LetGo() => _letGo = true;
 
     /// <summary>
     /// .NET keeps the memory of things that are long gone until it needs room, and on a PC with a large processor cache that
@@ -83,7 +87,8 @@ public static class Motion
     static void Tidy()
     {
         long made = GC.GetTotalAllocatedBytes();
-        if (made - _tidied < TidyWorth) return;             // next to nothing has come together since the last time
+        if (made - _tidied < TidyWorth && !_letGo) return;             // next to nothing has come together since the last time
+        _letGo = false;
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, true, true);
         _tidied = GC.GetTotalAllocatedBytes();
     }

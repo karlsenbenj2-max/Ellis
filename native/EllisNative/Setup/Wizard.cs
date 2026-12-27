@@ -566,11 +566,11 @@ public sealed class SetupWindow : WizardShell
 
     void Browse()
     {
-        using var d = new System.Windows.Forms.FolderBrowserDialog { Description = "Choose where to install Ellis", UseDescriptionForTitle = true, ShowNewFolderButton = true };
+        var d = new Microsoft.Win32.OpenFolderDialog { Title = "Choose where to install Ellis" };
         var start = Inst.NearestExisting(string.IsNullOrWhiteSpace(_dir.Text) ? Inst.DefaultInstallDir() : _dir.Text);
         if (start != null) d.InitialDirectory = start;
-        if (d.ShowDialog() != System.Windows.Forms.DialogResult.OK || string.IsNullOrEmpty(d.SelectedPath)) return;
-        var p = System.IO.Path.GetFullPath(d.SelectedPath);
+        if (d.ShowDialog() != true || string.IsNullOrEmpty(d.FolderName)) return;
+        var p = System.IO.Path.GetFullPath(d.FolderName);
         // a chosen parent folder gets its own Ellis subfolder, like most installers do
         if (!System.IO.Path.GetFileName(p).Equals("ellis", StringComparison.OrdinalIgnoreCase) && !File.Exists(System.IO.Path.Combine(p, Inst.ExeName)))
             p = System.IO.Path.Combine(p, "Ellis");
