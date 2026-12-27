@@ -4,6 +4,17 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.36
+
+**Attachments of mails that are not written by the rules are found.** One wrong line in a mail (a header line without a colon, a blank line in front, a second boundary, a comment behind the encoding) was enough for Ellis to find no attachment, and it did not say so. Mail programs forgive all of that.
+
+- Besides the usual reading, a mail (`.eml`) and a saved web page (`.mht`) are now read a second time with as few demands as possible. What only the second reading finds is rated like any other attachment.
+- Files written into the text of a mail in the old way of Unix are rated, as mail programs show them as attachments. The reader for these, also used for `.uue`, no longer gives up at a wrong character.
+- An attachment with two different names is judged by the more dangerous one.
+- A part that says it is text, has no name and is a program, archive or document is rated.
+
+Compared with the mail reader that is part of Windows on about 5,000 odd and damaged harmless mails: 7 differences left, none that matters.
+
 ## 2026-12-28.35
 
 **Old Office files and `.msi` are read as Windows reads them.**

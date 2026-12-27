@@ -1766,7 +1766,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.35'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.36'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -8399,13 +8399,20 @@ MAIL_READ = 32 * MB
 
 def _mail_name(part):
     """The file name of an attachment, as a mail program would show it."""
-    import email.header
     try:
         name = part.get_filename() or ''
-        if '=?' in name:
-            name = str(email.header.make_header(email.header.decode_header(name)))
     except Exception:
         name = ''
+    return _clean_mail_name(name)
+
+
+def _clean_mail_name(name):
+    import email.header
+    if '=?' in name:
+        try:
+            name = str(email.header.make_header(email.header.decode_header(name)))
+        except Exception:                                           # (a wrong name of an alphabet, or damaged)
+            pass
     return re.sub(r'[\x00-\x1f!]', '', str(name).replace('\\', '/').rsplit('/', 1)[-1])[:200]
 
 
@@ -8426,6 +8433,79 @@ def _mail_message(r, raw, ctx, what, left):
     return reader.close()
 
 
+_MAIL_PART = re.compile(rb'(?:\A|\r\n?|\n)--')
+_MAIL_BLANK = re.compile(rb'(?:\r\n|\n|\r(?!\n))[ \t]*(?:\r\n|\n|\r)')
+_MAIL_LINE = re.compile(rb'[\w-]{1,60}[ \t]{0,20}:')
+_MAIL_NAMED = re.compile(r'\b(file)?name(?:\*(\d{1,3}))?(\*)?\s{0,9}=\s{0,9}(?:"([^"]{0,999})"|([^;\s"]{1,999}))', re.I)
+
+
+def _raw_mail_parts(raw, ctx):
+    """The parts of a mail, taken from its text with as few demands as possible: (name, contents) of each that has a name or an
+    encoding. Mail programs forgive much that is wrong in a mail (a line that is no header, a second boundary, a comment
+    behind "base64"), and each of them other things, while Python's reader then finds no attachment at all."""
+    import base64
+    import quopri
+    import urllib.parse
+    cuts = [m.start() for m in itertools.islice(_MAIL_PART.finditer(raw), 5000)] + [len(raw)]
+    for i, end in zip([0] + cuts, cuts):
+        if ctx_expired(ctx):
+            return
+        part, at = raw[i:end], 0
+        for _ in range(9):                                          # (a "blank" line with a space in it may stand among the headers)
+            while at < len(part) and part[at] in b'\r\n \t':
+                at += 1
+            m = _MAIL_BLANK.search(part, at)
+            if not m:
+                at = len(part)
+                break
+            at = m.end()
+            if not _MAIL_LINE.match(part, at):
+                break
+        head, body = part[:min(at, 64 * KB)].decode('latin1'), part[at:]
+        names = {True: {}, False: {}}
+        for m in _MAIL_NAMED.finditer(head):
+            v = m[4] if m[4] is not None else m[5]
+            names[bool(m[1])].setdefault(int(m[2] or 0), urllib.parse.unquote(re.sub(r"^[\w-]{0,40}'[\w-]{0,40}'", '', v)) if m[3] else v)
+        coded = re.search(r'encoding[^\n]{0,200}(?:\n[ \t][^\n]{0,200})?\b(base64|quoted-printable|(?:x-)?uue)', head, re.I)
+        both = [x for x in (_clean_mail_name(''.join(v for _, v in sorted(names[k].items()))) for k in (True, False)) if x]
+        name = next((x for x in both if ext_of(x) in DANGEROUS), both[0] if both else '')      # (two names: programs differ in which counts)
+        if not (name or coded) or not body:
+            continue
+        if coded and coded[1].lower() == 'base64':
+            text = re.sub(rb'[^A-Za-z0-9+/]', b'', body)
+            body = base64.b64decode(text[:len(text) & ~3] + (text[len(text) & ~3:] + b'==')[:4] if len(text) % 4 > 1 else text[:len(text) & ~3])
+        elif coded and coded[1].lower() == 'quoted-printable':
+            body = quopri.decodestring(body)
+        elif coded:                                                 # (Windows does without the first line)
+            body = _uu_files((b'' if _UU_START.search(body) else b'begin 644 x\n') + body, ctx)[0][0][1]
+        yield name, body
+
+
+def _mail_leftovers(raw, known, ctx):
+    """What is in a mail beyond the parts that the reader has found (known: their contents and names): parts it did not see or read
+    otherwise, and files written into the text in the old way of Unix, which mail programs show as attachments."""
+    starts, out, texts = {}, [], [raw]
+    for name, blob in known:
+        starts.setdefault(blob[:24], []).append((name, blob))
+        if b'begin ' in blob[:16 * MB] and blob[:2] != b'MZ':
+            texts.append(blob)
+    kinds = {ext_of(n) for n, _ in known}
+
+    def new(name, blob):
+        if ext_of(name) in DANGEROUS and ext_of(name) not in kinds:
+            return True
+        return bool(blob.strip()) and not any(x.startswith(blob.rstrip()) or blob.startswith(x) and len(blob) - len(x) < 9
+                                              for _, x in starts.get(blob[:24], ()))
+    found = list(_raw_mail_parts(raw, ctx))
+    for t in texts:
+        found += _uu_files(t, ctx)[0]
+    for name, blob in found:
+        if new(name, blob):
+            out.append((name or f'hidden part {len(out) + 1}', blob))
+            starts.setdefault(blob[:24], []).append((name, blob))
+    return out
+
+
 # What a browser never puts into a saved page: programs, scripts for Windows, shortcuts, archives and documents
 _NOT_OF_A_PAGE = {'pe', 'lnk', 'zip', '7z', 'rar', 'cab', 'iso', 'disk', 'ole', 'rtf', 'onenote', 'chm', 'class'}
 
@@ -8441,7 +8521,7 @@ def analyze_saved_page(r, data, ctx, depth):
     if depth > MAX_NEST:
         incomplete(r, 'files are nested too deep here, so ' + left)
         return
-    files, pages = [], 0
+    files, pages, known = [], 0, []
     try:
         msg = _mail_message(r, raw, ctx, 'saved web page', left)
         for k, part in enumerate(msg.walk() if msg is not None else ()):
@@ -8452,9 +8532,10 @@ def analyze_saved_page(r, data, ctx, depth):
                 continue
             ctype, coded = part.get_content_type(), str(part.get('Content-Transfer-Encoding') or '').strip().lower()
             page, code = ctype in ('text/html', 'application/xhtml+xml', 'image/svg+xml'), 'javascript' in ctype or 'ecmascript' in ctype
+            known.append((_mail_name(part), part.get_payload(decode=True) or b''))
             if ctype == 'text/css' or page and coded not in ('base64', 'quoted-printable'):      # (a plain one was rated already)
                 continue
-            blob = part.get_payload(decode=True) or b''
+            blob = known[-1][1]
             ctx['budget'] -= len(blob)
             if page or code:
                 pages += 1
@@ -8468,6 +8549,12 @@ def analyze_saved_page(r, data, ctx, depth):
             name = _mail_name(part) or re.sub(r'[\x00-\x1f!]', '', urllib.parse.unquote(re.split('[?#]', at)[0]).replace('\\', '/').rsplit('/', 1)[-1])[:200]
             if ext_of(name) in DANGEROUS or sniff(blob, name) in _NOT_OF_A_PAGE:
                 files.append((name or f'part {k}', blob))
+        for name, blob in _mail_leftovers(raw, known, ctx) if msg is not None else ():
+            if ext_of(name) in DANGEROUS or sniff(blob, name) in _NOT_OF_A_PAGE:
+                files.append((name, blob))
+            elif b'<' in blob[:4096] and pages < 400:
+                pages += 1
+                analyze_web(r, blob, 'a.html', ctx, depth)
     except Exception:
         incomplete(r, 'this saved web page could not be read, so ' + left)
     if files:
@@ -8477,30 +8564,39 @@ def analyze_saved_page(r, data, ctx, depth):
 _UU_START = re.compile(rb'(?:\A|\n)begin [0-7]{3,4} ([^\r\n]{1,255})\r?\n')
 
 
-def analyze_uue(r, data, ctx, depth):
-    """Files written as text in the old way of Unix (.uue). WinRAR and others open them like an archive."""
+_UU_ANY = bytes((c - 32 & 63) + 32 for c in range(256))            # (a wrong character counts as some letter, as in mail programs)
+
+
+def _uu_files(b, ctx):
+    """The files written into a text in the old way of Unix: ([(name, contents)], whether all of it could be read)."""
     import binascii
-    b, files, i, damaged = bytes(data[:MAIL_READ]), [], 0, False
+    files, i, damaged = [], 0, False
     while (m := _UU_START.search(b, i)) and len(files) < 200 and not ctx_expired(ctx):
-        out, i, done = [], m.end(), False
+        out, i, done, wrong = [], m.end(), False, 0
         while i < len(b) and not done:
             end = b.find(b'\n', i) + 1 or len(b)
             line, i = b[i:end].rstrip(b'\r\n'), end
-            done = line in (b'end', b'`', b'')
-            if not done:
-                try:
-                    out.append(binascii.a2b_uu(line))
-                except binascii.Error:                      # (some writers put a letter for checking behind each line)
-                    n = (line[0] - 32 & 63) + 2
-                    try:
-                        out.append(binascii.a2b_uu(line[:1 + n // 3 * 4]))
-                    except binascii.Error:
-                        damaged = done = True
+            done = line.rstrip() == b'end'
+            if done or line in (b'', b'`', b' '):
+                continue
+            need = ((line[0] - 32 & 63) + 2) // 3 * 4               # (some writers put a letter for checking behind each line)
+            if len(line) - 1 > need + 2 or len(line.rstrip()) - 1 < need - 60 or max(line) > 96:
+                damaged, wrong = True, wrong + 1
+                done = wrong > 3
+                continue
+            size = line[0] - 32 & 63
+            out.append(binascii.a2b_uu(bytes([need // 4 * 3 + 32]) + line[1:1 + need].translate(_UU_ANY))[:size])
         damaged = damaged or not done
         name = m[1].decode('utf-8', 'replace').replace('\\', '/').rsplit('/', 1)[-1]
         files.append((re.sub(r'[\x00-\x1f!]', '', name), b''.join(out)))
         i = max(i - 1, m.end())
-    if not files or damaged or len(data) > MAIL_READ or _UU_START.search(b, i):
+    return files, not damaged and not _UU_START.search(b, i)
+
+
+def analyze_uue(r, data, ctx, depth):
+    """Files written as text in the old way of Unix (.uue). WinRAR and others open them like an archive."""
+    files, whole = _uu_files(bytes(data[:MAIL_READ]), ctx)
+    if not files or not whole or len(data) > MAIL_READ:
         incomplete(r, 'not everything in this .uue file could be read, so not all of it was checked')
     if files:
         check_attached(r, [(n, lambda d=d: d) for n, d in files], ctx, depth)
@@ -8509,9 +8605,9 @@ def analyze_uue(r, data, ctx, depth):
 def analyze_eml(r, data, ctx, depth):
     """An e-mail saved as a file (.eml): its attachments, and those of any message forwarded inside it, are decoded
     in memory and checked like the files in an archive."""
-    todo, sealed, parts = [], False, 0
+    todo, sealed, parts, known, raw = [], False, 0, [], bytes(data[:MAIL_READ])
     try:
-        msg = _mail_message(r, bytes(data[:MAIL_READ]), ctx, 'e-mail', 'its attachments were not checked')
+        msg = _mail_message(r, raw, ctx, 'e-mail', 'its attachments were not checked')
         if msg is None:
             return
         for part in msg.walk():
@@ -8524,10 +8620,14 @@ def analyze_eml(r, data, ctx, depth):
             if part.is_multipart():
                 continue
             name = _mail_name(part)
+            known.append((name, part.get_payload(decode=True) or b''))
             disp = str(part.get('Content-Disposition') or '').lower()
-            if not name and (ctype.startswith('text/') and 'attachment' not in disp or 'pkcs7' in ctype or 'pgp' in ctype):
+            if not name and (ctype.startswith('text/') and 'attachment' not in disp and sniff(known[-1][1], '') not in _NOT_OF_A_PAGE
+                             or 'pkcs7' in ctype or 'pgp' in ctype):
                 continue                                    # the message itself, or a signature
             todo.append((name or f'attachment {len(todo) + 1}', part))
+        todo = [(n, lambda p=p: p.get_payload(decode=True)) for n, p in todo]
+        todo += [(n, lambda x=x: x) for n, x in _mail_leftovers(raw, known, ctx)]
     except Exception:
         incomplete(r, 'this e-mail file could not be read, so its attachments were not checked')
         return
@@ -8535,7 +8635,7 @@ def analyze_eml(r, data, ctx, depth):
         incomplete(r, 'this e-mail has more than 5,000 parts; the rest were not checked')
     if sealed:
         incomplete(r, 'this e-mail is encrypted or sealed, so what it carries could not be checked')
-    check_attached(r, [(n, lambda p=p: p.get_payload(decode=True)) for n, p in todo], ctx, depth)
+    check_attached(r, todo, ctx, depth)
 
 
 def check_attached(r, todo, ctx, depth):
