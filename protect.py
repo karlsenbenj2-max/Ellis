@@ -3309,8 +3309,29 @@ class Monitor(threading.Thread):
                      'If a website told you to press Win+R and paste, you were tricked: disconnect from the '
                      'internet, run a full scan, and change passwords from your phone.', what=cmd)
 
+    defender_ask, defender_ask_at, defender_odd = None, 0.0, None
+
     def poll_defender(self):
-        txt = E.run_ps_file(DEFENDER_WATCH_PS, timeout=60)
+        """Windows is asked on a thread of its own: it takes more than a second to answer, and a minute when it hangs."""
+        t = self.defender_ask
+        if t is None or not t.is_alive():
+            t = self.defender_ask = threading.Thread(target=self.ask_defender, name='defender-watch', daemon=True)
+            self.defender_ask_at = time.monotonic()
+            t.start()
+            t.join(0.2)
+        elif time.monotonic() - self.defender_ask_at > 120:
+            raise PartlyWorking('Windows does not answer how Microsoft Defender is doing')
+        odd, self.defender_odd = self.defender_odd, None        # of this time, or of the last one when it took longer
+        if odd:
+            raise odd
+
+    def ask_defender(self):
+        try:
+            self.judge_defender(E.run_ps_file(DEFENDER_WATCH_PS, timeout=60))
+        except Exception as e:
+            self.defender_odd = e
+
+    def judge_defender(self, txt):
         off = defender_off(txt)
         if off is None:
             return

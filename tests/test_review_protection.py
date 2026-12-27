@@ -504,6 +504,35 @@ class HonestStatus(unittest.TestCase):
                 m.poll_defender()
         self.assertEqual(len(said), 2)
 
+    def test_the_monitor_does_not_wait_for_windows_answer_about_defender(self):
+        m = P.Monitor(dict(P.DEFAULTS), lambda e: None)
+        said, go, asked = [], threading.Event(), []
+        self.addCleanup(go.set)
+        m.say = lambda *a, **k: said.append(a)
+
+        def slow(*a, **k):
+            asked.append(1)
+            go.wait(20)
+            return 'False|True|True|Normal|0'
+        with mock.patch.object(P.E, 'run_ps_file', slow):
+            t = time.monotonic()
+            m.poll_defender()
+            m.poll_defender()                                       # still busy: not asked a second time
+            self.assertLess(time.monotonic() - t, 5)
+            self.assertEqual((len(asked), said), (1, []))
+            m.defender_ask_at -= 200
+            self.assertRaisesRegex(P.PartlyWorking, 'does not answer', m.poll_defender)
+            go.set()
+            m.defender_ask.join(10)
+        self.assertEqual(len(said), 1)                              # the late answer counts
+
+    def test_a_question_about_defender_that_failed_is_counted(self):
+        m = P.Monitor(dict(P.DEFAULTS), lambda e: None)
+        with mock.patch.object(P.E, 'run_ps_file', side_effect=OSError('no PowerShell')), mock.patch.object(P, 'log_event'):
+            self.assertFalse(m.run_check('defender'))
+        with mock.patch.object(P.E, 'run_ps_file', return_value='True|True|True|Normal|0'):
+            self.assertTrue(m.run_check('defender'))
+
     def test_a_folder_that_cannot_be_watched_is_reported(self):
         m = P.Monitor(dict(P.DEFAULTS), lambda e: None)
         m.ransom = mock.Mock(watchers={}, bad={'D:\\Documents'})
