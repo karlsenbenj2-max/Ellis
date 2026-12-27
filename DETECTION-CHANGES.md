@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.32
+
+An entry of a tar archive whose type nobody knows is checked as a file. Windows' `tar.exe` unpacks it as one, and Ellis passed over it without a word. Of 39 tricks tried in tar, gz, bz2 and xz it was the only one that got through.
+
 ## 2026-12-28.31
 
 **Files that a zip leaves out of its own list are found and checked.** A zip ends with a list of its files, and Ellis went by that list, as most programs do. The list can be made to say less than what is there, and programs disagree about what counts:

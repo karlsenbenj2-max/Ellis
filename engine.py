@@ -1766,7 +1766,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.31'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.32'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -6528,6 +6528,11 @@ def analyze_unpacked(r, data, kind, name, head, total, stopped, csize, ctx, dept
         merge_members(r, [worst_of(subs)])
 
 
+def tar_file(ti):
+    """Does this entry of a tar unpack as a file? One of a type nobody knows does, too."""
+    return ti.isfile() or ti.type not in tarfile.SUPPORTED_TYPES
+
+
 def analyze_tar(r, fobj, ctx, depth, partial=False, packed=1):
     members, declared, n, skipped, more = [], 0, 0, 0, 0
     if partial:
@@ -6547,11 +6552,11 @@ def analyze_tar(r, fobj, ctx, depth, partial=False, packed=1):
                     if ti.linkname.startswith('/') or '..' in ti.linkname:
                         add(r, 15, 'contains links pointing outside the extraction folder')
                 f, head, named = None, b'', ext_of(ti.name) in INTERESTING_EXT
-                if ti.isfile() and not named and ti.size >= 64:
+                if tar_file(ti) and not named and ti.size >= 64:
                     f = tf.extractfile(ti)              # a harmless name: opened only if it starts like a program
                     head = f.read(20) if f else b''
                     named = is_program_start(head)
-                if ti.isfile() and named:
+                if tar_file(ti) and named:
                     # (a game mod's hundreds of Lua files have a limit of their own: they must not use up the other one)
                     extra = ext_of(ti.name) in SCRIPT_MORE and not is_program_start(head)
                     if (more if extra else len(members) - more) >= 200:
@@ -7732,7 +7737,7 @@ def analyze_libarchive(r, path, kind, ctx, depth, others=None):
                 if ctx_expired(ctx):
                     stopped = 'the scan ran out of time'
                     break
-                if not ti.isfile():
+                if not tar_file(ti):
                     continue
                 declared += ti.size
                 mname = ti.name

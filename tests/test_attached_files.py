@@ -4,6 +4,7 @@
 made in memory; nothing is run."""
 import base64
 import email.message
+import gzip
 import io
 import lzma
 import os
@@ -203,6 +204,21 @@ class Damaged(unittest.TestCase):
         rate('a.pdf', b'%PDF-1.7\n' + b'1 0 obj<</Type/EmbeddedFile>>stream\n' * 20_000)
         rate('a.ics', b'ATTACH;' * 100_000 + b'\nATTACH;ENCODING=BASE64:QUJDREVGRw==' * 5_000)
         self.assertLess(time.perf_counter() - start, 40)
+
+
+
+class OddTars(unittest.TestCase):
+    def test_a_type_nobody_knows_unpacks_as_a_file(self):
+        for typ in (b'9', b'A', b'0'):
+            for script, risky in ((SCRIPT, True), (CLEAN, False)):
+                b = io.BytesIO()
+                with tarfile.open(fileobj=b, mode='w') as t:
+                    i = tarfile.TarInfo('run.ps1')
+                    i.size, i.type = len(script), typ
+                    t.addfile(i, io.BytesIO(script))
+                for name, data in (('a.tar', b.getvalue()), ('a.tar.gz', gzip.compress(b.getvalue()))):
+                    with self.subTest((typ, risky, name)):
+                        self.assertEqual(rate(name, data)['level'] in ('high', 'critical'), risky)
 
 
 if __name__ == '__main__':
