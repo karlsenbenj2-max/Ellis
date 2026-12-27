@@ -1766,7 +1766,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.36'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.37'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -5423,6 +5423,43 @@ _MACRO_ACTS = [(w, re.compile(rx)) for w, rx in (
 _MACRO_LATE = (b'autoclose', b'autoexit', b'autonew', b'document_close', b'document_new', b'workbook_beforeclose')
 
 
+# The old Equation Editor (taken out of Office in 2018, since it could not be repaired): its class, and the beginning of an
+# equation up to the first font. Windows allows a font name 31 letters; a longer one is there to overrun the editor's memory.
+_EQUATION = bytes.fromhex('02ce020000000000c000000000000046')
+_LONG_FONT = re.compile(rb'[\x01-\x03].{4}(?:[\x0a-\x0e]|\x01|\x00(?=[\x01\x08\x0a-\x0e])){0,8}\x08.{2}[^\0]{33}', re.S)
+_WEB_LINK = re.compile(re.escape(bytes.fromhex('e0c9ea79f9bace118c8200aa004ba90b')) + rb'.{4}((?:[\x20-\x7e]\0){6,2000})', re.S)
+WEB_OBJECT = 'document holds an object that it loads from the internet'
+EQUATION_TRAP = 'document holds an equation that is made to take over the old Equation Editor of Office'
+
+
+def far_address(u):
+    """Does this address lie on another computer outside the own network?"""
+    u = re.sub(r'^(?:(?:mhtml|script|scriptlet|url|x-usc):\s{0,20}){1,20}', '', u.strip().lower().replace('\\', '/'))
+    m = re.match(r'(?:(?:https?|ftp|file):)?//+([^/:?#]{1,255})', u)
+    host = m[1].split('@')[0] if m and not u.startswith('http') else m[1].rsplit('@', 1)[-1] if m else ''
+    return bool('.' in host.strip('.') and not private_ip(host) and not host.endswith(('.local', '.localhost', '.lan', '.internal')))
+
+
+def ole_objects(r, b, name=''):
+    """Objects in an Office document (or one that is itself such an object) that Office opens with another program or from
+    somewhere else: an equation for the old Equation Editor, and a link to a web address."""
+    at, equation = [], 'equation' in name.lower()
+    parts = ole_big_streams(b, 200, small=True, at=at, want=lambda n, head: n.lower() in ('equation native', '\x01ole10native', '\x01ole'))
+    if not at:
+        return
+    names = [at[0][k * 128:k * 128 + 64].decode('utf-16-le', 'replace').split('\0')[0].lower() for k in at[1:]]
+    equation = equation or any(at[0][k + 80:k + 96] == _EQUATION for k in range(0, len(at[0]) - 127, 128))
+    for n, x in zip(names, parts):
+        if n == 'equation native' and _LONG_FONT.match(x, 28) or n == '\x01ole10native' and equation and 'equation native' not in names:
+            add(r, 60, EQUATION_TRAP)
+        elif n == '\x01ole':
+            for m in _WEB_LINK.finditer(x):
+                u = m[1].decode('utf-16-le')
+                if far_address(u):
+                    add(r, 30, WEB_OBJECT)
+                    judge_url(r, u[:2000], 'loads an object from', False)
+
+
 def analyze_ole(r, data, name, ctx=None):
     b = bytes(data[:32 * MB])
     ext = ext_of(name)
@@ -5452,6 +5489,7 @@ def analyze_ole(r, data, name, ctx=None):
         incomplete(r, 'password-protected Office document: its text is encrypted, so not all of it could be checked '
                       '(a password sent along with a document is a common way to get past scanners)')
     ole_dde(r, b, ctx)
+    ole_objects(r, bytes(data[:32 * MB]), name)
     vba = u16_variant(b'_VBA_PROJECT') in b or b'_VBA_PROJECT' in b or u16_variant(b'VBA') in b
     if vba:
         add(r, 18, 'Office document with macros')
@@ -8342,8 +8380,16 @@ def _carved_packages(b, limit=8):
 def analyze_rtf(r, data, ctx, depth):
     """Objects embedded in an RTF document: a file dropped into it (Word shows an icon; a double-click runs it) or
     another document. Each is taken out of its hex text and checked like a file in an archive."""
-    rtf_dde(r, bytes(data[:RTF_READ]), ctx)
-    objs, more = rtf_objects(bytes(data[:RTF_READ]))
+    b = bytes(data[:RTF_READ])
+    rtf_dde(r, b, ctx)
+    for m in itertools.islice(re.finditer(rb'\\template(?![a-z])', b), 50):
+        t = b[m.end():m.end() + 6000].split(b'}')[0].decode('latin1')
+        t = re.sub(r"\\'([0-9a-fA-F]{2})", lambda x: chr(int(x[1], 16)) if x[1].lower() != '5c' else '/', t)
+        t = re.sub(r'\\u(-?\d{1,9}) ?\??', lambda x: chr(int(x[1]) % 65536), t).replace('\\\\', '/')
+        if far_address(re.sub(r'\\\*|\\[a-zA-Z]{1,32}-?\d{0,10} ?|[{\r\n]', '', t)):
+            add(r, 30, 'Office document loads a remote template/object from the internet when opened')
+            break
+    objs, more = rtf_objects(b)
     if not objs:
         return
     r['details']['embedded objects'] = f'{len(objs)}' + ('+' if more else '')
@@ -8387,6 +8433,8 @@ def analyze_rtf(r, data, ctx, depth):
         members.append(sub)
         if sub['kind'] in ('pe', 'script', 'lnk', 'urlfile') or ext_of(name) in DANGEROUS:
             add(r, 25, 'document has an embedded program or script')
+        if b'\\objupdate' in b and any(x[1] in (WEB_OBJECT, EQUATION_TRAP) for x in sub['reasons']):
+            add(r, 25, 'the object in this document is loaded as soon as the document is opened, without a click')
     if more:
         incomplete(r, f'only the first {len(objs)} objects embedded in this document were opened')
     if unread:

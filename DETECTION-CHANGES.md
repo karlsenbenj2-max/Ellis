@@ -4,6 +4,16 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.37
+
+**Objects in documents that take over a program or come from the web.** New, for old Office files, RTF and objects inside newer Office files:
+
+- An equation for the old Equation Editor whose font name is longer than Windows allows, or whose data is not where an equation has it: 60 points. An ordinary equation gets none.
+- An object that is loaded from an address outside the own network: 30 points, as in newer Office files; 25 more when an RTF file has it loaded on opening, without a click.
+- A template from such an address in an RTF file: 30 points. The address is also read when its letters are written as numbers.
+
+None of the real documents on the test computer (157 RTF files among them) is rated differently.
+
 ## 2026-12-28.36
 
 **Attachments of mails that are not written by the rules are found.** One wrong line in a mail (a header line without a colon, a blank line in front, a second boundary, a comment behind the encoding) was enough for Ellis to find no attachment, and it did not say so. Mail programs forgive all of that.
