@@ -75,6 +75,18 @@ _PICKS = re.compile(_PICK + r'(?:\s{0,3}[+&]\s{0,3}' + _PICK + r'){1,300}', re.I
 _ONE_PICK = re.compile(r'(\$?\w{1,40})[\[(]\s?(0x[0-9a-f]{1,4}|\d{1,4})', re.I)
 _FILLED = {'py': re.compile(r'\{(\w{1,40})\}'), 'js': re.compile(r'\$\{(\w{1,40})\}'), 'ps1': re.compile(r'(?:\$\{?(?=\w)|\$\((?=\$\w))(\$?\w{1,40})[)}]?')}
 _BACKTICKS = re.compile(r'`[^`]{0,4000}+`')
+# Letters written as sums, Chr(108 + 7); pieces cut out of a long text, Mid(a, 3, 20) and a.substr(3, 20) and a[7] + a[2]; every second letter
+_NUM = r'(?:&h[0-9a-f]{1,4}|0x[0-9a-f]{1,4}|\d{1,5})'
+_SUMS = re.compile(r'(?<![\w.)\]"\'&])' + _NUM + r'(?:\s{0,2}(?:[+*/^-]|\bxor\b)\s{0,2}' + _NUM + r'){1,6}(?=\s{0,3}[),\]])', re.I)
+_SUM = re.compile('(' + _NUM + r')|([+*/^-]|xor)', re.I)
+_ONE_CUT = (r'(?:\bmid[$b]?\(\s?\$?\w{1,40}\s?,\s?\d{1,6}\s?(?:,\s?\d{1,6}\s?)?\)|(?<![\w$.])\$?\w{1,40}(?:\.(?:substr(?:ing)?|slice|charat|chars)\(\s?\d{1,6}\s?(?:,\s?\d{1,6}\s?)?\)|'
+            r'\[\d{1,6}(?::\d{1,6})?\]))')
+_CUTS = re.compile(_ONE_CUT + r'(?:\s{0,3}[+&]\s{0,3}(?:_\s{0,3}\n\s{0,20})?' + _ONE_CUT + r'){0,2000}', re.I)
+_CUT = re.compile(r'\b(mid)[$b]?\(\s?(\$?\w{1,40})\s?,\s?(\d{1,6})\s?(?:,\s?(\d{1,6}))?|(\$?\w{1,40})(?:\.(\w{4,9})\(\s?(\d{1,6})\s?(?:,\s?(\d{1,6}))?|\[(\d{1,6})(?::(\d{1,6}))?\])', re.I)
+_EVERY = re.compile(r'\bstep\s{1,3}([2-9])\b|\+=\s{0,2}([2-9])\b|\[\s?\d?\s?:\s?:\s?([2-9])\s?\]|(?:%|\bmod\b)\s{0,2}([2-9])\b|\+\s{0,2}([2-9])\s{0,2}(?:$|[);])', re.I | re.M)
+# How a command begins that somebody may want to hide (a text of every second letter is nonsense nearly always)
+_TELLS = re.compile(r'\b(?:power~~shell|pwsh|cmd(?:\.exe)?\s{1,3}/|ms~~hta|rundll~~32|regsvr~~32|cert~~util|bits~~admin|sch~~tasks|[wc]script|vss~~admin|wb~~admin|bcd~~edit|netsh|msi~~exec|wmic|curl|'
+                    r'reg(?:\.exe)?\s{1,3}(?:add|delete|save)|net1?(?:\.exe)?\s{1,3}(?:user|stop|localgroup)|sc(?:\.exe)?\s{1,3}(?:stop|config|create|delete))\b|https?://'.replace('~~', ''), re.I)
 _FORMAT = re.compile(r'["\']((?:\{\d{1,2}\}){2,100})["\']\s{0,3}\)?\s{0,3}-f\s{0,3}\(?\s{0,3}', re.I)
 _BAT_SET = re.compile(r'^[\s@(]*set\s+(?:"([^"=]{1,60})=(.*)"[^"]*|([^"=/\s][^=]{0,60})=(.*))$', re.I)
 _AND = re.compile(r'(?:[^&"]++|"[^"]*+"?+)++')                           # the commands of a line; an "&" in quotes is text
@@ -167,6 +179,50 @@ def _char(x):
 
 def _number(x):
     return int(x, 16) if x[:2].lower() == '0x' else int(x)              # (int(x, 0) refuses 05)
+
+
+def _sum(m):
+    """108 + 7 as 115."""
+    row = [int(re.sub('&h|0x', '', x[1], flags=re.I), 16 if x[1][:2].lower() in ('&h', '0x') else 10) if x[1] else x[2].lower().replace('xor', '^') for x in _SUM.finditer(m[0])]
+    for ops in '*/', '+-', '^':
+        i = 1
+        while i + 1 < len(row):
+            if row[i] in ops:
+                a, op, b = row[i - 1:i + 2]
+                if op == '/' and (not b or a % b):
+                    return m[0]
+                row[i - 1:i + 2] = [a * b if op == '*' else a // b if op == '/' else a + b if op == '+' else a - b if op == '-' else a ^ b if a >= 0 <= b else -1]
+            else:
+                i += 2
+    return str(row[0]) if 0 <= row[0] < 0x110000 else m[0]
+
+
+def _cut_out(text, once, ext):
+    """[(text, pieces)] of what is cut out of the texts that names stand for. once: {name: its only text}"""
+    out, room = [], LAYER
+    for m in itertools.islice(_CUTS.finditer(text), 2000) if once else ():
+        got = []
+        for x in _CUT.finditer(m[0]):
+            s = once.get((x[2] or x[5]).lower())
+            if s is None:
+                break
+            a, b = int(x[3] or x[7] or x[9]), x[4] or x[8] or x[10]
+            how = 'mid' if x[1] else (x[6] or '[').lower()
+            if how == 'mid':
+                a = max(a - 1, 0)
+            elif how in ('charat', 'chars') or how == '[' and b is None:
+                b = 1
+            elif how in ('slice', '[') or how == 'substring' and ext in ('js', 'jse', 'mjs', 'cjs', 'ts', 'mts', 'cts', 'html', 'hta'):
+                a, b = (min(a, int(b)), abs(int(b) - a)) if b else (a, None)
+            got.append(s[a:a + int(b)] if b is not None else s[a:])
+        else:
+            whole = ''.join(got)
+            room -= len(whole)
+            if room < 0:
+                break
+            if len(whole) >= 16:
+                out.append((whole, max(len(got), 2)))
+    return out[:500]
 
 
 def _parts(text, slashed, chars):
@@ -264,6 +320,7 @@ def _strings(text, ext):
                 if all(x in once for x in names) and sum(len(once[x]) for x in names) < LAYER:
                     out.append((''.join(once[x] for x in names), len(names)))
         out += _picked(text, slashed)
+        out += _cut_out(text, once, ext)
         kind = {'pyw': 'py', 'mjs': 'js', 'cjs': 'js', 'psm1': 'ps1'}.get(ext, ext)
         if once and kind in _FILLED:                                    # f"{a}{b}", `${a}${b}`, "$a$b"
             hole = _FILLED[kind]
@@ -358,6 +415,8 @@ def _step(text, ext):
     small, out = len(text) <= SMALL, []
     if ext == 'ahk':
         text = plain_ahk(text)
+    if small and len(list(itertools.islice(_SUMS.finditer(text), 8))) == 8:
+        text = _SUMS.sub(_sum, text)
     keys = [bytes([n]) for n in dict.fromkeys(map(_number, _KEY.findall(text))) if 0 < n < 256][:10] if small else []
     strings = _strings(text, ext)
     if small and _LONG_KEY.search(text):
@@ -383,6 +442,7 @@ def _step(text, ext):
     swaps = list(dict.fromkeys(swaps))[:20]
     moved = [n if s == '+' else -n for s, n in dict.fromkeys((s, int(n)) for s, n in _MOVED.findall(text)) if 0 < n < 200][:5] if small else []
     rot = small and _ROT13.search(text)
+    every = sorted({int(next(filter(None, m.groups()))) for m in itertools.islice(_EVERY.finditer(text), 500)})[:4] if small else []
     if ext in SLASHED and _CODES.search(text):                          # "\\x70\\x6f..."
         out += [('as character codes', x) for m in _parts(text, True, False) if _CODES.search(m[0]) and _is_text(x := _value(m[0], SLASHED[ext])) and len(x) < len(m[0]) / 2]
     for m in itertools.islice(_RUN_AS_CODE[ext in SLASHED].finditer(text), 200) if small else ():
@@ -396,6 +456,7 @@ def _step(text, ext):
             out.append(('cut into pieces', s))
         if rot and _is_text(s):
             out.append(('with letters moved', codecs.encode(s, 'rot13')))
+        out += [('between other letters', x) for n in every for x in (s[a::n] for a in range(n)) if len(x) >= 8 and _TELLS.search(x)]
         for n in moved:
             if len(s) < LAYER and all(0 < ord(c) + n < 0x10000 for c in s[:400]) and _is_text(t := ''.join(chr(max(ord(c) + n, 0) & 0xFFFF) for c in s)):
                 out.append(('with letters moved', t))

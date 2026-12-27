@@ -1758,7 +1758,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.11'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.12'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -3954,12 +3954,19 @@ def handed_signs(r, command, hidden=False):
         add(r, *SCRIPT_RULES[0][:2])
 
 
+_APART = re.compile(r'\.shellexecute(?:\s{0,3}\(|\s)\s{0,3}(?:"((?:[^"\n]|""){2,300})"|\'([^\'\n]{2,300})\')\s{0,3},\s{0,3}(?:"((?:[^"\n]|""){2,8000})"|\'([^\'\n]{2,8000})\')', re.I)
+
+
 def hidden_code(r, text, ext, ctx=None):
     """Undoes the disguises of a script (undisguise.py: only by working on its text, nothing is run) and rates what comes out.
     Returns the texts that were hidden."""
     import coderules as C
     import undisguise as U
     own, ways, low = new_result(''), {}, text.lower()
+    for m in itertools.islice(_APART.finditer(text), 200) if 'shellexecute' in low else ():         # the program and its options, each in a text of its own
+        x = ((m[1] or m[2]) + ' ' + (m[3] or m[4])).replace('""', '"')
+        rate_code(r, x, ctx=ctx)
+        handed_signs(r, x)
     found = U.layers(text, ext, ctx and ctx['deadline'])
     for how, x in found:
         if out_of_time(ctx):
@@ -4285,6 +4292,23 @@ _ONE_MODULE = re.compile(r'\s*(?:-noe\w*\s+)?-c(?:ommand)?\s+"?&\s*\{\s*import-m
 _REMOVES = re.compile(r'\s*/[xi]\s*\{[0-9a-f-]{36}\}\s*', re.I)
 
 
+def code_of_shortcut(r, target, args, ctx=None):
+    """Rates the code that a shortcut gives a program on its command line (python -c, node -e, mshta vbscript:, cmd /c), read the
+    same way as on the command line of a running program. What the shortcut's own text has shown already is not said twice."""
+    try:
+        import syscheck                                             # (it imports this module, and it needs Windows)
+    except ImportError:
+        return
+    own, said_already = new_result(''), {x[1].removeprefix('shortcut: ') for x in r['reasons']}
+    for kind, code in syscheck.code_on_line('"' + target.replace('"', '') + '" ' + args):
+        rate_given(own, kind, code, ctx)
+    for pts, why, *_ in own['reasons']:
+        if why not in said_already:
+            add(r, pts, why)
+    import coderules as C
+    C.once(r)
+
+
 def analyze_lnk(r, data, ctx=None):
     b = bytes(data[:2 * MB])
     target, args = lnk_parts(b) or ('', None)
@@ -4322,6 +4346,7 @@ def analyze_lnk(r, data, ctx=None):
     if args and args.strip():
         strong_signs(r, (target + ' ' + args).lower(), ctx)
         encoded_commands(r, (target + ' ' + args).encode('utf-8', 'replace'), ctx)
+        code_of_shortcut(r, target, args, ctx)
     if len(data) > 64 * KB:
         add(r, 12, f'unusually large shortcut ({human(len(data))}) - may carry a hidden payload')
     if re.search(r'\s{100}', t):

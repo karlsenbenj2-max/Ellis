@@ -4,6 +4,14 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.12
+
+- **Shortcuts:** code that a shortcut gives Python, Node.js, `cmd` or `mshta` on its command line is read like that of a running program. In disguise, code for Python and Node.js in a shortcut got no points at all before.
+- **Four more disguises are undone,** in macros and in scripts: letters written as sums (`Chr(108 + 7)`), every second or third letter of a text, pieces cut out of a long text (`Mid`, `Substring`, `slice`), and letters picked by their place.
+- `ShellExecute "program", "options"` in a macro or in VBScript is read as one command.
+
+Tried with 10 commands in 27 disguises as a macro and in 86 kinds of shortcuts: none is Low. On 520 real shortcuts and 2,500 real scripts nothing changed.
+
 ## 2026-12-28.11
 
 - **Fewer false alarms:** asking a program on this very PC something (`localhost`, `127.0.0.1`) is no download from the internet any more. It still counts when the answer is saved to a file or run.
