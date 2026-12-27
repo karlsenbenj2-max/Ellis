@@ -42,7 +42,8 @@
   </PropertyGroup>
   <!-- made by build-engine.ps1; only native\tests\unit builds without them -->
   <ItemGroup Condition="'$(Configuration)' != 'UnitTest'">
-    <ProjectReference Include="..\EllisPack\EllisPack.csproj" />
+    <!-- PrivateAssets: otherwise the unit tests, which use this project, would build the package too, and it isn't there -->
+    <ProjectReference Include="..\EllisPack\EllisPack.csproj" PrivateAssets="all" />
     <EmbeddedResource Include="Resources\engine-info.json" LogicalName="engine-info.json" />
     <EmbeddedResource Include="Resources\setup-rules.json" LogicalName="setup-rules.json" />
   </ItemGroup>

@@ -77,7 +77,8 @@ class NativeSource(unittest.TestCase):
         with open(os.path.join(NATIVE, 'Ellis.csproj'), encoding='utf-8') as f:
             proj = f.read()
         self.assertIn('''<ItemGroup Condition="'$(Configuration)' != 'UnitTest'">
-    <ProjectReference Include="..\\EllisPack\\EllisPack.csproj" />
+    <!-- PrivateAssets: otherwise the unit tests, which use this project, would build the package too, and it isn't there -->
+    <ProjectReference Include="..\\EllisPack\\EllisPack.csproj" PrivateAssets="all" />
     <EmbeddedResource Include="Resources\\engine-info.json"''', proj)
 
     def test_the_packed_engine_is_not_in_the_window_s_own_library(self):
