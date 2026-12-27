@@ -4,6 +4,17 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.19
+
+Fewer false alarms. 18,182 files of an ordinary PC were rated as a scan does it; 14 harmless ones got a warning, two of them High. Eleven of them are quiet now:
+
+- **Pictures and WebAssembly inside scripts are no hidden code** (new in `embedded.py`). Only a PNG whose parts and unpacked size are exactly right counts as a picture, with nothing behind it, whose dots are not mere noise (as a program stored in them would be), and never in a script that reads single dots of pictures. It concerned the sign-in extension of VS Code, Vite, Yoga and Playwright's report page (was High).
+- `Iterator.zip.js` in a `node_modules` folder is no "double extension" (the package es-iterator-helpers was High). `invoice.pdf.js` anywhere else still is, and every other kind of program everywhere.
+- Forge's and NeoForge's installers bring a small batch file along that only starts Java with files beside it. Any other line in it, and the warning is back.
+- A Java archive with nothing but translations in it cannot read logins, and Forge itself loads mods.
+
+Still Medium: a debugger without a signature (`gdb.exe`), an old `SDL2.dll` from a downloaded game, and the 7 MB list of changes in Python's own manual.
+
 ## 2026-12-28.18
 
 - **Texts that a .NET program keeps in short pieces are put together** even where nothing else points to them, such as names of browser files. Of the 41 harmful sample programs none is missed any more, in none of the four disguises. No rating changed on 4,353 real .NET programs.

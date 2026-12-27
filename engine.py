@@ -1758,7 +1758,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.18'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.19'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -1877,7 +1877,9 @@ def name_checks(r, name, prefix=''):
     if '\u202e' in base or '\u202d' in base:
         add(r, 40, prefix + 'name hides its real extension with an invisible right-to-left character', True)
     if re.search(r'\.(pdf|docx?|xlsx?|pptx?|txt|rtf|jpe?g|png|gif|mp[34]|mov|avi|zip|rar|html?)[\s_.\-]*\.'
-                 r'(exe|scr|com|pif|bat|cmd|js|jse|vbs|vbe|wsf|hta|lnk|msi|ps1|cpl)$', base, re.I):
+                 r'(exe|scr|com|pif|bat|cmd|js|jse|vbs|vbe|wsf|hta|lnk|msi|ps1|cpl)$', base, re.I) and not (
+            # (Iterator.zip.js: code is named after the function it holds. Nobody opens a file in there by a double click)
+            base.endswith('.js') and '/node_modules/' in '/' + name.replace('\\', '/')):
         add(r, 35, prefix + f'double extension "{base}": looks like a document or picture but is a program')
     if ext_of(base) in SCRIPT_COMPILED and '__pycache__/' not in name.replace('\\', '/'):
         unread_code(r, base)                    # (Python imports a file from __pycache__ only next to its readable source)
@@ -4165,7 +4167,8 @@ def python_inside(data, ext):
 
 def analyze_script(r, data, name, ctx=None):
     """Rates a script. Returns the texts that were hidden in it."""
-    full = get_text(data, 32 * MB)
+    import embedded
+    full = embedded.without(get_text(data, 32 * MB), data[:32 * MB])
     ext = ext_of(name)
     texts = []
     if ext in ('ahk', 'au3'):
@@ -4549,7 +4552,8 @@ def without_pictures(t, data=None):
 def analyze_web(r, data, name, ctx=None, depth=0):
     t = get_text(data, 16 * MB)
     narrow = narrow_text(data, t, 16 * MB)
-    own = without_pictures(t, data[:16 * MB])
+    import embedded
+    own = embedded.without(without_pictures(t, data[:16 * MB]), data[:16 * MB], modules=False)
     analyze_script_text(r, own, ctx=ctx)
     if narrow:
         plain = without_pictures(narrow, data[:16 * MB])
@@ -5303,7 +5307,11 @@ def check_jar_classes(r, zf, infos, ctx):
         except Exception as e:
             if nm.endswith('.class'):
                 incomplete(r, f'classes in this Java archive could not be read ({e.__class__.__name__})')
+    # (an archive of translations reads and starts nothing, whatever words its texts have)
+    code = any(zi.filename.lower().rstrip('/').endswith(('.class', '.jar')) for zi in infos)
     for pts, text, needles, need, hard in JAR_RULES:
+        if not code and text.startswith(('mod reads', 'mod downloads', 'mod runs')):
+            continue
         hits = [x.decode() for x in needles if x in b]
         if len(hits) >= need:
             if hard:
@@ -5316,14 +5324,32 @@ def check_jar_classes(r, zf, infos, ctx):
             add(r, 4, 'is the Minecraft game itself, which signs you in')
         elif token or b'discord.com/api/webhooks' in b:
             add(r, 15, 'mod handles your Minecraft session token and sends web requests')
+        elif any(zi.filename.lower() == 'net/minecraftforge/common/forgeversion.class' for zi in infos):
+            add(r, 4, 'is Forge itself, which loads mods and passes your sign-in on to the game')
         else:
             add(r, 5, 'names your Minecraft session token, and sends web requests elsewhere')
     # nested jars (jar-in-jar is normal for Forge/Fabric, but executables are not)
     for zi in infos:
         # (a .dll is how Java libraries bring along their Windows part; it is rated by itself, like any file in an archive)
-        if ext_of(zi.filename) in (EXEC - {'dll'}) | {'ps1', 'bat', 'cmd', 'vbs'}:
+        if ext_of(zi.filename) in (EXEC - {'dll'}) | {'ps1', 'bat', 'cmd', 'vbs'} and not starts_only_java(zf, zi):
             add(r, 25, f'Java/Minecraft archive carries a Windows program/script ({zi.filename})')
             break
+
+
+_ONLY_JAVA = re.compile(r'(?:@?echo off|@?(?:rem|::)(?![^\n]*[&|<>^])[^\n]*|pause|cd /d "?%~dp0"?|"?javaw?(?:\.exe)?"?(?: (?:@?[\w./+-]+(?:[=:][\w./+-]+)?|%\*|"%\*"))+)?', re.I)
+
+
+def starts_only_java(zf, zi):
+    """A batch file that does nothing but start Java with files that lie beside it, as Forge's installer brings along for servers.
+    No line has a sign that joins commands or leads to somewhere else, and no web address."""
+    if ext_of(zi.filename) not in ('bat', 'cmd') or zi.file_size > 8 * KB:
+        return False
+    try:
+        with zf.open(zi) as fh:
+            t = fh.read(8 * KB + 1).decode('ascii')
+    except Exception:                                                   # damaged, encrypted, or not plain letters
+        return False
+    return len(t) <= 8 * KB and '//' not in t and '\0' not in t and all(_ONLY_JAVA.fullmatch(x.strip()) for x in t.replace('\r\n', '\n').split('\n'))
 
 
 def remote_relationship(t):

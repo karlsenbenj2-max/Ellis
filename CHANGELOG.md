@@ -20,6 +20,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **More ways to start with Windows are recognised,** such as a changed screen saver, a hidden command in the profile of PowerShell, or a file that a script in any of seven languages puts into the start-up folder.
 - **Stolen keys and logins count more.** A script that sends away the keys of several services, all environment variables, or browser cookies and game logins is now High instead of Medium.
 - **Fewer false alarms:** installing a tool with the command on its maker's page (uv, Scoop, Bun, Claude Code and others) and reading a web service with `curl` and Python give no warning any more, nor does a script that puts an ordinary shortcut into the start-up folder. Looking up the password of your own Wi-Fi network was rated High and is no reason any more. Setting a debugger for a program of your own counts less.
+- Fewer false alarms about scripts with pictures in them (VS Code, Vite, Playwright), npm packages, and the installers of Forge and NeoForge.
 
 ## 1.8.6
 
