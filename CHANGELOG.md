@@ -16,6 +16,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Documents that attack the old Equation Editor or load an object from the web are recognised, also in RTF.**
 - **Attachments are found in saved e-mails that are not written by the rules.**
 - **Macros in old Office files are read even when their pieces lie scattered over the file.**
+- **Shortcuts that start a program in a folder on another computer are recognised.**
 - **Shortcuts that show one program and start another are recognised.**
 - **Zips that hide files from their own list no longer look empty.** Windows' Explorer unpacked some of them although Ellis saw nothing inside.
 - **Internet shortcuts that open a Windows tool or a file on another computer are recognised.** A shortcut to a file on your own PC is no longer called a network share.

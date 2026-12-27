@@ -4,6 +4,14 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.38
+
+**Internet shortcuts are read as Windows reads them.** Quotes or control characters round the address, and a path without `file:`, hid it from the rules.
+
+- A shortcut (`.url` or `.lnk`) that starts a program on this PC in a folder on another computer outside the own network: 45 points. The program then takes files that it needs from there.
+
+None of 405 real shortcuts on the test computer is rated differently.
+
 ## 2026-12-28.37
 
 **Objects in documents that take over a program or come from the web.** New, for old Office files, RTF and objects inside newer Office files:
@@ -12,7 +20,7 @@ Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wro
 - An object that is loaded from an address outside the own network: 30 points, as in newer Office files; 25 more when an RTF file has it loaded on opening, without a click.
 - A template from such an address in an RTF file: 30 points. The address is also read when its letters are written as numbers.
 
-None of the real documents on the test computer (157 RTF files among them) is rated differently.
+None of 69 different real documents on the test computer (27 of them RTF) is rated differently.
 
 ## 2026-12-28.36
 

@@ -1766,7 +1766,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.37'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.38'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4372,6 +4372,16 @@ def analyze_script(r, data, name, ctx=None):
     if big and any(x[1] == SCRIPT_RULES[0][1] for x in r['reasons']):
         r['reasons'] = [x for x in r['reasons'] if x[1] != SCRIPT_RULES[0][1]]
         add(r, 0, 'has words for downloading and for starting programs, as many large programs do')
+    if ext in ('url', 'website'):
+        # (Windows takes away quotes and control characters round a value, and a path without "file:" is one, too)
+        t = re.sub(r'^[\x00-\x09\x0b-\x20]*(url|iconfile|workingdirectory)[\x00-\x09\x0b-\x20]*=[\x00-\x09\x0b-\x20"\']*', r'\1=', t.replace('\r', '\n'), flags=re.M)
+        t = re.sub(r'^(url|iconfile)=(?=[a-z]:[\\/])', r'\1=file:///', t, flags=re.M)
+        folder = re.search(r'^workingdirectory=([^\n"\']{1,1000})', t, re.M)
+        if folder and far_address(folder[1]) and re.search(r'^url=file:/{0,3}[a-z][:|]', t, re.M):
+            add(r, 45, FAR_FOLDER)
+        for u in re.findall(r'^url=(file:/{0,3}[a-z][:|][^\n]{0,1000})', t, re.M)[:20]:
+            if ' ' in u and ext_of(re.split(r'["\'?#]', u)[0].strip()) in DANGEROUS:
+                add(r, 10, 'internet shortcut that starts a program or script on this PC instead of opening a website')
     if ext in ('url', 'website', 'scf') or 'iconfile=' in t:
         for u in re.findall(r'(?:url|iconfile)\s*=\s*(\S+)', t):
             if _LOCAL_FILE.match(u):
@@ -4409,6 +4419,9 @@ def analyze_script(r, data, name, ctx=None):
     if ext == 'vbe' or ext == 'jse':
         add(r, 10, 'encoded script (.' + ext + ') - hides its code on purpose')
     return texts or []
+
+
+FAR_FOLDER = 'starts a program on this PC in a folder on another computer, from which the program then takes its files'
 
 
 # Addresses that open a tool of Windows instead of a page, and such an address that names a file on another computer: Windows
@@ -4583,6 +4596,9 @@ def analyze_lnk(r, data, ctx=None):
             strong_signs(r, (x + ' ' + args).lower(), ctx)
             encoded_commands(r, (x + ' ' + args).encode('utf-8', 'replace'), ctx)
             code_of_shortcut(r, x, args, ctx)
+    folder = (lnk_parts(b, True) or ('', '', ''))[2]
+    if any(re.match(r'[a-z]:\\|%', x, re.I) for x in targets) and far_address(folder):
+        add(r, 45, FAR_FOLDER)
     if len(names) > 1:
         add(r, 25, 'shortcut that names one program as its target but starts another: ' + ', '.join(x[-60:] for x in targets))
     if len(data) > 64 * KB:
