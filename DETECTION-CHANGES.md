@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.18
+
+- **Texts that a .NET program keeps in short pieces are put together** even where nothing else points to them, such as names of browser files. Of the 41 harmful sample programs none is missed any more, in none of the four disguises. No rating changed on 4,353 real .NET programs.
+
 ## 2026-12-28.17
 
 - Only speed: rare words are looked for first, and searches are left out where a word they need is missing. No rating changed on 4,232 .NET libraries, 700 scripts and 1,400 other files. All detection added since 2026-12-27.3 together costs 11% more processor time per file (it was 17%).

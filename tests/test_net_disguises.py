@@ -138,6 +138,14 @@ def hide(v, f):
     return (*v[:n], *(hide(x, f) for x in v[n:]))
 
 
+def in_pieces(x):
+    """The text in pieces of four letters, joined one after the other when the program runs."""
+    out, *rest = [x[i:i + 4] for i in range(0, len(x), 4)]
+    for p in rest:
+        out = ('c', 'String.Concat', out, p)
+    return out
+
+
 def level(methods):
     r = E.new_result('sample.exe')
     r['name'] = 'sample.exe'
@@ -164,7 +172,8 @@ class DisguisedInNet(unittest.TestCase):
     def test_every_text_disguised(self):
         """The programs of test_net_code.py with all their texts disguised: the harmful ones are still found, the honest ones still quiet."""
         dec = LOOPS['xor, StringBuilder']('x')['D']
-        for how, f, more in (('backwards', lambda x: ('c', 'Strings.StrReverse', x[::-1]), {}), ('xor', lambda x: ('o', 'Dec', xor(x, 23), 23), {'Dec': dec})):
+        for how, f, more in (('backwards', lambda x: ('c', 'Strings.StrReverse', x[::-1]), {}), ('xor', lambda x: ('o', 'Dec', xor(x, 23), 23), {'Dec': dec}),
+                             ('pieces', in_pieces, {})):
             for name, p in CODE.BAD.items():
                 with self.subTest(how=how, harmful=name):
                     self.assertNotEqual(CODE.rate({**more, **{m: [hide(s, f) for s in body] for m, body in p.items()}})['level'], 'low')

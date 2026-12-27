@@ -232,6 +232,7 @@ _BY_NAME = {'interaction.createobject', 'type.gettypefromprogid'}
 # functions that put a text together, and those of them (and others) that a program undoes a disguise with
 _MAKES_TEXT = {'string.concat', 'string.join', 'string.replace', 'string..ctor', 'stringbuilder.tostring', 'strings.strreverse', 'encoding.getstring', 'utf8encoding.getstring', 'regex.replace',
                'strings.replace', 'strings.join', 'uri.unescapedatastring', 'textreader.readtoend', 'streamreader.readtoend'}
+_PAIR = re.compile(rb'(?:\x72...\x70){2,4}\x28(...\x0a)', re.S)      # two to four texts of the program, and a function called with them
 _UNDOES = {'strings.strreverse', 'array.reverse', 'enumerable.reverse', 'convert.frombase64string', 'enumerable.select', 'convert.fromhexstring', 'gzipstream..ctor'}
 LINKS = {x + '.createshortcut' for x in ('iwshshell', 'iwshshell2', 'iwshshell3', 'wshshell', 'wshshellclass', 'iwshshell_class')} | {
     'iwshshortcut.set_targetpath', 'iwshshortcut.set_arguments'}
@@ -1050,6 +1051,11 @@ class Program:
         self.quiet, most = True, min(self.steps + 10_000, MOST_STEPS)  # (small methods come first: only large honest libraries need more)
         them |= {0x0A000000 | i for i, (parent, name, _) in enumerate(self.members, 1) if parent & 7 == 1 and self.ref(0x0A000000 | i) in ('strings.strreverse', 'convert.fromhexstring')}
         users = self._users(b'\x28\x6f', them, 300) if them else {}
+        # two fixed texts joined only when it runs: a compiler does that itself, so somebody cut a text into pieces
+        for _, m in zip(range(2000 if self.at else 0), _PAIR.finditer(self.m)):
+            if len(users) < 300 and self.ref(struct.unpack('<I', m[1])[0]) == 'string.concat':
+                users[self._in(m.start())] = True
+        users.pop(0, None), users.pop(None, None)
         for i in sorted(set(users) - set(seen), key=self._size):
             if self.steps > most or self.worked > MOST_WORK:
                 break
