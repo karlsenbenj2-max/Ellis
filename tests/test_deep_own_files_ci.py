@@ -120,6 +120,15 @@ class SelfTestSource(unittest.TestCase):
         for name in ('README.md', 'CONTRIBUTING.md'):
             self.assertRegex(read(name), r'(?i)scanners, Ellis included', name)
 
+    def test_the_window_and_the_build_scripts_are_low(self):
+        """The demo text of the window, joined from its pieces, was once a complete attack command: 52 points."""
+        for folder in ('ui', os.path.join('installer', 'wizard'), 'native', '.'):
+            for name in sorted(os.listdir(os.path.join(_env.ROOT, folder))):
+                if name.endswith(('.js', '.html', '.ps1', '.sh')):
+                    with self.subTest(name), open(os.path.join(_env.ROOT, folder, name), 'rb') as f:
+                        r = rate(name, f.read())
+                        self.assertLess(r['score'], 20, r['reasons'])
+
 
 class Release(unittest.TestCase):
     def setUp(self):
