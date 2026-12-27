@@ -180,7 +180,7 @@ ENDLESS = (
     R(r'(?:^|[\n;])\s{0,20}(?:start-pro~~cess\s[^\n;{}]{0,200}?\$(?:pscommandpath|myinvocation\.mycommand)[^\n;{}]{0,100}+(?:[\n;]\s{0,20}|\Z)){2}'),
     R(r'\bdo[ \t]{0,3}[\r\n:]\s{0,20}(?:' + _VB_START + r'){1,8}loop\b(?!\s{1,3}(?:while|until))'),
     R(r'\bwhile\s{1,3}\(?(?:true|1)\)?[ \t]{0,3}[\r\n:]\s{0,20}(?:' + _VB_START + r'){1,8}wend\b'),
-    R(r'\b(?:while\s{0,3}\(\s{0,3}' + _EVER + r'\s{0,3}\)|for\s{0,3}\(\s{0,3};\s{0,3};\s{0,3}\))\s{0,20}(?:\{\s{0,20}(?:' + _JS_START + r'){1,8}\}|' + _JS_START + ')'),
+    Every(r'(?:run|exec~~ute|spawn|exec|execfile|fork)\(', R(r'\b(?:while\s{0,3}\(\s{0,3}' + _EVER + r'\s{0,3}\)|for\s{0,3}\(\s{0,3};\s{0,3};\s{0,3}\))\s{0,20}(?:\{\s{0,20}(?:' + _JS_START + r'){1,8}\}|' + _JS_START + ')')),
     R(r'\bwhile\s{0,3}\(?\s{0,3}(?:true|1)\s{0,3}\)?\s{0,3}:[ \t]{0,5}' + _PY_START),
     R(r'\bwhile\s{0,3}\(?\s{0,3}(?:true|1)\s{0,3}\)?\s{0,3}:[ \t]{0,5}\r?\n([ \t]{1,40})' + _PY_START + r'(?:\n\1' + _PY_START + r'){0,8}(?!\n\1\S)'),
 )
@@ -407,7 +407,7 @@ RULES = [
         N(r'\bsc(?:\.exe)?\s+cre~~ate\s', LINE, r'type\s?=\s{0,3}["\']?(?:ker~~nel|filesys)\b', LINE, E._LOOSE + r'\.sys\b', first=2))),
     (45, 'mails itself to your contacts', Every(r'\bout~~look\.application\b', r'\.address~~(?:lists|entries)\b|\.getdefaultfolder\(\s?10\s?\)', r'\.attach~~ments\.add\b[\s(]{1,3}[^\n]{0,60}(?:' + ITSELF + ')')),
     (25, 'opens Remote Desktop to the internet', N(r'\b(?:ngr~~ok|cloud~~flared|frpc|chis~~el|playit|pinggy|serveo|localtonet)\b', ALL, r'\b33~~89\b', first=1)),
-    (25, 'sends your internet traffic through a computer on the internet', N(r'\bproxy~~server\b|\bautoconfig~~url\b|\bset~~\s+proxy\b', (120, 'line'), PUBLIC_IP, first=1)),
+    (25, 'sends your internet traffic through a computer on the internet', N(r'\bproxy~~server\b|\bautoconfig~~url\b|\bset~~\s+proxy\b', (120, 'line'), PUBLIC_IP)),
     (25, 'makes Windows trust a certificate out of a folder that any program can write to', (
         N(r'\bcert~~util(?:\.exe)?["\']?\s[^\n]{0,60}-add~~store\b', LINE, r'\b(?:ro~~ot|authroot)\b', LINE, E._LOOSE + r'\.(?:cer|crt|der|pem|p7b)\b'),
         near(300, r'import-certif~~icate\b', r'cert:\\{1,2}\w{1,20}\\{1,2}(?:auth)?ro~~ot\b', E._LOOSE + r'\.(?:cer|crt|der|pem|p7b)\b'))),

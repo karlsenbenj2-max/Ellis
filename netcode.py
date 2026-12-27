@@ -1047,11 +1047,11 @@ class Program:
                             them.add(0x06000000 | i)
                     except (Broken, struct.error, IndexError):
                         pass
-        self.quiet = True
+        self.quiet, most = True, min(self.steps + 10_000, MOST_STEPS)  # (small methods come first: only large honest libraries need more)
         them |= {0x0A000000 | i for i, (parent, name, _) in enumerate(self.members, 1) if parent & 7 == 1 and self.ref(0x0A000000 | i) in ('strings.strreverse', 'convert.fromhexstring')}
         users = self._users(b'\x28\x6f', them, 300) if them else {}
         for i in sorted(set(users) - set(seen), key=self._size):
-            if self.steps > MOST_STEPS or self.worked > MOST_WORK:
+            if self.steps > most or self.worked > MOST_WORK:
                 break
             try:
                 self.go(i, None, 0)

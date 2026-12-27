@@ -415,6 +415,7 @@ def _step(text, ext):
     small, out = len(text) <= SMALL, []
     if ext == 'ahk':
         text = plain_ahk(text)
+    low = text.lower() if small else ''                                 # (speed only: which words are there at all)
     if small and len(list(itertools.islice(_SUMS.finditer(text), 8))) == 8:
         text = _SUMS.sub(_sum, text)
     keys = [bytes([n]) for n in dict.fromkeys(map(_number, _KEY.findall(text))) if 0 < n < 256][:10] if small else []
@@ -428,19 +429,19 @@ def _step(text, ext):
         out += [('written line by line', x) for x in written(text) if len(x) > 15]
     backwards = small and _REVERSED.search(text)
     swaps = []
-    if small and ('replace' in text.lower() or 'gsub' in text):
+    if 'replace' in low or small and 'gsub' in text:
         for m in itertools.islice(_SWAPS.finditer(text), 200):
             a = m[1] or m[2][1:-1]
             b = m[3][1:-1] if m[3] else ''
             if a and (len(a) > 1 or not a.isalnum()):
                 swaps.append((a, b))
-    if small and 'split' in text.lower():
+    if 'split' in low:
         for m in itertools.islice(_SPLITS.finditer(text), 200):
             a, b = next(((x[1:-1], (y or '``')[1:-1]) for x, y in ((m[1], m[2]), (m[3], m[4]), (m[5], '')) if x), ('', ''))
             if a:
                 swaps.append((a, b))
     swaps = list(dict.fromkeys(swaps))[:20]
-    moved = [n if s == '+' else -n for s, n in dict.fromkeys((s, int(n)) for s, n in _MOVED.findall(text)) if 0 < n < 200][:5] if small else []
+    moved = [n if s == '+' else -n for s, n in dict.fromkeys((s, int(n)) for s, n in _MOVED.findall(text)) if 0 < n < 200][:5] if 'chr' in low or 'char' in low else []
     rot = small and _ROT13.search(text)
     every = sorted({int(next(filter(None, m.groups()))) for m in itertools.islice(_EVERY.finditer(text), 500)})[:4] if small else []
     if ext in SLASHED and _CODES.search(text):                          # "\\x70\\x6f..."
@@ -477,7 +478,7 @@ def _step(text, ext):
         for x, how in ways:
             found = _decoded(x, keys)
             out += [(', '.join(y for y in (how, z) if y), t) for z, t in found]
-    if small:
+    if '-f' in low and '}' in low:
         for m in _FORMAT.finditer(text):                                # "{1}{0}" -f "b", "a"
             args, i = [], m.end()
             while len(args) < 100 and (x := re.compile(_PLAIN).match(text, i)):
