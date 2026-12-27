@@ -475,6 +475,7 @@ class Nsis:
 # ---- Inno Setup ------------------------------------------------------------------------------------------------------
 INNO_MARK = b'rDlPtS'
 _INNO_DATA = b'Inno Setup Setup Data ('
+_INNO_TEXTS = b'Inno Setup Messages ('
 _CHUNK = b'zlb\x1a'
 _HASHES = {20: hashlib.sha1, 32: hashlib.sha256}
 
@@ -492,6 +493,28 @@ def find_inno(data, lo=0, hi=None):
         except (Bad, struct.error):
             at += 1
     return -1
+
+
+def uninstaller(d, end):
+    """Is this the uninstaller that Inno Setup leaves behind (unins000.exe), whole and with nothing added? end: where the program
+    itself ends. Behind it lies only the file with its messages, which says how long it is and has a checksum, some 100 bytes about
+    the language, and the place of it all."""
+    n = len(d)
+    if n > 64 << 20 or bytes(d[0x30:0x34]) != b'InUn' or not 0x200 < end < n - 100:
+        return False
+    at = end if bytes(d[end:end + len(_INNO_TEXTS)]) == _INNO_TEXTS else end + 32
+    for tail, form in ((12, '<q'), (8, '<I')):                  # (newer versions have room for larger programs)
+        if bytes(d[n - tail:n - tail + 4]) == b'IMsg' and struct.unpack_from(form, d, n - tail + 4)[0] == at:
+            break
+    else:
+        return False
+    head = bytes(d[at:at + 64]).rstrip(b'\0')
+    if not re.fullmatch(rb'Inno Setup Messages \([\d.]{3,12}\)(?: \(u\))?', head) or at + 80 > n:
+        return False
+    _, size, size_not, crc = struct.unpack_from('<IIII', d, at + 64)
+    if size ^ size_not != 0xffffffff or not 80 < size < 128 << 10 or not 0 <= n - tail - at - size <= 400:
+        return False
+    return zlib.crc32(bytes(d[at + 80:at + size])) == crc and 0 < d.find(head, 0, end) and 0 < d.find(_INNO_DATA, 0, end)
 
 
 def _places(data, at):

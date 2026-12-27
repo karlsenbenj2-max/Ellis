@@ -1758,7 +1758,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.19'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.20'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -1879,7 +1879,7 @@ def name_checks(r, name, prefix=''):
     if re.search(r'\.(pdf|docx?|xlsx?|pptx?|txt|rtf|jpe?g|png|gif|mp[34]|mov|avi|zip|rar|html?)[\s_.\-]*\.'
                  r'(exe|scr|com|pif|bat|cmd|js|jse|vbs|vbe|wsf|hta|lnk|msi|ps1|cpl)$', base, re.I) and not (
             # (Iterator.zip.js: code is named after the function it holds. Nobody opens a file in there by a double click)
-            base.endswith('.js') and '/node_modules/' in '/' + name.replace('\\', '/')):
+            base.endswith('.js') and re.search(r'[/!]node_modules/[^/]+/', '!' + (name if re.search(r'[/\\]', name) else r['path']).replace('\\', '/'))):
         add(r, 35, prefix + f'double extension "{base}": looks like a document or picture but is a program')
     if ext_of(base) in SCRIPT_COMPILED and '__pycache__/' not in name.replace('\\', '/'):
         unread_code(r, base)                    # (Python imports a file from __pycache__ only next to its readable source)
@@ -2304,6 +2304,7 @@ def pup_checks(r, blob, found=None):
             r['pup'] = True
 
 TOOLKIT_NORMAL = {'can record keystrokes', 'can take screenshots and read the clipboard'}
+INNO_NORMAL = 'can record keystrokes', 'can take screenshots and read the clipboard', 'contains commands to start itself automatically'
 INPUT_METHOD = {'immgetcontext', 'immreleasecontext', 'immsetcompositionwindow', 'immsetcompositionfont',
                 'immgetcompositionstring', 'immsetopenstatus', 'immgetopenstatus'}
 INJECT_START = {'createremotethread', 'createremotethreadex', 'virtualallocex', 'queueuserapc', 'ntunmapviewofsection',
@@ -2430,7 +2431,7 @@ def asm_tables(secs, entry, size_code, imports):
 
 def analyze_pe(r, m, size, truncated=False, packed_in=False):
     """packed_in: the program lies inside an archive or an installer, not in a folder of its own."""
-    d = r['details']
+    d, before = r['details'], {x[1] for x in r['reasons']}
     try:
         e = struct.unpack_from('<I', m, 0x3c)[0]
         if e <= 0 or e > len(m) - 248 or bytes(m[e:e + 4]) != b'PE\x00\x00':
@@ -2527,7 +2528,11 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
     elif end_img and not truncated:
         cert_off, cert_sz = dirs[4]
         overlay = size - end_img
-        if cert_sz and cert_off >= end_img:
+        if cert_sz and cert_off >= end_img and cert_off + cert_sz > size + 8:
+            missing = cert_off + cert_sz - size
+            d['missing at the end'] = human(missing)
+            add(r, 0, f'is cut off: the last {human(missing)} are missing, its signature with them - download it again from its maker')
+        elif cert_sz and cert_off >= end_img:
             overlay -= cert_sz
             extra = cert_table_extra(m, cert_off, cert_sz)
             if extra > 0:
@@ -2713,6 +2718,15 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
                     add(r, 25, f'is a renamed copy of "{orig}" - attackers sometimes rename tools to avoid detection')
         if not (comp or prod or desc) and not is_dll and not bundle and not host:
             add(r, 4, 'has no product or company information')
+    if bytes(m[0x30:0x34]) == b'InUn' and not truncated and len(m) == size:
+        import setups
+        # Inno Setup's own program shows and does these three things in every setup. With any other sign in it they count in full.
+        # (A third and not a half: while it works it runs as a copy in the Temp folder, which counts as well.)
+        mine = [x for x in r['reasons'] if x[0] > 0 and x[1] not in before and x[1] != 'has no product or company information']
+        if mine and all(x[1].startswith(INNO_NORMAL) for x in mine) and setups.uninstaller(m, pe_image_end(m)):
+            d['installer'] = 'uninstaller made with Inno Setup'
+            r['reasons'] = [(x[0] // 3, x[1] + ' (normal for an uninstaller made with Inno Setup, so it counts less)', x[2]) if x in mine else x
+                            for x in r['reasons']]
 
 
 # ----------------------------------------------------------------------------- scripts, shortcuts, documents
@@ -3323,12 +3337,14 @@ _WSH_NAME = _PROG_NAME.replace('exe|scr|msi|bat|cmd', 'vbs|vbe|jse|wsf|hta')
 _MAKERS_OWN = re.compile(r'(?:https://)?(?:dl\.google\.com/|go\.microsoft\.com/fwlink/|aka\.ms/|download\.microsoft\.com/|'
                          r'download\.visualstudio\.microsoft\.com/|builds\.dotnet\.microsoft\.com/|dot\.net/v1/|'
                          r'msedge\.sf\.dl\.delivery\.mp\.microsoft\.com/|www\.python\.org/ftp/|nodejs\.org/dist/|'
-                         r'get\.scoop\.sh(?![\w.-])|(?:community\.)?chocolatey\.org/install\.ps1(?![\w.-])|sh\.rustup\.rs(?![\w.-])|'
+                         r'(?:hf\.co|huggingface\.co)/cli/install\.(?:ps1|sh)(?![\w.-])|get\.scoop\.sh(?![\w.-])|(?:community\.)?chocolatey\.org/install\.ps1(?![\w.-])|sh\.rustup\.rs(?![\w.-])|'
                          r'win\.rustup\.rs/|static\.rust-lang\.org/rustup/|bun\.sh/install(?:\.ps1)?(?![\w.-])|'
                          r'(?:claude\.ai|astral\.sh/uv|deno\.land|get\.pnpm\.io|ollama\.com|pixi\.sh|fly\.io|ohmyposh\.dev)/install\.(?:ps1|sh|cmd)(?![\w.-])|'
                          r'install\.python-poetry\.org/?(?![\w./@:-])|awscli\.amazonaws\.com/awscliv2|repo\.anaconda\.com/(?:miniconda|archive)/|'
                          # (only by the name of a branch or a version: under the number of a change, GitHub shows anybody's copy there too)
                          r'raw\.githubusercontent\.com/(?:pyenv-win/pyenv-win|nvm-sh/nvm)/(?:master|main|head|v\d{1,3}(?:\.\d{1,3}){0,2})/(?!\.))')
+# (and no way from there to another folder, or, with an @ behind the name, to another site)
+_STAYS_THERE = r'(?![^\s"\'`|;$]{0,200}(?:\.\.|%|@))'
 # the words that only make the object the download is called on
 _DL_OBJECT = re.compile(r'(?:\(\s{0,5}|\b)new-object\s{1,5}(?:system\.)?net\.webclient\s{0,5}\)?')
 _DL_FROM = re.compile(r'\s{0,5}(?:\(\s{0,5}|(?:-(?:usebasicparsing|uri|useb|[fslg]{1,5}|(?:o|-output)\s{1,3}["\']?[\w.\\%-]{1,200}["\']?)\s{1,5}){0,3})["\']{0,2}(\$\w{1,40}\b|[^\s"\'),;|]{4,400})')
@@ -4165,11 +4181,32 @@ def python_inside(data, ext):
         return ''
 
 
+def _without_makers_commands(data):
+    """JavaScript without the commands with which well-known tools are installed, word for word: pages about a tool show them. All else
+    is rated as it stands."""
+    global _MAKERS_COMMANDS
+    if b'|' not in data or b'://' not in data:
+        return data
+    if not _MAKERS_COMMANDS:
+        address = '["\']?' + _MAKERS_OWN.pattern + _STAYS_THERE + r'[^\s"\'`|;$\\]{0,200}["\']?\s{0,5}\|\s{0,5}'
+        _MAKERS_COMMANDS = tuple(re.compile(x.encode(), re.I) for x in (
+            _APP_MAKERS.pattern,
+            r'\bcurl\s{1,5}(?:-(?:[fsl]{1,6}|o-|-fail|-silent|-show-error|-location|-tlsv1\.2)\s{1,5}){0,6}' + address + r'(?:ba|z)?sh\b(?!\s{0,5}[\w./-])'))
+    for x in _MAKERS_COMMANDS:
+        data = x.sub(b' ', data)
+    return data
+
+
+_MAKERS_COMMANDS = ()
+
+
 def analyze_script(r, data, name, ctx=None):
     """Rates a script. Returns the texts that were hidden in it."""
     import embedded
-    full = embedded.without(get_text(data, 32 * MB), data[:32 * MB])
     ext = ext_of(name)
+    if ext in ('js', 'mjs', 'cjs'):
+        data = _without_makers_commands(bytes(data[:32 * MB]))
+    full = embedded.without(get_text(data, 32 * MB), data[:32 * MB])
     texts = []
     if ext in ('ahk', 'au3'):
         # "ahk_exe chrome.exe" names a window, it starts nothing. And these two languages have no other way to ask a web
@@ -8169,7 +8206,7 @@ _APP_SHOWN = re.compile(r'(\b(?:jsxs?|jsxdev|createelement)\)?\s{0,3}\(\s{0,3}["
                         r'(?:\{[^{}]{0,200}?\bchildren:|(?:null|\{\}),)\s{0,3})'
                         r'(?:"[^"\n]{0,600}"|\'[^\'\n]{0,600}\'|`[^`$\n]{0,600}`)(?=\s{0,3}[,})])')
 _APP_MAKERS = re.compile(r'\b(?:irm|iwr|invoke-restmethod|invoke-webrequest)\s{1,5}(?:-(?:usebasicparsing|uri|useb)\s{1,5}){0,3}["\']?(?:\w{1,12}:\s{1,3})?'
-                         + _MAKERS_OWN.pattern + r'[^\s"\'`|;$]{0,200}["\']?\s{0,5}(?:\w{1,12}:\s{1,3})?\|\s{0,5}(?:iex|invoke-expression)\b')
+                         + _MAKERS_OWN.pattern + _STAYS_THERE + r'[^\s"\'`|;$]{0,200}["\']?\s{0,5}(?:\w{1,12}:\s{1,3})?\|\s{0,5}(?:iex|invoke-expression)\b')
 
 
 _APP_ALL = frozenset(_APP_WORDS + _APP_QUOTED + _APP_NEAR)
@@ -8865,7 +8902,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         import webcode
         import yararules
         _ys = {}
-        _ym = yararules.scan(data, name, _ys)
+        _ym = yararules.scan(_without_makers_commands(bytes(data)) if kind == 'script' and ext_of(name) in ('js', 'mjs', 'cjs') else data, name, _ys)
         if _ys.get('error'):
             r['incomplete'] = True
             r['details']['named rules'] = _ys.get('why') or 'could not finish on this file'

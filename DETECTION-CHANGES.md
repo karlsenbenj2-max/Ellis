@@ -4,6 +4,16 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.20
+
+A second look at 18,182 more files of an ordinary PC (eight warnings):
+
+- **The uninstaller that Inno Setup leaves behind** (`unins000.exe`, beside a great many free programs) was Medium whenever its maker does not sign: it follows the keyboard, copies the screen and names the start-up key, as Inno Setup's own program always does. These three count a third now, when the file is built exactly as Inno Setup builds it, with nothing added, **and** the program has no other sign at all. A spying program with copied marks gains nothing.
+- A page in JavaScript that shows how a tool is installed, with the maker's own address (Hugging Face, uv, Bun and others), is no downloader. Every other address still is.
+- **Closed:** the same exception for Electron apps did not look at where such an address leads. A name with an `@` and another site behind it, and `.../master/../../someone`, passed as the maker's own.
+- `ssgTemplate.html.js` in an npm package on the disk is no "double extension" (so far only inside archives). It has to lie in the folder of a package now, not in `node_modules` itself.
+- A program whose end is missing is said to be cut off, with the advice to download it again. No points are taken off for it.
+
 ## 2026-12-28.19
 
 Fewer false alarms. 18,182 files of an ordinary PC were rated as a scan does it; 14 harmless ones got a warning, two of them High. Eleven of them are quiet now:
