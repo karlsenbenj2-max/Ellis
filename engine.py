@@ -1763,7 +1763,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.21'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.22'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -5963,6 +5963,20 @@ def analyze_zip(r, src, name, ctx, depth):
     merge_members(r, members)
 
 
+def packed_signature(r, data):
+    """A program in an archive or a setup: is it signed? Asked only when its reasons would get it reported, and only a signature
+    that is right in every way counts (see memsign.py). It counts as it does for a file on the disk."""
+    if r.get('sig_status') or sum(p for p, t, h in r['reasons'] if p > 0) < 20:
+        return
+    try:
+        import memsign
+        sig = memsign.verify(data)
+    except Exception:
+        return
+    if sig and sig[0] == 'Valid':
+        apply_signature(r, *sig)
+
+
 def worst_of(subs):
     """One file checked under each name it can be unpacked as: the result with the highest score."""
     sub = max(subs, key=lambda x: x['score'])
@@ -5991,8 +6005,8 @@ def merge_members(r, members, app=False):
     r['members'] = [{'name': m['path'].split('!', 1)[-1], 'score': m['score'], 'level': m['level'],
                      'verdict': m['verdict'], 'why': [t for p, t, h in sorted(m['reasons'], key=lambda x: -x[0])[:4] if p > 0]}
                     for m in members[:50]]
-    # A program inside an archive cannot have its signature checked, so a real company's DLL looks like any other.
-    # Its soft "could do X" signals (imports, packing) add at most 19 points in total - MEDIUM at most. Hard
+    # The signature of a program inside an archive is checked (packed_signature), but not every kind of it, and the many
+    # programs without one look like any other. Their soft "could do X" signals (imports, packing) add at most 19 points in total - MEDIUM at most. Hard
     # evidence (a disguised program, known malware, a bomb, a rule match) still counts in full.
     # app: the same for the scripts packed in an Electron app, unless one rates High by itself. Three install scripts
     # of a well-known test tool made VS Code's own archive Medium.
@@ -8752,6 +8766,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         if ctx.get('aegis', True) and not truncated:
             aegis_check(r, data, size, path)
         installer_payloads(r, data, kind, ctx, depth, truncated)
+        if not path and not truncated:
+            packed_signature(r, data)
     elif kind == 'zip':
         src = open_shared(path) if path else io.BytesIO(bytes(data))
         with src:

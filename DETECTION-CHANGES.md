@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.22
+
+- **The signature of a program in an archive or a setup is checked.** Until now a real company's signed program looked there like any unsigned one, so its abilities alone could make the archive Medium. Ellis works out the program's fingerprint itself, and Windows' own certificate functions check the signature, the time stamp and the certificates, all in memory and without asking the internet. It counts as it does on the disk.
+- It is stricter than Windows in every doubt: fingerprints of the kinds SHA-1 and MD5, old time stamps, and anything behind the signature do not count as signed. Compared with Windows on real programs the answer "valid" was never given where Windows refuses, also for 11,750 damaged copies.
+- A signature that is missing or broken gives no points there, as before.
+
 ## 2026-12-28.21
 
 Every program, setup, script and shortcut of an ordinary PC was rated (9,554 files, 43 warnings). Quiet now:
