@@ -4981,6 +4981,7 @@ def analyze_ole(r, data, name, ctx=None):
         r['details']['type'] = f'password-protected {old} document (97-2003 format)'
         incomplete(r, 'password-protected Office document: its text is encrypted, so not all of it could be checked '
                       '(a password sent along with a document is a common way to get past scanners)')
+    ole_dde(r, b, ctx)
     vba = u16_variant(b'_VBA_PROJECT') in b or b'_VBA_PROJECT' in b or u16_variant(b'VBA') in b
     if vba:
         add(r, 18, 'Office document with macros')
@@ -5133,6 +5134,102 @@ def remote_relationship(t):
         if re.match(r'(https?|ftp):', tg) or tg.startswith('//') or re.match(r'file:/{2}[^/]', tg) or re.match(r'file:/{4}', tg):
             return True
     return False
+
+
+# DDE: a field in a Word file or a link in an Excel file that asks another program for a value. The "program" can be cmd,
+# with a command as what is asked for. Links to Excel, Word or a trading program are what it was made for.
+_DDE_NAMES = (r'(?:cmd|power' r'shell|pwsh|ms' r'hta|rund' r'll32|regs' r'vr32|[cw]script|msiexec|certutil|bitsadmin|msbuild|installutil|'
+              r'forfiles|explorer|wmic|curl|control|hh)')
+_DDE_SERVICE = re.compile(r'(?:.*[\\/])?' + _DDE_NAMES + r'(?:\.exe)?', re.I | re.S)
+_DDE_TOPIC = re.compile(r'[\\/]' + _DDE_NAMES + r'\.exe\b', re.I)
+_DDE_FIELD = re.compile('\x13\\s{0,20}dde(?:auto)?(?![a-z])\\s{0,20}([^\x14\x15]{0,2000})', re.I)
+_DDE_QUOTE = re.compile('\x13\\s{0,20}quote\\s{1,20}((?:\\d{1,5}[\\s"]{0,5}){1,1000})(?:\x14[^\x13\x15]{0,2000})?\x15', re.I)
+_DDE_WORDS = re.compile(r'\s{0,20}(?:"((?:\\.|[^"\\]){0,1000})"|(\S{1,1000}))\s{0,20}(.*)', re.S)
+_FIELD_XML = re.compile(r'<(?:\w{1,20}:)?(?:fldchar\b[^<>]{0,300}?fldchartype\s{0,5}=\s{0,5}["\'](begin|separate|end)|instrtext\b[^<>]{0,300}>([^<]{0,4000})|'
+                        r'fldsimple\b[^<>]{0,300}?instr\s{0,5}=\s{0,5}(?:"([^"<>]{0,4000})"|\'([^\'<>]{0,4000})\'))', re.I)
+_DDE_LINK = re.compile(r'<(?:\w{1,20}:)?ddelink\b([^<>]{0,8000})>', re.I)
+_DDE_CELL = re.compile(r'(?:^|[,;\t"])\s{0,20}[=+@-][^,;\t\r\n|]{0,200}?\b(' + _DDE_NAMES + r'(?:\.exe)?|msexcel)\s{0,5}\|\s{0,5}([^!\r\n]{1,2000})!', re.I | re.M)
+_DDE_BOOK = re.compile(rb'(?<![a-z])(' + _DDE_NAMES.encode() + rb'(?:\.exe)?|msexcel)\x03([\x20-\x7e]{1,255})', re.I)
+
+
+def dde_fields(text):
+    """(service, what it is asked for) for every DDE field in a text where \\x13, \\x14 and \\x15 begin, divide and end a
+    field, as Word has them. The service is None when other fields put it together."""
+    for _ in range(10):                             # letters given by their numbers: { QUOTE 99 109 100 }
+        new = _DDE_QUOTE.sub(lambda m: ''.join(chr(min(int(n), 0xFFFF)) for n in re.findall(r'\d+', m[1])), text)
+        if new == text:
+            break
+        text = new
+    for m in itertools.islice(_DDE_FIELD.finditer(text), 200):
+        w = _DDE_WORDS.match(m[1])
+        if '\x13' in m[1]:
+            yield None, m[1]
+        elif w:
+            yield (w[1] or w[2] or '').replace('\\\\', '\\'), w[3].replace('\\\\', '\\')
+
+
+def dde_check(r, found, ctx=None):
+    """found: (service, what it is asked for) of the DDE links in a document."""
+    for service, topic in itertools.islice(found, 200):
+        if service is None:
+            add(r, 30, 'document puts together the program for a DDE link out of other fields, so it cannot be seen which one')
+        elif _DDE_SERVICE.fullmatch(service.strip()) or _DDE_TOPIC.search(topic):
+            add(r, 45, 'document has Word or Excel start a program with a command (a DDE link), which needs no macro')
+            rate_code(r, service + ' ' + topic, ctx=ctx)
+            break
+
+
+def office_dde(r, zf, infos, ctx):
+    """The DDE fields of a .docx and the DDE links of an .xlsx."""
+    import html
+    for zi in infos:
+        name = zi.filename.lower().replace('\\', '/')
+        if not name.endswith('.xml') or not (name.startswith('word/') and name.count('/') == 1 or 'externallinks/' in name):
+            continue
+        if ctx_expired(ctx):
+            incomplete(r, 'not every part of this document was read (time limit)')
+            return
+        try:
+            with zf.open(zi) as fh:
+                raw = fh.read(16 * MB)
+        except Exception:
+            continue                                    # (said when the files inside are opened)
+        ctx['budget'] -= len(raw)
+        t = raw.decode('utf-16' if raw[:2] in (b'\xff\xfe', b'\xfe\xff') else 'utf-8', 'replace')
+        if name.startswith('word/'):
+            fields = []
+            for m in _FIELD_XML.finditer(t):
+                kind, part, simple = m[1], m[2], m[3] or m[4]
+                fields.append({'begin': '\x13', 'separate': '\x14', 'end': '\x15'}[kind.lower()] if kind else
+                              '\x13' + html.unescape(simple) + '\x15' if simple else html.unescape(part or ''))
+            dde_check(r, dde_fields(''.join(fields)), ctx)
+        else:
+            at = [{k.lower(): html.unescape(a or b) for k, a, b in re.findall(r'\b(ddeservice|ddetopic)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', m[1], re.I)}
+                  for m in _DDE_LINK.finditer(t)]
+            dde_check(r, [(x.get('ddeservice', ''), x.get('ddetopic', '')) for x in at], ctx)
+
+
+def ole_dde(r, b, ctx):
+    """The same in the old formats: a field in a .doc, a link to another program in an .xls."""
+    found = []
+    for form, raw in ('latin1', re.finditer(rb'\x13\s{0,20}dde[^\x15]{1,2000}\x15?', b, re.I)), (
+            'utf-16-le', re.finditer(rb'\x13\0(?:\s\0){0,20}d\0d\0e\0(?:[^\x15]\0){1,2000}(?:\x15\0)?', b, re.I)):
+        for m in itertools.islice(raw, 200):
+            found += dde_fields(m[0].decode(form, 'replace'))
+    for blob in b, *(m[0].replace(b'\0', b'') for m in itertools.islice(re.finditer(rb'(?:[\x20-\x7e]\0){2,40}\x03\0(?:[\x20-\x7e]\0){1,255}', b), 200)):
+        found += [(m[1].decode(), m[2].decode()) for m in itertools.islice(_DDE_BOOK.finditer(blob), 50)]
+    dde_check(r, found, ctx)
+
+
+def rtf_dde(r, b, ctx):
+    found = []
+    for m in itertools.islice(re.finditer(rb'\\fldinst', b), 2000):
+        t = b[m.end():m.end() + 6000].split(b'\\fldrslt')[0]
+        t = re.sub(rb"\\'([0-9a-fA-F]{2})", lambda x: bytes([int(x[1], 16)]) if x[1] != b'5c' else b'\\\\', t)
+        t = re.sub(rb'\\([\\{}])|\\\*|\\[a-zA-Z]{1,32}-?\d{0,10} ?|[{}\r\n]', lambda x: x[1] or b'', t)
+        if re.match(rb'\s{0,20}dde', t, re.I):
+            found += dde_fields('\x13' + t.decode('latin1') + '\x15')
+    dde_check(r, found, ctx)
 
 
 def zip_entry_count(src):
@@ -5308,6 +5405,7 @@ def analyze_zip(r, src, name, ctx, depth):
                 if remote_relationship(t):
                     add(r, 30, 'Office document loads a remote template/object from the internet when opened')
                     break
+        office_dde(r, zf, infos, ctx)
     if ext == 'jar' or any(x.endswith('.class') for x in names_low[:400]) or 'meta-inf/mods.toml' in names_low \
             or 'fabric.mod.json' in names_low:
         r['details']['type'] = 'Java archive / Minecraft mod'
@@ -7306,6 +7404,7 @@ def _carved_packages(b, limit=8):
 def analyze_rtf(r, data, ctx, depth):
     """Objects embedded in an RTF document: a file dropped into it (Word shows an icon; a double-click runs it) or
     another document. Each is taken out of its hex text and checked like a file in an archive."""
+    rtf_dde(r, bytes(data[:RTF_READ]), ctx)
     objs, more = rtf_objects(bytes(data[:RTF_READ]))
     if not objs:
         return
@@ -8179,6 +8278,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     if kind == 'other' and ext not in DRESSED_EXT:
         written_as_text(r, data, name, ctx, depth)
         script_as_text(r, data, name, ctx, depth)
+    if ext in ('csv', 'tsv') and kind == 'other':
+        dde_check(r, _DDE_CELL.findall(get_text(data, 8 * MB)), ctx)
     if ext == 'ics' and kind == 'other':
         analyze_ics(r, data, ctx, depth)
     if ext in LAUNCHER and kind not in ('pe', 'zip'):

@@ -13,6 +13,8 @@ Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wro
 - **PDF:** every attached file, for example a Word document with macros. When the PDF is encrypted, Ellis says that the files were not checked, without points.
 - **Calendar entries (`.ics`):** the files Outlook would take over as attachments.
 
+**Programs started through DDE (45 points).** A `DDE` or `DDEAUTO` field in Word, or a DDE link in Excel, whose program is `cmd`, PowerShell or another tool of Windows that runs commands, or whose topic leads to one of them (`\..\Windows\System32\...`). Read from the fields of `.docx` files (joined together first, `QUOTE` numbers turned into letters), `.doc` and `.rtf` files, the external links of `.xlsx` files, the link records of `.xls` files and the cells of `.csv` files. The command is rated with the rules for running code as well. When other fields put the program's name together: 30 points. Links to Excel, Word or trading programs give none.
+
 **More archives.** `.tar.zst`, `.tzst`, `.cpio`, `.lzh` and `.lha` are opened with Windows' own `tar.exe`, `.lzma` by Ellis itself. A 7z, RAR or CAB archive inside another archive, a mail or a PDF is opened as well; before, it gave 10 points and "contents were not checked". A single file packed as `.zst` cannot be opened. That is said when its name promises a script, a document or an archive.
 
 On a real PC: 341 archives, PDFs and mails, no rating changed.
