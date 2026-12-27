@@ -167,16 +167,16 @@ class Msi(Folder):
                 ([('a/licence.txt', 0, text), ('b/licence.txt', 0, text), ('empty.txt', 0, b''), ('end.txt', len(text), last)],
                  (text, last), 'low'),
                 ([('readme.txt', 0, BAD.encode()), ('run.bat', 0, BAD.encode()), ('end.txt', len(BAD), last)],
-                 (BAD.encode(), last), 'high'),
+                 (BAD.encode(), last), 'critical'),
                 ([('run.txt', 0, BAD.encode()), ('end.txt', len(BAD), last), ('run.bat', 0, BAD.encode())],
-                 (BAD.encode(), last), 'high')):
+                 (BAD.encode(), last), 'critical')):
             z = cabinet(files, b''.join(bodies))
             for name, b in (('a.cab', z), ('p.msi', msi([('Cabs.a', z), ('x', noise(5000))]))):
                 r = self.rate(name, b)
                 self.assertNotIn('could not open', why(r), name)
                 self.assertFalse(r['incomplete'], (name, why(r)))
                 self.assertEqual(r['level'], level, (name, why(r)))
-                self.assertIs('run.bat' in why(r), level == 'high', why(r))
+                self.assertIs('run.bat' in why(r), level == 'critical', why(r))
 
     @unittest.skipUnless(E.IS_WINDOWS and os.path.isfile(E.TAR_EXE), "needs Windows' tar.exe")
     def test_a_file_listed_inside_another_is_said(self):

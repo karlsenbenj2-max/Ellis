@@ -1330,7 +1330,7 @@ def rate_command(r, cmd):
     E.analyze_command(r, cmd)
     given = code_on_line(cmd)
     if any(kind in ('ps1', 'bat') for kind, _ in given):
-        C.add_signs(r, '\n'.join([cmd] + E.said(cmd)[0]))
+        C.add_signs(r, '\n'.join(dict.fromkeys([cmd] + E.said(cmd)[0] + E.hidden_commands(cmd))))
     for kind, code in given:
         E.rate_given(r, kind, code, E.new_ctx(seconds=2))
     C.once(r)
@@ -1420,7 +1420,7 @@ def check_process(p, procs):
             held = [v for v in (p.get('vars') or {}).values() if len(v) >= 15 and _TEXT_RUN.search(cmd)]
             for v in held:
                 E.analyze_command(t, v)
-            C.add_signs(t, '\n'.join([cmd] + says), *held)
+            C.add_signs(t, '\n'.join(dict.fromkeys([cmd] + says + E.hidden_commands(cmd))), *held)
         for kind, code in given + [('ps1', v) for v in held]:
             E.rate_given(t, kind, code, E.new_ctx(seconds=2))
         C.once(t)                                           # (the line and the text in it can show the same act)

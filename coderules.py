@@ -225,7 +225,9 @@ RULES = [
         N(r'(?:^|[\n|;{(])(?:(?!' + SPARED + r')[^\n|;{(]){0,400}?' + AVP, LINE, r'stop-pro~~cess|task~~kill|\.kill\(', first=1))),
     (45, 'blocks a security program in the firewall', (
         N(r'new-netfirewall~~rule|advfire~~wall\s+firewall\s+add', L, AVP, L, r'block'), N(r'new-netfirewall~~rule|advfire~~wall\s+firewall\s+add', L, r'block', L, AVP))),
-    (45, 'keeps security sites from being reached', near(600, r'drivers\\{1,2}etc\\{1,2}ho~~sts\b', r'\b(?:0\.0\.0\.0|127\.0\.0\.1)\b', SECURITY_SITES)),
+    # (with something that writes: whoever looks for such lines in the file only reads it)
+    (45, 'keeps security sites from being reached', near(600, r'drivers\\{1,2}etc\\{1,2}ho~~sts\b', r'\b(?:0\.0\.0\.0|127\.0\.0\.1)\b', SECURITY_SITES,
+        r'\b(?:add|set)-cont~~ent\b|\b(?:ac|sc)\s|out-fi~~le\b|tee-ob~~ject\b|>{1,2}\s{0,3}["\']?(?:%|\$|\w:\\)|\.write(?:line|lines|text|async)?\b|append(?:all|file)|write(?:all|file)|stre~~amwriter|\bcopy\b')),
     # Not the backup jobs that delete their own old copies: those say how many or how old
     (45, 'deletes backups or switches off System Restore', (
         Line(r'wb~~admin', r'delete\s+(?:systemstate~~backup|back~~up|cata~~log)', but=r'-keepversions:\s?[1-9]'), R(r'\bdisable-computer~~restore\b(?!["\'])'),
@@ -340,7 +342,7 @@ RULES = [
     (25, 'takes pictures of the screen and sends them', both(r'copyfrom~~screen', SEND)),
     (25, 'takes pictures of the screen in a loop', Every(SHOTS, PAUSE)),
     (45, 'deletes everything in your user folder', (
-        R(r'\b(?:del|er~~ase|rd|rmdir)(?=[^\n"%]{0,15}/s)(?:\s{1,3}/[a-z]){1,5}\s{1,3}["\']?%userpro~~file%\\?(?:(?:documents|pictures)\\?)?(?:\*(?:\.\*)?)?["\']?\s{0,5}(?:[\n&|>]|\Z)'),
+        R(r'\b(?:del|er~~ase|rd|rmdir)(?=[^\n"%]{0,15}/s)(?:\s{1,3}/[a-z]){1,5}\s{1,3}["\']?%userpro~~file%\\?(?:(?:documents|pictures)\\?)?(?:\*(?:\.\*)?)?["\']?\s{0,5}(?:[\n&|>)}]|\Z)'),
         Line(r'\bremove-item\b', r'["\'\s](?:\$env:userpro~~file|\$home)\\?(?:(?:documents|pictures)\\?)?\*?["\']?(?=\s|$)', but=r'-whatif'))),
     (25, 'sends data away hidden in the names of web addresses', (
         R(r'(?:resolve-dns~~name|nslo~~okup(?:\.exe)?)\s[^\n;|]{0,80}?\.subst~~ring\('),
@@ -383,7 +385,7 @@ RULES = [
     (45, 'asks a company network for the passwords of its services', R(r'kerberosreq~~uestorsecurity~~token|invoke-ker~~beroast')),
     # The whole folder, not something in it, and the drive Windows is on
     (45, 'deletes Windows or the folders of all users', (
-        R(r'\b(?:del|er~~ase|rd|rmdir)(?:\s{1,3}/[a-z]){1,5}\s{1,3}["\']?(?:c:|%system~~drive%)\\(?:windows\\system32|windows|users)?\\?(?:\*(?:\.\*)?)?["\']?\s{0,5}(?:[\n&|>]|\Z)'),
+        R(r'\b(?:del|er~~ase|rd|rmdir)(?:\s{1,3}/[a-z]){1,5}\s{1,3}["\']?(?:c:|%system~~drive%)\\(?:windows\\system32|windows|users)?\\?(?:\*(?:\.\*)?)?["\']?\s{0,5}(?:[\n&|>)}]|\Z)'),
         Line(r'\bremove-item\b', r'["\'\s](?:c:|\$env:system~~drive)\\(?:windows\\system32|windows|users)?\\?\*?["\']?(?=\s|$)', but=r'-whatif'))),
     (25, 'starts itself again and again until the PC stops responding', ENDLESS),
     (25, 'copies itself to where Windows starts programs from', near(300, r'specialfol~~ders\s*\(\s*["\']\w{0,8}start~~up["\']', r'\.co~~py(?:file)?\b', r'scriptfull~~name|\.getfile\(')),
@@ -587,7 +589,8 @@ def _signing(text):
         x = _SHORT.sub(lambda m: m[1] + SHORT[m[2]], x)
         plain = x.replace('^', '').replace('""', '').replace('`', '')
         full = _filled(_joined(plain))
-        texts += [plain, E.unbuild_strings(x), _filled(_joined(full)) if full != plain else full]     # (twice: a name can stand for another)
+        built = E.unbuild_strings(x)
+        texts += [plain, built, _filled(_joined(full)) if full != plain else full, _filled(built)]     # (twice: a name can stand for another)
     x = _GOES_ON.sub(' ', t).replace('\\"', '"').replace('^', '')
     if _OPENS.search(x):                                                # (what is handed over begins a line of its own there)
         x = _OPENS.sub('\n', x)

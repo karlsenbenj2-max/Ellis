@@ -97,7 +97,8 @@ class WhatCounts(Folder):
     def test_odd_programs_do_not_push_out_the_worst_file(self):
         dlls = [(f'lib{n}.dll', odd_dll(n)) for n in range(3)]
         for name, make in (('a.zip', zip_bytes), ('a.iso', lambda files: iso(dict(files)))):
-            alone, r = self.rate(name, make([('run.bat', RUN)] + TEXTS)), self.rate(name, make([('run.bat', RUN)] + TEXTS + dlls))
+            run = RUN.splitlines()[1]                                  # (one of its two acts: High, and less than what the odd programs get)
+            alone, r = self.rate(name, make([('run.bat', run)] + TEXTS)), self.rate(name, make([('run.bat', run)] + TEXTS + dlls))
             self.assertGreater(min(m['score'] for m in r['members'] if m['name'].endswith('.dll')),
                                max(m['score'] for m in r['members'] if m['name'] == 'run.bat'))
             self.assertEqual(alone['level'], 'high', why(alone))
@@ -164,7 +165,7 @@ class Cabinets(Folder):
         z = cabinet([(n, 0, RUN) for n in kinds], RUN)
         for name, data in (('a.cab', z), ('p.msi', msi([('Cabs.a', z)]))):
             r = self.rate(name, data)
-            self.assertEqual(r['level'], 'high', why(r))
+            self.assertEqual(r['level'], 'critical', why(r))
             self.assertIn('run.bat', why(r))
         self.assertIn('contains 7 program/script', why(self.rate('a.cab', z)))
 

@@ -115,7 +115,8 @@ class Read(unittest.TestCase):
         self.assertEqual(level(CODED + b64(WEB)), 'high')
 
     def test_the_program_that_started_it_changes_nothing(self):
-        for text, want in ((HELPER, 'medium'), (HELPER + 'Remove-Item $HOME\\Documents -Recurse -Force', 'medium'), (HARM, 'high')):
+        for text, want in ((HELPER, 'medium'), (HELPER + 'Remove-Item $HOME\\Documents\\old -Recurse -Force', 'medium'),
+                           (HELPER + 'Remove-Item $HOME\\Documents -Recurse -Force', 'high'), (HARM, 'high')):
             for who in ({}, {'signer': ''}, {'signer': 'Microsoft Windows'}, {'name': 'winword.exe', 'path': r'C:\x\winword.exe'},
                         {'name': 'ellis-engine.exe', 'path': r'C:\Program Files\Ellis\ellis-engine.exe'}, {'path': ''}):
                 self.assertEqual(level(enc(text), **who), want, (text[:20], who))

@@ -100,7 +100,7 @@ class DiscImages(unittest.TestCase):
     def test_an_image_that_starts_like_something_else_is_opened(self):
         image = iso({'RUN.BAT': BAD.encode()})
         plain = look('a.iso', image)
-        self.assertEqual((plain['kind'], plain['level']), ('iso', 'high'))
+        self.assertEqual((plain['kind'], plain['level']), ('iso', 'critical'))
         for kind, mark in self.MARKS.items():
             with self.subTest(kind):
                 r = look('a.iso', mark + image[len(mark):])
@@ -256,7 +256,7 @@ class UnreadableArchives(unittest.TestCase):
 
     @unittest.skipUnless(os.path.isfile(TAR), "needs Windows' tar.exe")
     def test_an_archive_behind_a_few_bytes_is_opened(self):
-        for body, level in ((BAD, 'high'), ('echo hello\r\n', 'low')):
+        for body, level in ((BAD, 'critical'), ('echo hello\r\n', 'low')):
             d = _env.work_dir('front')
             self.addCleanup(shutil.rmtree, d, True)
             # (the script goes in by way of a tar in memory, so that it never lies on the disk)
@@ -271,7 +271,7 @@ class UnreadableArchives(unittest.TestCase):
                 r = look('a.7z', front + z)
                 self.assertEqual(E.level_of(max(r['score'] - 8, 0)) if level == 'low' else r['level'], level, why(r))
                 self.assertIn('7Z archive after', str(r['members']))
-                self.assertEqual('run.bat' in why(r), level == 'high', why(r))
+                self.assertEqual('run.bat' in why(r), level == 'critical', why(r))
 
 
 class ElectronFiles(ElectronBase):

@@ -1758,7 +1758,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.4'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.5'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -3490,6 +3490,47 @@ def fill_in_programs(t):
     return _CMD_NAME.sub(put, t)
 
 
+_STR = r"""(?:'([^'\n]{0,400})'|"([^"\n]{0,400})")"""
+_SWAPPED = re.compile(_STR + r"""\s{0,3}\)?\s{0,3}(?:\.replace\(\s{0,3}(?:\[string\]\s?)?""" + _STR + r"""\s{0,3},\s{0,3}(?:\[string\]\s?)?""" + _STR + r"""\s{0,3}\)|-[ci]?replace\s{0,3}\(?\s{0,3}""" + _STR
+                      + r"""(?:\s{0,3},\s{0,3}""" + _STR + r""")?)""")
+_VB_SWAPPED = re.compile(r'\breplace\(\s{0,3}"([^"\n]{0,400})"\s{0,3},\s{0,3}"([^"\n]{1,40})"\s{0,3},\s{0,3}"([^"\n]{0,40})"\s{0,3}\)')
+_BACKWARDS = re.compile(_STR + r"""\s{0,3}\)?\s{0,3}\[\s{0,3}-\s?1\s{0,3}\.\.\s{0,3}-\s?\d{1,4}\s{0,3}\](?:\s{0,3}\)?\s{0,3}-join\s{0,3}(?:''|""))?""")
+_VB_BACKWARDS = re.compile(r'\bstrreverse\(\s{0,3}"([^"\n]{0,400})"\s{0,3}\)')
+_CALLED = re.compile(r"""([&.])\s{0,3}(?:\(\s{0,3}(?:-join\s{0,3})?){0,3}(?:'([a-z][\w.-]{1,60})'|"([a-z][\w.-]{1,60})")(?:\s{0,3}\)?\s{0,3}-join\s{0,3}(?:''|""))?(?:\s{0,3}\)){0,3}(?=[\s;|)}]|\Z)""")
+_CHOICE = re.compile(r'\[([^\\\]^-]{1,20})\]')
+
+
+def _swap(m):
+    """What 'sch#tasks'.Replace('#', '') says, or 'sch#tasks' -replace '#'. The second takes a pattern: only plain ones are followed."""
+    g = [x if x is not None else y for x, y in zip(m.groups()[::2], m.groups()[1::2])]
+    s, a, b = (g[0], g[1], g[2]) if g[1] is not None else (g[0], g[3], g[4] or '')
+    if not s or not a or b is None:
+        return m[0]
+    many = _CHOICE.fullmatch(a) if g[1] is None else None
+    if g[1] is None and not many:
+        a = re.sub(r'\\([^\w\s])', r'\1', a) if not re.search(r'(?<!\\)[.*+?()\[\]{}|^$]|\\\w', a) else ''
+        if not a:
+            return m[0]
+    for x in many[1] if many else [a]:
+        s = s.replace(x, b)
+    return "'" + s + "'" if len(s) < 2000 and "'" not in s else m[0]
+
+
+def _put_right(t):
+    """Words that a script swaps letters in, writes backwards, or calls by a name in brackets, as they are when it runs."""
+    if 'replace' in t:
+        for _ in range(4):                                              # .Replace('#', '').Replace('@', 'a')
+            was, t = t, _SWAPPED.sub(_swap, t)
+            if t == was:
+                break
+        t = _VB_SWAPPED.sub(lambda m: '"' + m[1].replace(m[2], m[3])[:2000] + '"', t)
+    if '..' in t and '[' in t:
+        t = _BACKWARDS.sub(lambda m: "'" + (m[1] or m[2] or '')[::-1] + "'", t)
+    if 'strreverse(' in t:
+        t = _VB_BACKWARDS.sub(lambda m: '"' + m[1][::-1] + '"', t)
+    return t
+
+
 def unbuild_strings(t, js=False):
     """A copy of a script's text with the usual ways of assembling a word at run time undone, so that the rules can
     read 'MS'+'XM'+'L2', Chr(112) & Chr(111), [char]105+[char]101, ("{1}{0}" -f 'ex','i') and the like as the words
@@ -3517,6 +3558,9 @@ def unbuild_strings(t, js=False):
     t = _FORMAT.sub(fmt, t)
     t = _CONCAT.sub('', t)
     t = _CONCAT.sub('', t)                       # 'a'+''+'b' leaves one more join after the first pass
+    if not js:
+        t = _put_right(t)
+        t = _CALLED.sub(lambda m: m[1] + ' ' + (m[2] or m[3]), _CONCAT.sub('', t))          # & ('reg') add -> & reg add
     return t.replace('""', '')
 
 
@@ -3682,6 +3726,17 @@ def encoded_texts(cmd, line=True):
     return list(_encoded_values(cmd, line))
 
 
+def hidden_commands(cmd, line=True):
+    """encoded_texts, and what is encoded once more inside of these."""
+    out, todo = {}, [(x, 1) for x in encoded_texts(cmd, line)]
+    while todo and len(out) < 50:
+        x, deep = todo.pop(0)
+        if x not in out:
+            out[x] = None
+            todo += [(y, deep + 1) for y in encoded_texts(x, False)] if deep < 4 else []
+    return list(out)
+
+
 def said(cmd, line=True):
     """(what the encoded commands say, those in Ellis's own wrapper unpacked, and whether that is all of it)."""
     out, room, whole = [], _SAID_MAX, True
@@ -3843,7 +3898,8 @@ def encoded_commands(r, data, ctx=None):
         if out_of_time(ctx):
             break
         analyze_command(r, hidden, 1)
-        strong_signs(r, hidden, ctx)
+        for x in [hidden] + hidden_commands(hidden, False):
+            strong_signs(r, x, ctx)
 
 
 def rate_code(r, text, ext='', ctx=None):
@@ -3997,7 +4053,7 @@ def handed_commands(r, data, name, ctx=None):
     found = C.handed(name, text)
     if found:
         rate_code(r, '\n'.join(found), ctx=ctx)
-        for x in [hidden for x in found for hidden in encoded_texts(x, False)[:5]][:50]:
+        for x in [hidden for x in found for hidden in hidden_commands(x, False)[:5]][:50]:
             rate_code(r, x, ctx=ctx)
             hidden_code(r, x, 'ps1', ctx)
         hidden_code(r, '\n'.join(found), 'ps1', ctx)
@@ -4058,7 +4114,13 @@ def analyze_script(r, data, name, ctx=None):
         t += '\n' + narrow[:4 * MB]
     if ext in ('bat', 'cmd') and data[:2] in (b'\xff\xfe', b'\xfe\xff'):
         # cmd.exe does not know this mark: it reads the file byte by byte and runs it, while a UTF-16 reader sees gibberish
-        analyze_script_text(r, bytes(data[2:4 * MB]).replace(b'\0', b'').decode('latin1').lower(), ctx=ctx)
+        as_bytes = bytes(data[2:4 * MB]).replace(b'\0', b'')
+        code = as_bytes.decode('latin1')
+        analyze_script_text(r, code.lower(), ctx=ctx)
+        strong_signs(r, code.lower(), ctx)
+        if 'powershell' in code.lower() or 'pwsh' in code.lower():
+            encoded_commands(r, as_bytes, ctx)
+        hidden_code(r, code, ext, ctx)
         if len(data) > 4 * MB:
             incomplete(r, 'only the first 4 MB of this batch file was read')
     if ext in _SHELL_RUNS and (ext != 'js' or _SCRIPT_HOST.search(full)) and not big:

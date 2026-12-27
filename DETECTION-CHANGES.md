@@ -4,6 +4,18 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.5
+
+**Disguised names.** A command whose name is put together with `Replace`, written backwards, cut up or made of numbers, or called as a text in brackets, is now read by its real name before the rules for running code look at it. Tried with the example of every rule in 13 such disguises: before, the worst of them hid 39 of 53 acts.
+
+**Encoded more than once.** What an encoded command of PowerShell says is searched for further encoded commands, and all rules look at each of them. Before, a second layer hid 63 of 74 acts in a file.
+
+**Batch files with a false text mark** (`FF FE` in front of plain text) are now read by all rules, not only by the general ones.
+
+**Fewer false alarms:** a script or command that only looks for security sites in the `hosts` file no longer counts as one that blocks them.
+
+On 750 real scripts no rating changed.
+
 ## 2026-12-28.4
 
 **Commands that switch Microsoft Defender off, or have it skip a whole drive, an open folder, all programs or a shell,** now make a file or command High by themselves (45 points instead of 25). Leaving out one folder of your own, as developers do, stays at Medium.
