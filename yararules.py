@@ -21,6 +21,7 @@ Public API:
     available()        -> bool
     scan(data, name='')-> list[dict(rule, severity, points, desc, mitre)]
 """
+import io
 import os
 import sys
 import threading
@@ -55,6 +56,18 @@ def available():
     return _AVAILABLE
 
 
+def _small(rules):
+    """The same compiled rules in as much memory as they need. YARA sets aside more than 10 MB for each set it compiles, even for a
+    few words, and keeps that for as long as the set lives. Rules it has loaded take their real size, often under 1 MB."""
+    try:
+        kept = io.BytesIO()
+        rules.save(file=kept)
+        kept.seek(0)
+        return yara.load(file=kept)
+    except Exception:
+        return rules
+
+
 def words_in(data, words, wide=True):
     """Which of `words` (a frozenset of ASCII bytes) occur in `data`, as they are or (wide) as UTF-16. All are looked for in
     one pass over the data. None when YARA is not there or gave no answer: then the caller has to look itself."""
@@ -67,7 +80,7 @@ def words_in(data, words, wide=True):
             text = '\n'.join('rule w%d { strings: $a = "%s" ascii%s condition: $a }'
                              % (i, ''.join('\\x%02x' % c for c in w), ' wide' if wide else '')
                              for i, w in enumerate(order))
-            known = order, yara.compile(source=text, includes=False)
+            known = order, _small(yara.compile(source=text, includes=False))
             if len(_finders) >= 16:             # the word lists change with an update of the threat data only
                 _finders.clear()
             _finders[words, wide] = known
@@ -187,13 +200,13 @@ def _compile():
     if not srcs:
         return None
     try:
-        return yara.compile(sources=srcs, includes=False)
+        return _small(yara.compile(sources=srcs, includes=False))
     except Exception as e:              # too many rules together, for example: at least the bundled ones
         if len(srcs) > len(own):
             _tell('your own rules files could not be loaded together and are not used', e)
         _skipped.extend(k[5:] for k in srcs if k != 'ellis')
         try:
-            return yara.compile(sources=own, includes=False) if own else None
+            return _small(yara.compile(sources=own, includes=False)) if own else None
         except Exception:
             _own_rules = False
             return None

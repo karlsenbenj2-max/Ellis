@@ -7,6 +7,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fewer false alarms about apps made with Electron.** The Claude app was rated Suspicious in a scan. Many such apps hold the fingerprint of their own code in the signed program file. Ellis now checks it, and when all of the code is unchanged and a well-known publisher signed it, the signature counts for the code too. A command that an app only shows in an install guide no longer counts as one that it runs.
 - **Ellis no longer rates its own program Suspicious.** Its installer had a kilobyte in it that Ellis could not place. It is a harmless leftover of the tool that packs .NET programs, and Ellis now recognises it.
 - **Stop works at once,** also while Ellis is reading a very large file. It could take several seconds.
+- **Ellis needs less memory the longer it runs.** After checking large programs it kept word lists that took over 10 MB each, up to 16 of them. Each now takes less than 1 MB.
 
 ## 1.8.3
 

@@ -1,16 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
 """The threat lists and the scan cache are held in a small form, because they stay in memory for as long as Ellis runs."""
+import ctypes
 import json
 import os
 import random
+import sys
 import threading
 import tracemalloc
 import unittest
+from ctypes import wintypes
 from unittest import mock
 
 from tests import _env
 import engine as E
+import yararules as Y
 
 
 def many(n, seed=1):
@@ -124,6 +128,53 @@ class ScanCacheInMemory(unittest.TestCase):
             self.skipTest('this drive has no change numbers')
         got.clear()
         self.assertEqual(E.cache_get(self.f, st, 'h'), ['1', '2', '3'])
+
+
+class CompiledRules(unittest.TestCase):
+    """YARA sets aside more than 10 MB for each set of rules it compiles. Ellis keeps up to 16 word lists and its named rules."""
+
+    @staticmethod
+    def in_use():
+        """What this process has taken from the heaps of Windows, where YARA has its memory, in MB."""
+        class Summary(ctypes.Structure):
+            _fields_ = [('cb', wintypes.DWORD)] + [(n, ctypes.c_size_t) for n in ('allocated', 'committed', 'reserved', 'most')]
+        k, heaps = ctypes.WinDLL('kernel32'), (wintypes.HANDLE * 200)()
+        total = 0
+        for h in heaps[:k.GetProcessHeaps(200, heaps)]:
+            s = Summary(cb=ctypes.sizeof(Summary))
+            k.HeapSummary(wintypes.HANDLE(h), 0, ctypes.byref(s))
+            total += s.allocated
+        return total / 1e6
+
+    @unittest.skipUnless(Y.available() and sys.platform == 'win32', 'needs YARA and Windows')
+    def test_word_lists_take_little_memory(self):
+        with mock.patch.dict(Y._finders, clear=True):
+            before = self.in_use()
+            for i in range(8):
+                self.assertEqual(Y.words_in(b'. some7 .', frozenset(b'some%d' % n for n in range(i, i + 20))), {b'some7'})
+            self.assertEqual(len(Y._finders), 8)
+            self.assertLess(self.in_use() - before, 20)             # (85 before)
+
+    @unittest.skipUnless(Y.available(), 'needs YARA')
+    def test_the_answers_are_the_same_as_before(self):
+        """With odd bytes in the words, in UTF-16, and with everything that belongs to a match of a named rule."""
+        words = frozenset((b'plain', b'with "quote"', b'back\\slash', b'{brace}', b'line\nend', b'not there'))
+        text = b' '.join(sorted(words - {b'not there'}))
+        for data in (text, text.decode().encode('utf-16-le')):
+            self.assertEqual(Y.words_in(data, words), words - {b'not there'})
+        self.assertEqual(Y.words_in(text.decode().encode('utf-16-le'), words, wide=False), set())
+        source = 'import "pe" rule a : tag { meta: severity = "high" n = 5 strings: $x = /ab+c/ nocase condition: $x or pe.is_pe }'
+        first = Y.yara.compile(source=source)
+        again = Y._small(first)
+        self.assertIsNot(first, again)
+        for data, hits in ((b'..ABBC..abc', 1), (b'nothing', 0)):
+            one, two = ([(m.rule, m.tags, m.meta, [(s.identifier, [i.offset for i in s.instances]) for s in m.strings])
+                         for m in x.match(data=data)] for x in (first, again))
+            self.assertEqual((one, len(one)), (two, hits))
+
+    def test_rules_that_cannot_be_loaded_again_are_used_as_they_are(self):
+        rules = mock.Mock(save=mock.Mock(side_effect=OSError))
+        self.assertIs(Y._small(rules), rules)
 
 
 if __name__ == '__main__':
