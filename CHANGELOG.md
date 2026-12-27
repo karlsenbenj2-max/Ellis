@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.8.6
 
 - **Files inside mails, notebooks and PDFs are now opened and checked.** Until now Ellis did not look at the attachments of a mail saved by Outlook (`.msg`), at the files on a OneNote page (only their names), at those attached to a PDF (only the names of programs and scripts) or in a calendar entry (`.ics`). They are now rated like any other file, also when the mail is inside an archive or attached to another mail.
 - **Documents that start a program without a macro are recognised.** A field in a Word file, or a link in an Excel file, can ask "another program" for a value, and that program can be `cmd` with any command (Windows calls this DDE). Ellis now sees this in `.docx`, `.doc`, `.rtf`, `.xlsx`, `.xls` and `.csv` files, also when the field is cut into pieces or spelled with numbers, and rates the command too. Links to other documents or to trading programs give no points.
