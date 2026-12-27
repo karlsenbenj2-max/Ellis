@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.16
+
+- **Everything a .NET program decodes is looked at, not only its commands:** names of browser files, addresses, settings. Ellis finds the program's decoding functions and works out what each of their callers gets back.
+- 41 harmful sample programs with every text disguised in four ways: at most one of them is no longer noticed (saved browser passwords, with the names cut into short pieces), before it was three to five. On 4,232 real .NET libraries no rating changed; reading one takes about twice as long as before (13 instead of 7 thousandths of a second on average).
+
 ## 2026-12-28.15
 
 - **Disguised commands in .NET programs.** Ellis now works out on paper what the text functions of .NET give back (new in `nettext.py`): text backwards, built letter by letter or with a `StringBuilder`, cut out, split, unpacked, or put into the file as constants.

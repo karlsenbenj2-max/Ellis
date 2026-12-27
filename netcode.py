@@ -228,6 +228,11 @@ SINKS = SHOWN | {
 # Shortcuts are made through a part of Windows that scripts use as well. Its calls carry their names as texts, or belong to a type of its own
 LATE = {'newlatebinding.lateget', 'newlatebinding.latecall', 'newlatebinding.lateset', 'type.invokemember'}
 _HANDED = ('func`', 'action`')
+_BY_NAME = {'interaction.createobject', 'type.gettypefromprogid'}
+# functions that put a text together, and those of them (and others) that a program undoes a disguise with
+_MAKES_TEXT = {'string.concat', 'string.join', 'string.replace', 'string..ctor', 'stringbuilder.tostring', 'strings.strreverse', 'encoding.getstring', 'utf8encoding.getstring', 'regex.replace',
+               'strings.replace', 'strings.join', 'uri.unescapedatastring', 'textreader.readtoend', 'streamreader.readtoend'}
+_UNDOES = {'strings.strreverse', 'array.reverse', 'enumerable.reverse', 'convert.frombase64string', 'enumerable.select', 'convert.fromhexstring', 'gzipstream..ctor'}
 LINKS = {x + '.createshortcut' for x in ('iwshshell', 'iwshshell2', 'iwshshell3', 'wshshell', 'wshshellclass', 'iwshshell_class')} | {
     'iwshshortcut.set_targetpath', 'iwshshortcut.set_arguments'}
 _SINK_NAMES = {x.split('.', 1)[1].replace('_bytes', '') for x in SINKS | LATE | LINKS}
@@ -335,6 +340,7 @@ class Program:
         self.members = t.rows(10)
         self.methods = t.rows(6)
         self.native, self.numbers, self.letters, self.live, self.worked, self.shell = {}, {}, {}, None, 0, False
+        self.found, self.loops, self.callers, self.inside = {}, {}, {}, 0                                 # texts that were put together; fields being looked up, one for the other
         for flags, who, name, _ in t.rows(0x1C):
             if who & 1 and name:
                 n = t.name(name)
@@ -369,6 +375,11 @@ class Program:
         if kind == 6 and 0 < i <= len(self.methods):
             return self.t.blob(self.methods[i - 1][4])
         return self.t.blob(self.members[i - 1][2]) if kind == 10 and 0 < i <= len(self.members) else b''
+
+    def note(self, x):
+        """A text that the program puts together, for the rules that look at its texts (said)."""
+        if isinstance(x, str) and 6 <= len(x) and UNKNOWN not in x and len(self.found) < 2000:
+            self.found[x] = True
 
     def pay(self, n):
         """Work on something large counts for more than one step."""
@@ -475,11 +486,16 @@ class Program:
         for x in tokens if self.at else ():
             ends.setdefault(x >> 24, set()).add(struct.pack('<I', x)[:3])
         for kind, them in ends.items():
-            for at, token in self._hits(codes, kind):
-                if token in them:
-                    out[self._in(at)] = True
-                    if len(out) >= most:
-                        return out
+            if kind not in self.callers:                                # {token: [(instruction, offset)]}, once for all questions
+                self.callers[kind] = index = {}
+                for x in self._hits(b'\x28\x6f\x73', kind):
+                    index.setdefault(x[1], []).append(x[0])
+            for token in them & self.callers[kind].keys():
+                for at in self.callers[kind][token]:
+                    if self.m[at] in codes:
+                        out[self._in(at)] = True
+                        if len(out) >= most:
+                            return out
         return out
 
     def code(self):
@@ -492,7 +508,7 @@ class Program:
     # -------------------------------------------------------------------------------- going through a method
     def field(self, token):
         """What a field of the program holds, when it is given a plain text somewhere (its settings, mostly)."""
-        if token not in self.fields and token not in self.sought and token >> 24 == 4 and len(self.sought) < 300:
+        if token not in self.fields and token not in self.sought and token >> 24 == 4 and len(self.sought) < 300 and self.inside < 8:
             self.sought.add(token)
             if self.given is None:                                      # {field: the methods that set it}
                 self.given = {}
@@ -500,14 +516,16 @@ class Program:
                     who = self.given.setdefault(x, [])
                     if len(who) < 3 and (i := self._in(at)) not in who:
                         who.append(i)
-            quiet, self.quiet = self.quiet, True
+            quiet, self.quiet, live, self.live = self.quiet, True, self.live, None
+            self.inside += 1
             try:
                 for i in self.given.get(struct.pack('<I', token)[:3], ()):
                     if i not in self.gone and token not in self.fields:  # (once through a method finds all the fields it sets)
                         self.gone.add(i)
                         self.go(i, None, DEEP)
             finally:
-                self.quiet = quiet
+                self.quiet, self.live = quiet, live
+                self.inside -= 1
         return self.fields.get(token)
 
     def held(self, token):
@@ -556,6 +574,8 @@ class Program:
         self.pay(T.cost(args))
         known = T.answer(name, args, self.letter(token))
         if known is not T.NOT_HERE:
+            if name in _MAKES_TEXT:
+                self.note(known)
             return known
         if kind == 'string':
             if what in ('trim', 'tostring', 'normalize', 'intern', 'copy', 'trimstart', 'trimend') and args:
@@ -946,7 +966,9 @@ class Program:
     def own(self, token, args, deep):
         """A call into the program itself: gone into when it was given something known, or gives a text back."""
         i = token & 0xFFFFFF
-        if token >> 24 != 6 or deep >= DEEP or not 0 < i <= len(self.methods):
+        known = any(isinstance(x, (Row, Build, Stream)) or isinstance(x, str) and x != UNKNOWN for x in args)
+        last = deep >= DEEP                                             # (where a field is given its value, only a text that is decoded is followed)
+        if token >> 24 != 6 or last and not (known and self.inside) or not 0 < i <= len(self.methods):
             return UNKNOWN
         told = tuple(_say(x) for x in args)
         k = i, told if any(x != UNKNOWN for x in told) else ()
@@ -956,13 +978,19 @@ class Program:
         if not where or where[1] - where[0] > 4000:
             return UNKNOWN
         self.known[k] = UNKNOWN                                         # (it may call itself)
-        fine, worked = self.worked_out(i, args, deep) if k[1] or self.sig(token)[1] else (False, UNKNOWN)
+        # (worth the work when it is given a text or an array, or makes something with a loop)
+        fine, worked = self.worked_out(i, args, min(deep, DEEP - 1)) if known or self.sig(token)[1] and self.turns_back(i) else (False, UNKNOWN)
+        if last:
+            self.known[k] = worked
+            self.note(worked)
+            return worked
         quiet = self.quiet
         self.quiet = quiet or not k[1]                                  # (without anything known it is looked at by itself)
         try:
             self.known[k] = self.go(i, [_copied(x) for x in args] if fine else args, deep + 1)
             if fine and _say(worked) != UNKNOWN:
                 self.known[k] = worked
+                self.note(worked)
         finally:
             self.quiet = quiet
         return self.known[k]
@@ -970,7 +998,8 @@ class Program:
     def read(self):
         """Goes through the methods that call something worth knowing, and those that call these."""
         self.quiet = False
-        self.shell = any(self.m.find(x.encode('utf-16-le')) >= 0 for x in ('WScript.Shell', 'Shell.Application'))
+        # (an object of another program is made by its name: WScript.Shell, for one. The name can be hidden, this call cannot)
+        self.shell = any(self.ref(0x0A000000 | i) in _BY_NAME for i, (parent, name, _) in enumerate(self.members, 1) if parent & 7 == 1 and self.t.name(name).lower() in ('createobject', 'gettypefromprogid'))
         wanted = SINKS | LINKS | (LATE if self.shell or self.m.find('CreateShortcut'.encode('utf-16-le')) >= 0 else set())
         want = {0x0A000000 | i for i, (parent, name, _) in enumerate(self.members, 1) if parent & 7 < 2 and self._wanted(name) and self.ref(0x0A000000 | i) in wanted}
         if self.shell:                                                  # (C# calls a method that it knows by name only through a delegate)
@@ -996,10 +1025,47 @@ class Program:
                 self.quiet = False
             finally:
                 self.live = None
+        self.undo({**callers, **found})
         return self
+
+    def undo(self, seen):
+        """Goes through the other methods that give a text to a decoding function of the program, only for what comes out of it."""
+        if len(self.methods) > 60_000 or self.steps > MOST_STEPS or self.worked > MOST_WORK:
+            return
+        tools = {struct.pack('<I', 0x0A000000 | i) for i, (parent, name, _) in enumerate(self.members, 1) if parent & 7 == 1 and self.ref(0x0A000000 | i) in _UNDOES}
+        them, forms = set(), {}
+        for i, x in enumerate(self.methods, 1):
+            if x[0] and len(them) < 50:
+                if x[4] not in forms:
+                    b = self.t.blob(x[4])
+                    # a text (or an object) comes out, and one to three things go in, the first of them no object of the program
+                    forms[x[4]] = len(b) > 3 and not b[0] & 0x10 and 1 <= b[1] <= 3 and b[2] in (0x0E, 0x1C) and b[3] in (0x0E, 0x1C, 0x1D, 0x08)
+                if forms[x[4]]:
+                    try:
+                        o, end = self.body(i) or (0, 0)
+                        if 10 < end - o < 1000 and (self.turns_back(i) or any(self.m.find(t, o, end) >= 0 for t in tools)):
+                            them.add(0x06000000 | i)
+                    except (Broken, struct.error, IndexError):
+                        pass
+        self.quiet = True
+        them |= {0x0A000000 | i for i, (parent, name, _) in enumerate(self.members, 1) if parent & 7 == 1 and self.ref(0x0A000000 | i) in ('strings.strreverse', 'convert.fromhexstring')}
+        users = self._users(b'\x28\x6f', them, 300) if them else {}
+        for i in sorted(set(users) - set(seen), key=self._size):
+            if self.steps > MOST_STEPS or self.worked > MOST_WORK:
+                break
+            try:
+                self.go(i, None, 0)
+            except (Stop, Broken, struct.error, IndexError, KeyError, RecursionError, TypeError, ValueError, OverflowError):
+                pass
+        self.quiet = False
 
     def turns_back(self, i):
         """Is there a loop in method i?"""
+        if i not in self.loops:
+            self.loops[i] = self._loops(i)
+        return self.loops[i]
+
+    def _loops(self, i):
         where = self.body(i)
         if not where or where[1] - where[0] > 4000:
             return False
@@ -1030,7 +1096,7 @@ class Program:
             if n > 4:
                 out.append(bytes(self.m[k:k + min(n & ~1, 2 * MOST_TEXT)]).decode('utf-16-le', 'replace'))
             i = k + max(n, 1)
-        return out
+        return out + list(self.found)
 
     def _size(self, i):
         try:

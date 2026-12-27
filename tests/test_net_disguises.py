@@ -14,6 +14,7 @@ import engine as E
 import netcode as N
 import nettext as X
 from tests._netprog import program
+from tests import test_net_code as CODE
 from tests.test_disguised_commands import COMMANDS
 
 cut = lambda x, n=4: [x[i:i + n] for i in range(0, len(x), n)]  # noqa: E731
@@ -126,6 +127,17 @@ LOOPS = {
 }
 
 
+def hide(v, f):
+    """The same statement with its texts disguised by f. Names of functions, fields and methods stay as they are."""
+    if isinstance(v, str):
+        x = v.replace('~~', '')
+        return f(x) if len(x) > 3 else v
+    if not isinstance(v, tuple) or v[0] in ('get', 'f', 'a', 'var', 'data'):
+        return v
+    n = 1 if v[0] in ('row', 'return', 'if', 'code') else 2
+    return (*v[:n], *(hide(x, f) for x in v[n:]))
+
+
 def level(methods):
     r = E.new_result('sample.exe')
     r['name'] = 'sample.exe'
@@ -148,6 +160,17 @@ class DisguisedInNet(unittest.TestCase):
             for k, f in LOOPS.items():
                 with self.subTest(disguise=k, command=x[:12]):
                     self.assertNotEqual(level(f('/c ' + x))[0], 'low')
+
+    def test_every_text_disguised(self):
+        """The programs of test_net_code.py with all their texts disguised: the harmful ones are still found, the honest ones still quiet."""
+        dec = LOOPS['xor, StringBuilder']('x')['D']
+        for how, f, more in (('backwards', lambda x: ('c', 'Strings.StrReverse', x[::-1]), {}), ('xor', lambda x: ('o', 'Dec', xor(x, 23), 23), {'Dec': dec})):
+            for name, p in CODE.BAD.items():
+                with self.subTest(how=how, harmful=name):
+                    self.assertNotEqual(CODE.rate({**more, **{m: [hide(s, f) for s in body] for m, body in p.items()}})['level'], 'low')
+            for name, p in CODE.OK.items():
+                with self.subTest(how=how, honest=name):
+                    self.assertEqual(CODE.rate({**more, **{m: [hide(s, f) for s in body] for m, body in p.items()}})['level'], 'low')
 
     def test_honest_programs_decode_too(self):
         for x in ('echo hello', 'dir /b "C:\\Program Files\\App"', 'git status --short', 'start "" https://example.org/help', 'ping -n 2 localhost > nul & del "%temp%\\app.log"'):
