@@ -1758,7 +1758,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-27.5'          # bump whenever detection rules change
+RULES_REV = '2026-12-27.6'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2588,6 +2588,13 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
     d['imports'] = f'{len(dlls)} libraries, {len(funcs)} functions'
     if not dotnet and not driver and len(funcs) < 8 and (hi or packed or wx):
         add(r, 15, 'imports almost nothing and hides its real code - typical of packed malware')
+    net = None
+    if dotnet and not truncated and not r['no_code']:       # its code tells what it does (netcode.py), its table of imports does not
+        import netcode
+        net = netcode.read(m)
+        if net and is_dll and len(net.calls) > 400:         # only a list of the functions of Windows, for other programs to use
+            net = None
+        funcs |= net.calls if net else set()
     # Windows has two spellings of most functions (...A for ANSI text, ...W for Unicode); the rules name them once
     anyform = funcs | {f[:-1] for f in funcs if len(f) > 6 and f[-1] in 'aw'}
     # A window toolkit (Tk, Qt, GTK, wxWidgets...) is a DLL that draws its own windows and offers hundreds of
@@ -2629,6 +2636,15 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
             elif engine and text in ENGINE_NORMAL:
                 pts, text = pts // 2, text + ' (normal for the browser engine built into this program, so it counts less)'
             add(r, pts, text)
+    if net:
+        import coderules as C
+        if net.part:
+            d['code checked'] = 'the most telling part of it (a very large program)'
+        for pts, text in C.net_signs(net):
+            add(r, pts, text)
+        if net.commands:
+            rate_code(r, '\n'.join(net.commands))
+            C.once(r)
     # strings
     blob = bytes(m[:min(str_end, STR_NEAR)]).lower()
     far = set()

@@ -1,0 +1,715 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Riza Karlsen
+"""What the code of a .NET program does, read without running it.
+
+A .NET program does not name the functions of Windows that it uses where other programs do, and its commands are put together from
+text that is spread over the file. But its code is kept in a simple, documented form (ECMA-335, partition II and III). Here the
+tables of the program are read, and those of its methods that call something worth knowing (start a program, write to the
+registry, copy a file, fetch from the internet, load a program into memory) are gone through step by step on paper: only text and
+numbers are followed, nothing is called. What comes out is the command that would do the same ("reg add ...", "copy ...", the command
+line of a started program), so that the rules for running code (coderules.py) rate it like in any other language.
+
+Every size, count and step is limited: a broken or hostile file gives less, never an error or a long wait."""
+import base64
+import bisect
+import re
+import struct
+
+MOST_STEPS = 150_000                    # instructions gone through in one program
+MOST_METHODS = 600                      # methods looked into
+MOST_LINES = 600
+MOST_CODE = 24 << 20
+MOST_TEXTS = 4 << 20                    # bytes of the texts in one program
+MOST_TEXT = 4000                        # letters of one text
+DEEP = 3                                # calls into the program's own methods, one inside the other
+
+# ------------------------------------------------------------------------------------------------ the tables (partition II, 22)
+_CODED = {'type': (2, (2, 1, 0x1B)), 'const': (2, (4, 8, 0x17)), 'attr': (5, (6, 4, 1, 2, 8, 9, 10, 0, 14, 0x17, 0x14, 0x11, 0x1A, 0x1B, 0x20, 0x23, 0x26, 0x27, 0x28, 0x2A, 0x2C, 0x2B)),
+          'marshal': (1, (4, 8)), 'secure': (2, (2, 6, 0x20)), 'parent': (3, (2, 1, 0x1A, 6, 0x1B)), 'sem': (1, (0x14, 0x17)), 'method': (1, (6, 10)), 'fwd': (1, (4, 6)),
+          'impl': (2, (0x26, 0x23, 0x27)), 'attrtype': (3, (6, 10)), 'scope': (2, (0, 0x1A, 0x23, 1)), 'owner': (1, (2, 6))}
+_TABLES = {0: '2SGGG', 1: ('scope', 'S', 'S'), 2: ('4', 'S', 'S', 'type', 4, 6), 3: (4,), 4: '2SB', 5: (6,), 6: ('4', '2', '2', 'S', 'B', 8), 7: (8,), 8: '22S', 9: (2, 'type'),
+           10: ('parent', 'S', 'B'), 11: ('2', 'const', 'B'), 12: ('attr', 'attrtype', 'B'), 13: ('marshal', 'B'), 14: ('2', 'secure', 'B'), 15: ('2', '4', 2), 16: ('4', 4), 17: 'B',
+           18: (2, 0x14), 19: (0x14,), 20: ('2', 'S', 'type'), 21: (2, 0x17), 22: (0x17,), 23: '2SB', 24: ('2', 6, 'sem'), 25: (2, 'method', 'method'), 26: 'S', 27: 'B',
+           28: ('2', 'fwd', 'S', 0x1A), 29: ('4', 4), 30: '44', 31: '4', 32: '422224BSS', 33: '4', 34: '444', 35: '22224BSSB', 36: ('4', 0x23), 37: ('4', '4', '4', 0x23), 38: '4SB',
+           39: ('4', '4', 'S', 'S', 'impl'), 40: ('4', '4', 'S', 'impl'), 41: (2, 2), 42: ('2', '2', 'owner', 'S'), 43: ('method', 'B')}
+
+
+class Broken(Exception):
+    pass
+
+
+class Tables:
+    """The names, texts and methods of a .NET program."""
+    def __init__(self, m):
+        self.m, e = m, struct.unpack_from('<I', m, 60)[0]
+        if bytes(m[e:e + 4]) != b'PE\0\0':
+            raise Broken
+        n, opt = struct.unpack_from('<H', m, e + 6)[0], struct.unpack_from('<H', m, e + 20)[0]
+        self.sections = []
+        for i in range(min(n, 96)):
+            vs, va, rs, rp = struct.unpack_from('<IIII', m, e + 24 + opt + 40 * i + 8)
+            self.sections.append((va, va + max(vs, rs), rp, rs))
+        wide = struct.unpack_from('<H', m, e + 24)[0] == 0x20B
+        head = self.at(struct.unpack_from('<I', m, e + 24 + (112 if wide else 96) + 14 * 8)[0])
+        meta = self.at(struct.unpack_from('<I', m, head + 8)[0])
+        if bytes(m[meta:meta + 4]) != b'BSJB':
+            raise Broken
+        i = meta + 16 + struct.unpack_from('<I', m, meta + 12)[0]
+        parts, i = {}, i + 4
+        for _ in range(min(struct.unpack_from('<H', m, i - 2)[0], 64)):
+            start, size = struct.unpack_from('<II', m, i)
+            name = bytes(m[i + 8:i + 40]).split(b'\0')[0]
+            i += 8 + len(name) // 4 * 4 + 4
+            parts[name] = meta + start, min(size, max(len(m) - meta - start, 0))        # (of two with the same name the last one counts)
+        if b'#~' not in parts and b'#-' not in parts:
+            raise Broken
+        self.names, self.texts, self.blobs = (parts.get(x, (0, 0)) for x in (b'#Strings', b'#US', b'#Blob'))
+        self._rows(parts.get(b'#~') or parts[b'#-'])
+
+    def at(self, rva):
+        for lo, hi, raw, size in self.sections:
+            if lo <= rva < hi and rva - lo < size:
+                return raw + rva - lo
+        raise Broken
+
+    def _rows(self, where):
+        m, i = self.m, where[0]
+        big, valid = m[i + 6], struct.unpack_from('<Q', m, i + 8)[0]
+        i += 24
+        self.count = [0] * 64
+        for t in range(64):
+            if valid >> t & 1:
+                self.count[t] = struct.unpack_from('<I', m, i)[0] & 0xFFFFFF
+                i += 4
+        if big & 0x40:
+            i += 4
+        heap = {'S': 4 if big & 1 else 2, 'G': 4 if big & 2 else 2, 'B': 4 if big & 4 else 2, '2': 2, '4': 4}
+
+        def width(c):
+            if c in heap:
+                return heap[c]
+            if isinstance(c, int):
+                return 4 if self.count[c] > 0xFFFF else 2
+            bits, of = _CODED[c]
+            return 4 if max(self.count[t] for t in of) >= 1 << 16 - bits else 2
+        self.form, self.start = {}, {}
+        for t in range(44):
+            if self.count[t]:
+                self.form[t] = struct.Struct('<' + ''.join('HI'[width(c) == 4] for c in _TABLES[t]))
+                self.start[t] = i
+                i += self.form[t].size * self.count[t]
+
+    def rows(self, t, most=400_000):
+        if t not in self.form:
+            return []
+        f, a = self.form[t], self.start[t]
+        n = min(self.count[t], most, max(len(self.m) - a, 0) // f.size)
+        return list(f.iter_unpack(bytes(self.m[a:a + n * f.size])))
+
+    def row(self, t, i):
+        if not 0 < i <= self.count[t]:
+            raise Broken
+        return self.form[t].unpack_from(self.m, self.start[t] + (i - 1) * self.form[t].size)
+
+    def name(self, i):
+        a, size = self.names
+        if not i < size:
+            return ''
+        x = bytes(self.m[a + i:a + min(i + 512, size)])
+        return x.split(b'\0')[0].decode('utf-8', 'replace')
+
+    def _length(self, a):
+        x = self.m[a]
+        if x < 0x80:
+            return a + 1, x
+        if x < 0xC0:
+            return a + 2, (x & 0x3F) << 8 | self.m[a + 1]
+        return a + 4, (x & 0x1F) << 24 | self.m[a + 1] << 16 | self.m[a + 2] << 8 | self.m[a + 3]
+
+    def text(self, i):
+        a, size = self.texts
+        if not i < size:
+            return ''
+        a, n = self._length(a + i)
+        return bytes(self.m[a:a + min(n & ~1, 2 * 200_000)]).decode('utf-16-le', 'replace')
+
+    def blob(self, i, most=200):
+        a, size = self.blobs
+        if not i < size:
+            return b''
+        a, n = self._length(a + i)
+        return bytes(self.m[a:a + min(n, most)])
+
+
+# ------------------------------------------------------------------------------------------------ the instructions (partition III)
+def _table():
+    """{code: (what follows it, taken from the stack, put on it)}; two-byte codes have 0x100 added."""
+    out = {}
+
+    def put(codes, *what):
+        for c in codes:
+            out[c] = what
+    r = range
+    put([0, 1, 0xDC, 0x101E, *(0x100 + x for x in (0x13, 0x14, 0x1A, 0x1E))], '', 0, 0)
+    put(r(0x02, 0x0A), '', 0, 1)
+    put(r(0x0A, 0x0E), '', 1, 0)
+    put([0x0E, 0x0F, 0x11, 0x12, 0x1F], '1', 0, 1)
+    put([0x10, 0x13], '1', 1, 0)
+    put(r(0x14, 0x1F), '', 0, 1)
+    put([0x20, 0x22], '4', 0, 1)
+    put([0x21, 0x23], '8', 0, 1)
+    put([0x25], '', 0, 1)
+    put([0x26, 0x7A], '', 1, 0)
+    put([0x2A], '', 0, 0)
+    put([0x27, 0x28, 0x29, 0x6F, 0x73], 't', 0, 0)
+    put([0x2B, 0xDE], 'b', 0, 0)
+    put([0x2C, 0x2D], 'b', 1, 0)
+    put(r(0x2E, 0x38), 'b', 2, 0)
+    put([0x38, 0xDD], 'B', 0, 0)
+    put([0x39, 0x3A], 'B', 1, 0)
+    put(r(0x3B, 0x45), 'B', 2, 0)
+    put([0x45], 's', 1, 0)
+    put([*r(0x46, 0x51), 0x65, 0x66, *r(0x67, 0x6F), 0x76, *r(0x82, 0x8C), 0x8E, *r(0xB3, 0xBB), 0xC3, *r(0xD1, 0xD6), 0xE0], '', 1, 1)
+    put([*r(0x51, 0x58), 0xDF], '', 2, 0)
+    put([*r(0x58, 0x65), *r(0xD6, 0xDC), *r(0x90, 0x9B)], '', 2, 1)
+    put([0x70, 0x7D, 0x81], 't', 2, 0)
+    put([0x71, 0x74, 0x75, 0x79, 0x7B, 0x7C, 0x8C, 0x8D, 0xA5, 0xC2, 0xC6], 't', 1, 1)
+    put([0x72, 0x7E, 0x7F, 0xD0], 't', 0, 1)
+    put([0x80], 't', 1, 0)
+    put([0x8F, 0xA3], 't', 2, 1)
+    put(r(0x9B, 0xA3), '', 3, 0)
+    put([0xA4], 't', 3, 0)
+    put([0x100], '', 0, 1)
+    put(r(0x101, 0x106), '', 2, 1)
+    put([0x106, 0x11C], 't', 0, 1)
+    put([0x107], 't', 1, 1)
+    put([0x109, 0x10A, 0x10C, 0x10D], '2', 0, 1)
+    put([0x10B, 0x10E], '2', 1, 0)
+    put([0x10F, 0x11D], '', 1, 1)
+    put([0x111], '', 1, 0)
+    put([0x112, 0x119], '1', 0, 0)
+    put([0x115], 't', 1, 0)
+    put([0x116], 't', 0, 0)
+    put([0x117, 0x118], '', 3, 0)
+    return out
+
+
+_CODES = _table()
+_SIZE = {'': 0, '1': 1, '2': 2, '4': 4, '8': 8, 't': 4, 'b': 1, 'B': 4, 's': 4}
+
+
+# ------------------------------------------------------------------------------------------------ what is followed
+START_UP = r'%appdata%\Microsoft\Windows\Start Menu\Programs\Startup'
+_FOLDERS = {0: r'%userprofile%\Desktop', 5: r'%userprofile%\Documents', 7: START_UP, 16: r'%userprofile%\Desktop', 24: START_UP, 26: '%appdata%', 28: '%localappdata%', 35: '%programdata%',
+            36: r'c:\windows', 37: r'c:\windows\system32', 38: r'c:\program files', 40: '%userprofile%', 41: r'c:\windows\syswow64', 42: r'c:\program files (x86)', 46: r'c:\users\public\documents'}
+_ROOTS = {0x80000000: 'hkcr', 0x80000001: 'hkcu', 0x80000002: 'hklm', 0x80000003: 'hku', 0x80000005: 'hkcc'}
+_ROOT_FIELDS = {'registry.classesroot': 'hkcr', 'registry.currentuser': 'hkcu', 'registry.localmachine': 'hklm', 'registry.users': 'hku', 'registry.currentconfig': 'hkcc'}
+_ROOT_NAMES = {'hkey_current_user': 'hkcu', 'hkey_local_machine': 'hklm', 'hkey_classes_root': 'hkcr', 'hkey_users': 'hku', 'hkey_current_config': 'hkcc'}
+ITSELF = '%~f0'
+_SELF = {'assembly.get_location', 'assembly.get_codebase', 'application.get_executablepath', 'processmodule.get_filename', 'environment.get_processpath'}
+UNKNOWN = '%unknown'
+
+# calls that are written down as they stand, in the look of C#, with the texts they are given
+SHOWN = {
+    'webclient.downloadfile', 'webclient.downloadfileasync', 'webclient.downloadfiletaskasync', 'webclient.downloaddata', 'webclient.downloaddataasync', 'webclient.downloaddatataskasync',
+    'webclient.downloadstring', 'webclient.downloadstringasync', 'webclient.downloadstringtaskasync', 'webclient.uploadfile', 'webclient.uploaddata', 'webclient.uploadstring', 'webclient.uploadvalues',
+    'httpclient.getbytearrayasync', 'httpclient.getstringasync', 'httpclient.postasync', 'httpclient.getstreamasync', 'webrequest.create', 'httpwebrequest.create', 'smtpclient.send',
+    'assembly.load_bytes', 'appdomain.load_bytes', 'assembly.get_entrypoint', 'convert.frombase64string', 'methodbase.invoke', 'protecteddata.unprotect', 'clipboard.settext', 'clipboard.gettext', 'clipboard.setdataobject',
+    'graphics.copyfromscreen', 'tcpclient..ctor', 'tcpclient.connect', 'socket.connect', 'marshal.getdelegateforfunctionpointer', 'marshal.copy', 'delegate.dynamicinvoke',
+    'processstartinfo.set_redirectstandardinput', 'process.kill', 'process.getprocessesbyname', 'file.setattributes', 'dnsclient.send', 'eventlog.clear', 'driveinfo.get_drivetype',
+    'managementobjectsearcher..ctor', 'managementclass..ctor', 'csharpcodeprovider..ctor', 'codedomprovider.compileassemblyfromsource', 'rijndaelmanaged..ctor', 'processmodule.set_modulename'}
+SINKS = SHOWN | {
+    'process.start', 'processstartinfo..ctor', 'processstartinfo.set_filename', 'processstartinfo.set_arguments', 'registrykey.setvalue', 'registry.setvalue', 'registrykey.deletevalue',
+    'registrykey.deletesubkey', 'registrykey.deletesubkeytree', 'file.copy', 'file.move', 'fileinfo.copyto', 'filesystemproxy.copyfile', 'file.writeallbytes', 'file.writealltext', 'interaction.shell'}
+_SINK_NAMES = {x.split('.', 1)[1].replace('_bytes', '') for x in SINKS}
+
+
+class Key(str):
+    """A key of the registry that has been opened."""
+
+
+class Start:
+    """What a program is started with (ProcessStartInfo, or the Process it belongs to)."""
+    def __init__(self, file='', args=''):
+        self.file, self.args, self.told = file, args, False
+
+
+class Row:
+    """An array that is being filled."""
+    def __init__(self):
+        self.has = []
+
+
+def _say(v):
+    if isinstance(v, str):
+        return str(v)
+    if isinstance(v, bool):
+        return str(int(v))
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, Row):
+        return ' '.join(_say(x) for x in v.has[:40])
+    return UNKNOWN
+
+
+def _root(key):
+    root, _, rest = key.partition('\\')
+    return _ROOT_NAMES.get(root.lower(), root) + ('\\' + rest if rest else '')
+
+
+class Program:
+    """A .NET program: .calls (functions of Windows it names), .commands and .shown (what its methods do)."""
+    def __init__(self, m):
+        self.t = t = Tables(m)
+        self.m = m
+        self.commands, self.shown, self.texts, self.calls = {}, {}, [], set()
+        self.fields, self.refs, self.sigs, self.known, self.sought = {}, {}, {}, {}, set()
+        self.part = False                                               # not all of it was gone through
+        self.steps, self._code, self.given, self.gone = 0, None, None, set()
+        self.types = t.rows(1)
+        self.members = t.rows(10)
+        self.methods = t.rows(6)
+        self.native = {}
+        for flags, who, name, _ in t.rows(0x1C):
+            if who & 1 and name:
+                n = t.name(name)
+                self.native[0x06000000 | who >> 1] = n
+                self.calls.add(n.lower())
+
+    # -------------------------------------------------------------------------------- names
+    def _type(self, coded):
+        kind, i = coded & 3, coded >> 2
+        if kind == 1 and 0 < i <= len(self.types):
+            return self.t.name(self.types[i - 1][1])
+        if kind == 0 and i:
+            return self.t.name(self.t.row(2, i)[1])
+        return ''
+
+    def ref(self, token):
+        """'type.method' of a method or a field, in lower case."""
+        if token in self.refs:
+            return self.refs[token]
+        kind, i, out = token >> 24, token & 0xFFFFFF, ''
+        if kind == 0x2B:
+            c = self.t.row(0x2B, i)[0]
+            out = self.ref((0x0A000000 if c & 1 else 0x06000000) | c >> 1)
+        elif kind == 0x0A and 0 < i <= len(self.members):
+            parent, name, _ = self.members[i - 1]
+            of, at = parent & 7, parent >> 3
+            out = (self._type(at << 2 | of) if of < 2 else '').lower() + '.' + self.t.name(name).lower()
+            if out in ('assembly.load', 'appdomain.load') and b'\x1d\x05' in self.t.blob(self.members[i - 1][2]):
+                out += '_bytes'
+        self.refs[token] = out
+        return out
+
+    def sig(self, token):
+        """(number of things taken from the stack, does it give something back?)"""
+        if token in self.sigs:
+            return self.sigs[token]
+        kind, i = token >> 24, token & 0xFFFFFF
+        if kind == 0x2B:
+            c = self.t.row(0x2B, i)[0]
+            out = self.sig((0x0A000000 if c & 1 else 0x06000000) | c >> 1)
+        else:
+            if kind == 6 and 0 < i <= len(self.methods):
+                b = self.t.blob(self.methods[i - 1][4])
+            elif kind == 10 and 0 < i <= len(self.members):
+                b = self.t.blob(self.members[i - 1][2])
+            elif kind == 0x11:
+                b = self.t.blob(self.t.row(0x11, i)[0])
+            else:
+                raise Broken
+            k = 1
+            if b[0] & 0x10:
+                k += 1 if b[k] < 0x80 else 2
+            n, k = (b[k], k + 1) if b[k] < 0x80 else ((b[k] & 0x3F) << 8 | b[k + 1], k + 2)
+            while b[k] in (0x1F, 0x20):                                 # (a remark about the type that follows)
+                k += 2 if b[k + 1] < 0x80 else 3
+            out = n + (1 if b[0] & 0x20 and not b[0] & 0x40 else 0), b[k] != 1
+        self.sigs[token] = out
+        return out
+
+    # -------------------------------------------------------------------------------- finding the methods worth a look
+    def body(self, i):
+        """(start, end) of the instructions of method i (counted from 1)."""
+        rva = self.methods[i - 1][0]
+        if not rva:
+            return None
+        a = self.t.at(rva)
+        h = self.m[a]
+        if h & 3 == 2:
+            return a + 1, a + 1 + (h >> 2)
+        if h & 3 != 3:
+            return None
+        return a + 12, min(a + 12 + struct.unpack_from('<I', self.m, a + 4)[0], len(self.m))
+
+    def places(self):
+        """[(offset of a method, its number)], sorted."""
+        out = []
+        for i, x in enumerate(self.methods, 1):
+            if x[0]:
+                try:
+                    out.append((self.t.at(x[0]), i))
+                except Broken:
+                    pass
+        out.sort()
+        return out
+
+    def _hits(self, codes, kind):
+        """(offset, token) of every place where one of these instructions is followed by a token of this kind."""
+        return ((m.start() + self.at[0][0], m[1]) for m in re.finditer(b'[' + codes + b'](?=([\\s\\S]{3})' + re.escape(bytes([kind])) + b')', self.code()))
+
+    def _in(self, offset):
+        return self.at[bisect.bisect_right(self.starts, offset) - 1][1]
+
+    def _users(self, codes, tokens, most):
+        """The methods with one of these instructions and tokens in them."""
+        out, ends = {}, {}
+        for x in tokens if self.at else ():
+            ends.setdefault(x >> 24, set()).add(struct.pack('<I', x)[:3])
+        for kind, them in ends.items():
+            for at, token in self._hits(codes, kind):
+                if token in them:
+                    out[self._in(at)] = True
+                    if len(out) >= most:
+                        return out
+        return out
+
+    def code(self):
+        """The part of the file that holds the methods."""
+        if self._code is None:
+            last = self.body(self.at[-1][1])
+            self._code = bytes(self.m[self.at[0][0]:min(last[1] if last else 0, self.at[0][0] + MOST_CODE)])
+        return self._code
+
+    # -------------------------------------------------------------------------------- going through a method
+    def field(self, token):
+        """What a field of the program holds, when it is given a plain text somewhere (its settings, mostly)."""
+        if token not in self.fields and token not in self.sought and token >> 24 == 4 and len(self.sought) < 300:
+            self.sought.add(token)
+            if self.given is None:                                      # {field: the methods that set it}
+                self.given = {}
+                for at, x in self._hits(b'\x80\x7d', 4):
+                    who = self.given.setdefault(x, [])
+                    if len(who) < 3 and (i := self._in(at)) not in who:
+                        who.append(i)
+            quiet, self.quiet = self.quiet, True
+            try:
+                for i in self.given.get(struct.pack('<I', token)[:3], ()):
+                    if i not in self.gone and token not in self.fields:  # (once through a method finds all the fields it sets)
+                        self.gone.add(i)
+                        self.go(i, None, DEEP)
+            finally:
+                self.quiet = quiet
+        return self.fields.get(token)
+
+    def line(self, x):
+        if not self.quiet and len(self.commands) < MOST_LINES:
+            self.commands[x[:MOST_TEXT].replace('\n', ' ').replace('\r', ' ')] = True
+
+    def show(self, name, args):
+        if not self.quiet and len(self.shown) < MOST_LINES:
+            self.shown[name + '(' + ', '.join('"' + _say(a)[:MOST_TEXT] + '"' for a in args) + ')'] = True
+
+    def tell(self, s):
+        if not s.told and (s.file or s.args) and not self.quiet:
+            s.told = True
+            self.line((_say(s.file) + ' ' + _say(s.args)).strip())
+
+    def call(self, name, token, args, new, deep):
+        """What a call gives back. Texts and folders are worked out; what changes something is written down."""
+        kind, _, what = name.partition('.')
+        a = args[1:] if len(args) > 1 else []                           # (for the methods of an object: without the object)
+        first = args[0] if args else None
+        if kind == 'string':
+            if what == 'concat':
+                return ''.join(_say(y) for x in args for y in (x.has if isinstance(x, Row) else [x]))[:MOST_TEXT]
+            if what == 'format' and args:
+                has = [y for x in args[1:] for y in (x.has if isinstance(x, Row) else [x])]
+                return re.sub(r'\{(\d{1,2})[^{}]{0,20}\}', lambda m: _say(has[int(m[1])]) if int(m[1]) < len(has) else UNKNOWN, _say(first))[:MOST_TEXT]
+            if what == 'join' and len(args) > 1:
+                return _say(first).join(_say(y) for x in args[1:] for y in (x.has if isinstance(x, Row) else [x]))[:MOST_TEXT]
+            if what == 'replace' and len(args) == 3 and _say(args[1]):
+                return _say(first).replace(_say(args[1]), _say(args[2]))[:MOST_TEXT]
+            if what in ('tolower', 'toupper', 'trim', 'tostring', 'tolowerinvariant', 'toupperinvariant', 'normalize', 'intern', 'copy', 'trimstart', 'trimend', 'tochararray') and args:
+                return first
+        elif kind == 'path':
+            if what == 'combine':
+                parts = [_say(y).strip('\\/') if k else _say(y).rstrip('\\/') for k, y in enumerate([y for x in args for y in (x.has if isinstance(x, Row) else [x])])]
+                return '\\'.join(parts)[:MOST_TEXT]
+            if what == 'gettemppath':
+                return '%temp%\\'
+            if what == 'gettempfilename':
+                return '%temp%\\tmp.tmp'
+            if what == 'getfullpath' and args:
+                return first
+            if what in ('getfilename', 'getfilenamewithoutextension') and args:
+                return _say(first).rsplit('\\', 1)[-1] if first != ITSELF else '%~n0'
+        elif kind == 'environment':
+            if what == 'getfolderpath' and args:
+                return _FOLDERS.get(first, UNKNOWN)
+            if what == 'getenvironmentvariable' and args:
+                return '%' + _say(first) + '%'
+            if what == 'expandenvironmentvariables' and args:
+                return first
+            if what == 'get_systemdirectory':
+                return r'c:\windows\system32'
+            if what == 'getcommandlineargs':
+                return ITSELF
+        elif kind == 'convert' and what == 'frombase64string' and isinstance(first, str) and 8 <= len(first) <= MOST_TEXT:
+            self.show(name, ())
+            try:
+                return base64.b64decode(first, validate=True).decode('latin1')
+            except ValueError:
+                return UNKNOWN
+        elif kind in ('encoding', 'utf8encoding', 'asciiencoding', 'unicodeencoding') and what == 'getstring' and a and isinstance(a[0], str):
+            x = a[0]
+            return x.replace('\0', '') if x.count('\0') * 3 > len(x) else x
+        elif kind in ('registrykey', 'registry'):
+            if what == 'openbasekey' and args:
+                return Key(_ROOTS.get(first & 0xFFFFFFFF, 'hk') if isinstance(first, int) else 'hk')
+            if what in ('opensubkey', 'createsubkey') and a:
+                return Key((_say(first) if isinstance(first, Key) else 'hk') + '\\' + _say(a[0]).strip('\\'))
+            if what == 'setvalue':
+                key, rest = (_root(_say(first)), a) if kind == 'registry' else (_say(first) if isinstance(first, Key) else 'hk\\' + UNKNOWN, a)
+                if len(rest) >= 2:
+                    n = _say(rest[0])
+                    self.line(f'reg add "{key}" ' + (f'/v {n}' if n else '/ve') + f' /d {_say(rest[1])}')
+            elif what in ('deletevalue', 'deletesubkey', 'deletesubkeytree') and a:
+                self.line(f'reg delete "{_say(first) if isinstance(first, Key) else "hk"}' + (f'" /v {_say(a[0])}' if what == 'deletevalue' else f'\\{_say(a[0])}"') + ' /f')
+        elif kind == 'processstartinfo':
+            if new:
+                return Start(*(x for x in args[:2])) if args else Start()
+            if isinstance(first, Start) and a:
+                if what == 'set_filename':
+                    first.file = a[0]
+                elif what == 'set_arguments':
+                    first.args = a[0]
+        elif kind == 'process':
+            if new:
+                return Start()
+            if what == 'get_startinfo':
+                return first if isinstance(first, Start) else Start()
+            if what == 'set_startinfo' and isinstance(first, Start) and isinstance(a[0] if a else None, Start):
+                first.file, first.args, a[0].told = a[0].file, a[0].args, True
+            if what == 'start' and args:
+                if isinstance(first, Start):
+                    self.tell(first)
+                else:
+                    self.line((_say(first) + ' ' + (_say(args[1]) if len(args) > 1 else '')).strip())
+                self.show('process.start', [first.file if isinstance(first, Start) else first])
+                return first if isinstance(first, Start) else Start()
+        elif kind == 'interaction' and what == 'shell' and args:
+            self.line(_say(first))
+        elif kind == 'file' and what in ('copy', 'move') and len(args) > 1 or kind == 'fileinfo' and what == 'copyto' and a or what == 'copyfile' and len(args) > 2:
+            x, y = args[-2:] if kind == 'filesystemproxy' else args[:2]
+            self.line(f'copy "{_say(x)}" "{_say(y)}"')
+        elif kind == 'file' and what in ('writeallbytes', 'writealltext') and args:
+            self.show('file.' + what, args[:1] if what == 'writeallbytes' else args[:2])
+        elif kind == 'fileinfo' and new and args:
+            return first
+        elif kind == 'driveinfo' and what in ('get_name', 'tostring', 'get_rootdirectory'):
+            return '%d:\\'
+        if name in _SELF:
+            return ITSELF
+        if name in SHOWN:
+            self.show(name.replace('..ctor', ''), args if new or len(args) < 2 or what in ('load_bytes', 'getprocessesbyname', 'create', 'unprotect', 'copy', 'settext', 'gettext', 'setattributes') else a)
+        return Start() if new and kind == 'process' else UNKNOWN
+
+    def go(self, i, given, deep):
+        """Goes through method i, with what it was given. Returns what it gives back."""
+        where = self.body(i)
+        if not where:
+            return UNKNOWN
+        m, (o, end) = self.m, where
+        start, stack, places, after, back, sure = o, [], {}, {}, UNKNOWN, True
+        given = given or []
+        made = []
+
+        def pop(n):
+            if not n:
+                return []
+            out = stack[-n:]
+            del stack[-n:]
+            return [UNKNOWN] * (n - len(out)) + out
+        while o < end:
+            self.steps += 1
+            if self.steps > MOST_STEPS:
+                break
+            if o in after:
+                if not sure:
+                    stack = after[o]
+                sure = True
+            c = m[o]
+            o += 1
+            if c == 0xFE:
+                c = 0x100 + m[o]
+                o += 1
+            if c not in _CODES:
+                break
+            form, takes, gives = _CODES[c]
+            v = 0
+            if form in ('t', '4', 'B'):
+                v = struct.unpack_from('<I' if form == 't' else '<i', m, o)[0]
+            elif form == '1' or form == 'b':
+                v = m[o] if c != 0x1F and form == '1' else struct.unpack_from('<b', m, o)[0]
+            elif form == '2':
+                v = struct.unpack_from('<H', m, o)[0]
+            elif form == 's':
+                o += 4 * min(struct.unpack_from('<I', m, o)[0], 100_000)
+            o += _SIZE[form]
+            if c in (0x28, 0x6F, 0x73):
+                n, gives = self.sig(v)
+                new = c == 0x73
+                args = pop(n - 1 if new else n)
+                name = self.ref(v)
+                if name:
+                    x = self.call(name, v, args, new, deep)
+                    if isinstance(x, Start) and x not in made:
+                        made.append(x)
+                elif v in self.native:
+                    self.show(self.native[v].lower(), args)
+                    x = UNKNOWN
+                else:
+                    x = self.own(v, [UNKNOWN] + args if new else args, deep)
+                    x = UNKNOWN if new else x
+                if gives or new:
+                    stack.append(x)
+                continue
+            if c == 0x72:
+                stack.append(self.t.text(v & 0xFFFFFF)[:MOST_TEXT])
+            elif c == 0x25:
+                stack.append(stack[-1] if stack else UNKNOWN)
+            elif 0x02 <= c <= 0x05 or c in (0x0E, 0x109):
+                k = c - 2 if c < 6 else v
+                stack.append(given[k] if k < len(given) else UNKNOWN)
+            elif 0x06 <= c <= 0x09 or c in (0x11, 0x12, 0x10C, 0x10D):
+                stack.append(places.get(c - 6 if c < 10 else v, UNKNOWN))
+            elif 0x0A <= c <= 0x0D or c in (0x13, 0x10E):
+                places[c - 10 if c < 14 else v] = pop(1)[0]
+            elif 0x15 <= c <= 0x1E:
+                stack.append(c - 0x16)
+            elif c in (0x1F, 0x20):
+                stack.append(v)
+            elif c in (0x7E, 0x7F):
+                name = self.ref(v) if v >> 24 == 10 else ''
+                x = Key(_ROOT_FIELDS[name]) if name in _ROOT_FIELDS else '' if name == 'string.empty' else self.field(v)
+                stack.append(UNKNOWN if x is None else x)
+            elif c in (0x7B, 0x7C):
+                pop(1)
+                x = self.field(v)
+                stack.append(UNKNOWN if x is None else x)
+            elif c in (0x80, 0x7D):
+                x = pop(1 if c == 0x80 else 2)[-1]
+                if x != UNKNOWN and v not in self.fields and not isinstance(x, int):
+                    self.fields[v] = x
+            elif c == 0x8D:
+                pop(1)
+                stack.append(Row())
+            elif 0x9B <= c <= 0xA2 or c == 0xA4:
+                row, _, x = pop(3)
+                if isinstance(row, Row) and len(row.has) < 200:
+                    row.has.append(x)
+            elif c in (0x74, 0x75, 0x8C, 0xA5, 0x79):                   # (the same thing under another type)
+                pass
+            elif c == 0x2A:
+                if stack and back == UNKNOWN:
+                    back = stack[-1]
+                stack, sure = [], False
+            else:
+                pop(takes)
+                if form in ('b', 'B') and v > 0 and len(after) < 5000:
+                    after.setdefault(o + v, list(stack))
+                if c in (0x2B, 0x38, 0xDD, 0xDE, 0x7A):
+                    if c in (0xDD, 0xDE, 0x7A):
+                        stack = []
+                    sure = False
+                    if o not in after:                                  # (nothing jumps here: a handler, or the top of a loop)
+                        sure, stack = True, stack if c in (0x2B, 0x38) else []
+                stack.extend([UNKNOWN] * gives)
+            if len(stack) > 500:
+                del stack[:-100]
+        for x in made:
+            self.tell(x)
+        return back
+
+    def own(self, token, args, deep):
+        """A call into the program itself: gone into when it was given something known, or gives a text back."""
+        i = token & 0xFFFFFF
+        if token >> 24 != 6 or deep >= DEEP or not 0 < i <= len(self.methods):
+            return UNKNOWN
+        told = tuple(_say(x) for x in args)
+        k = i, told if any(x != UNKNOWN for x in told) else ()
+        if k in self.known:
+            return self.known[k]
+        where = self.body(i)
+        if not where or where[1] - where[0] > 4000:
+            return UNKNOWN
+        self.known[k] = UNKNOWN                                         # (it may call itself)
+        quiet = self.quiet
+        self.quiet = quiet or not k[1]                                  # (without anything known it is looked at by itself)
+        try:
+            self.known[k] = self.go(i, args, deep + 1)
+        finally:
+            self.quiet = quiet
+        return self.known[k]
+
+    def read(self):
+        """Goes through the methods that call something worth knowing, and those that call these."""
+        self.quiet = False
+        want = {0x0A000000 | i for i, (parent, name, _) in enumerate(self.members, 1) if parent & 7 < 2 and self._wanted(name) and self.ref(0x0A000000 | i) in SINKS}
+        if not want and not self.native:
+            return self
+        self.at = self.places()
+        self.starts = [x[0] for x in self.at]
+        found = self._users(b'\x28\x6f\x73', want, MOST_METHODS)
+        found.update(self._users(b'\x28', set(self.native), MOST_METHODS))
+        takes = {0x06000000 | i for i in found if self._takes(i)}
+        callers = self._users(b'\x28\x6f\x73', takes, MOST_METHODS) if takes else {}
+        for i in sorted({**callers, **found}, key=self._size):          # (small ones first: a few huge ones must not use up the limit)
+            if self.steps > MOST_STEPS:
+                self.part = True
+                break
+            try:
+                self.go(i, None, 0)
+            except (Broken, struct.error, IndexError, KeyError, RecursionError):
+                self.quiet = False
+        return self
+
+    def said(self):
+        """All texts in the program, one behind the other."""
+        a, size = self.t.texts
+        out, i, end = [], a + 1, a + min(size, MOST_TEXTS)
+        while i < end:
+            try:
+                k, n = self.t._length(i)
+            except IndexError:
+                break
+            if n > 4:
+                out.append(bytes(self.m[k:k + min(n & ~1, 2 * MOST_TEXT)]).decode('utf-16-le', 'replace'))
+            i = k + max(n, 1)
+        return out
+
+    def _size(self, i):
+        try:
+            where = self.body(i)
+        except (Broken, struct.error, IndexError):
+            where = None
+        return where[1] - where[0] if where else 0
+
+    def _takes(self, i):
+        try:
+            return self.sig(0x06000000 | i)[0] > 0
+        except (Broken, struct.error, IndexError, KeyError):
+            return False
+
+    def _wanted(self, name):
+        return self.t.name(name).lower() in _SINK_NAMES
+
+
+def read(m):
+    """The Program in these bytes, gone through, or None when it is no .NET program or cannot be read."""
+    try:
+        return Program(m).read()
+    except (Broken, struct.error, IndexError, KeyError, ValueError, RecursionError):
+        return None

@@ -4,6 +4,20 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-27.6
+
+**The code of .NET programs.** New in `netcode.py`: it reads the tables of a .NET program, picks the methods that call something worth knowing, and goes through them step by step on paper. Texts, folders, settings and numbers are followed, also through the program's own helper methods; nothing is run. What comes out is rated in three ways:
+
+- What a method starts, writes to the registry or copies becomes the command that would do the same, and is rated with the rules for running code.
+- The functions of Windows that the program names (DllImport) count like the imports of any other program.
+- `NET_RULES` in `coderules.py` for the rest. 45 points: machine code started from memory; a started program filled with other code; a hidden program fetched or decoded, loaded into memory and started; a remote shell; browser passwords; keys recorded and sent away; the script check of Windows (AMSI) switched off; Discord sessions sent away; the start of the disk overwritten. 25 points: a program loaded into memory and started; a download that is opened; the clipboard watched for wallet addresses; tools that would show the program closed; Windows crashed on purpose; crypto wallets sent away.
+
+**No reason on purpose:** libraries that a program carries inside itself and loads from there, plug-ins, and libraries that only list the functions of Windows for other programs (more than 400 of them).
+
+**Limits:** 150,000 steps in one program, small methods first. Programs whose names and texts are scrambled show less.
+
+On a real PC, 17,409 different .NET files were read: 484 programs without a single hit of 25 points or more, and 1 of 16,925 libraries (an updater that downloads programs and starts them). It takes about 6 milliseconds a file.
+
 ## 2026-12-27.5
 
 **What a script does without a command.** New in `apicalls.py`: calls that write to the registry or copy a file, in Python (`winreg`, `shutil`, `win32file`), AutoIt and AutoHotkey (`RegWrite`, `FileCopy`), are written as the command that would do the same, and that is rated with the rules for running code. So the same reasons and points count in all these languages. Nothing of the script is run; names, folders and text put together are worked out as far as the script itself gives them.

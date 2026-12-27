@@ -614,6 +614,52 @@ CS_RULES = CODE_RULES + [
     (25, 'takes over the rights of a part of Windows', Every(
         r'\bduplicatetok~~en(?:ex)?\b', r'\bcreateprocess(?:withtok~~en|asus~~er)\w?\b|\bimpersonatelogged~~onuser\b|\bsetthread~~token\b', r'\b(?:winlo~~gon|ls~~ass|trusted~~installer|serv~~ices)\b')),
 ]
+
+# What the code of a finished .NET program does (netcode.py): its calls in the look of C#, and behind them all texts in it. Libraries
+# and tools hold many such words, so these ask for more than the rules for a script.
+NET_SEND = r'\bwebclient\.upload~~\w{4,12}\(|\bsmtpclient\.se~~nd\(|\bhttpclient\.post~~async\(|' + WEBHOOK
+NET_MEMORY = r'\bvirtual~~(?:alloc|protect)(?:ex)?\((?![^\n]{0,400}"[24]"(?:, "[^"\n]{0,40}")?\)\n)'     # (2 and 4: memory for data only)
+NET_LOADS = r'\b(?:assembly|appdomain)\.load_by~~tes\('
+NET_INTO = r'\b(?:write~~processmemory|(?:nt|zw)write~~virtualmemory)\b'
+WATCHERS = r'"(?:task~~mgr|process~~hacker|proc~~exp(?:64)?|proc~~mon(?:64)?|wire~~shark|sys~~informer|system~~informer|dn~~spy|x64~~dbg|olly~~dbg|fiddler|reg~~edit|tcp~~view|auto~~runs)(?:\.exe)?"'
+NET_RULES = [
+    (45, 'puts machine code into memory and starts it', (
+        Every(NET_MEMORY, r'\bcreate~~thread\(|\bqueueuser~~apc\(|\benum(?:windows|systemlocales\w?|calendarinfo\w{0,3}|desktops\w?|fonts\w?|childwindows|uilanguages\w?|timeformats\w?)\(',
+              r'\bmarshal\.co~~py\('),
+        Every(NET_MEMORY, r'getdelegateforfunction~~pointer\(', r'\bmarshal\.co~~py\(', CS_FETCH + r'|frombase64~~string\('),
+        Every(r'\b(?:nt|zw)(?:allocatevirtual~~memory|mapviewof~~section|createsec~~tion|protectvirtual~~memory)\b',
+              r'\b(?:(?:nt|zw)(?:createthr~~eadex|queueapc~~thread|writevirtual~~memory)|rtlcreateuser~~thread)\b'))),
+    (45, 'starts a program and puts other code in the place of it', Every(
+        r'\b(?:(?:nt|zw)unmapview~~ofsection|(?:wow64)?setthread~~context)\b', NET_INTO, r'\bcreate~~process(?:as~~user|withtoken)?\w?\b')),
+    (45, 'loads a hidden program into memory', near(
+        1500, NET_LOADS, r'\bassembly\.get_entry~~point\(', r'\bmethodbase\.inv~~oke\(', r'\bwebclient\.download~~data\w{0,12}\(|\bhttpclient\.getbytearray~~async\(|frombase64~~string\(')),
+    (25, 'loads a program into memory and starts it', near(1500, NET_LOADS, r'\bassembly\.get_entry~~point\(', r'\bmethodbase\.inv~~oke\(')),
+    (45, 'takes commands over the network (remote shell)', Every(
+        r'\btcpclient(?:\.conn~~ect)?\(|\bsocket\.conn~~ect\(', r'set_redirectstandard~~input\("1"\)', r'\bprocess\.sta~~rt\("[^"\n]{0,60}\b(?:c~~md|power~~shell)(?:\.exe)?"')),
+    (45, 'reads the passwords saved in your browser', Every(
+        r'\blogin~~ data\b', r'\bencrypted_~~key\b|\blocal ~~state\b|\bos_cr~~ypt\b|\\user ~~data\b', r'protected~~data\.unpro~~tect\(|\bcryptunprotect~~data\(')),
+    (45, 'records the keyboard and sends it away', Every(
+        r'\bsetwindows~~hookex\w?\("13"|\bgetasynckey~~state\(', r'\bgetforeground~~window\(', NET_SEND)),
+    (25, 'downloads a file and opens it', Same(r'\bwebclient\.download~~file\w{0,12}\("[^"\n]{1,2000}", "([^"\n]{0,300}\.(?:exe|dll|scr|bat|cmd|ps1|vbs|js|hta))"', 4000, r'\bprocess\.sta~~rt\("([^"\n]{1,300})"')),
+    (25, 'watches the clipboard for wallet addresses', Every(r'\bclipboard\.gette~~xt\(', r'bc1\b|\[13\]\[|0x\)?\[a-f', r'\bclipboard\.set(?:te~~xt|dataobject)\(')),
+    (45, 'switches off the script check of Windows (AMSI)', Every(r'\bam~~si\.dll\b', r'\bamsi~~(?:scanbuffer|initialize|scanstring|opensession)\b', r'\bvirtual~~protect(?:ex)?\(|\b(?:nt|zw)protectvirtual~~memory\(', r'\bmarshal\.co~~py\(|\bmarshal\.write~~byte\(|' + NET_INTO)),
+    (25, 'closes the tools that would show it', Every(WATCHERS + r'[\s\S]{1,4000}?' + WATCHERS, r'\bprocess\.getprocesses~~byname\(', r'\bprocess\.ki~~ll\(')),
+    (25, 'makes Windows crash on purpose', R(r'\b(?:nt|zw)raisehard~~error\(|\brtlsetprocessis~~critical\(')),
+    (45, 'overwrites the start of the disk', Every(r'\\physical~~drive0\b', r'\bwrite~~file\(')),
+    (25, 'reads crypto wallets', Every(WALLET, NET_SEND)),
+    (45, 'goes after the sessions of Discord and sends them away', Every(r'lev~~eldb', SESSIONS, NET_SEND)),
+]
+
+
+def net_signs(p):
+    """[(points, reason)] for a .NET program that netcode.py has read."""
+    text = '\n'.join(list(p.shown) + ['"' + x + '"' for x in p.said()]).lower()
+    out = {}
+    for pts, why in table_signs(text, NET_RULES):
+        out[why] = max(pts, out.get(why, 0))
+    return [(pts, why) for why, pts in out.items()]
+
+
 _CS_RUN = re.compile(r'\bprocess\.start\(\s{0,5}(?:new\s{1,5}(?:[\w.]{1,40}\.)?processstartinfo\()?|\bnew\s{1,5}(?:[\w.]{1,40}\.)?processstartinfo\(')
 _CS_FILE = re.compile(r'\bfilename\s{0,5}=\s{0,5}(?=")')
 _CS_ARGS = re.compile(r'\barguments\s{0,5}=\s{0,5}(?=")')
