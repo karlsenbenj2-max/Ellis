@@ -1975,6 +1975,7 @@ class Monitor(threading.Thread):
         self.retries, self.retry_due = {}, {}       # path key -> tries so far; path key -> (when, path, why)
         self.scan_thread = None
         self.script_starts, self.script_ready = collections.deque(), threading.Event()     # programs given a script file
+        self.aside_q, self.aside_cv = collections.deque(), threading.Condition()       # slow jobs: (what about, function, arguments)
         self.online = {}                    # path -> (program, address): went online for the first time, waits for its scan
         self.script_text, self.script_q = {}, collections.deque()      # key -> Script: it can change or delete itself; keys to be rated
         self.script_seen = collections.OrderedDict()                    # versions of scripts that were taken already
@@ -2004,6 +2005,8 @@ class Monitor(threading.Thread):
         self.stop_ev.set()
         with self.scan_cv:
             self.scan_cv.notify_all()
+        with self.aside_cv:
+            self.aside_cv.notify_all()
         self.script_ready.set()
 
     def close(self):
@@ -2025,6 +2028,45 @@ class Monitor(threading.Thread):
             log_event('error', 'the file-scan thread had stopped and was started again')
         self.scan_thread = threading.Thread(target=self._scan_loop, name='monitor-scan', daemon=True)
         self.scan_thread.start()
+
+    helper, helper_odd = None, None         # the thread for slow jobs; what went wrong in one of them
+
+    def aside(self, what, job, *args):
+        """Does a job that can take seconds (it scans files) on a thread of its own, one after the other: the loop that looks for new
+        programs, files and ransomware does not wait for it. Without that thread (it starts with the loop) it is done at once."""
+        t = self.helper
+        if t is None or not t.is_alive():
+            return job(*args)
+        with self.aside_cv:
+            self.aside_q.append((what, job, args))
+            self.aside_cv.notify()
+
+    def keep_helping(self):
+        t = self.helper
+        if self.stop_ev.is_set() or t is not None and t.is_alive():
+            return
+        if t is not None:
+            log_event('error', 'the thread for slow checks had stopped and was started again')
+        t = threading.Thread(target=self._aside_loop, name='monitor-aside', daemon=True)
+        t.start()
+        self.helper = t
+
+    def _aside_loop(self):
+        background_thread(True)
+        while True:
+            with self.aside_cv:
+                while not self.aside_q:
+                    if self.stop_ev.is_set():
+                        return
+                    self.aside_cv.wait(1.0)
+                what, job, args = self.aside_q.popleft()
+            self.busy['aside'] = what, time.monotonic()
+            try:
+                job(*args)
+            except Exception as e:
+                self.helper_odd = e                     # poll_persistence tells it
+            finally:
+                self.busy.pop('aside', None)
 
     def keep_watching_commands(self):
         """Starts the threads that note short-lived commands, read what PowerShell runs and read started script files, and
@@ -2064,7 +2106,7 @@ class Monitor(threading.Thread):
         if self.scan_thread is not None and not self.scan_thread.is_alive() and not self.stop_ev.is_set():
             for name in ('files', 'processes'):         # both hand their files to that thread
                 checks[name].update(ok=False, error='the scan thread stopped')
-        for thread, name, most in (('scripts', 'processes', 60), ('scan', 'files', 900)):
+        for thread, name, most in (('scripts', 'processes', 60), ('scan', 'files', 900), ('aside', 'persistence', 900)):
             what, since = self.busy.get(thread) or ('', now)
             if now - max(since, self.awake_from) > most:
                 checks[name].update(ok=False, error=f'still busy with one file: {what}')
@@ -2506,6 +2548,10 @@ class Monitor(threading.Thread):
             self.note_said(about, {x[1] for x in r.get('reasons', ()) if x[0] > 0}, r['level'])
         return r
 
+    def say_chain(self, title, detail, path):
+        level, why = self.chain_level(path)
+        self.say(level, 'Behaviour chain: ' + title, detail + why, path)
+
     CHAIN_FILES, ONEDRIVE_FILES = 60, 600                   # more to look at than this: it stays an alarm
     # OneDrive installs itself into the user's own folder. By the names these were built with. Not its updater: that one can
     # be told to fetch any file.
@@ -2647,6 +2693,7 @@ class Monitor(threading.Thread):
             self.start_error = f'{e.__class__.__name__}: {e}'
             self.say('info', f'monitor start-up problem: {e}')
         self.keep_scanning()
+        self.keep_helping()
         self.keep_watching_commands()
         try:
             self.look_for_new_rules()
@@ -2673,10 +2720,10 @@ class Monitor(threading.Thread):
                     else:
                         del self.ransom_alarms[:]       # switched off: not said later as if it were new
                     while self.chain_alarms:
-                        title, detail, path = self.chain_alarms.pop(0)
-                        level, why = self.chain_level(path)
-                        self.say(level, 'Behaviour chain: ' + title, detail + why, path)
+                        chain = self.chain_alarms.pop(0)
+                        self.aside(chain[2], self.say_chain, *chain)
                     self.keep_scanning()
+                    self.keep_helping()
                     self.keep_watching_commands()
                     self.poll_retries()
                     self.tell_waiting()
@@ -3250,7 +3297,10 @@ class Monitor(threading.Thread):
             log_event('info', f'{len(first)} scheduled tasks are now watched (Windows did not list them at the start)')
         was, self.auto = self.auto, now                 # first: an entry that makes the check fail is not new every minute
         E.each([(k, v) for k, v in now.items() if k not in was or was[k][2] != v[2]],
-               lambda x: self.judge_entry('changed' if x[0] in was else 'added', *x[1]))
+               lambda x: self.aside(x[1][1], self.judge_entry, 'changed' if x[0] in was else 'added', *x[1]))
+        odd, self.helper_odd = self.helper_odd, None
+        if odd:
+            raise odd
 
     def judge_entry(self, verb, where, name, cmd):
         """Reports a start-up entry that is new or different, also when its command or file could not be looked at."""

@@ -204,6 +204,47 @@ class OneOddThingDoesNotHideTheRest(unittest.TestCase):
             self.assertRaises(Exception, m.judge_commands, {})
         self.assertEqual(seen, ['0', '1', '2'])
 
+    def wait(self, that):
+        end = time.monotonic() + 10
+        while not that() and time.monotonic() < end:
+            time.sleep(0.01)
+        return that()
+
+    def test_the_loop_does_not_wait_for_new_start_up_entries_and_chains(self):
+        m, said = self.monitor()
+        go = threading.Event()
+        self.addCleanup(m.stop)
+        self.addCleanup(go.set)
+        m.auto, tried = {}, []
+
+        def slow(verb, where, name, cmd):
+            go.wait(20)
+            tried.append(name)
+            if name == 'entry 0':
+                raise ValueError('odd')
+        m.judge_entry, m.chain_level = slow, lambda path: ('info', ' (known)')
+        m.keep_helping()
+        now = {f'Run\\{i}': ('Run (you)', f'entry {i}', f'C:\\Users\\x\\a{i}.exe') for i in range(3)}
+        with mock.patch.object(S, 'autostart_entries', return_value=now), mock.patch.object(P, 'log_event'):
+            m.poll_persistence()                                # comes back although nothing is judged yet
+            m.aside('x', m.say_chain, 'a.exe came and went online', 'Steps', 'C:\\Users\\x\\a.exe')
+            self.assertEqual((tried, said), ([], []))
+            self.assertTrue(self.wait(lambda: 'aside' in m.busy))
+            m.busy['aside'] = 'entry 0', time.monotonic() - 1000
+            m.beat = m.looked = m.awake_from = time.monotonic()
+            m.awake_from -= 2000
+            self.assertIn('entry 0', m.status()['checks']['persistence']['error'])      # a check that hangs is shown
+            go.set()
+            self.assertTrue(self.wait(lambda: said))
+            self.assertEqual(tried, ['entry 0', 'entry 1', 'entry 2'])                  # in order, also after the odd one
+            self.assertIn('Behaviour chain: a.exe', said[0]['title'])
+            self.assertRaisesRegex(ValueError, 'odd', m.poll_persistence)               # the failure is counted next time
+            m.poll_persistence()
+        self.assertEqual(len(tried), 3)
+        m.stop()
+        m.helper.join(5)
+        self.assertFalse(m.helper.is_alive())
+
     def test_new_start_up_entries(self):
         m, said = self.monitor()
         m.auto = {}
