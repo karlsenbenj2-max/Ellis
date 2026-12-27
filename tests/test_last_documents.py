@@ -33,7 +33,7 @@ class Mail(unittest.TestCase):
         self.assertIn('run.bat', names(self.plain))
 
     def test_what_is_in_front_or_behind_does_not_hide_an_attachment(self):
-        tar_word = b'X-Note: ' + b'a' * 249 + b'ustar\n'
+        tar_word = b'X-Note: ' + b'a' * 249 + b'ustar \n'
         for what, data in {
             'pdf mark': b'X-Note: %PDF-\n' + self.mail,
             'zip behind it': self.mail + zip_bytes([('notes.txt', GOOD)]),
