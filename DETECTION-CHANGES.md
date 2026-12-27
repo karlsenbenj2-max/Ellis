@@ -4,6 +4,14 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.15
+
+- **Disguised commands in .NET programs.** Ellis now works out on paper what the text functions of .NET give back (new in `nettext.py`): text backwards, built letter by letter or with a `StringBuilder`, cut out, split, unpacked, or put into the file as constants.
+- **Decoding functions of the program's own are worked out too,** with their loops: XOR with a key, moved letters, another alphabet, every second letter. This is a calculator for text and numbers only. It calls nothing, starts nothing, and stops after a fixed number of steps.
+- Commands that a .NET program hands to Windows through `WScript.Shell`, and those that openly fetch and run something, are rated as well.
+
+Tried with 10 commands in 74 disguises: 51 of them hid every command before, none hides one now. On 8,878 real .NET programs no rating changed.
+
 ## 2026-12-28.14
 
 - **A script that reads or creates an ordinary shortcut in the start-up folder is left alone.** "makes a hidden script … start with Windows" took the Windows object `WScript.Shell` for the program `wscript`. The same goes for a VBScript that puts a program out of `Program Files` into the start-up list.

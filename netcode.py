@@ -10,17 +10,20 @@ numbers are followed, nothing is called. What comes out is the command that woul
 line of a started program), so that the rules for running code (coderules.py) rate it like in any other language.
 
 Every size, count and step is limited: a broken or hostile file gives less, never an error or a long wait."""
-import base64
 import bisect
 import re
 import struct
+
+import nettext as T
+from nettext import MOST_TEXT, UNKNOWN, Build, Row, Stream, say as _say
 
 MOST_STEPS = 150_000                    # instructions gone through in one program
 MOST_METHODS = 600                      # methods looked into
 MOST_LINES = 600
 MOST_CODE = 24 << 20
 MOST_TEXTS = 4 << 20                    # bytes of the texts in one program
-MOST_TEXT = 4000                        # letters of one text
+MOST_WORK = 150_000                     # steps of the calculator (work) in one program, and in one call
+MOST_CALL = 60_000
 DEEP = 3                                # calls into the program's own methods, one inside the other
 
 # ------------------------------------------------------------------------------------------------ the tables (partition II, 22)
@@ -207,7 +210,6 @@ _ROOT_FIELDS = {'registry.classesroot': 'hkcr', 'registry.currentuser': 'hkcu', 
 _ROOT_NAMES = {'hkey_current_user': 'hkcu', 'hkey_local_machine': 'hklm', 'hkey_classes_root': 'hkcr', 'hkey_users': 'hku', 'hkey_current_config': 'hkcc'}
 ITSELF = '%~f0'
 _SELF = {'assembly.get_location', 'assembly.get_codebase', 'application.get_executablepath', 'processmodule.get_filename', 'environment.get_processpath'}
-UNKNOWN = '%unknown'
 
 # calls that are written down as they stand, in the look of C#, with the texts they are given
 SHOWN = {
@@ -225,6 +227,7 @@ SINKS = SHOWN | {
     'file.appendalltext', 'servicecontroller.stop'}
 # Shortcuts are made through a part of Windows that scripts use as well. Its calls carry their names as texts, or belong to a type of its own
 LATE = {'newlatebinding.lateget', 'newlatebinding.latecall', 'newlatebinding.lateset', 'type.invokemember'}
+_HANDED = ('func`', 'action`')
 LINKS = {x + '.createshortcut' for x in ('iwshshell', 'iwshshell2', 'iwshshell3', 'wshshell', 'wshshellclass', 'iwshshell_class')} | {
     'iwshshortcut.set_targetpath', 'iwshshortcut.set_arguments'}
 _SINK_NAMES = {x.split('.', 1)[1].replace('_bytes', '') for x in SINKS | LATE | LINKS}
@@ -250,22 +253,68 @@ class Link:
         self.place, self.file, self.args = place, '', ''
 
 
-class Row:
-    """An array that is being filled."""
-    def __init__(self):
-        self.has = []
+class Method:
+    """A function of the program that is handed on (a delegate)."""
+    def __init__(self, token):
+        self.token = token
 
 
-def _say(v):
-    if isinstance(v, str):
-        return str(v)
-    if isinstance(v, bool):
-        return str(int(v))
-    if isinstance(v, int):
-        return str(v)
-    if isinstance(v, Row):
-        return ' '.join(_say(x) for x in v.has[:40])
-    return UNKNOWN
+class Stop(Exception):
+    """The calculator cannot go on."""
+
+
+_NUMBERS = {'byte', 'sbyte', 'char', 'int16', 'uint16', 'int32', 'uint32', 'int64', 'uint64', 'boolean'}
+_near = lambda n, bits: (n + (1 << bits - 1)) % (1 << bits) - (1 << bits - 1)       # noqa: E731  (a number as it fits in so many bits)
+_CONV = {0x67: lambda x: _near(x, 8), 0x68: lambda x: _near(x, 16), 0x69: lambda x: _near(x, 32), 0x6A: lambda x: x, 0x6D: lambda x: x & 0xFFFFFFFF, 0x6E: lambda x: x & (1 << 64) - 1,
+         0xD1: lambda x: x & 0xFFFF, 0xD2: lambda x: x & 0xFF, 0xD3: lambda x: x, 0xE0: lambda x: x, 0x65: lambda x: _near(-x, 32), 0x66: lambda x: ~x}
+
+
+def _sum(c, a, b):
+    """The instructions that work something out of two numbers."""
+    if not isinstance(a, int) or not isinstance(b, int):
+        return UNKNOWN
+    bits = 32 if abs(a) < 1 << 32 and abs(b) < 1 << 32 else 64
+    if c in (0x5C, 0x5E, 0x64):                                         # (without a sign)
+        a, b = a & (1 << bits) - 1, b & (1 << bits) - 1
+    if 0x5B <= c <= 0x5E:
+        if not b:
+            return UNKNOWN
+        q = abs(a) // abs(b) * (1 if (a < 0) == (b < 0) else -1)
+        return q if c < 0x5D else a - q * b
+    out = (a + b if c == 0x58 else a - b if c == 0x59 else a * b if c == 0x5A else a & b if c == 0x5F else a | b if c == 0x60 else a ^ b if c == 0x61
+           else a << (b & bits - 1) if c == 0x62 else a >> (b & bits - 1))
+    return _near(out, bits)
+
+
+def _true(x):
+    return None if isinstance(x, str) and x == UNKNOWN else bool(x) if isinstance(x, int) else True
+
+
+def _compared(how, a, b):
+    """The conditions of the jumps 0x2E to 0x37, or None when it is not known."""
+    if isinstance(a, int) and isinstance(b, int):
+        if how >= 0x33:
+            a, b = a & (1 << 64) - 1, b & (1 << 64) - 1
+        k = how - 5 if how > 0x33 else how
+        return a == b if how == 0x2E else a != b if how == 0x33 else a >= b if k == 0x2F else a > b if k == 0x30 else a <= b if k == 0x31 else a < b
+    if _true(a) is None or _true(b) is None or how not in (0x2E, 0x33, 0x35):
+        return None
+    return (a is b or isinstance(a, str) and a == b) == (how == 0x2E)   # (an object, mostly compared with nothing at all)
+
+
+def _follows(m, o, form, c):
+    """What stands behind an instruction."""
+    if form in ('t', '4', 'B'):
+        return struct.unpack_from('<I' if form == 't' else '<i', m, o)[0]
+    if form in ('1', 'b'):
+        return m[o] if c != 0x1F and form == '1' else struct.unpack_from('<b', m, o)[0]
+    return struct.unpack_from('<H', m, o)[0] if form == '2' else 0
+
+
+def _copied(x):
+    if isinstance(x, Row):
+        return Row(x.has, x.kind)
+    return Build(x.text) if isinstance(x, Build) else Stream(x.data) if isinstance(x, Stream) else x
 
 
 def _root(key):
@@ -285,7 +334,7 @@ class Program:
         self.types = t.rows(1)
         self.members = t.rows(10)
         self.methods = t.rows(6)
-        self.native = {}
+        self.native, self.numbers, self.letters, self.live, self.worked, self.shell = {}, {}, {}, None, 0, False
         for flags, who, name, _ in t.rows(0x1C):
             if who & 1 and name:
                 n = t.name(name)
@@ -301,6 +350,48 @@ class Program:
             return self.t.name(self.t.row(2, i)[1])
         return ''
 
+    def _made(self, i):
+        """The name of a type that was made out of others (List<string>)."""
+        try:
+            b = self.t.blob(self.t.row(0x1B, i)[0])
+            if b[0] != 0x15:
+                return ''
+            return self._type(b[2] if b[2] < 0x80 else (b[2] & 0x3F) << 8 | b[3] if b[2] < 0xC0 else 0)
+        except (Broken, IndexError):
+            return ''
+
+    def _name(self, token):
+        """The name of the type behind a token, in lower case."""
+        return self._type((token & 0xFFFFFF) << 2 | (token >> 24 == 1)).lower() if token >> 24 in (1, 2) else ''
+
+    def _blob(self, token):
+        kind, i = token >> 24, token & 0xFFFFFF
+        if kind == 6 and 0 < i <= len(self.methods):
+            return self.t.blob(self.methods[i - 1][4])
+        return self.t.blob(self.members[i - 1][2]) if kind == 10 and 0 < i <= len(self.members) else b''
+
+    def pay(self, n):
+        """Work on something large counts for more than one step."""
+        self.steps += n
+        self.worked += n
+
+    def letter(self, token):
+        """Is the last thing that this function is given one letter (and not a number, or an array of letters)?"""
+        if token not in self.letters:
+            b = self._blob(token)
+            self.letters[token] = len(b) > 3 and b[-1] == 3 and b[-2] != 0x1D
+        return self.letters[token]
+
+    def filled(self, row, field):
+        """An array out of the constants that the compiler has put into the file."""
+        wide = {'byte': 1, 'sbyte': 1, 'boolean': 1, 'char': 2, 'int16': 2, 'uint16': 2, 'int32': 4, 'uint32': 4, 'int64': 8, 'uint64': 8}.get(row.kind)
+        if wide and field.token >> 24 == 4:
+            for rva, of in self.t.rows(0x1D):
+                if of == field.token & 0xFFFFFF:
+                    a, n = self.t.at(rva), len(row.has)
+                    row.has = [int.from_bytes(self.m[k:k + wide], 'little', signed=row.kind in ('sbyte', 'int16', 'int32', 'int64')) for k in range(a, a + n * wide, wide)]
+                    return
+
     def ref(self, token):
         """'type.method' of a method or a field, in lower case."""
         if token in self.refs:
@@ -312,7 +403,7 @@ class Program:
         elif kind == 0x0A and 0 < i <= len(self.members):
             parent, name, _ = self.members[i - 1]
             of, at = parent & 7, parent >> 3
-            out = (self._type(at << 2 | of) if of < 2 else '').lower() + '.' + self.t.name(name).lower()
+            out = (self._type(at << 2 | of) if of < 2 else self._made(at) if of == 4 else '').lower() + '.' + self.t.name(name).lower()
             if out in ('assembly.load', 'appdomain.load') and b'\x1d\x05' in self.t.blob(self.members[i - 1][2]):
                 out += '_bytes'
         self.refs[token] = out
@@ -419,6 +510,26 @@ class Program:
                 self.quiet = quiet
         return self.fields.get(token)
 
+    def held(self, token):
+        """field(), with numbers, and as the calculator has it."""
+        if self.live is not None and token in self.live:
+            return self.live[token]
+        x = self.field(token)
+        if x is None:
+            x = self.numbers.get(token)
+        if self.live is not None:
+            if x is None and token >> 24 == 4:
+                try:
+                    x = 0 if self.t.name(self.t.row(4, token & 0xFFFFFF)[1]).startswith('<>9__') else None      # (where the compiler keeps a function that was used before)
+                except (Broken, IndexError):
+                    pass
+            if isinstance(x, (Row, Build, Stream)):
+                self.pay(T.cost([x]))
+                x = _copied(x)
+            if x is not None:
+                self.live[token] = x
+        return x
+
     def line(self, x):
         if not self.quiet and len(self.commands) < MOST_LINES:
             self.commands[x[:MOST_TEXT].replace('\n', ' ').replace('\r', ' ')] = True
@@ -437,17 +548,17 @@ class Program:
         kind, _, what = name.partition('.')
         a = args[1:] if len(args) > 1 else []                           # (for the methods of an object: without the object)
         first = args[0] if args else None
+        if name in ('enumerable.select', 'enumerable.where') and len(args) == 2 and isinstance(args[1], Method):
+            return self.each(what, args[0], args[1], deep)
+        if name == 'runtimehelpers.initializearray' and len(args) == 2 and isinstance(first, Row) and isinstance(args[1], T.Place):
+            self.filled(first, args[1])
+            return UNKNOWN
+        self.pay(T.cost(args))
+        known = T.answer(name, args, self.letter(token))
+        if known is not T.NOT_HERE:
+            return known
         if kind == 'string':
-            if what == 'concat':
-                return ''.join(_say(y) for x in args for y in (x.has if isinstance(x, Row) else [x]))[:MOST_TEXT]
-            if what == 'format' and args:
-                has = [y for x in args[1:] for y in (x.has if isinstance(x, Row) else [x])]
-                return re.sub(r'\{(\d{1,2})[^{}]{0,20}\}', lambda m: _say(has[int(m[1])]) if int(m[1]) < len(has) else UNKNOWN, _say(first))[:MOST_TEXT]
-            if what == 'join' and len(args) > 1:
-                return _say(first).join(_say(y) for x in args[1:] for y in (x.has if isinstance(x, Row) else [x]))[:MOST_TEXT]
-            if what == 'replace' and len(args) == 3 and _say(args[1]):
-                return _say(first).replace(_say(args[1]), _say(args[2]))[:MOST_TEXT]
-            if what in ('tolower', 'toupper', 'trim', 'tostring', 'tolowerinvariant', 'toupperinvariant', 'normalize', 'intern', 'copy', 'trimstart', 'trimend', 'tochararray') and args:
+            if what in ('trim', 'tostring', 'normalize', 'intern', 'copy', 'trimstart', 'trimend') and args:
                 return first
         elif kind == 'path':
             if what == 'combine':
@@ -474,13 +585,7 @@ class Program:
                 return ITSELF
         elif kind == 'convert' and what == 'frombase64string' and isinstance(first, str) and 8 <= len(first) <= MOST_TEXT:
             self.show(name, ())
-            try:
-                return base64.b64decode(first, validate=True).decode('latin1')
-            except ValueError:
-                return UNKNOWN
-        elif kind in ('encoding', 'utf8encoding', 'asciiencoding', 'unicodeencoding') and what == 'getstring' and a and isinstance(a[0], str):
-            x = a[0]
-            return x.replace('\0', '') if x.count('\0') * 3 > len(x) else x
+            return T.from_base64(first)
         elif kind in ('registrykey', 'registry'):
             if what == 'openbasekey' and args:
                 return Key(_ROOTS.get(first & 0xFFFFFFFF, 'hk') if isinstance(first, int) else 'hk')
@@ -520,6 +625,8 @@ class Program:
                 return Service(_say(first) if args else UNKNOWN)
             if what == 'stop' and isinstance(first, Service):
                 self.line(f'net stop "{first}"')
+        elif self.shell and what == 'invoke' and name.startswith(_HANDED):
+            self.late('run', a)
         elif name in LATE or name in LINKS:
             return self.late(what, args)
         elif kind == 'interaction' and what == 'shell' and args:
@@ -552,6 +659,11 @@ class Program:
         if what == 'createshortcut' or 'createshortcut' in names:
             rest = flat[names.index('createshortcut') + 1:] if 'createshortcut' in names else flat[1:]
             return Link(next((str(x) for x in rest if isinstance(x, str) and x != UNKNOWN), UNKNOWN))
+        if self.shell and not isinstance(flat[0] if flat else None, Link):
+            k = next((k for k, x in enumerate(names) if x in ('run', 'exec', 'shellexecute')), -1 if what in ('run', 'exec', 'shellexecute') else None)
+            rest = [str(x) for x in flat[k + 1:] if isinstance(x, str) and x != UNKNOWN] if k is not None else []
+            if rest:
+                self.line(' '.join(rest))
         link = next((x for x in args if isinstance(x, Link)), None)
         for which, field in (('targetpath', 'file'), ('arguments', 'args')):
             if link and (what == 'set_' + which or which in names):
@@ -597,14 +709,8 @@ class Program:
             if c not in _CODES:
                 break
             form, takes, gives = _CODES[c]
-            v = 0
-            if form in ('t', '4', 'B'):
-                v = struct.unpack_from('<I' if form == 't' else '<i', m, o)[0]
-            elif form == '1' or form == 'b':
-                v = m[o] if c != 0x1F and form == '1' else struct.unpack_from('<b', m, o)[0]
-            elif form == '2':
-                v = struct.unpack_from('<H', m, o)[0]
-            elif form == 's':
+            v = _follows(m, o, form, c)
+            if form == 's':
                 o += 4 * min(struct.unpack_from('<I', m, o)[0], 100_000)
             o += _SIZE[form]
             if c in (0x28, 0x6F, 0x73):
@@ -612,7 +718,9 @@ class Program:
                 new = c == 0x73
                 args = pop(n - 1 if new else n)
                 name = self.ref(v)
-                if name:
+                if new and args and isinstance(args[-1], Method):
+                    x = args[-1]
+                elif name:
                     x = self.call(name, v, args, new, deep)
                     if isinstance(x, Start) and x not in made:
                         made.append(x)
@@ -625,41 +733,7 @@ class Program:
                 if gives or new:
                     stack.append(x)
                 continue
-            if c == 0x72:
-                stack.append(self.t.text(v & 0xFFFFFF)[:MOST_TEXT])
-            elif c == 0x25:
-                stack.append(stack[-1] if stack else UNKNOWN)
-            elif 0x02 <= c <= 0x05 or c in (0x0E, 0x109):
-                k = c - 2 if c < 6 else v
-                stack.append(given[k] if k < len(given) else UNKNOWN)
-            elif 0x06 <= c <= 0x09 or c in (0x11, 0x12, 0x10C, 0x10D):
-                stack.append(places.get(c - 6 if c < 10 else v, UNKNOWN))
-            elif 0x0A <= c <= 0x0D or c in (0x13, 0x10E):
-                places[c - 10 if c < 14 else v] = pop(1)[0]
-            elif 0x15 <= c <= 0x1E:
-                stack.append(c - 0x16)
-            elif c in (0x1F, 0x20):
-                stack.append(v)
-            elif c in (0x7E, 0x7F):
-                name = self.ref(v) if v >> 24 == 10 else ''
-                x = Key(_ROOT_FIELDS[name]) if name in _ROOT_FIELDS else '' if name == 'string.empty' else self.field(v)
-                stack.append(UNKNOWN if x is None else x)
-            elif c in (0x7B, 0x7C):
-                pop(1)
-                x = self.field(v)
-                stack.append(UNKNOWN if x is None else x)
-            elif c in (0x80, 0x7D):
-                x = pop(1 if c == 0x80 else 2)[-1]
-                if x != UNKNOWN and v not in self.fields and not isinstance(x, int):
-                    self.fields[v] = x
-            elif c == 0x8D:
-                pop(1)
-                stack.append(Row())
-            elif 0x9B <= c <= 0xA2 or c == 0xA4:
-                row, _, x = pop(3)
-                if isinstance(row, Row) and len(row.has) < 200:
-                    row.has.append(x)
-            elif c in (0x74, 0x75, 0x8C, 0xA5, 0x79):                   # (the same thing under another type)
+            if self.simple(c, v, stack, places, given, pop):
                 pass
             elif c == 0x2A:
                 if stack and back == UNKNOWN:
@@ -682,6 +756,193 @@ class Program:
             self.tell(x)
         return back
 
+    def simple(self, c, v, stack, places, given, pop):
+        """One instruction that only moves or changes a value. False for all others."""
+        if c == 0x72:
+            stack.append(self.t.text(v & 0xFFFFFF)[:MOST_TEXT])
+        elif c == 0x25:
+            stack.append(stack[-1] if stack else UNKNOWN)
+        elif 0x02 <= c <= 0x05 or c in (0x0E, 0x0F, 0x109, 0x10A):
+            k = c - 2 if c < 6 else v
+            stack.append(given[k] if k < len(given) else UNKNOWN)
+        elif 0x06 <= c <= 0x09 or c in (0x11, 0x12, 0x10C, 0x10D):
+            stack.append(places.get(c - 6 if c < 10 else v, UNKNOWN))
+        elif 0x0A <= c <= 0x0D or c in (0x13, 0x10E):
+            places[c - 10 if c < 14 else v] = pop(1)[0]
+        elif 0x15 <= c <= 0x1E:
+            stack.append(c - 0x16)
+        elif c in (0x1F, 0x20):
+            stack.append(v)
+        elif c in (0x7E, 0x7F):
+            name = self.ref(v) if v >> 24 == 10 else ''
+            x = Key(_ROOT_FIELDS[name]) if name in _ROOT_FIELDS else '' if name == 'string.empty' else self.held(v)
+            stack.append(UNKNOWN if x is None else x)
+        elif c in (0x7B, 0x7C):
+            pop(1)
+            x = self.held(v)
+            stack.append(UNKNOWN if x is None else x)
+        elif c in (0x80, 0x7D):
+            x = pop(1 if c == 0x80 else 2)[-1]
+            if self.live is not None:
+                self.live[v] = x
+            elif isinstance(x, int):
+                self.numbers.setdefault(v, x)
+            elif x != UNKNOWN and v not in self.fields:
+                self.fields[v] = x
+        elif c == 0x8D:
+            n, kind = pop(1)[0], self._name(v)
+            kind = kind if kind in _NUMBERS else ''
+            self.pay(n // 64 if isinstance(n, int) and 0 < n <= T.MOST_ITEMS else 0)
+            stack.append(Row([0] * n if kind and isinstance(n, int) and 0 <= n <= T.MOST_ITEMS else (), kind))
+        elif 0x9B <= c <= 0xA2 or c == 0xA4:
+            row, k, x = pop(3)
+            if isinstance(row, Row):
+                if isinstance(k, int) and 0 <= k < len(row.has):
+                    row.has[k] = x & 255 if row.kind == 'byte' and isinstance(x, int) else x
+                elif not row.kind and len(row.has) < 200:
+                    row.has.append(x)
+        elif 0x90 <= c <= 0x9A or c == 0xA3:
+            row, k = pop(2)
+            stack.append(T.FUNCTIONS['list`1.get_item'](row, k) if isinstance(row, Row) else UNKNOWN)
+        elif c == 0x8E:
+            stack.append(T.FUNCTIONS['list`1.get_count'](pop(1)[0]))
+        elif c in (0x8C, 0xA5):                                         # (into an object and out of it: here a letter becomes text)
+            x = pop(1)[0]
+            if self._name(v) == 'char':
+                x = chr(x) if c == 0x8C and isinstance(x, int) and 0 <= x < 0x110000 else ord(x) if c == 0xA5 and isinstance(x, str) and len(x) == 1 else x
+            stack.append(x)
+        elif c in (0x74, 0x75, 0x79):                                   # (the same thing under another type)
+            pass
+        elif 0x58 <= c <= 0x64:
+            stack.append(_sum(c, *pop(2)))
+        elif c in _CONV:
+            x = pop(1)[0]
+            stack.append(_CONV[c](x) if isinstance(x, int) else UNKNOWN)
+        elif c == 0x106:
+            stack.append(Method(v))
+        elif c == 0xD0:
+            stack.append(T.Place(v))
+        else:
+            return False
+        return True
+
+    def each(self, what, of, method, deep):
+        """Select and Where: a small function of the program, for each item."""
+        items = of.has if isinstance(of, Row) else [ord(x) for x in of] if isinstance(of, str) and of != UNKNOWN else None
+        if items is None or len(items) > MOST_TEXT or deep >= DEEP or self.worked > MOST_WORK:
+            return UNKNOWN
+        self.pay(len(items) // 8)
+        try:
+            n, i = self.sig(method.token)[0], method.token & 0xFFFFFF
+            out = [self.work(i, [UNKNOWN] * (n - 1) + [x], deep + 1) for x in items]
+        except (Stop, Broken, struct.error, IndexError, KeyError):
+            return UNKNOWN
+        if what == 'where':
+            return Row((x for x, y in zip(items, out) if y == 1), of.kind if isinstance(of, Row) else 'char')
+        b = self._blob(method.token)
+        return Row(out, {3: 'char', 5: 'byte'}.get(b[2] if len(b) > 2 else 0, ''))
+
+    def work(self, i, given, deep, loose=False):
+        """Works out what method i gives back, with its loops: the calculator. Only text and numbers are worked on; a call of anything
+        else gives UNKNOWN, and a choice that depends on it ends the attempt (Stop) or, when it is loose, is taken as "no"."""
+        where = self.body(i)
+        if not where or where[1] - where[0] > 4000:
+            raise Stop
+        m, (start, end) = self.m, where
+        o, stack, places, given, steps, made = start, [], {}, list(given or []), 0, []
+
+        def pop(n):
+            if len(stack) < n:
+                raise Stop
+            out = stack[len(stack) - n:]
+            del stack[len(stack) - n:]
+            return out
+        while True:
+            steps += 1
+            self.worked += 1
+            if steps > (MOST_CALL // 3 if loose else MOST_CALL) or self.worked > MOST_WORK or not start <= o < end or len(stack) > 200:
+                raise Stop
+            c = m[o]
+            o += 1
+            if c == 0xFE:
+                c = 0x100 + m[o]
+                o += 1
+            if c not in _CODES:
+                raise Stop
+            form, takes, gives = _CODES[c]
+            v = _follows(m, o, form, c)
+            if form == 's':
+                n = struct.unpack_from('<I', m, o)[0]
+                x, o = pop(1)[0], o + 4 + 4 * n
+                if not isinstance(x, int) or n > 5000:
+                    raise Stop
+                if 0 <= x < n:
+                    o += struct.unpack_from('<i', m, o - 4 * n + 4 * x)[0]
+                continue
+            o += _SIZE[form]
+            if c in (0x28, 0x6F, 0x73):
+                n, back = self.sig(v)
+                new = c == 0x73
+                args = pop(n - 1 if new else n)
+                name = self.ref(v)
+                if new and args and isinstance(args[-1], Method):
+                    x = args[-1]
+                elif name:
+                    x = self.call(name, v, args, new, deep)
+                    if isinstance(x, Start) and x not in made:
+                        made.append(x)
+                elif v in self.native or v >> 24 != 6 or new or deep >= DEEP:
+                    x = UNKNOWN
+                else:
+                    x = self.work(v & 0xFFFFFF, args, deep + 1, loose)
+                if back or new:
+                    stack.append(x)
+            elif c == 0x2A:
+                for x in made:
+                    self.tell(x)
+                return stack[-1] if stack else UNKNOWN
+            elif c in (0x2B, 0x38, 0xDD, 0xDE):
+                stack = stack if c in (0x2B, 0x38) else []
+                o += v
+            elif 0x2C <= c <= 0x44:
+                how = c - 0x0D if c >= 0x38 else c
+                x = pop(1 if how < 0x2E else 2)
+                yes = (_true(x[0]) if how == 0x2D else None if _true(x[0]) is None else not _true(x[0])) if how < 0x2E else _compared(how, *x)
+                if yes is None and not loose:
+                    raise Stop
+                if yes:
+                    o += v
+            elif c in (0x101, 0x102, 0x103, 0x104, 0x105):
+                yes = _compared({0x101: 0x2E, 0x102: 0x30, 0x103: 0x35, 0x104: 0x32, 0x105: 0x37}[c], *pop(2))
+                stack.append(UNKNOWN if yes is None else int(yes))
+            elif c in (0x10, 0x10B):
+                given[v:v + 1] = pop(1)
+            elif c == 0x14:
+                stack.append(0)
+            elif c == 0x7A:
+                raise Stop
+            elif not self.simple(c, v, stack, places, given, pop):
+                pop(takes)
+                stack.extend([UNKNOWN] * gives)
+
+    def worked_out(self, i, args, deep):
+        """work(), with copies of what it is given, so that an attempt that fails leaves nothing behind. (did it work, what came out)"""
+        if self.worked > MOST_WORK:
+            return False, UNKNOWN
+        self.pay(T.cost(args))
+        mine, quiet, live = [_copied(x) for x in args], self.quiet, self.live
+        self.quiet, self.live = True, {} if live is None else live
+        try:
+            out = self.work(i, mine, deep)
+        except (Stop, Broken, struct.error, IndexError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
+            return False, UNKNOWN
+        finally:
+            self.quiet, self.live = quiet, live
+        for old, new in zip(args, mine):
+            if isinstance(old, (Row, Build, Stream)):
+                old.__dict__.update(new.__dict__)
+        return True, out
+
     def own(self, token, args, deep):
         """A call into the program itself: gone into when it was given something known, or gives a text back."""
         i = token & 0xFFFFFF
@@ -695,10 +956,13 @@ class Program:
         if not where or where[1] - where[0] > 4000:
             return UNKNOWN
         self.known[k] = UNKNOWN                                         # (it may call itself)
+        fine, worked = self.worked_out(i, args, deep) if k[1] or self.sig(token)[1] else (False, UNKNOWN)
         quiet = self.quiet
         self.quiet = quiet or not k[1]                                  # (without anything known it is looked at by itself)
         try:
-            self.known[k] = self.go(i, args, deep + 1)
+            self.known[k] = self.go(i, [_copied(x) for x in args] if fine else args, deep + 1)
+            if fine and _say(worked) != UNKNOWN:
+                self.known[k] = worked
         finally:
             self.quiet = quiet
         return self.known[k]
@@ -706,8 +970,11 @@ class Program:
     def read(self):
         """Goes through the methods that call something worth knowing, and those that call these."""
         self.quiet = False
-        wanted = SINKS | LINKS | (LATE if self.m.find('CreateShortcut'.encode('utf-16-le')) >= 0 else set())
+        self.shell = any(self.m.find(x.encode('utf-16-le')) >= 0 for x in ('WScript.Shell', 'Shell.Application'))
+        wanted = SINKS | LINKS | (LATE if self.shell or self.m.find('CreateShortcut'.encode('utf-16-le')) >= 0 else set())
         want = {0x0A000000 | i for i, (parent, name, _) in enumerate(self.members, 1) if parent & 7 < 2 and self._wanted(name) and self.ref(0x0A000000 | i) in wanted}
+        if self.shell:                                                  # (C# calls a method that it knows by name only through a delegate)
+            want |= {0x0A000000 | i for i, (parent, name, _) in enumerate(self.members, 1) if parent & 7 == 4 and self.t.name(name) == 'Invoke' and self.ref(0x0A000000 | i).startswith(_HANDED)}
         if not want and not self.native:
             return self
         self.at = self.places()
@@ -722,9 +989,34 @@ class Program:
                 break
             try:
                 self.go(i, None, 0)
-            except (Broken, struct.error, IndexError, KeyError, RecursionError):
+                if self.turns_back(i):                                  # (a loop: worked out as well)
+                    self.live = {}
+                    self.work(i, None, 0, loose=True)
+            except (Stop, Broken, struct.error, IndexError, KeyError, RecursionError, TypeError, ValueError, OverflowError):
                 self.quiet = False
+            finally:
+                self.live = None
         return self
+
+    def turns_back(self, i):
+        """Is there a loop in method i?"""
+        where = self.body(i)
+        if not where or where[1] - where[0] > 4000:
+            return False
+        o, end = where
+        while o < end:
+            c = self.m[o]
+            o += 1
+            if c == 0xFE:
+                c = 0x100 + self.m[o]
+                o += 1
+            if c not in _CODES:
+                return False
+            form = _CODES[c][0]
+            if form in ('b', 'B') and _follows(self.m, o, form, c) < 0:
+                return True
+            o += _SIZE[form] + (4 * min(struct.unpack_from('<I', self.m, o)[0], 100_000) if form == 's' else 0)
+        return False
 
     def said(self):
         """All texts in the program, one behind the other."""

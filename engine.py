@@ -1758,7 +1758,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.14'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.15'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2643,7 +2643,9 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
         for pts, text in C.net_signs(net):
             add(r, pts, text)
         if net.commands:
-            rate_code(r, '\n'.join(net.commands))
+            text = '\n'.join(net.commands)
+            rate_code(r, text)
+            handed_signs(r, text)
             C.once(r)
     # strings
     blob = bytes(m[:min(str_end, STR_NEAR)]).lower()
