@@ -1758,7 +1758,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.8'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.9'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -3158,7 +3158,7 @@ _CTRL_V = r'(?:ctrl|control)\s{0,5}\+\s{0,5}v\b'
 _PRESS_V = r'press\s{1,5}(?:the\s{1,5})?(?:keys?\s{1,5})?' + _CTRL_V
 _ENTER = r'(?<!\+)(?<!\+\s)\benter\b'
 _HUMAN = r'captcha|\brobot\b|\bhuman\b(?!-|\s{1,5}(?:resource|interface|readable|error))'
-_PASTE = (_PRESS_V + r'|\b(?:hold|hit|push|use|do|then|and)\s{1,5}' + _CTRL_V + '|' + _CTRL_V + r'[\s\S]{0,60}?(?:\bok\b|' + _ENTER + ')|'
+_PASTE = (_PRESS_V + r'|\b(?:hold|hit|push|use|do|then|and)\s{1,5}' + _CTRL_V + '|' + _CTRL_V + r'(?!(?:<[^<>]{0,60}>|[-\s:=|]){0,12}pastes?\b)[\s\S]{0,60}?(?:\bok\b|' + _ENTER + ')|'         # ("Ctrl + V  Paste" is a list of keys)
           r'\bpast(?:e|ing)\s{1,5}(?:in|into|it|the|this|that|and|your|our|with|using|by)\b|\b(?:select|choose|click)\W{1,5}paste\b')
 _RUN_BOX = _WIN_R + '|' + _WIN_X + r'|\brun\s{1,5}(?:command\s{1,5})?(?:box|dialog|window|prompt)\b'
 _TERMINAL = r'\bterminal\b|powershell|\bcommand\s{1,5}prompt\b'
@@ -8626,7 +8626,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
                 add(r, pts, text, hard)
     elif ext in ('txt', 'md', 'log') and size < 4 * MB:
         t = get_text(data, 1 * MB)
-        if rule_hit(CLICKFIX_RULE, t):    # ClickFix instructions saved as text
+        import webcode
+        if rule_hit(CLICKFIX_RULE, t) and not webcode.about_the_trick(t):       # ClickFix instructions saved as text
             add(r, 20, 'text tells you to paste a command into Win+R or a terminal (ClickFix scam)')
     if kind == 'other' and ext not in DRESSED_EXT:
         written_as_text(r, data, name, ctx, depth)

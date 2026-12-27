@@ -4,6 +4,14 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.9
+
+**Fewer false alarms about web pages.** Fake "are you human" pages that have you paste a command were tried in 18 languages and with newer tricks (the address bar of Explorer, Windows Terminal): all were found as Critical already. Honest pages with the same words were not always left alone. Now these stay Low:
+- an install guide with a copy button, when the command fetches the program from its maker's own address
+- a page that copies an ordinary command, or tells you where to paste it
+- a list of keys (`Win + R` Run, `Ctrl + V` Paste)
+- a long article that explains the trick and shows an example of it. A page that copies something itself is never taken for one.
+
 ## 2026-12-28.8
 
 **Disguises in AutoHotkey, Lua, PHP, Ruby and Perl are undone too.** Each of these puts texts together in its own way (a dot, two dots, a space, `implode`, `table.concat`, `pack`, `gsub`), and Ellis now knows them. It also reads commands in backticks, `%x(...)` and `qx{...}`, and functions that are called by a name put together first.

@@ -51,7 +51,9 @@ BUILT = 'HTML smuggling: builds a file from hidden data and makes the browser sa
 # What only a shell or a program can do, not the code of a page in a browser
 SHELL_ACTS = {E.SCRIPT_RULES[i][1] for i in (0, 2, 3, 4, 5, 9, 13, 14, 15)} | {E.DOWNLOAD_AND_STARTS[1], E.TOOLS_EVERYDAY[1]}
 _A_PAGE = re.compile(r'<(?:!doctype\s{1,5}html|html|head|body)\b')
-_NOT_SHOWN = {E.SCRIPT_RULES[1][1], E.SCRIPT_RULES[12][1], E.HIDDEN_ENCODED, HUMAN, BUILT}
+_NOT_SHOWN = {E.SCRIPT_RULES[1][1], E.HIDDEN_ENCODED, HUMAN, BUILT}
+_TOLD = {E.SCRIPT_RULES[1][1], 'builds and runs code on the fly'}       # (words of the command that an article shows)
+_ABOUT = re.compile(r'\b(clickfix|filefix|phishing|malware|attackers?|threat actors?|scam(?:mer)?s?|fraud|victims?|infostealers?|cybercriminals?|social engineering|betrüger|schadsoftware|hameçonnage|estafadores)\b')
 
 
 def _file_kind(b):
@@ -112,16 +114,30 @@ def _rate(x, ext, ctx, hidden, how=''):
     return [x for x in r['reasons'] if x[0] > 0 and (known is None or x[1] in known)]
 
 
+def about_the_trick(shown):
+    """Is this a long text that explains the trick instead of playing it? It calls it by what it is, several times over. (A page that
+    copies something with its own code is never asked.)"""
+    return len(shown) >= 2500 and len(set(_ABOUT.findall(shown))) >= 4
+
+
 def only_shown(r, text):
     """Takes back what the general rules say about a command that a page only shows, as every install guide does: a browser cannot run
     it. Not when anything hands it to somebody: the code copies or saves it, uses the script host of Windows, the command itself is
     hidden, or the page names the keys to paste with (those are the same words in every language). text: in lower case."""
     why = {x[1] for x in r['reasons']}
+    shown = E.shown_text(text)
+    trick, article = E.SCRIPT_RULES[12][1] in why, not _COPIES.search(text) and about_the_trick(shown)
+    if article:
+        why.discard(E.SCRIPT_RULES[1][1])                               # (the command in the article, word for word)
     if not _A_PAGE.search(text) or why & _NOT_SHOWN or any(x.startswith((HIDDEN, BUILDS)) for x in why) or E._SCRIPT_HOST.search(text) or 'vbscript' in text:
         return
-    if E.rule_hit(_PASTE_KEYS, E.shown_text(text)) or any(m[2] in E.SCRIPT | E.EXEC for m in itertools.islice(_NAME.finditer(text), 50)):
+    if trick and article:
+        r['reasons'][:] = [(12, *x[1:]) if x[1] == E.SCRIPT_RULES[12][1] else x for x in r['reasons']]
+    elif trick or E.rule_hit(_PASTE_KEYS, shown):
         return
-    r['reasons'][:] = [x for x in r['reasons'] if x[1] not in SHELL_ACTS]
+    if any(m[2] in E.SCRIPT | E.EXEC for m in itertools.islice(_NAME.finditer(text), 50)):
+        return
+    r['reasons'][:] = [x for x in r['reasons'] if x[1] not in SHELL_ACTS and not (article and x[1] in _TOLD)]
     r['only_shown'] = True                                              # (for the YARA rules that say the same)
 
 
@@ -156,8 +172,32 @@ def analyze(r, text, name, ctx=None, depth=0):
         hidden += [(how, y) for y, _ in U.strings(x, 'js') if len(y) >= 16] if len(hidden) < 2000 else []
     if copies:
         _copied(r, low + inner, code.lower(), plain, hidden, ctx)
+        if not saves and E.SCRIPT_RULES[12][1] in {x[1] for x in r['reasons']} and not any(x[1] == HUMAN or x[1].startswith(HIDDEN) for x in r['reasons']) and _ordinary(r, low, code.lower()):
+            r['reasons'][:] = [x for x in r['reasons'] if x[1] != E.SCRIPT_RULES[12][1]]
     if saves:
         _saved(r, text, code, values, plain, hidden, ctx, depth)
+
+
+def _ordinary(r, low, code):
+    """Is everything this page copies written out in its code, and harmless: a word, or a command that fetches a program from its
+    maker's own address, as install guides have it? low, code: the page and its code, in lower case."""
+    shown = E.shown_text(low)
+    if _HIDES.search(code) or any(x in code for x in _DECODES) or re.search(E._HUMAN, shown):
+        return False
+    if E.rule_hit(_PASTE_KEYS, shown) and any(x[1] in SHELL_ACTS for x in r['reasons']):
+        return False
+    sets = {}
+    for m in itertools.islice(_SET.finditer(code), 5000):
+        sets.setdefault(m[1], []).append(m[2])
+    for at in itertools.islice(_COPIES.finditer(code), 50):
+        m = _COPY_THIS.match(code, at.start())
+        said = [m[1]] if m and m[1] else sets.get(m[2], []) if m else []
+        if len(said) != 1 or '${' in said[0]:
+            return False
+        x = said[0][1:-1]
+        if (E.present(_SHELL, x) or '://' in x or '\\\\' in x) and not E.makers_own_download(x):
+            return False
+    return _COPIES.search(code) is not None
 
 
 def _copied(r, low, code, plain, hidden, ctx):
@@ -184,6 +224,9 @@ def _copied(r, low, code, plain, hidden, ctx):
     C.once(r)
 
 
+_LITERAL = r'"(?:[^"\\\n]|\\.){0,2000}+"|\'(?:[^\'\\\n]|\\.){0,2000}+\'|`[^`\\]{0,2000}+`'
+_COPY_THIS = re.compile(r'clipboard\.writetext\s{0,3}\(\s{0,5}(?:(' + _LITERAL + r')|([a-z_$][\w$]{0,40}))\s{0,5}\)')
+_SET = re.compile(r'(?<![\w$.])([a-z_$][\w$]{0,40})\s{0,5}=\s{0,5}(' + _LITERAL + r')(?!\s{0,5}[+.])')
 _SHELL = re.compile(r'powershell|pwsh|mshta|\bcmd\b|msiexec|rundll32|\bcurl\b|\biex\b')
 
 

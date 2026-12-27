@@ -5,6 +5,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 ## Unreleased
 
 - **Commands that switch Microsoft Defender off, or have it skip a whole drive or all programs, are High by themselves.** Leaving out one folder of your own stays at Medium.
+- **Fewer false alarms about web pages:** install guides with a copy button, lists of keyboard shortcuts and articles about the "paste this command" trick are left alone.
 - **Projects from the internet:** Ellis reads the commands in Makefiles, CMake, Gradle, Ant, Maven and other build files, in hooks of Git, and in program code (Rust, Go, Java and more).
 - **Disguised commands are read by their real name:** cut up, backwards, with swapped letters, made of numbers, or encoded several times.
 - **More typical acts of harmful scripts are recognised:** exchanged wallet addresses, documents packed and sent away, a remote shell in JavaScript, everything in the user folder deleted, and others.
