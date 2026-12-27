@@ -1766,7 +1766,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.30'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.31'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -6002,6 +6002,33 @@ def analyze_zip(r, src, name, ctx, depth):
             other.close()                                           # whatever happened in between, no copy stays
 
 
+def unlisted_files(r, src, infos, spans, end, name, ctx, depth):
+    """Files in the zip that its own list does not mention (see zipgaps.py), checked as a zip of their own: [result] or []."""
+    import zipgaps
+    try:
+        found, whole = zipgaps.unlisted(src, spans, end)
+    except (OSError, struct.error):
+        return []
+    if not whole:
+        incomplete(r, 'not every file that this archive leaves out of its own list was checked (size limit)')
+    if not found:
+        return []
+    listed = {zi.orig_filename for zi in infos}
+    names = [x[4].decode('utf-8' if x[0] & 0x800 else 'cp437', 'replace') for x in found]
+    risky = [x for x in names if ext_of(x) in DANGEROUS and x not in listed]
+    if risky:
+        add(r, 25, f'hides {len(risky)} program/script file(s) from its own list of files, e.g. "{risky[0][-60:]}": some programs '
+                   f'unpack them, others do not show them')
+    sub = new_result(r['path'] + '!(not in its list)')
+    sub['name'] = '(not in its list)'
+    try:
+        analyze_blob(sub, 'unlisted.' + (ext_of(name) or 'zip'), zipgaps.rebuild(found), ctx, depth + 1, kind='zip')
+    except Exception as e:
+        sub['error'] = str(e)[:100]
+        incomplete(r, 'files that this archive leaves out of its own list could not be checked')
+    return [finalize(sub) or sub]
+
+
 def _analyze_zip(r, src, name, ctx, depth, copies):
     if zip_fake_end(src):
         add(r, 45, 'zip hides a second, fake "end of archive" marker so some scanners see it as empty', True)
@@ -6016,6 +6043,8 @@ def _analyze_zip(r, src, name, ctx, depth, copies):
     except Exception as e:
         add(r, 10, f'damaged or unusual archive ({e.__class__.__name__}) - antivirus may not see inside')
         _incomplete(r, 'the archive could not be opened, so its contents were not checked')
+        src.seek(0, 2)
+        merge_members(r, unlisted_files(r, src, [], [], src.tell(), name, ctx, depth))
         return
     ext = ext_of(name)
     n = len(infos)
@@ -6089,7 +6118,8 @@ def _analyze_zip(r, src, name, ctx, depth, copies):
     if ext in ('msix', 'appx', 'msixbundle', 'appxbundle') and not any('appxsignature.p7x' in x for x in names_low):
         add(r, 20, 'app package without a signature')
     # 1. the central directory only (nothing decompressed): traversal, names, passwords, padding, what to open
-    enc, enc_exec, members, todo, rest = 0, 0, [], [], []
+    enc, enc_exec, todo, rest = 0, 0, [], []
+    members = unlisted_files(r, src, infos, spans, zf.start_dir, name, ctx, depth) if n <= 60000 else []
     dangerous_names = []
     if n > 60000:
         incomplete(r, f'only the first 60,000 of {n:,} entries were checked')

@@ -4,6 +4,17 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.31
+
+**Files that a zip leaves out of its own list are found and checked.** A zip ends with a list of its files, and Ellis went by that list, as most programs do. The list can be made to say less than what is there, and programs disagree about what counts:
+
+- A list with a length of zero: Windows' Explorer shows and unpacks the files all the same. Ellis said "0 entries" and Low.
+- Two zips joined together, a file left out of the list, an empty end behind the real one, a zip without a list: some programs unpack what others do not show.
+
+Ellis now finds files by their own headers wherever no listed file lies (`zipgaps.py`) and checks them like the rest. Leaving a program or script out of the list gives 25 points by itself. None of 908 different real archives (zip, jar, vsix, msix, nupkg and others) leaves out a file.
+
+Found by damaging harmless archives of ten kinds at random (35,000 of them) and comparing Ellis with what real tools still unpack.
+
 ## 2026-12-28.30
 
 Addresses that open a tool of Windows instead of a website:

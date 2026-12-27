@@ -12,6 +12,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **More kinds of Office files are looked at in a scan.** Excel add-ins (`.xla`), PowerPoint shows and templates (`.pps`, `.pot`, `.ppa`), Publisher, Visio and Project files, and LibreOffice documents were left out of the scan of a folder, although Ellis could already read the macros in most of them.
 - **Macros in more places.** Ellis now reads the macros of LibreOffice and OpenOffice documents, and those of Word documents that were saved as a web page (`.mht`) or as XML. Links in `.xlsb` files that start a program are recognised too.
 - **Provisioning packages (`.ppkg`) are opened**, and the command they run while they set up Windows is rated.
+- **Zips that hide files from their own list no longer look empty.** Windows' Explorer unpacked some of them although Ellis saw nothing inside.
 - **Internet shortcuts that open a Windows tool or a file on another computer are recognised.** A shortcut to a file on your own PC is no longer called a network share.
 - **More kinds of files that Windows opens on a double-click are checked:** extensions of Visual Studio and LibreOffice, older LibreOffice documents, theme packs, `.xar`, `.xht`, `.udl`, `.wcx`, `.osdx` and `.xbap`.
 - **Windows images (`.wim`) are opened and checked.** Those packed with LZMS cannot be read; Ellis then says that they were not checked.
