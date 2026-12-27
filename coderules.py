@@ -189,6 +189,12 @@ KEEPS = (r'append~~all|writeall~~|streamwr~~iter|filestr~~eam|\.write(?:line|asy
 RULES = [
     (45, 'switches off parts of Microsoft Defender, or tells it to skip files', (
         N(r'\bdisable(?:realtime~~monitoring|ioav~~protection|behavior~~monitoring|blockat~~firstseen|script~~scanning|archive~~scanning|intrusionprevention~~system)["\']?\s*=\s*["\']?(?:\$true|1)\b', ALL, r'set-mp~~preference|msft_mp~~preference'),
+        # the same as plain options. A folder of its own that a developer leaves out is weaker (engine.SCRIPT_RULES)
+        N(r'\bset-mp~~preference\b', LINE, r'\s-disable(?:realtime~~monitoring|ioav~~protection|behavior~~monitoring|blockat~~firstseen|script~~scanning|intrusionprevention~~system)[\s:]{1,5}["\']?(?:\$true|1)\b', first=1),
+        N(r'\b(?:add|set)-mp~~preference\b', LINE, r'\s-exclusion~~path[\s:]{1,5}[^\n;|]{0,300}?(?<![\w\\/.$:-])["\']?(?:[a-z]:[\\/]?|(?:%(?:systemdrive|systemroot|windir)%|\$env:(?:systemdrive|systemroot|windir))[\\/]?|'
+          r'(?:%(?:temp|tmp|appdata|localappdata|userprofile|public|programdata)%|\$env:(?:temp|tmp|appdata|localappdata|userprofile|public|programdata)|\$home)[\\/]?|[a-z]:\\(?:users(?:\\public)?|programdata|windows(?:\\(?:temp|system32))?)[\\/]?)["\']?(?=[\s,;|)"\']|$)', first=1),
+        N(r'\b(?:add|set)-mp~~preference\b', LINE, r'\s-exclusion~~extension[\s:]{1,5}[^\n;|]{0,200}?(?<![\w])\.?(?:exe|dll|scr|ps1|bat|cmd|vbs|js|hta|\*)(?![\w])', first=1),
+        N(r'\b(?:add|set)-mp~~preference\b', LINE, r'\s-exclusion~~process[\s:]{1,5}[^\n;|]{0,200}?\b(?:power~~shell|pwsh|cmd|w~~script|c~~script|ms~~hta|rundll~~32|regsvr~~32|explorer|svc~~host)(?:\.exe)?\b', first=1),
     ) + both(r'\bexclusion~~(?:path|process|extension|ipaddress)["\']?\s*=', r'(?:add|set)-mp~~preference|msft_mp~~preference')),
     (45, 'stops or disables a security service of Windows', (
         N(r'stop-ser~~vice|\bsc(?:\.exe)?["\']?\s+(?:stop|delete)\s|\bnet1?(?:\.exe)?\s+stop\s|remove-ser~~vice', LINE, AV, first=1),
@@ -333,6 +339,16 @@ RULES = [
     (25, 'records the keyboard', (both(r'getasynckey~~state', KEEPS), R(r'getasynckey~~state\(\s{0,5}(?:\(\w{1,20}\)\s{0,3})?(?!vk_)(?:\$|[a-z_])\w{0,40}\s{0,5}\)'))),
     (25, 'takes pictures of the screen and sends them', both(r'copyfrom~~screen', SEND)),
     (25, 'takes pictures of the screen in a loop', Every(SHOTS, PAUSE)),
+    (45, 'deletes everything in your user folder', (
+        R(r'\b(?:del|er~~ase|rd|rmdir)(?=[^\n"%]{0,15}/s)(?:\s{1,3}/[a-z]){1,5}\s{1,3}["\']?%userpro~~file%\\?(?:(?:documents|pictures)\\?)?(?:\*(?:\.\*)?)?["\']?\s{0,5}(?:[\n&|>]|\Z)'),
+        Line(r'\bremove-item\b', r'["\'\s](?:\$env:userpro~~file|\$home)\\?(?:(?:documents|pictures)\\?)?\*?["\']?(?=\s|$)', but=r'-whatif'))),
+    (25, 'sends data away hidden in the names of web addresses', (
+        R(r'(?:resolve-dns~~name|nslo~~okup(?:\.exe)?)\s[^\n;|]{0,80}?\.subst~~ring\('),
+        N(r'tobase64~~string\(', (500, 'any'), r'\.subst~~ring\(', (200, 'any'), r'(?:resolve-dns~~name|nslo~~okup(?:\.exe)?)\s[^\n;|]{0,40}\$'))),
+    (25, 'copies a program of Windows under another name into an open folder',
+     N(r'\b(?:copy-it~~em|x?copy|cp)\b', LINE, r'system32\\(?:windowspower~~shell\\v1\.0\\)?(?:cm~~d|power~~shell|w~~script|c~~script|ms~~hta|rundll~~32|regsvr~~32|cert~~util)\.exe\b', LINE, LOOSE, first=1)),
+    (25, 'collects your documents and sends them away',
+     N(FILES, L, r'\*\.(?:docx?|xlsx?|kd~~bx)\b', (500, 'any'), r'compress-arc~~hive', (500, 'any'), SEND)),
     (25, 'opens the camera or the microphone', (R(r'capcreatecapture~~window'), N(r'mcisend~~string', ALL, r'\brecord\b'))),
     (45, 'takes commands over the network (remote shell)', (
         # (cmd /c with what came over the network, not with a command of the script itself)
@@ -402,7 +418,15 @@ PY_RUN = r'(?:sub~~process\.\w{1,20}|os\.(?:sys~~tem|po~~pen)|\bex~~ec|\bev~~al)
 PY_SEND = r'requests\.(?:po~~st|put)\(|\.sendm~~ail\(|\.send_mes~~sage\(|\.storbin~~ary\(|\bdhooks\b|\bdiscord_?web~~hook|' + WEBHOOK
 KEY_FILES = r'\.ss~~h[/\\]{1,2}id_\w|\.a~~ws[/\\]{1,2}creden~~tials|\bid_~~rsa["\']|\.git-creden~~tials|\.npm~~rc["\']'
 SESSIONS = r'\[\\w-\]\{2[46]\}|dqw4w9~~wgxcq'                             # what the token of a Discord user looks like
+ADDRESSES = r'\bbc1\b|\[13\]\[|0x\[a-f'                                   # a pattern for the address of a wallet
+HOME = r'expanduser\(\s{0,3}["\']~["\']|path\.home\(\)|["\'](?:userpro~~file|homepath)["\']'
 PY_RULES = [
+    (25, 'watches the clipboard for wallet addresses', near(500, r'pyperclip\.pa~~ste\(|getclip~~boarddata\(|clipboard_get\(', ADDRESSES, r'pyperclip\.co~~py\(|setclip~~board(?:data|text)\(|clipboard_append\(',
+                                                            r'\bwhile\s{1,3}(?:true|1)\b')),
+    (25, 'collects your documents and sends them away', near(700, r'["\']\*?\.(?:docx?|xlsx?|kd~~bx)["\']', HOME, r'\bzip~~file\.zip~~file\(|make_arch~~ive\(', PY_SEND)),
+    (45, 'copies browser cookies or game logins', near(900, r'--remote-debug~~ging-p(?:ort|ipe)', r'[\\/]user da~~ta\b', r'getall~~cookies|storage\.getcook~~ies')),
+    (45, 'goes after the sessions of Telegram and sends them away', near(600, r'telegram desk~~top["\'\\/, r]{1,8}tda~~ta\b', r'\bcopy~~tree\(|make_arch~~ive\(|\bzip~~file\.', PY_SEND)),
+    (25, 'reads crypto wallets', near(700, r'(?:seed|recovery)[ _]phr~~ase|\bmnem~~onic\b', r'os\.wa~~lk\(|\.rgl~~ob\(', r'\bopen\(|\.read_text\(', PY_SEND)),
     (25, 'starts itself again and again until the PC stops responding', ENDLESS),
     (45, 'reads the Wi-Fi passwords and sends them away', Every(r'\bkey\s{0,3}=\s{0,3}cl~~ear\b', r'\bwl~~an\b', PY_SEND + r'|url~~open\([^\n]{0,200}\bdata\s?=')),
     (25, 'reads the passwords of all Wi-Fi networks', both(r'\bkey\s{0,3}=\s{0,3}cl~~ear\b', r'\ball user pro~~file')),
@@ -432,7 +456,12 @@ PY_RULES = [
     (25, 'runs code it unpacked', R(r'\b(?:ex~~ec|ev~~al)\(\s{0,5}(?:compile\(\s{0,5})?(?:zlib|lzma|bz2|gzip|marshal|base64|__import__\(["\'](?:zlib|base64|marshal)["\']\))\.(?:decomp~~ress|loa~~ds|b64dec~~ode|b85dec~~ode)\(')),
 ]
 # And in JavaScript that runs outside a browser, such as the install script of a package
+JS_POST = r'axios\.po~~st\(|\.req~~uest\(|\bfe~~tch\(|' + WEBHOOK
 JS_RULES = [
+    (25, 'watches the clipboard for wallet addresses', near(500, ADDRESSES, r'\bsetinter~~val\(', r'\.read(?:sync|text)\(', r'\.write(?:sync|text)\(')),
+    (45, 'takes commands over the network (remote shell)', near(400, r'\bspa~~wn\(\s{0,3}["\'](?:cm~~d|power~~shell|pwsh|/bin/(?:ba|z)?sh|(?:ba)?sh)(?:\.exe)?["\']', r'\.socket\(|\bnet\.(?:create)?conn~~ect', r'\.pi~~pe\(\s{0,3}[\w.]{1,40}\.std~~in\b')),
+    (25, 'puts code into Discord', near(500, r'discord_desk~~top_core', r'\.write~~file(?:sync)?\(')),
+    (25, 'reads crypto wallets', near(700, r'local extension set~~tings', r'\.read~~file(?:sync)?\(|\.readdir(?:sync)?\(|createreadstream\(', JS_POST)),
     (25, 'starts itself again and again until the PC stops responding', ENDLESS),
     (45, 'reads the Wi-Fi passwords and sends them away', Every(r'\bkey\s{0,3}=\s{0,3}cl~~ear\b', r'\bwl~~an\b', r'\.req~~uest\(|\bfe~~tch\(|axios\.po~~st\(|' + WEBHOOK)),
     (25, 'reads the passwords of all Wi-Fi networks', both(r'\bkey\s{0,3}=\s{0,3}cl~~ear\b', r'\ball user pro~~file')),

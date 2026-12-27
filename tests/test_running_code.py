@@ -24,6 +24,12 @@ import syscheck as S
 
 # One example for each rule of coderules.RULES
 BAD = {
+    'deletes everything in your user folder':
+        'rd /s /q "%USER~~PROFILE%\\Documents"',
+    'sends data away hidden in the names of web addresses':
+        '0..9 | % { Resolve-Dns~~Name ($d.Subst~~ring($_ * 50, 50) + ".x.invalid") }',
+    'copies a program of Windows under another name into an open folder':
+        'copy C:\\Windows\\System32\\cm~~d.exe C:\\Users\\Public\\svc.exe',
     'switches off parts of Microsoft Defender, or tells it to skip files':
         '$p = @{ Exclusion~~Path = $env:TEMP }; Add-Mp~~Preference @p',
     'stops or disables a security service of Windows':

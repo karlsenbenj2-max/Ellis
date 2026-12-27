@@ -4,6 +4,19 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.4
+
+**Commands that switch Microsoft Defender off, or have it skip a whole drive, an open folder, all programs or a shell,** now make a file or command High by themselves (45 points instead of 25). Leaving out one folder of your own, as developers do, stays at Medium.
+
+**New or wider in scripts:**
+- Python: a watched clipboard in which wallet addresses are exchanged, documents packed and sent away, cookies taken out of a browser that is steered from outside, the session of Telegram, a search for seed phrases.
+- JavaScript: the same exchange in the clipboard, a remote shell, code put into Discord, wallets of the browser.
+- PowerShell and batch: everything in the user folder deleted, documents packed and sent away, data hidden in the names of web addresses, a program of Windows copied under another name into an open folder.
+
+A script that sends pictures of a camera or sound to a chat is still not enough for a warning: a home camera or a baby phone looks the same.
+
+On a real PC nothing of this met anything in 106,000 different scripts.
+
 ## 2026-12-28.3
 
 **C# code that a script or a build file compiles while it runs** is read like the other languages: values it writes to the registry, files it copies or writes into the start-up folder, copies of itself on USB sticks, the `hosts` file and services it stops.
