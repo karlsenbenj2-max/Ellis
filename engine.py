@@ -86,15 +86,16 @@ HANDS_OVER = set('xml provxml csproj vbproj fsproj vcxproj proj targets props xs
 SCRIPT_COMPILED = set('a3x pyc jsc'.split())
 # Text files that open in a Windows tool and can make it run or fetch something. They are read by their own small
 # rules (analyze_launcher_file); they are not "dangerous" types, because an ordinary one is harmless.
-LAUNCHER = set('msc rdp iqy slk application appref-ms jnlp theme diagcab'.split())
+LAUNCHER = set('msc rdp iqy slk application appref-ms jnlp theme diagcab xbap udl wcx osdx'.split())
 SHORTCUT = set('lnk url website'.split())
 ARCHIVE = set('zip gz tgz bz2 tbz tbz2 xz txz tar 7z rar cab iso img ima vfd vhd vhdx one onepkg eml msg ics asar '
-              'zst tzst lzma tlz cpio lzh lha pyz pyzw wim ppkg uue uu'.split())
+              'zst tzst lzma tlz cpio lzh lha pyz pyzw wim ppkg uue uu '
+              'vsix oxt themepack deskthemepack xar'.split())
 RAW_DISK_EXT = set('img ima vfd flp dd raw dsk bin'.split())       # names disk-copying tools give a bare disk
-WEB = set('html htm shtml xhtml svg mht mhtml'.split())
+WEB = set('html htm shtml xhtml xht svg mht mhtml'.split())
 OFFICE = set('doc docm docx dot dotm dotx xls xlsm xlsx xlsb xlt xltm xltx xlam ppt pptm pptx potm potx ppsm ppsx ppam '
              'rtf wbk wiz xla xlw pps pot ppa sldm sldx pub mpp mpt vsd vss vst vsdm vsdx vssm vstm '
-             'odt ods odp odg odb ott ots otp otg fodt fods fodp fodg'.split())
+             'odt ods odp odg odb ott ots otp otg fodt fods fodp fodg odm oth sxw sxc sxi sxd stw stc sti std'.split())
 DANGEROUS = EXEC | SCRIPT | SHORTCUT
 INTERESTING_EXT = DANGEROUS | ARCHIVE | WEB | OFFICE | LAUNCHER | SCRIPT_MORE | {'pdf', 'a3x'}
 LOOKS_HARMLESS = set('pdf doc docx xls xlsx ppt pptx txt rtf jpg jpeg png gif bmp webp mp3 mp4 mov avi mkv wav csv'.split())
@@ -1425,6 +1426,8 @@ def sniff(data, name=''):
         return 'mso'
     if h[:8] == b'MSWIM\0\0\0':
         return 'wim'
+    if h[:6] == b'xar!\x00\x1c':
+        return 'xar'
     if h[:16] == b'\xe4\x52\x5c\x7b\x8c\xd8\xa7\x4d\xae\xb1\x53\x78\xd0\x29\x96\xd3':
         return 'onenote'
     if h[:8] in (b'conectix', b'vhdxfile'):
@@ -1763,7 +1766,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.28'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.29'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2237,7 +2240,7 @@ def motw_checks(r, path):
         r['details']['downloaded from'] = host or '(source not recorded)'
         if ref:
             r['details']['download page'] = ref
-        exec_like = r['kind'] in ('pe', 'script', 'lnk', 'urlfile', 'zip', '7z', 'rar', 'iso', 'disk', 'rawdisk', 'wim', 'ole', 'cab',
+        exec_like = r['kind'] in ('pe', 'script', 'lnk', 'urlfile', 'zip', '7z', 'rar', 'iso', 'disk', 'rawdisk', 'wim', 'xar', 'ole', 'cab',
                                   'onenote', 'chm', 'web') or ext_of(path) in DANGEROUS
         seen = set()
         for u, w in ((host, 'downloaded from'), (ref, 'download started on')):
@@ -5174,13 +5177,22 @@ def analyze_launcher_file(r, data, ext, ctx=None):
         if re.search(r'eexec\s*\(|=\s*(cmd|msexcel|powershell)\s*\|', t):
             add(r, 30, 'spreadsheet (.slk) that tells Excel to run a command')
         analyze_script_text(r, t, ctx=ctx)
-    elif ext in ('application', 'appref-ms', 'jnlp'):
+    elif ext in ('application', 'appref-ms', 'jnlp', 'xbap'):
         if re.search(r'https?://', t):
             add(r, 10, 'installs or starts a program from a website when opened')
     elif ext == 'theme':
         if re.search(r'=\s*\\\\[^\\\s]{1,255}\\', t):
             add(r, 20, 'theme file that loads a file from a network share, which can send your Windows sign-in to '
                        'that computer')
+    elif ext == 'udl':
+        m = re.search(r'(?:^|;)\s{0,9}(?:data source|server|address|addr|network address)\s{0,9}=\s{0,9}"?(?:tcp:|np:)?([^;,"\\\s]{1,255})', t, re.M)
+        if m and '.' in m[1].strip('.') and not private_ip(m[1]) and not m[1].endswith(('.local', '.localhost', '.lan', '.internal')):
+            add(r, 20, f'opens a sign-in window of Windows for a database at "{m[1][:60]}": the name and password typed there go to that computer')
+    elif ext in ('wcx', 'osdx'):
+        m = re.search(r'https?://[^\s"\'<>]{1,2000}', re.sub(r'\bxmlns(?::\w{1,30})?\s{0,5}=\s{0,5}(?:"[^"]{0,300}"|\'[^\']{0,300}\')', '', t))
+        if m:
+            add(r, 15, 'adds programs of another computer to the start menu when opened' if ext == 'wcx' else 'adds a search in a website to Explorer, which then shows files from there')
+            judge_url(r, m[0], 'connects to', False)
     elif ext == 'diagcab':
         add(r, 8, 'troubleshooting pack: runs its own scripts when opened')
 
@@ -9010,7 +9022,7 @@ def allow_id(r):
 
 
 ARCHIVE_KINDS = 'zip', 'gz', 'bz2', 'xz', 'tar', 'iso', '7z', 'rar', 'cab', 'ole'
-LIBARCHIVE = '7z', 'rar', 'zst', 'cpio', 'lha'         # opened with Windows' own tar.exe
+LIBARCHIVE = '7z', 'rar', 'zst', 'cpio', 'lha', 'xar'         # opened with Windows' own tar.exe
 DRESSED_EXT = (SCRIPT | SCRIPT_MORE | WEB | {'url', 'website'}) - {'jar', 'chm'}
 READ_CAPS = {'script': SCRIPT_READ, 'urlfile': SCRIPT_READ, 'class': 4 * MB, 'lnk': 2 * MB, 'web': 16 * MB, 'pdf': 16 * MB,
              'chm': 16 * MB, 'ole': 32 * MB, 'onenote': 64 * MB, 'rtf': RTF_READ, 'eml': MAIL_READ}

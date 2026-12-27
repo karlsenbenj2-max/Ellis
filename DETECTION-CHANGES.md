@@ -4,6 +4,17 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.29
+
+Every kind of file that a Windows 11 opens on a double-click was compared with the kinds that Ellis knows. New in a folder scan and inside archives:
+
+- **Extensions of Visual Studio (`.vsix`) and LibreOffice (`.oxt`), packs of desktop themes and `.xar` archives** (Explorer opens them) are opened like other archives. Real ones on a developer's PC stay Low.
+- **The older LibreOffice documents** (`.sxw`, `.sxc` and their relatives, `.odm`, `.oth`), which can hold macros, and web pages named `.xht`.
+- **`.udl`**: opens a sign-in window of Windows for a database. One on the internet gives 20 points, one in your own network none.
+- **`.wcx`** (programs of another computer in the start menu), **`.osdx`** (a search in a website inside Explorer) and **`.xbap`** (a program from a website) say what they do, 10 to 15 points.
+
+Left out on purpose: `.nupkg` (only tools for developers open it), extensions of browsers (they take them from their own store only), `.msu` (Windows checks the signature), and `.psc1`, `.pbk`, `.wsl`.
+
 ## 2026-12-28.28
 
 - **Windows images packed with LZX** (`.wim`, the smallest form) are opened. Windows offers no function for it, so Ellis has its own small unpacker, `lzx.py`; the codes are checked against what Microsoft's `makecab` writes, and every file against the SHA-1 in the image. Only LZMS is left, for which Ellis still says that it was not checked.

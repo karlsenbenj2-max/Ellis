@@ -86,7 +86,7 @@ public static class Fmt
         ["gz"] = "Gzip archive", ["bz2"] = "Bzip2 archive", ["xz"] = "XZ archive", ["tar"] = "TAR archive", ["cab"] = "Cabinet archive",
         ["lnk"] = "Shortcut", ["script"] = "Script", ["pdf"] = "PDF document", ["web"] = "Web page", ["iso"] = "Disk image", ["disk"] = "Disk image",
         ["chm"] = "Compiled help file", ["onenote"] = "OneNote file", ["class"] = "Java class", ["asar"] = "Electron app code",
-        ["urlfile"] = "Internet shortcut", ["rtf"] = "RTF document", ["eml"] = "E-mail", ["mso"] = "Packed Office macros", ["wim"] = "Windows image", ["rawdisk"] = "Disk image",
+        ["urlfile"] = "Internet shortcut", ["rtf"] = "RTF document", ["eml"] = "E-mail", ["mso"] = "Packed Office macros", ["wim"] = "Windows image", ["xar"] = "XAR archive", ["rawdisk"] = "Disk image",
         ["zst"] = "Zstandard archive", ["lzma"] = "LZMA archive", ["cpio"] = "CPIO archive", ["lha"] = "LHA archive",
         ["other"] = "Other file", ["empty"] = "Empty file", ["cloud"] = "Cloud placeholder (not downloaded)",
     };
@@ -211,7 +211,7 @@ public static class Fmt
     }
     // The file types Ellis checks whose ending is longer than 6 characters or has a hyphen (engine.py, INTERESTING_EXT).
     // They are listed one by one: a looser pattern would take a folder such as "C:\Tools\my.application-data" for a file.
-    const string LongTypes = "msixbundle|appxbundle|appinstaller|search-ms|library-ms|searchconnector-ms|settingcontent-ms|application|appref-ms|diagcab|website";
+    const string LongTypes = "msixbundle|appxbundle|appinstaller|search-ms|library-ms|searchconnector-ms|settingcontent-ms|application|appref-ms|diagcab|website|themepack|deskthemepack";
     public static bool IsFilePath(string? p) => p != null && Regex.IsMatch(p.Trim(), @"^[a-z]:\\.+\.([a-z0-9]{1,6}|" + LongTypes + ")$", RegexOptions.IgnoreCase);
 
     public static List<string> CountLine(JsonNode? counts, IEnumerable<string>? order = null)

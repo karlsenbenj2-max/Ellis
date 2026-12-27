@@ -49,7 +49,7 @@ const KIND = {
   gz: 'Gzip archive', bz2: 'Bzip2 archive', xz: 'XZ archive', tar: 'TAR archive', cab: 'Cabinet archive',
   lnk: 'Shortcut', script: 'Script', pdf: 'PDF document', web: 'Web page', iso: 'Disk image', disk: 'Disk image',
   chm: 'Compiled help file', onenote: 'OneNote file', class: 'Java class', asar: 'Electron app code',
-  urlfile: 'Internet shortcut', rtf: 'RTF document', eml: 'E-mail', mso: 'Packed Office macros', wim: 'Windows image', rawdisk: 'Disk image',
+  urlfile: 'Internet shortcut', rtf: 'RTF document', eml: 'E-mail', mso: 'Packed Office macros', wim: 'Windows image', xar: 'XAR archive', rawdisk: 'Disk image',
   zst: 'Zstandard archive', lzma: 'LZMA archive', cpio: 'CPIO archive', lha: 'LHA archive',
   other: 'Other file', empty: 'Empty file', cloud: 'Cloud placeholder (not downloaded)',
 };
@@ -118,7 +118,7 @@ function midEl(text, opts) {
 
 /* The long and hyphenated endings are the types Ellis checks (engine.py, INTERESTING_EXT), listed one by one: a looser
    pattern would take a folder such as "C:\Tools\my.application-data" for a file. */
-const isFilePath = (p) => typeof p === 'string' && /^[a-z]:\\.+\.([a-z0-9]{1,6}|msixbundle|appxbundle|appinstaller|search-ms|library-ms|searchconnector-ms|settingcontent-ms|application|appref-ms|diagcab|website)$/i.test(p.trim());
+const isFilePath = (p) => typeof p === 'string' && /^[a-z]:\\.+\.([a-z0-9]{1,6}|msixbundle|appxbundle|appinstaller|search-ms|library-ms|searchconnector-ms|settingcontent-ms|application|appref-ms|diagcab|website|themepack|deskthemepack)$/i.test(p.trim());
 /* One spelling per file: a start-up entry may say C:/x/y.exe or C:\x\bin\..\y.exe. */
 function samePath(a, b) {
   const full = (p) => {
