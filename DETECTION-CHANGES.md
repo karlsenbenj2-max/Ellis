@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.24
+
+- **Files packed with Zstandard, XZ or PPMd in a zip are opened.** Windows 11 opens such a zip with a double click, Ellis only said that it could not. A program in one is now checked like in any other zip, also behind damaged files and in a zip within a zip. Windows' own `tar.exe` unpacks them; no unpacked file is written to the disk, and size and checksum have to match the zip's own list. Where it cannot (Windows 10), the result stays "could not fully scan".
+- With that, an app package that uses this packing for all its 449 files is no longer Medium for "programs that could not be checked".
+
 ## 2026-12-28.23
 
 79,000 libraries, Python files, pages and archives of an ordinary PC were rated; 34 gave a warning. Quiet now:

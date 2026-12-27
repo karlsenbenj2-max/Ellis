@@ -1763,7 +1763,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.23'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.24'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -5804,7 +5804,138 @@ def zip_other_names(zi, local):
     return []
 
 
+class OtherPacking:
+    """The files of a zip that are packed with Zstandard, XZ or PPMd. Windows 11 opens such a zip, Python does not. Windows' tar.exe
+    unpacks them: it gets a zip with only these files, as they are packed and named by their number, from a temporary copy, and
+    what it writes is read here. No unpacked file is written to the disk. Size and checksum have to be those in the zip's own list.
+    (Through a pipe tar.exe loses the first block of a zip: it tries to go back in it.)"""
+    METHODS = {93, 95, 98}
+
+    def __init__(self, src, entries, ctx, most=1 * GB):
+        self.src, self.ctx, self.p, self.tar, self.at, self.copy, self.dir = src, ctx, None, None, -1, None, None
+        self.entries, self.places, self.starts, room = [], [], 0, most
+        for zi in entries:
+            if zi.compress_type in self.METHODS and not zi.flag_bits & 1 and 0 < zi.compress_size <= 256 * MB and zi.file_size <= room:
+                room -= zi.file_size
+                self.entries.append(zi)
+        self.number = {id(zi): k for k, zi in enumerate(self.entries)}
+
+    def _write(self):
+        self.dir = tempfile.mkdtemp(prefix='unpack-', dir=APP_DIR)
+        self.copy = open(os.path.join(self.dir, 'packed.bin'), 'w+b')
+        for k, zi in enumerate(self.entries):
+            self.src.seek(zi.header_offset)
+            h = self.src.read(30)
+            if len(h) < 30 or h[:4] != b'PK\x03\x04':
+                self.places.append(None)
+                continue
+            self.src.seek(zi.header_offset + 30 + sum(struct.unpack('<HH', h[26:30])))
+            raw, name = self.src.read(zi.compress_size), b'%d' % k
+            self.places.append((self.copy.tell(), len(raw)))
+            self.copy.write(struct.pack('<4sHHHHHIIIHH', b'PK\x03\x04', 63, 0, zi.compress_type, 0, 33, zi.CRC, len(raw), zi.file_size, len(name), 0) + name)
+            self.copy.write(raw)
+
+    def _start(self, first, alone=False):
+        """tar.exe reads the list at the end, so for a new start a new list, with the files from here on or only this one, is put behind
+        the old one."""
+        self._stop()
+        self.starts += 1
+        if not TAR_EXE or not os.path.isfile(TAR_EXE):
+            raise NotImplementedError
+        if self.copy is None:
+            self._write()
+        at, n = self.copy.seek(0, 2), 0
+        for k, zi in enumerate(self.entries[first:first + 1 if alone else None], first):
+            if self.places[k]:
+                (place, size), name = self.places[k], b'%d' % k
+                self.copy.write(struct.pack('<4sHHHHHHIIIHHHHHII', b'PK\x01\x02', 63, 63, 0, zi.compress_type, 0, 33, zi.CRC, size, zi.file_size, len(name), 0, 0, 0, 0, 0,
+                                            place) + name)
+                n += 1
+        self.copy.write(struct.pack('<4sHHHHIIH', b'PK\x05\x06', 0, 0, n, n, self.copy.tell() - at, at, 0))
+        self.copy.flush()
+        self.copy.seek(0)
+        self.p = subprocess.Popen([TAR_EXE, '-cf', '-', '--format', 'pax', '@-'], stdin=self.copy, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  cwd=os.path.dirname(TAR_EXE), creationflags=(0x08000000 | 0x00004000) if IS_WINDOWS else 0)
+        self.timer = threading.Timer(max(1.0, min(UNPACK_SECONDS, self.ctx['deadline'] - time.time())), self.p.kill)
+        self.timer.daemon = True
+        self.timer.start()
+
+    def _next(self, k):
+        try:
+            if self.tar is None:
+                self.tar = tarfile.open(fileobj=io.BufferedReader(_Capped(self.p.stdout, 2 * GB), 1 * MB), mode='r|')
+            for ti in self.tar:
+                if int(ti.name) >= k:
+                    return ti if int(ti.name) == k else None
+        except (tarfile.TarError, OSError, ValueError, EOFError):
+            pass
+        return None
+
+    def read(self, zi, most):
+        """The first `most` bytes of this file. The files have to be asked for in their order; any may be left out."""
+        k = self.number.get(id(zi))
+        if k is None or k <= self.at:
+            raise NotImplementedError
+        self.at, data = k, None
+        if self.p:
+            data = self._data(k, zi, most)
+        # The first one; or it stopped at a damaged file before this one, or at one behind it: then the end of this one is lost as
+        # well, and it is unpacked alone. (Every damaged file costs two starts.)
+        for alone in (False, True):
+            if data is None and self.starts < 100 and not ctx_expired(self.ctx):
+                self._start(k, alone)
+                data = self._data(k, zi, most)
+        if data is None:
+            raise NotImplementedError
+        if len(data) == zi.file_size and zlib.crc32(data) != zi.CRC:
+            raise zipfile.BadZipFile('wrong checksum')
+        return data
+
+    def _data(self, k, zi, most):
+        ti = self._next(k)
+        if ti is None or ti.size != zi.file_size:
+            return None
+        try:
+            data = self.tar.extractfile(ti).read(most)
+        except (tarfile.TarError, OSError, EOFError):
+            return None
+        return data if len(data) >= min(most, zi.file_size) else None
+
+    def _stop(self):
+        if self.p is not None:
+            self.timer.cancel()
+            self.p.kill()
+            self.p.stdout.close()
+            self.p.wait(10)
+        self.p = self.tar = None
+
+    def close(self):
+        self._stop()
+        if self.copy is not None:
+            self.copy.close()
+        if self.dir:
+            shutil.rmtree(self.dir, ignore_errors=True)
+        self.copy = self.dir = None
+
+
+def zip_read(zf, zi, most, other):
+    """The first `most` bytes of a file in a zip."""
+    if zi.compress_type in OtherPacking.METHODS:
+        return other.read(zi, most)
+    with zf.open(zi) as fh:
+        return fh.read(most)
+
+
 def analyze_zip(r, src, name, ctx, depth):
+    others = []
+    try:
+        _analyze_zip(r, src, name, ctx, depth, others)
+    finally:
+        for other in others:
+            other.close()                                           # whatever happened in between, no copy stays
+
+
+def _analyze_zip(r, src, name, ctx, depth, copies):
     if zip_fake_end(src):
         add(r, 45, 'zip hides a second, fake "end of archive" marker so some scanners see it as empty', True)
     n, cd = zip_entry_count(src)
@@ -5932,22 +6063,26 @@ def analyze_zip(r, src, name, ctx, depth):
     # In an Office file a large part can also be the macros or an embedded document (its name need not say so).
     unopened, really = [], set()
     office = ext in OFFICE or '[content_types].xml' in names_low
+    other = OtherPacking(src, rest[:PEEK_MAX], ctx)
+    copies.append(other)
     for k, zi in enumerate(rest):
         if k >= PEEK_MAX or ctx_expired(ctx):
             incomplete(r, f'{len(rest) - k:,} large files inside were not looked at (limit)')
             break
         try:
-            with zf.open(zi) as fh:
-                head = fh.read(20)
-                if is_program_start(head) or zi.filename.lower().endswith('vbaproject.bin') \
-                        or office and head[:8] == b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1':
-                    really.add(zi.filename)
-                    todo.append(zi)
+            head = zip_read(zf, zi, 20, other)
+            if is_program_start(head) or zi.filename.lower().endswith('vbaproject.bin') \
+                    or office and head[:8] == b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1':
+                really.add(zi.filename)
+                todo.append(zi)
         except Exception as e:
             unopened.append((zi.filename, e.__class__.__name__))
+    other.close()
     todo.sort(key=lambda zi: (ext_of(zi.filename) not in DANGEROUS and zi.filename not in really,
                               ext_of(zi.filename) not in INTERESTING_EXT - SCRIPT_MORE))
     over = heavy = 0
+    other = OtherPacking(src, todo[:2000], ctx)
+    copies.append(other)
     for k, zi in enumerate(todo):
         if ctx_expired(ctx):
             incomplete(r, f'{len(todo) - k + over:,} of {len(todo):,} files inside were not opened (time/size limit)')
@@ -5962,8 +6097,7 @@ def analyze_zip(r, src, name, ctx, depth):
         heavy += large
         mname = zi.filename.rstrip('/')
         try:
-            with zf.open(zi) as fh:
-                data = fh.read(min(zi.file_size, 64 * MB) + 1)
+            data = zip_read(zf, zi, min(zi.file_size, 64 * MB) + 1, other)
         except Exception as e:
             if 'overlap' in str(e).lower():
                 bomb(r, 'entries overlap (detected while reading)')
@@ -5986,6 +6120,7 @@ def analyze_zip(r, src, name, ctx, depth):
             finalize(sub)
             subs.append(sub)
         members.append(worst_of(subs))
+    other.close()
     if over:
         incomplete(r, f'{over:,} of {len(todo):,} files inside were not opened (limit of 400)')
     if unopened:
