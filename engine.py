@@ -1213,13 +1213,18 @@ def add(r, pts, text, hard=False):
     rs.append(new)
 
 
-def incomplete(r, text):
+def incomplete(r, text, pts=8):
     """A limit stopped Ellis before it had checked everything inside. The result then never reads 'No threats found'
     and is never remembered as clean, so a file cannot hide behind the limits. Every gap is listed, but together they
-    add 8 points once: a large harmless archive easily has two or three, and that alone must not make it Medium."""
+    add 8 points once: a large harmless archive easily has two or three, and that alone must not make it Medium.
+    pts: LARGE when only the size of a program was too much, as with the 180 MB of every Electron app."""
     r['incomplete'] = True
-    add(r, 0 if r.get('gap_scored') else 8, text)
-    r['gap_scored'] = True
+    given = r.get('gap_scored') or 0
+    add(r, max(pts - given, 0), text)
+    r['gap_scored'] = max(pts, given)
+
+
+LARGE = 4
 
 
 def bomb(r, text):
@@ -1758,7 +1763,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.20'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.21'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2407,6 +2412,17 @@ def dotnet_precompiled(m, clr_rva, rva2off):
 
 
 FUTURE_BUILD = 'build date is in the future (faked or reproducible build)'
+
+
+def reproducible(m, where, secs):
+    """Does the program's list of debugging details have the mark (type 16) that linkers write when the same source always gives the
+    same file? The build date is then part of a checksum: half of all such programs were "built" in the future."""
+    rva, size = where
+    for _, vs, va, rs, rp, _ in secs:
+        if va <= rva < va + rs:
+            at = rp + rva - va
+            return any(bytes(m[i + 12:i + 16]) == b'\x10\0\0\0' for i in range(at, min(at + min(size, 28 * 40), len(m) - 27), 28))
+    return False
 _BEFORE_NUMBER = re.compile(r'[a-z_]{4,}(?=\d)')
 
 
@@ -2472,7 +2488,10 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
             dt = datetime.datetime.fromtimestamp(ts, datetime.timezone.utc)
             d['built'] = dt.strftime('%Y-%m-%d')
             if dt > datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=2) and not dotnet:
-                add(r, 4, FUTURE_BUILD)
+                if reproducible(m, dirs[6], secs):              # (the linker says itself that it put a checksum there)
+                    d['built'] = 'not said (a reproducible build)'
+                else:
+                    add(r, 4, FUTURE_BUILD)
         except (OverflowError, OSError, ValueError):
             pass
     if driver and packed_in:                    # every hardware maker's download has one: that is where drivers come from
@@ -2528,7 +2547,7 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
     elif end_img and not truncated:
         cert_off, cert_sz = dirs[4]
         overlay = size - end_img
-        if cert_sz and cert_off >= end_img and cert_off + cert_sz > size + 8:
+        if cert_sz and cert_off > max(size, end_img) + 8:           # (up to there only the signature is gone, as when somebody took it off)
             missing = cert_off + cert_sz - size
             d['missing at the end'] = human(missing)
             add(r, 0, f'is cut off: the last {human(missing)} are missing, its signature with them - download it again from its maker')
@@ -2618,7 +2637,8 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
     toolkit = is_dll and exports >= 200 and own_window
     # A program with a text window of its own (a terminal, an editor) follows the keyboard and uses the clipboard
     # and its own drawing surface for that window. What marks it out is support for typing in languages that need
-    # an input method, which is work no key recorder does. Those two reasons count half there.
+    # an input method, which is work no key recorder does. Those two reasons count a third there (with half, every unsigned
+    # game or editor from the internet was Medium).
     text_window = not is_dll and own_window and len(INPUT_METHOD & anyform) >= 3
     # A debugging tool starts another program, steps through it and changes its memory. It works through Windows's
     # debugging calls and has none of the calls that start code inside a program that is already running.
@@ -2634,7 +2654,7 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
             if toolkit and text in TOOLKIT_NORMAL:
                 pts, text = pts // 2, text + ' (normal for a window toolkit library, so it counts less)'
             elif text_window and text in TOOLKIT_NORMAL:
-                pts, text = pts // 2, text + ' (normal for a program with a text window of its own, so it counts less)'
+                pts, text = pts // 3, text + ' (normal for a program with a text window of its own, so it counts less)'
             elif debugger and text.startswith('can write code into other running programs'):
                 pts, text = pts // 2, text + ' (normal for a debugging tool, so it counts less)'
             elif (bundle or host or clr) and text in RUNTIME_NORMAL:
@@ -4317,9 +4337,9 @@ def analyze_script(r, data, name, ctx=None):
 _CMD_RUNS = r'cmd(\.exe)?\b(?:(?:(?!cmd\b)[^|&;]){0,300}?(?<![\w:]))?\s*/[ckr](?![\w\\/.-])'
 
 
-def lnk_parts(b):
+def lnk_parts(b, folder=False):
     """(target, arguments) of a shortcut as Windows reads them, or None when it is not built like one. The target is '' when
-    the shortcut names it in a way that is not a plain path."""
+    the shortcut names it in a way that is not a plain path. folder: with the folder it starts in as a third."""
     def text(o, wide):
         n = struct.unpack_from('<H', b, o)[0]
         end = o + 2 + n * (2 if wide else 1)
@@ -4341,11 +4361,13 @@ def lnk_parts(b):
                 wide = re.match(rb'(?:[^\0]\0|[^\0][^\0]|\0[^\0])*', b[at:o + size])
                 target = wide.group().decode('utf-16-le', 'replace') or target
             o += size
+        works_in = ''
         for bit in (4, 8, 16, 32):                                  # description, relative path, working folder, arguments
             if flags & bit:
                 s, o = text(o, flags & 128)
                 args = s if bit == 32 else args
-        return target, args
+                works_in = s if bit == 16 else works_in
+        return (target, args, works_in) if folder else (target, args)
     except (struct.error, ValueError):
         return None
 
@@ -4355,6 +4377,7 @@ def lnk_parts(b):
 _ONE_BATCH = re.compile(r'\s*(?:/[dqsaufev](?::\w+)?\s+){0,4}/[ckr]\s+"?[a-z]:\\[^"|&;<>^%!]{1,250}\.(?:bat|cmd)"?\s*', re.I)
 _ONE_MODULE = re.compile(r'\s*(?:-noe\w*\s+)?-c(?:ommand)?\s+"?&\s*\{\s*import-module\s+"{1,3}([a-z]:\\[^"|&;<>`$]{1,250}\.dll)"{1,3}\s*;'
                          r'\s*enter-vsdevshell\s[\w -]{1,80}\}\s*"?\s*', re.I)
+_ONE_BESIDE = re.compile(r'\s*-noexit\s+-command\s+"&\s*\{\s*import-module\s+appx\s*;\s*import-module\s+\.\\appxdebug\.dll\s*;\s*show-appxdebug\s*\}"\s*', re.I)
 _REMOVES = re.compile(r'\s*/[xi]\s*\{[0-9a-f-]{36}\}\s*', re.I)
 
 
@@ -4399,8 +4422,10 @@ def analyze_lnk(r, data, ctx=None):
         plain = re.search(r'(powershell|pwsh)(\.exe)?\b[^|&;]{0,200}\s-file\s+"?[a-z]:\\[^|&;"]{1,260}\.ps1\b', t) \
             or re.search(r'(wscript|cscript)(\.exe)?"?\s+(//\w+\s+){0,3}"?[a-z]:\\[^|&;"]{1,260}\.(vbs|js|wsf)\b', t)
         module = _ONE_MODULE.fullmatch(args or '')
+        beside = _ONE_BESIDE.fullmatch(args or '') and lnk_parts(b, True)[2] or ''       # (the folder that the module is taken from)
         alone = target.lower().endswith('\\cmd.exe') and _ONE_BATCH.fullmatch(args or '') or \
-            target.lower().endswith('\\powershell.exe') and module and not user_writable(module[1])
+            target.lower().endswith('\\powershell.exe') and (module and not user_writable(module[1]) or
+                                                           re.match(r'[a-z]:\\program files( \(x86\))?\\', beside, re.I) and '..' not in beside and not user_writable(beside))
         tricks = re.search(r'\s-e(nc|ncodedcommand)?\s|\s-c(ommand)?\s|-w(indowstyle)?\s+h|\biex\b|invoke-|https?:|'
                            r'frombase64|downloadstring|mshta|rundll32|regsvr32|certutil|bitsadmin|curl|msiexec|forfiles|'
                            r'conhost|' + _CMD_RUNS + r'|[|&;]', flat)
@@ -5346,8 +5371,9 @@ def check_jar_classes(r, zf, infos, ctx):
                 incomplete(r, f'classes in this Java archive could not be read ({e.__class__.__name__})')
     # (an archive of translations reads and starts nothing, whatever words its texts have)
     code = any(zi.filename.lower().rstrip('/').endswith(('.class', '.jar')) for zi in infos)
+    java = java_itself(infos)
     for pts, text, needles, need, hard in JAR_RULES:
-        if not code and text.startswith(('mod reads', 'mod downloads', 'mod runs')):
+        if (not code or java and not hard) and text.startswith(('mod reads', 'mod downloads', 'mod runs')):
             continue
         hits = [x.decode() for x in needles if x in b]
         if len(hits) >= need:
@@ -5368,9 +5394,19 @@ def check_jar_classes(r, zf, infos, ctx):
     # nested jars (jar-in-jar is normal for Forge/Fabric, but executables are not)
     for zi in infos:
         # (a .dll is how Java libraries bring along their Windows part; it is rated by itself, like any file in an archive)
-        if ext_of(zi.filename) in (EXEC - {'dll'}) | {'ps1', 'bat', 'cmd', 'vbs'} and not starts_only_java(zf, zi):
+        # (without any code of Java's in it, nothing in the archive can start it: then it is only a store of files, like a zip)
+        if code and ext_of(zi.filename) in (EXEC - {'dll'}) | {'ps1', 'bat', 'cmd', 'vbs'} and not starts_only_java(zf, zi):
             add(r, 25, f'Java/Minecraft archive carries a Windows program/script ({zi.filename})')
             break
+
+
+_JAVA_OWN = 'java/', 'javax/', 'jdk/', 'sun/', 'com/sun/', 'com/oracle/', 'org/omg/', 'org/w3c/', 'org/xml/', 'org/ietf/', 'org/jcp/', 'meta-inf/'
+
+
+def java_itself(infos):
+    """Is this the library that Java 8 and older consist of (rt.jar)? It has everything a program can ask Java for. Only when nothing
+    else is in it."""
+    return len(infos) > 10000 and any(zi.filename == 'java/lang/Object.class' for zi in infos) and all(zi.filename.lower().startswith(_JAVA_OWN) for zi in infos)
 
 
 _ONLY_JAVA = re.compile(r'(?:@?echo off|@?(?:rem|::)(?![^\n]*[&|<>^])[^\n]*|pause|cd /d "?%~dp0"?|"?javaw?(?:\.exe)?"?(?: (?:@?[\w./+-]+(?:[=:][\w./+-]+)?|%\*|"%\*"))+)?', re.I)
@@ -5833,7 +5869,7 @@ def analyze_zip(r, src, name, ctx, depth):
         elif zi.file_size > 100 * MB and ratio > 1000:
             bomb(r, f'"{mname[:60]}" expands {ratio:,.0f}x to {human(zi.file_size)}')
             continue
-        if mext in DANGEROUS and not (ext == mext == 'jar'):         # (mods bring the libraries they need as .jar files)
+        if mext in DANGEROUS and not (ext == 'jar' and mext in ('jar', 'js')):      # (the libraries that mods need, and scripts of web pages)
             dangerous_names.append(mname)
         if ext == 'jar' and mext == 'class':
             continue
@@ -5993,7 +6029,7 @@ def merge_members(r, members, app=False):
             add(r, 0, text)             # ordinary installers Ellis can't open: said, but no points (see finalize)
             _incomplete(r, text)
         else:
-            incomplete(r, text)
+            incomplete(r, text, max(8 if m.get('error') else m.get('gap_scored') or 8 for m in gaps if not m.get('packed_unread') or m.get('gap_scored') or m.get('error')))
 
 
 XZ_MEMLIMIT = 256 * MB          # an .xz file can ask for gigabytes of dictionary; refuse more than this
@@ -7149,6 +7185,10 @@ def installer_payloads(r, data, kind, ctx, depth, truncated):
                 subs += more
             left = sum(b - a for a, b in _gaps(ranges, end, len(data))
                        if b - a > 4096 and entropy(sample(data, a, b - a)) > 7.6)
+            if ranges and not left and not r.get('packed_unread'):
+                # what lies behind the program is what it installs: opened, and rated by itself
+                r['reasons'] = [(0, x[1] + ', which was opened', x[2]) if x[1].startswith('carries ') and x[1].endswith('after the program (normal for installers)') else x
+                                for x in r['reasons']]
             if left > 1 * MB:                               # finalize() says so, unless a signature vouches for the file
                 r.setdefault('packed_unread', []).append(
                     f'{human(left)} of packed data in this program could not be opened, so it was not checked')
@@ -8895,7 +8935,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     if cap and (size > cap or (truncated and kind != 'pe')):
         incomplete(r, f'only the first {human(cap)} of this file was read')
     elif kind == 'pe' and truncated:            # inside an archive: no look at the end of it, where a payload would be
-        incomplete(r, f'only the first {human(len(data))} of this program was read')
+        incomplete(r, f'only the first {human(len(data))} of this program was read', LARGE)
     # YARA named-rule detections (optional layer; hard points, so a valid signature
     # cannot hide them). No-op when yara-python is not installed.
     try:

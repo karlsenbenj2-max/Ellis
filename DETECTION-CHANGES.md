@@ -4,6 +4,18 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.21
+
+Every program, setup, script and shortcut of an ordinary PC was rated (9,554 files, 43 warnings). Quiet now:
+
+- **Unsigned Electron installers.** Compressed data behind a setup is no sign once Ellis has opened and rated all of it, and a program that was only too large to be read to its end inside an archive (180 MB in every Electron app) counts 4 points as a gap, not 8. What cannot be opened at all still counts 8.
+- **Unsigned games and editors from the internet:** following the keyboard and copying the screen count a third, not half, in a program that supports typing with an input method and draws its own window.
+- **A build date in the future** is no sign when the linker itself marks the file as a reproducible build: the "date" is a checksum then.
+- **Java's own library** (`rt.jar`, Java 8 and older) no longer counts as a mod that loads code and runs commands. Only when nothing else is in it.
+- **Java archives without any code** are only a store of files, so a program in them is rated as in a zip. Scripts of web pages in a Java archive are not counted as programs.
+- Visual Studio's shortcut "Debuggable Package Manager", word for word, and only when it starts in a folder under Program Files.
+- "Is cut off" is no longer said when only the signature is missing.
+
 ## 2026-12-28.20
 
 A second look at 18,182 more files of an ordinary PC (eight warnings):

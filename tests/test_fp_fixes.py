@@ -169,10 +169,11 @@ TERMINAL = ['RegisterClassW', 'CreateWindowExW', 'SetWindowsHookExW', 'GetKeyboa
 class TextWindowProgram(unittest.TestCase):
     """mintty.exe (the terminal in Git for Windows) was rated Medium 23 for keystrokes and screenshots (2026-12-12)."""
 
-    def test_a_program_with_its_own_text_window_counts_half(self):
+    def test_a_program_with_its_own_text_window_counts_a_third(self):
+        """(Half until 2026-12-28: then an unsigned game from the internet still came to 20 points, which is Medium.)"""
         r = scan('term.exe', pe(TERMINAL, dll=False))
-        self.assertEqual(points(r, 'can record keystrokes'), [5])
-        self.assertEqual(points(r, 'can take screenshots'), [4])
+        self.assertEqual(points(r, 'can record keystrokes'), [3])
+        self.assertEqual(points(r, 'can take screenshots'), [2])
 
     def test_without_input_method_support_it_counts_in_full(self):
         r = scan('keys.exe', pe([f for f in TERMINAL if not f.startswith('Imm')], dll=False))

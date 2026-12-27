@@ -17,6 +17,7 @@ import engine as E
 
 BLOCK, SMUGGLED, DOUBLE, CARRIES = 'large hidden base64 block', 'HTML smuggling', 'double extension', 'carries a Windows program'
 P = lambda x: x.replace('~~', '')  # noqa: E731
+CLASS = b'\xca\xfe\xba\xbe' + bytes(40)
 b64 = lambda b: base64.b64encode(b).decode()  # noqa: E731
 
 
@@ -134,16 +135,16 @@ class InArchives(unittest.TestCase):
     def test_the_batch_file_of_forge(self):
         bat = ('@echo off\r\nREM Forge requires a configured set of both JVM and program arguments.\r\nREM Add {such as nogui} before the %* or\r\nREM  pass them to this script directly\r\n'
                'java @user_jvm_args.txt @libraries/net/minecraftforge/forge/1.20.1-47.4.0/win_args.txt %*\r\npause\r\n')
-        r = rate('forge-installer.jar', archive(**{'data/run.bat': bat}))
+        r = rate('forge-installer.jar', archive(**{'data/run.bat': bat, 'a/Main.class': CLASS}))
         self.assertEqual((r['level'], says(r, CARRIES)), ('low', False), r['reasons'])
         for how, x in {'a second command': bat.replace(' %*', ' %* & calc.exe'), 'one more line': bat + 'start calc.exe\r\n', 'behind a remark': bat.replace('directly', 'directly & calc.exe'),
                        'a share': bat.replace('@libraries', '-jar //files.example.com/a.jar @libraries'), 'an address': bat.replace('@libraries', '-Dx=http://files.example.com/a @libraries'),
                        'into a file': bat.replace(' %*', ' %* > a.bat'), 'another program': bat.replace('java @user', 'jav @user'), 'not plain letters': bat + '\u00e4\r\n', 'very long': bat + 'REM a\r\n' * 3000}.items():
             with self.subTest(how):
-                self.assertTrue(says(rate('forge-installer.jar', archive(**{'data/run.bat': x})), CARRIES))
+                self.assertTrue(says(rate('forge-installer.jar', archive(**{'data/run.bat': x, 'a/Main.class': CLASS})), CARRIES))
         for other in ('run.vbs', 'run.ps1', 'run.exe'):
             with self.subTest(other):
-                self.assertTrue(says(rate('a.jar', archive(**{'data/run.bat': bat, other: 'x'})), CARRIES))
+                self.assertTrue(says(rate('a.jar', archive(**{'data/run.bat': bat, other: 'x', 'a/Main.class': CLASS})), CARRIES))
 
     def test_translations(self):
         text = P('{"a": "Your Lunar~~Client and .fea~~ther accounts, local sto~~rage and login da~~ta"}')
