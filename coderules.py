@@ -26,9 +26,11 @@ def _c(x): return x.replace('~~', '')
 def N(*p, first=0): return E.Near(*[_c(x) if isinstance(x, str) else x for x in p], first=first)      # first: the rarest (speed only)
 def R(x): return _c(x)
 def both(a, b): return E._both(_c(a), _c(b))
-def near(gap, *p):
-    """These in any order, each at most `gap` letters behind the last one. (The rarest is named first.)"""
-    return tuple(N(*sum(((x, (gap, 'any')) for x in q), ())[:-1], first=q.index(p[0])) for q in itertools.permutations(p))
+def near(gap, *p, order=()):
+    """These in any order, each at most `gap` letters behind the last one. (The rarest is named first; `order`: two of them,
+    by number, of which the one has to stand before the other.)"""
+    return tuple(N(*sum(((x, (gap, 'any')) for x in q), ())[:-1], first=q.index(p[0])) for q in itertools.permutations(p)
+                 if not order or q.index(p[order[0]]) < q.index(p[order[1]]))
 
 
 class Every(E.Near):
@@ -629,6 +631,7 @@ NET_SEND = r'\bwebclient\.upload~~\w{4,12}\(|\bsmtpclient\.se~~nd\(|\bhttpclient
 NET_MEMORY = r'\bvirtual~~(?:alloc|protect)(?:ex)?\((?![^\n]{0,400}"[24]"(?:, "[^"\n]{0,40}")?\)\n)'     # (2 and 4: memory for data only)
 NET_LOADS = r'\b(?:assembly|appdomain)\.load_by~~tes\('
 NET_INTO = r'\b(?:write~~processmemory|(?:nt|zw)write~~virtualmemory)\b'
+NET_FETCH = r'\bwebclient\.download~~data\w{0,12}\(|\bhttpclient\.getbytearray~~async\('
 WATCHERS = r'"(?:task~~mgr|process~~hacker|proc~~exp(?:64)?|proc~~mon(?:64)?|wire~~shark|sys~~informer|system~~informer|dn~~spy|x64~~dbg|olly~~dbg|fiddler|reg~~edit|tcp~~view|auto~~runs)(?:\.exe)?"'
 NET_RULES = [
     (45, 'puts machine code into memory and starts it', (
@@ -637,11 +640,27 @@ NET_RULES = [
         Every(NET_MEMORY, r'getdelegateforfunction~~pointer\(', r'\bmarshal\.co~~py\(', CS_FETCH + r'|frombase64~~string\('),
         Every(r'\b(?:nt|zw)(?:allocatevirtual~~memory|mapviewof~~section|createsec~~tion|protectvirtual~~memory)\b',
               r'\b(?:(?:nt|zw)(?:createthr~~eadex|queueapc~~thread|writevirtual~~memory)|rtlcreateuser~~thread)\b'))),
+    # (functions of Windows that are looked up by their names while the program runs)
+    (45, 'puts machine code into memory and starts it', Every(
+        r'\bgetproc~~address\([^\n]{0,200}"virtual~~(?:alloc|protect)(?:ex)?"\)', r'\bgetproc~~address\([^\n]{0,200}"(?:create~~thread|queueuser~~apc)"\)',
+        r'getdelegateforfunction~~pointer\(', r'\bmarshal\.co~~py\(', NET_FETCH + r'|frombase64~~string\(')),
+    (45, 'encrypts your files and asks for money', Every(
+        r'\bsymmetricalgorithm\.create~~encryptor\(|\baes\.create\(|\b(?:rijndaelmanaged|aescryptoserviceprovider|aesmanaged)\(', r'\bdirectory\.(?:get|enumerate)files\(',
+        r'\bfiles?\s(?:have\sbeen|are|were)\s(?:\w+\s){0,2}encr~~ypted', r'bit~~coin|mon~~ero|\bbtc\b|\.oni~~on\b|\bran~~som\b', r'\bfile\.(?:delete|writeallbytes|move)\(|\ncopy "')),
+    (25, 'looks for the antivirus and is steered from outside', Every(
+        r'security~~center2\b', r'\bantivirus~~product\b', r'\btcpclient(?:\.conn~~ect)?\(|\bsocket\.conn~~ect\(|' + WEBHOOK,
+        r'\bgraphics\.copyfrom~~screen\(|\bcapcreatecapture~~window\w?\(|\bgetasynckey~~state\(|\bsetwindows~~hookex\w?\(|\bgetforeground~~window\(|\bmcisend~~string\w?\(|\blogin~~ data\b')),
+    (25, 'writes a program that is hidden in its texts to the disk', Every(
+        r'\n"tv(?:qq|pq|oa|ro)[a-z0-9+/]{16}', r'\bfile\.writeall~~bytes\("[^"\n]{0,1000}\.(?:exe|dll|scr)"\)', r'\bprocess\.sta~~rt\(')),
+    # (an installer may do the same with a copy in the folder for temporary files)
+    (25, 'copies itself elsewhere and removes the first copy', Every(
+        r'\ncopy "%~f0" "%(?:appdata|localappdata|programdata|public|userprofile)%\\[^"\n]{0,300}\.(?:exe|scr|com)"', r'\bdel\b[^\n]{0,60}%~f0')),
     (45, 'starts a program and puts other code in the place of it', Every(
         r'\b(?:(?:nt|zw)unmapview~~ofsection|(?:wow64)?setthread~~context)\b', NET_INTO, r'\bcreate~~process(?:as~~user|withtoken)?\w?\b')),
+    # (loaded first, then asked for where it starts: large libraries have the same calls in places that belong to different things)
     (45, 'loads a hidden program into memory', near(
-        1500, NET_LOADS, r'\bassembly\.get_entry~~point\(', r'\bmethodbase\.inv~~oke\(', r'\bwebclient\.download~~data\w{0,12}\(|\bhttpclient\.getbytearray~~async\(|frombase64~~string\(')),
-    (25, 'loads a program into memory and starts it', near(1500, NET_LOADS, r'\bassembly\.get_entry~~point\(', r'\bmethodbase\.inv~~oke\(')),
+        1500, NET_LOADS, r'\bassembly\.get_entry~~point\(', r'\bmethodbase\.inv~~oke\(', r'\bwebclient\.download~~data\w{0,12}\(|\bhttpclient\.getbytearray~~async\(|frombase64~~string\(', order=(0, 1))),
+    (25, 'loads a program into memory and starts it', near(1500, NET_LOADS, r'\bassembly\.get_entry~~point\(', r'\bmethodbase\.inv~~oke\(', order=(0, 1))),
     (45, 'takes commands over the network (remote shell)', Every(
         r'\btcpclient(?:\.conn~~ect)?\(|\bsocket\.conn~~ect\(', r'set_redirectstandard~~input\("1"\)', r'\bprocess\.sta~~rt\("[^"\n]{0,60}\b(?:c~~md|power~~shell)(?:\.exe)?"')),
     (45, 'reads the passwords saved in your browser', Every(
@@ -661,7 +680,7 @@ NET_RULES = [
 
 def net_signs(p):
     """[(points, reason)] for a .NET program that netcode.py has read."""
-    text = '\n'.join(list(p.shown) + ['"' + x + '"' for x in p.said()]).lower()
+    text = '\n'.join([''] + list(p.commands) + list(p.shown) + ['"' + x + '"' for x in p.said()]).lower()
     out = {}
     for pts, why in table_signs(text, NET_RULES):
         out[why] = max(pts, out.get(why, 0))

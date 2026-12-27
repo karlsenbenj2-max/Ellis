@@ -4,6 +4,18 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.2
+
+**JavaScript and Lua without a command.** What a script changes through the packages for the registry (`winreg`, `regedit`, `native-reg`, `registry-js`) is written as the `reg add` that would do the same and rated like it. So are copies a script makes of itself on other drives. In Python, JavaScript and Lua the same goes for `WScript.Shell` (`RegWrite`, shortcuts) and for lines added to the `hosts` file.
+
+**More about .NET programs:**
+
+- 45 points: machine code started through functions that are looked up by name; files encrypted together with a text that asks for money; security sites blocked in the `hosts` file; the service of an antivirus stopped.
+- 25 points: a shortcut in the start-up folder to a program in an open folder; a program that copies itself elsewhere and removes the first copy; a program hidden in the texts of another one and written to the disk; looking for the antivirus, together with a connection to the outside and with spying on the screen, the keys or the browser.
+- "Loads a program into memory and starts it" asks for the right order now. The `System.dll` of Mono, which comes with Unity, has all three calls in places that have nothing to do with each other.
+
+On a real PC the new lines met nothing in 52,909 Python and 55,136 JavaScript and Lua files, nor did the new rules in 17,409 .NET files, except for one library that only lists the functions of Windows and is left out for that reason.
+
 ## 2026-12-28.1
 
 **More ways to start with Windows.** "Makes a hidden script, or a program in a folder that any program can write to, start with Windows" (25 points) now also covers the screen saver, the sign-in script of a user, a command that every command window runs, Active Setup, print monitors, the program Windows starts when another one ends, helpers of `netsh`, a library loaded into every .NET program, the profile of PowerShell, and a start-up folder that is moved elsewhere. As before, a program in its own folder under `Program Files` is no reason.

@@ -217,11 +217,17 @@ SHOWN = {
     'assembly.load_bytes', 'appdomain.load_bytes', 'assembly.get_entrypoint', 'convert.frombase64string', 'methodbase.invoke', 'protecteddata.unprotect', 'clipboard.settext', 'clipboard.gettext', 'clipboard.setdataobject',
     'graphics.copyfromscreen', 'tcpclient..ctor', 'tcpclient.connect', 'socket.connect', 'marshal.getdelegateforfunctionpointer', 'marshal.copy', 'delegate.dynamicinvoke',
     'processstartinfo.set_redirectstandardinput', 'process.kill', 'process.getprocessesbyname', 'file.setattributes', 'dnsclient.send', 'eventlog.clear', 'driveinfo.get_drivetype',
-    'managementobjectsearcher..ctor', 'managementclass..ctor', 'csharpcodeprovider..ctor', 'codedomprovider.compileassemblyfromsource', 'rijndaelmanaged..ctor', 'processmodule.set_modulename'}
+    'managementobjectsearcher..ctor', 'managementclass..ctor', 'csharpcodeprovider..ctor', 'codedomprovider.compileassemblyfromsource', 'rijndaelmanaged..ctor', 'processmodule.set_modulename',
+    'symmetricalgorithm.createencryptor', 'aes.create', 'aescryptoserviceprovider..ctor', 'aesmanaged..ctor', 'directory.getfiles', 'directory.enumeratefiles', 'file.delete'}
 SINKS = SHOWN | {
     'process.start', 'processstartinfo..ctor', 'processstartinfo.set_filename', 'processstartinfo.set_arguments', 'registrykey.setvalue', 'registry.setvalue', 'registrykey.deletevalue',
-    'registrykey.deletesubkey', 'registrykey.deletesubkeytree', 'file.copy', 'file.move', 'fileinfo.copyto', 'filesystemproxy.copyfile', 'file.writeallbytes', 'file.writealltext', 'interaction.shell'}
-_SINK_NAMES = {x.split('.', 1)[1].replace('_bytes', '') for x in SINKS}
+    'registrykey.deletesubkey', 'registrykey.deletesubkeytree', 'file.copy', 'file.move', 'fileinfo.copyto', 'filesystemproxy.copyfile', 'file.writeallbytes', 'file.writealltext', 'interaction.shell',
+    'file.appendalltext', 'servicecontroller.stop'}
+# Shortcuts are made through a part of Windows that scripts use as well. Its calls carry their names as texts, or belong to a type of its own
+LATE = {'newlatebinding.lateget', 'newlatebinding.latecall', 'newlatebinding.lateset', 'type.invokemember'}
+LINKS = {x + '.createshortcut' for x in ('iwshshell', 'iwshshell2', 'iwshshell3', 'wshshell', 'wshshellclass', 'iwshshell_class')} | {
+    'iwshshortcut.set_targetpath', 'iwshshortcut.set_arguments'}
+_SINK_NAMES = {x.split('.', 1)[1].replace('_bytes', '') for x in SINKS | LATE | LINKS}
 
 
 class Key(str):
@@ -232,6 +238,16 @@ class Start:
     """What a program is started with (ProcessStartInfo, or the Process it belongs to)."""
     def __init__(self, file='', args=''):
         self.file, self.args, self.told = file, args, False
+
+
+class Service(str):
+    """A service of Windows, by its name."""
+
+
+class Link:
+    """A shortcut that is being made."""
+    def __init__(self, place):
+        self.place, self.file, self.args = place, '', ''
 
 
 class Row:
@@ -499,11 +515,21 @@ class Program:
                     self.line((_say(first) + ' ' + (_say(args[1]) if len(args) > 1 else '')).strip())
                 self.show('process.start', [first.file if isinstance(first, Start) else first])
                 return first if isinstance(first, Start) else Start()
+        elif kind == 'servicecontroller':
+            if new:
+                return Service(_say(first) if args else UNKNOWN)
+            if what == 'stop' and isinstance(first, Service):
+                self.line(f'net stop "{first}"')
+        elif name in LATE or name in LINKS:
+            return self.late(what, args)
         elif kind == 'interaction' and what == 'shell' and args:
             self.line(_say(first))
         elif kind == 'file' and what in ('copy', 'move') and len(args) > 1 or kind == 'fileinfo' and what == 'copyto' and a or what == 'copyfile' and len(args) > 2:
             x, y = args[-2:] if kind == 'filesystemproxy' else args[:2]
             self.line(f'copy "{_say(x)}" "{_say(y)}"')
+        elif kind == 'file' and what in ('appendalltext', 'writealltext') and len(args) > 1 and 'drivers\\etc\\' in _say(first).lower():
+            for x in _say(args[1]).split('\n')[:20]:
+                self.line(f'echo {x.strip()} >> {_say(first)}')
         elif kind == 'file' and what in ('writeallbytes', 'writealltext') and args:
             self.show('file.' + what, args[:1] if what == 'writeallbytes' else args[:2])
             self.written(first)
@@ -518,6 +544,21 @@ class Program:
         if name in SHOWN:
             self.show(name.replace('..ctor', ''), args if new or len(args) < 2 or what in ('load_bytes', 'getprocessesbyname', 'create', 'unprotect', 'copy', 'settext', 'gettext', 'setattributes') else a)
         return Start() if new and kind == 'process' else UNKNOWN
+
+    def late(self, what, args):
+        """Calls of an object that is only known by its name (WScript.Shell), as far as they make a shortcut."""
+        flat = [y for x in args for y in (x.has if isinstance(x, Row) else [x])]
+        names = [_say(x).lower() for x in flat]
+        if what == 'createshortcut' or 'createshortcut' in names:
+            rest = flat[names.index('createshortcut') + 1:] if 'createshortcut' in names else flat[1:]
+            return Link(next((str(x) for x in rest if isinstance(x, str) and x != UNKNOWN), UNKNOWN))
+        link = next((x for x in args if isinstance(x, Link)), None)
+        for which, field in (('targetpath', 'file'), ('arguments', 'args')):
+            if link and (what == 'set_' + which or which in names):
+                rest = flat[names.index(which) + 1:] if which in names else flat[1:]
+                setattr(link, field, next((str(x) for x in rest if isinstance(x, str) and x != UNKNOWN), UNKNOWN))
+                self.line(f'$s = $w.CreateShortcut("{link.place}"); $s.Arguments = "{link.args}"; $s.TargetPath = "{link.file}"')
+        return UNKNOWN
 
     def written(self, place):
         """A file that is written: worth a line only in the folder whose programs Windows starts."""
@@ -665,7 +706,8 @@ class Program:
     def read(self):
         """Goes through the methods that call something worth knowing, and those that call these."""
         self.quiet = False
-        want = {0x0A000000 | i for i, (parent, name, _) in enumerate(self.members, 1) if parent & 7 < 2 and self._wanted(name) and self.ref(0x0A000000 | i) in SINKS}
+        wanted = SINKS | LINKS | (LATE if self.m.find('CreateShortcut'.encode('utf-16-le')) >= 0 else set())
+        want = {0x0A000000 | i for i, (parent, name, _) in enumerate(self.members, 1) if parent & 7 < 2 and self._wanted(name) and self.ref(0x0A000000 | i) in wanted}
         if not want and not self.native:
             return self
         self.at = self.places()
