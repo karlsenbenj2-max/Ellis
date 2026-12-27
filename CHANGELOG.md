@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.8.5
 
 - **The Ellis window no longer stays blank after Windows' display program crashed.** When `dwm.exe`, the part of Windows that draws the screen, crashes and starts again, a fault in Microsoft's window toolkit can leave a program's window blank until it is closed. Ellis now notices this, closes and opens again by itself, and tells you why. Protection pauses for the few seconds that takes.
 
