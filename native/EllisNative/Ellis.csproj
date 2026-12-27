@@ -35,7 +35,8 @@
   </PropertyGroup>
   <!-- made by build-engine.ps1; only native\tests\unit builds without them -->
   <ItemGroup Condition="'$(Configuration)' != 'UnitTest'">
-    <EmbeddedResource Include="Resources\engine.zip" LogicalName="engine.zip" />
+    <ProjectReference Include="..\EllisPack\EllisPack.csproj" />
+    <EmbeddedResource Include="Resources\engine-info.json" LogicalName="engine-info.json" />
     <EmbeddedResource Include="Resources\setup-rules.json" LogicalName="setup-rules.json" />
   </ItemGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'UnitTest'">

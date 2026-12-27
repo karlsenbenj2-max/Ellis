@@ -101,7 +101,7 @@ class OwnFilesInAScan(unittest.TestCase):
 
     def test_the_window_makes_the_list_and_the_engine_takes_it(self):
         cs = read('native', 'EllisNative', 'Engine', 'EngineClient.cs')
-        self.assertIn('psi.Environment["ELLIS_OWN_TEXT"] = OwnText(z);', cs)
+        self.assertIn('psi.Environment["ELLIS_OWN_TEXT"] = EngineInfo.Load().OwnText;', cs)
         self.assertIn('psi.Environment.Remove("ELLIS_OWN_TEXT");', cs)              # never one from outside
         self.assertIn("A.E.set_own_text(os.environ.pop('ELLIS_OWN_TEXT', ''))", read('native', 'engine', 'engine_host.py'))
 

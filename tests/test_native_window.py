@@ -2,12 +2,16 @@
 # Copyright (C) 2026 Riza Karlsen
 """The native window's own code, tested with a stand-in engine (native/tests/unit). Needs the .NET 10 SDK; without it
 (Linux, macOS, or a PC that only has Python) these are skipped. GitHub's Windows build machine has it."""
+import hashlib
+import importlib.util
+import json
 import os
 import shutil
 import subprocess
 import sys
 import time
 import unittest
+import zipfile
 
 from tests import _env
 
@@ -72,7 +76,38 @@ class NativeSource(unittest.TestCase):
         with open(os.path.join(NATIVE, 'Ellis.csproj'), encoding='utf-8') as f:
             proj = f.read()
         self.assertIn('''<ItemGroup Condition="'$(Configuration)' != 'UnitTest'">
-    <EmbeddedResource Include="Resources\\engine.zip"''', proj)
+    <ProjectReference Include="..\\EllisPack\\EllisPack.csproj" />
+    <EmbeddedResource Include="Resources\\engine-info.json"''', proj)
+
+    def test_the_packed_engine_is_not_in_the_window_s_own_library(self):
+        """.NET keeps a loaded library in memory as a whole: 30 MB for something that is needed once after an update."""
+        with open(os.path.join(NATIVE, 'Ellis.csproj'), encoding='utf-8') as f:
+            self.assertNotIn('engine.zip', f.read())
+        with open(os.path.join(NATIVE, '..', 'EllisPack', 'EllisPack.csproj'), encoding='utf-8') as f:
+            self.assertIn('LogicalName="engine.zip"', f.read())
+        with open(os.path.join(NATIVE, 'Engine', 'EngineClient.cs'), encoding='utf-8') as f:
+            src = f.read()
+        self.assertLess(src.index('Whole(info, dir)) return dir;'), src.index('using var s = open();'))
+
+    def test_what_is_in_the_packed_engine(self):
+        spec = importlib.util.spec_from_file_location('pack_info', os.path.join(_env.ROOT, 'native', 'engine', 'pack_info.py'))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        path = os.path.join(_env.work_dir('packinfo'), 'e.zip')
+        with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
+            z.writestr('app/', '')
+            for n, t in (('ellis-engine.exe', b'12345'), ('app/engine.py', b'x = 1'), ('app/yara_rules/a.yar', b'rule'), ('app/m.json', b'{}'), ('Lib/os.py', b'')):
+                z.writestr(n, t)
+        with open(path, 'rb') as f:
+            whole = hashlib.sha256(f.read()).hexdigest()
+        self.assertEqual(m.info(path), {
+            'sha256': whole,
+            'files': {'ellis-engine.exe': 5, 'app/engine.py': 5, 'app/yara_rules/a.yar': 4, 'app/m.json': 2, 'Lib/os.py': 0},
+            'own': {'engine.py': hashlib.sha256(b'x = 1').hexdigest(), 'yara_rules/a.yar': hashlib.sha256(b'rule').hexdigest()}})
+        made = [os.path.join(NATIVE, 'Resources', n) for n in ('engine.zip', 'engine-info.json')]
+        if all(map(os.path.exists, made)):              # on a PC that has built the engine: the two belong together
+            with open(made[1], encoding='utf-8') as f:
+                self.assertEqual(json.load(f), m.info(made[0]))
 
     def test_windows_dlls_are_only_loaded_from_system32(self):
         with open(os.path.join(NATIVE, 'GlobalUsings.cs'), encoding='utf-8') as f:

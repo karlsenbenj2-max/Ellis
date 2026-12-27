@@ -10,9 +10,10 @@ and the window talks to it over a pipe.
 | Path | What it is |
 |---|---|
 | `EllisNative\` | The WPF project (`Ellis.csproj`): `App.xaml.cs` (start-up, single instance, Explorer scan requests), `MainWindow.cs` (sidebar, status bar, notices, tray icon), `Core\` (state store, formatting, theme, Akari logic, shared flows, staged settings), `Controls\Akari.cs`, `Views\` (one file per page), `Setup\` (Setup and the uninstaller), `Themes\Styles.xaml`, `Resources\` |
+| `EllisPack\` | `Ellis.Pack.dll`: only `engine.zip`, so that it is in memory while the engine is unpacked and not all the time |
 | `engine\uninstall_host.py` | What the uninstaller needs from Python: the hardening record, releasing Gatekeeper's locks, undoing hardening |
 | `engine\engine_host.py` | Runs Ellis's `Api` over JSON lines on stdin/stdout instead of pywebview |
-| `build-engine.ps1` | Packs the engine (signed python.exe renamed `ellis-engine.exe`, trimmed stdlib, yara, Pillow, Ellis sources from the folder above) into `EllisNative\Resources\engine.zip`, and writes the other generated resources: `setup-rules.json` (from `agreement.py` and `TERMS.md`) and `akari\` (PNG frames from `ui\akari`) |
+| `build-engine.ps1` | Packs the engine (signed python.exe renamed `ellis-engine.exe`, trimmed stdlib, yara, Pillow, Ellis sources from the folder above) into `EllisNative\Resources\engine.zip`, and writes the other generated resources: `engine-info.json` (what is in the zip), `setup-rules.json` (from `agreement.py` and `TERMS.md`) and `akari\` (PNG frames from `ui\akari`) |
 | `release.ps1` | The release build: checks, engine, `Ellis.exe`, the sandboxed Setup test, then `dist\` with `Ellis-Setup-<version>.exe`, `aegis_model.json` and `SHA256.txt` |
 | `tests\setup-e2e.ps1` | Installs, updates and uninstalls in a sandbox (`ELLIS_SETUP_SANDBOX`: its own registry key and folders) |
 

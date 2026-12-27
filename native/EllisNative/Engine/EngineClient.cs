@@ -60,7 +60,7 @@ public sealed class EngineClient : IDisposable
         psi.Environment["ELLIS_UI_EXE"] = Environment.ProcessPath ?? "";
         psi.Environment["PYTHONDONTWRITEBYTECODE"] = "1";
         psi.Environment.Remove("ELLIS_OWN_TEXT");
-        try { using var z = Embedded(); psi.Environment["ELLIS_OWN_TEXT"] = OwnText(z); }
+        try { psi.Environment["ELLIS_OWN_TEXT"] = EngineInfo.Load().OwnText; }
         catch { /* without the list, the engine's own files are scanned like any other */ }
         _proc = Process.Start(psi) ?? throw new InvalidOperationException("The Ellis engine did not start.");
         _in = _proc.StandardInput;
@@ -70,38 +70,12 @@ public sealed class EngineClient : IDisposable
         new Thread(() => DrainErr(p)) { IsBackground = true, Name = "engine-err" }.Start();
     }
 
-    public static string Unpack()
-    {
-        using var s = Embedded();
-        string hash;
-        using (var sha = SHA256.Create()) hash = Convert.ToHexString(sha.ComputeHash(s))[..12].ToLowerInvariant();
-        return UnpackTo(s, hash, System.IO.Path.Combine(DataDir.Path, "native"));
-    }
-
-    static Stream Embedded() => Assembly.GetExecutingAssembly().GetManifestResourceStream("engine.zip")
-        ?? throw new InvalidOperationException("engine.zip is missing from Ellis.exe");
-
-    /// <summary>{"engine.py": "sha256", ...}: the engine's own text files as they are inside this program. The engine's
-    /// rules contain the words they look for, so a Full scan rated Ellis's own files Critical. The engine skips its text
-    /// rules for a file that is exactly one of these; the list comes from here because the unpacked folder can be edited.</summary>
-    public static string OwnText(Stream s)
-    {
-        using var zip = new ZipArchive(s, ZipArchiveMode.Read, true);
-        var o = new JsonObject();
-        foreach (var e in zip.Entries)
-        {
-            var n = e.FullName.Replace('\\', '/');
-            if (!n.StartsWith("app/", StringComparison.Ordinal) || !(n.EndsWith(".py") || n.EndsWith(".yar") || n.EndsWith(".txt"))) continue;
-            using var f = e.Open();
-            o[n[4..]] = Convert.ToHexString(SHA256.HashData(f)).ToLowerInvariant();
-        }
-        return o.ToJsonString();
-    }
+    public static string Unpack() => UnpackTo(EngineInfo.Load(), EngineInfo.Zip, System.IO.Path.Combine(DataDir.Path, "native"));
 
     /// <summary>One process at a time: two Ellis starts right after an install each deleted the other's half-made folder.
     /// An engine folder that is there but no longer whole (a file removed by a cleaner or an antivirus, or lost in a
     /// power cut) is made again; before, every later start failed and reinstalling did not help.</summary>
-    public static string UnpackTo(Stream s, string hash, string root)
+    public static string UnpackTo(EngineInfo info, Func<Stream> open, string root)
     {
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(System.IO.Path.GetFullPath(root).ToLowerInvariant())))[..16];
         using var gate = new Mutex(false, @"Local\Ellis.Unpack." + key);
@@ -111,17 +85,22 @@ public sealed class EngineClient : IDisposable
             try { mine = gate.WaitOne(TimeSpan.FromMinutes(2)); }
             catch (AbandonedMutexException) { mine = true; }            // the other start was ended half-way: carry on
             if (!mine) throw new TimeoutException("Another start of Ellis is still preparing its files. Try again in a minute.");
-            return UnpackLocked(s, hash, root);
+            return UnpackLocked(info, open, root);
         }
         finally { if (mine) gate.ReleaseMutex(); }
     }
 
-    static string UnpackLocked(Stream s, string hash, string root)
+    static string UnpackLocked(EngineInfo info, Func<Stream> open, string root)
     {
+        var hash = info.Hash[..12];
         var dir = System.IO.Path.Combine(root, "engine-" + hash);
+        if (File.Exists(System.IO.Path.Combine(dir, ".complete")) && Whole(info, dir)) return dir;
+        using var s = open();
+        // made by the same build, always; with another list the folder would never count as whole
+        if (!Convert.ToHexString(SHA256.HashData(s)).Equals(info.Hash, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The engine inside Ellis.exe does not match its list of files.");
         s.Position = 0;
         using var zip = new ZipArchive(s, ZipArchiveMode.Read);
-        if (File.Exists(System.IO.Path.Combine(dir, ".complete")) && Whole(zip, dir)) return dir;
         Directory.CreateDirectory(root);
         var tmp = dir + ".part-" + Environment.ProcessId;
         if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
@@ -136,14 +115,13 @@ public sealed class EngineClient : IDisposable
         return dir;
     }
 
-    /// <summary>Every file of the zip is in the folder with its full size.</summary>
-    static bool Whole(ZipArchive zip, string dir)
+    /// <summary>Every file of the engine is in the folder with its full size.</summary>
+    static bool Whole(EngineInfo info, string dir)
     {
-        foreach (var e in zip.Entries)
+        foreach (var (name, size) in info.Files)
         {
-            if (e.FullName.EndsWith('/') || e.FullName.EndsWith('\\')) continue;
-            var f = new FileInfo(System.IO.Path.Combine(dir, e.FullName));
-            if (!f.Exists || f.Length != e.Length) return false;
+            var f = new FileInfo(System.IO.Path.Combine(dir, name));
+            if (!f.Exists || f.Length != size) return false;
         }
         return true;
     }

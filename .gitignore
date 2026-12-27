@@ -34,8 +34,11 @@ dl-src/
 # native (WPF) build: compiler output and the resources build-engine.ps1 generates
 native/EllisNative/bin/
 native/EllisNative/obj/
+native/EllisPack/bin/
+native/EllisPack/obj/
 native/tests/unit/bin/
 native/tests/unit/obj/
 native/EllisNative/Resources/engine.zip
+native/EllisNative/Resources/engine-info.json
 native/EllisNative/Resources/setup-rules.json
 native/EllisNative/Resources/akari/

@@ -489,6 +489,12 @@ static class Program
             for (int i = 0; i < 60; i++)
                 using (var w = new StreamWriter(z.CreateEntry("app/f" + i + ".txt").Open())) w.Write(new string('x', 200 + i));
         var bytes = ms.ToArray();
+        var list = new JsonObject();
+        for (int i = 0; i < 60; i++) list["app/f" + i + ".txt"] = 200 + i;
+        EngineInfo Info(byte[] zip) => new(new JsonObject { ["sha256"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(zip)).ToLowerInvariant(), ["files"] = list.DeepClone(), ["own"] = new JsonObject { ["f0.txt"] = "ab" } }.ToJsonString());
+        var info = Info(bytes);
+        int opened = 0;
+        Stream Zip() { Interlocked.Increment(ref opened); return new MemoryStream(bytes); }
         int bad = 0;
         for (int round = 0; round < 15; round++)
         {
@@ -499,7 +505,7 @@ static class Program
                 go.Wait();
                 try
                 {
-                    var d = EngineClient.UnpackTo(new MemoryStream(bytes), "abc", dir);
+                    var d = EngineClient.UnpackTo(info, Zip, dir);
                     // as a started engine does: hold a file open, then look whether everything is still there
                     using var hold = new FileStream(Path.Combine(d, "app", "f0.txt"), FileMode.Open, FileAccess.Read, FileShare.Read);
                     Thread.Sleep(40);
@@ -512,17 +518,18 @@ static class Program
             ts.ForEach(t => t.Join());
         }
         Check("two starts at once both get a whole engine folder", bad == 0, bad);
+        Check("... and only one of them opens the package", opened == 15, opened);
+        Check("the engine's own text files are passed on as they are listed", info.OwnText == """{"f0.txt":"ab"}""", info.OwnText);
 
-        var own = Obj(EngineClient.OwnText(new MemoryStream(bytes)));
-        Check("the engine's own text files are listed with their SHA-256", own.Count == 60
-            && (string)own["f0.txt"] == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(new string('x', 200)))).ToLowerInvariant(), own.Count);
-
-        var one = EngineClient.UnpackTo(new MemoryStream(bytes), "abc", Path.Combine(root, "r0"));
+        var one = EngineClient.UnpackTo(info, Zip, Path.Combine(root, "r0"));
         File.Delete(Path.Combine(one, "app", "f7.txt"));
         File.WriteAllText(Path.Combine(one, "app", "f8.txt"), "");
-        EngineClient.UnpackTo(new MemoryStream(bytes), "abc", Path.Combine(root, "r0"));
+        EngineClient.UnpackTo(info, Zip, Path.Combine(root, "r0"));
         Check("a missing engine file is put back", File.Exists(Path.Combine(one, "app", "f7.txt")));
         Check("a cut-off engine file is put back", new FileInfo(Path.Combine(one, "app", "f8.txt")).Length == 208);
+        bool refused = false;
+        try { EngineClient.UnpackTo(info, () => new MemoryStream(new byte[5]), Path.Combine(root, "other")); } catch (InvalidOperationException) { refused = true; }
+        Check("a package that is not the one in the list is not unpacked", refused && !Directory.Exists(Path.Combine(root, "other", "engine-" + info.Hash[..12])));
     }
 
     static void Relaunch(string folder)

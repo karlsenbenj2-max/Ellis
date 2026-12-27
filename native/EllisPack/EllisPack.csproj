@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- SPDX-License-Identifier: GPL-3.0-or-later. Copyright (C) 2026 Riza Karlsen -->
+  <!-- The packed engine, in a library of its own inside Ellis.exe. .NET keeps every loaded library in memory as a whole:
+       in Ellis.dll these 30 MB were there for as long as Ellis ran, and are needed once after an update. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <AssemblyName>Ellis.Pack</AssemblyName>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <DebugType>none</DebugType>
+    <Product>Ellis</Product>
+    <Company>Riza Karlsen</Company>
+    <Copyright>Copyright (C) 2026 Riza Karlsen. GPL-3.0-or-later.</Copyright>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+  <!-- made by build-engine.ps1 -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\EllisNative\Resources\engine.zip" LogicalName="engine.zip" />
+  </ItemGroup>
+</Project>

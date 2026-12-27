@@ -47,13 +47,7 @@ public sealed class Installer
     /// <summary>What the scanning engine takes in the user's profile once Ellis has unpacked it (0 when unknown).</summary>
     public static long EngineSize()
     {
-        try
-        {
-            using var s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("engine.zip");
-            if (s == null) return 0;
-            using var z = new System.IO.Compression.ZipArchive(s, System.IO.Compression.ZipArchiveMode.Read);
-            return z.Entries.Sum(e => e.Length);
-        }
+        try { return EngineInfo.Load().Files.Values.Sum(); }
         catch { return 0; }
     }
 

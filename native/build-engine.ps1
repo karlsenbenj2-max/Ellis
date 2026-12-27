@@ -2,8 +2,8 @@
 # Copyright (C) 2026 Riza Karlsen
 # Assembles the Ellis engine for the native (WPF) exe: the signed CPython 3.13 runtime from the build Python, the parts
 # of its standard library Ellis uses, yara-python and Pillow, and the Ellis sources from ..\Guardian with
-# engine\engine_host.py. The result is zipped to EllisNative\Resources\engine.zip, which the WPF exe embeds and
-# unpacks on first run. It also writes the two other generated resources: setup-rules.json (Setup's rules and terms,
+# engine\engine_host.py. The result is zipped to EllisNative\Resources\engine.zip, which the WPF exe carries (as Ellis.Pack.dll) and
+# unpacks on first run. It also writes the other generated resources: engine-info.json (what is in the zip), setup-rules.json (Setup's rules and terms,
 # from agreement.py and TERMS.md) and akari\ (Akari's animation frames as PNG, from ui\akari\*.webp).
 #
 # Why not PyInstaller: a PyInstaller-frozen copy of the engine is flagged by Malwarebytes as "Ransom.Filecoder.Python"
@@ -116,4 +116,9 @@ $zip = Join-Path $res 'engine.zip'
 if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::CreateFromDirectory($Out, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
+# what is in it: Ellis reads this list at every start and the zip only to unpack it (EllisNative\Engine\EngineInfo.cs)
+$info = Join-Path $res 'engine-info.json'
+if (Test-Path -LiteralPath $info) { Remove-Item -LiteralPath $info -Force }
+& (Join-Path $Out 'ellis-engine.exe') -I (Join-Path $Here 'engine\pack_info.py') $zip $info
+if ($LASTEXITCODE -ne 0) { throw 'could not write engine-info.json' }
 Write-Host ("engine.zip: {0:N1} MB" -f ((Get-Item $zip).Length / 1MB))
