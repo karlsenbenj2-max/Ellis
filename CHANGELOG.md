@@ -12,6 +12,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **A simple view and a full one.** The simple view leaves out what needs some knowledge: points, fingerprints, keys, the names of Ellis's own parts and two pages of the menu. It never hides a risk, and Ellis protects in the same way. A new Ellis starts with it; yours keeps showing everything. The switch is below the menu.
 - **Larger text.** Settings, General: Normal, Large and Extra large. The whole window grows with the text.
 - **Settings has tabs and a search box.** The search looks through all of them, and knows other words for some settings.
+- The caution on Blocked programs shows only when a program is paused or blocked.
 
 ## 1.8.10
 

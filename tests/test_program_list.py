@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -114,13 +115,23 @@ class Numbers(unittest.TestCase):
         try:
             w.look()
             self.assertIn(p.pid, w.known)
+            self.look_until(w, lambda: p.pid in w.seen)     # Windows may not have filled in its name yet: then it is looked at again
             self.assertIn(p.pid, w.seen)
         finally:
             p.communicate(b'\n')
         pid = p.pid
         del p                                   # closes the last handle: until then Windows keeps the number
-        w.look()
+        self.look_until(w, lambda: pid not in w.known)      # another program (an antivirus) may hold on to it for a moment
         self.assertNotIn(pid, w.known)
+
+    @staticmethod
+    def look_until(w, done, seconds=5):
+        """Looks as the watch does, every 10 ms."""
+        end = time.monotonic() + seconds
+        w.look()
+        while not done() and time.monotonic() < end:
+            time.sleep(0.01)
+            w.look()
 
     def test_a_look_at_the_same_programs_opens_none(self):
         w = P.CommandWatch(lambda: True, threading.Event())
