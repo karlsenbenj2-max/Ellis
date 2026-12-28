@@ -280,6 +280,12 @@ public sealed class MainWindow : Window
         Directory.CreateDirectory(dir);
         await Task.Delay(4000);
         HideOverlay();
+        if (Environment.GetCommandLineArgs().SkipWhile(x => x != "--snap-readme").Skip(1).FirstOrDefault() is { } sample)
+        {
+            await SnapReadme((JsonObject)JsonNode.Parse(File.ReadAllText(sample))!, dir);
+            QuitAll();
+            return;
+        }
         if (Environment.GetCommandLineArgs().Contains("--snap-fill")) await SnapFill();
         foreach (var v in ViewKeys.All)
         {
@@ -344,6 +350,57 @@ public sealed class MainWindow : Window
             Go("scan"); await Task.Delay(2500); Save(System.IO.Path.Combine(dir, "scan-done.png"));
         }
         QuitAll();
+    }
+
+    /// <summary>The README's pictures (--snap-readme <json>), with the made-up data of the web preview: nothing of this PC is in them.</summary>
+    async Task SnapReadme(JsonObject d, string dir)
+    {
+        Width += 1280 - ((FrameworkElement)Content).ActualWidth; Height += 800 - ((FrameworkElement)Content).ActualHeight;
+        var layers = J.Arr(S.State, "layers").DeepClone();
+        foreach (var l in ((JsonArray)layers).OfType<JsonObject>()) l["state"] = J.Str(l, "name") == "Rewind" ? "off" : "on";
+        void Fill()
+        {
+            var st = (JsonObject)d["st"]!.DeepClone();
+            st["layers"] = layers.DeepClone();
+            S.State = st;
+            S.QItems = ((JsonArray)d["quarantine"]!).Select(q => (JsonObject)q!.DeepClone()).ToList();
+            S.UnseenAlerts = 0;
+            S.Mark("side", "navn", "overview", "realtime", "quarantine", "scan", "check", "rtlog", "harden");
+        }
+        async Task Shot(string page, string name, bool pick)
+        {
+            Go(page); Fill();
+            await Task.Delay(1200);
+            if (pick && Grid1() is { Items.Count: > 0 } rows) rows.SelectedIndex = 0;
+            Fill();
+            await Task.Delay(500);
+            Save(System.IO.Path.Combine(dir, name));
+        }
+        int n = 0;
+        foreach (var r in ((JsonArray)d["rtSeed"]!).Select(x => (JsonArray)x!))
+            S.HandleEvent(new JsonObject { ["type"] = "rt_event", ["item"] = new JsonObject { ["time"] = $"{9 + n:00}:{(47 + 17 * n++) % 60:00}:12", ["level"] = r[1]!.DeepClone(), ["title"] = r[2]!.DeepClone(), ["detail"] = r[3]!.DeepClone(), ["path"] = r[4]?.DeepClone() } });
+        await Shot("overview", "overview.png", false);
+        RealtimeView.WantLog = true;
+        await Shot("realtime", "realtime.png", true);
+        await Shot("harden", "harden.png", false);
+        var items = new JsonArray();
+        foreach (var (_, area) in (JsonObject)d["FIND"]!)
+            foreach (var f in ((JsonArray)area![1]!).Select(x => (JsonArray)x!))
+                items.Add(new JsonObject { ["id"] = "f" + items.Count, ["area"] = area[0]!.DeepClone(), ["level"] = f[0]!.DeepClone(), ["title"] = f[1]!.DeepClone(), ["detail"] = f[2]?.DeepClone(), ["fix"] = f[3]?.DeepClone(), ["path"] = f.Count > 4 ? f[4]?.DeepClone() : null });
+        S.HandleEvent(new JsonObject { ["type"] = "findings", ["label"] = "System check", ["items"] = items });
+        await Shot("check", "check.png", true);
+        S.HandleEvent(new JsonObject { ["type"] = "scan_start", ["label"] = "Threat scan", ["kind"] = "quick", ["total"] = 3880 });
+        var counts = new JsonObject { ["critical"] = 0, ["high"] = 0, ["medium"] = 0, ["low"] = 0 };
+        foreach (var t in ((JsonArray)d["THREATS"]!).Select(x => (JsonObject)x![1]!))
+        {
+            var it = (JsonObject)t.DeepClone();
+            if (it["id"] == null) it["id"] = "t" + J.Str(it, "path");
+            var lv = J.Str(it, "level");
+            counts[lv] = J.Long(counts, lv) + 1;
+            S.HandleEvent(new JsonObject { ["type"] = "scan_result", ["item"] = it });
+        }
+        S.HandleEvent(new JsonObject { ["type"] = "scan_done", ["label"] = "Threat scan", ["kind"] = "quick", ["files"] = 3880, ["scanned"] = 3880, ["seconds"] = 7, ["counts"] = counts });
+        await Shot("scan", "results.png", true);
     }
 
     /// <summary>Test aid (--snap-fill): made-up rows, so the pictures show the lists as they look in use.</summary>
