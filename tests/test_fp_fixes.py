@@ -342,8 +342,30 @@ class ManyFilesInAMod(unittest.TestCase):
         self.assertEqual((r['score'], r['incomplete']), (0, False), r['reasons'])
 
     def test_the_limits_still_hold(self):
-        self.assertTrue(self.jar(2100)['incomplete'])
         self.assertTrue(self.jar(5, scripts=420)['incomplete'])
+        self.assertTrue(self.jar(5, large=420)['incomplete'])
+
+    def test_thousands_of_small_files_are_all_looked_at(self):
+        r = self.jar(4500)
+        self.assertEqual((r['score'], r['incomplete']), (0, False), r['reasons'])
+
+    def test_what_hides_behind_thousands_of_pictures(self):
+        from tests.test_attached_files import SCRIPT, zipped
+        from tests.test_build_files import HARM, KINDS
+        found = {}
+        for what, name, data in (('nothing', 'assets/zz.dat', b'x' * 50), ('program', 'assets/zz.png', pe(['VirtualAllocEx', 'WriteProcessMemory', 'CreateRemoteThread'], dll=False)),
+                                 ('archive', 'assets/zz.dat', zipped({'run.ps1': SCRIPT})), ('text', 'assets/package.json', KINDS['package.json'](HARM).encode())):
+            b = io.BytesIO()
+            with zipfile.ZipFile(b, 'w') as z:
+                for i in range(2300):
+                    z.writestr(f'assets/{i}.png', b'\x89PNG' + bytes([i % 256]) * 20)
+                z.writestr(name, data)
+            r = scan('pack.zip', b.getvalue())
+            self.assertFalse(r['incomplete'], what)
+            found[what] = r['score']
+        self.assertEqual(found['nothing'], 0)
+        self.assertGreaterEqual(found['program'], 15)
+        self.assertGreaterEqual(min(found['archive'], found['text']), 45, found)
 
     def test_a_program_in_it_is_still_named(self):
         r = scan('mod.jar', self.with_program())

@@ -4,6 +4,17 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.52
+
+- `package.json`, `tasks.json`, `launch.json`, `composer.json` and other lists of commands with a fixed name are read in a folder of an
+  archive too. Only those at the very top of an archive were read, but every project from GitHub comes with a folder around it.
+
+## 2026-12-29.51
+
+- In an archive with more than 2,000 files that are small and have a harmless name, the rest of these are looked at quickly: what is
+  something else than its name says, or names a shell or tool of Windows, goes through all the rules. Before, they were left out and
+  the archive was "not fully checked" (large game mods). At most 400 programs, scripts and large files are opened, as before.
+
 ## 2026-12-29.50
 
 **More kinds of files that make Windows or Excel fetch or run something:**

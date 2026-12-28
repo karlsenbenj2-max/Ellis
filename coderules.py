@@ -896,6 +896,7 @@ def _code_parts(text):
 def handed(name, text, most=200):
     """[command] that a file which is no script of Windows itself hands to a shell or to another program."""
     ext, out = E.ext_of(name), []
+    base = name.replace('\\', '/').rpartition('/')[2].lower()               # (in an archive the name comes with its folders)
     kind = build_kind(name) or 'lines' * (ext == '' and name.lower().endswith('config') and '[core]' in text)     # (.git/config)
     if kind in LANGUAGES:
         ext = kind
@@ -948,10 +949,10 @@ def handed(name, text, most=200):
         found += [m[1] + ' ' + m[2] for m in _CONSOLE.finditer(plain)] if ext == 'msc' else []
         found += [code for script, code in _code_parts(plain) if script]
         out = [html.unescape(x) for x in found]
-    elif name.lower() in ('composer.json', 'deno.json', 'deno.jsonc'):
+    elif base in ('composer.json', 'deno.json', 'deno.jsonc'):
         for m in _JSON_TASKS.finditer(text):
             out += [_unquoted('"' + x + '"') for x in re.findall(r'[:\[,]\s{0,20}' + _JSON_TEXT, m[1])]
-    elif ext in ('json', 'code-workspace') and (name.lower() in _JSON_FILES or ext != 'json'):
+    elif ext in ('json', 'code-workspace') and (base in _JSON_FILES or ext != 'json'):
         for m in _JSON_SCRIPTS.finditer(text):
             out += [_unquoted('"' + x + '"') for x in re.findall(r':\s{0,20}' + _JSON_TEXT, m[1])]
         for m in _JSON_COMMAND.finditer(text):

@@ -512,8 +512,8 @@ class Gaps(Folder):
         p = os.path.join(self.d, 'app.zip')
         with zipfile.ZipFile(p, 'w') as z:
             z.writestr('App/App.exe', big)
-            for i in range(2100):                       # (small files have a limit of 2,000)
-                z.writestr(f'App/res/f{i}.json', '{"a":%d}' % i)
+            for i in range(410):                        # (400 documents, programs and scripts are opened)
+                z.writestr(f'App/res/f{i}.pdf', '%%PDF-1.4 %d' % i)
         r = scan(p)
         self.assertTrue(r['incomplete'])
         self.assertGreater(sum(t.startswith(('could not check', '1')) or 'not opened' in t for _, t, _ in r['reasons']), 1)

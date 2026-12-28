@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-29.50'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.52'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -6717,7 +6717,7 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
     other.close()
     todo.sort(key=lambda zi: (ext_of(zi.filename) not in DANGEROUS and zi.filename not in really,
                               ext_of(zi.filename) not in INTERESTING_EXT - SCRIPT_MORE))
-    over = heavy = 0
+    over = heavy = looked = 0
     other = OtherPacking(src, todo[:2000], ctx)
     copies.append(other)
     for k, zi in enumerate(todo):
@@ -6728,13 +6728,20 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
         # Small files with a harmless name take next to no time, and some programs bring hundreds (the time zones of
         # Tcl, which comes with Python's own window toolkit), so they have a limit of their own.
         large = zi.file_size > 256 * KB or zi.filename in really or ext_of(zi.filename) in INTERESTING_EXT
-        if k >= 2000 or large and heavy >= 400:
+        if large and heavy >= 400 or looked >= 2000:
             over += 1
             continue
         heavy += large
         mname = zi.filename.rstrip('/')
         try:
             data = zip_read(zf, zi, min(zi.file_size, 64 * MB) + 1, other)
+            if k >= 2000 and not large:
+                # A game mod brings 20,000 small pictures and lists. Of these only what is something else than its name says,
+                # or names a shell or tool of Windows, goes through all the rules.
+                if len(data) == zi.file_size and sniff(data, mname) == 'other' and not _names_a_shell(data) and id(zi) not in others:
+                    ctx['budget'] -= len(data)
+                    continue
+                looked += 1
         except Exception as e:
             if 'overlap' in str(e).lower():
                 bomb(r, 'entries overlap (detected while reading)')
@@ -6759,7 +6766,7 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
         members.append(worst_of(subs))
     other.close()
     if over:
-        incomplete(r, f'{over:,} of {len(todo):,} files inside were not opened (limit of 400)')
+        incomplete(r, f'{over:,} of {len(todo):,} files inside were not opened (too many)')
     if unopened:
         # Said once, however many files it covers: "not checked" is a gap to report, not evidence that adds up. A
         # pack of pictures in a packing Ellis cannot undo is not a risk; programs nobody could check are.
