@@ -1893,7 +1893,9 @@ def audit_persistence(progress=None):
                                'that file was not looked at. This does not mean that it is missing or harmful.', '',
                                'A scan of the folder it is in checks the file itself.'))
             continue
-        out.append(finding('Start-up & persistence', 'medium', f'{w[0]} "{w[1]}" points to a file that no longer exists',
+        # A program that was uninstalled took its folder with it, and hardware tools delete the driver they put in Temp
+        gone = w[0] == 'Driver' or not os.path.lexists(os.path.dirname(p))
+        out.append(finding('Start-up & persistence', 'low' if gone else 'medium', f'{w[0]} "{w[1]}" points to a file that no longer exists',
                            f'Command: {w[2]}', '', 'Leftover from removed software or cleaned malware - safe to remove.'))
     for r in E.scan_files(files, {'defender': False}, total=len(files)):
         for where, name, cmd in targets.get(r['path'], []):
@@ -2239,6 +2241,14 @@ VULN_DRIVERS = {'rtcore64.sys': 'MSI Afterburner (RTCore64) - abused to kill ant
 HARDWARE_TOOLS = re.compile(r'(cpuz|cpuid|hwinfo|rtcore|winring|aida|gpu-?z|hwmonitor|openhardware|librehardware)')
 
 
+def tool_driver(r):
+    """Is this the driver of a well-known hardware tool, in a version that went through Microsoft's own check? CPU-Z and the programs built on
+    it put theirs in a folder of their own under a new name each time. The old weak versions have only the signature of their maker."""
+    made_as = str((r or {}).get('original_name') or '').lower()
+    return bool(r and r.get('signed_valid') and r.get('signer') == 'Microsoft Windows Hardware Compatibility Publisher' and r['level'] == 'low'
+                and HARDWARE_TOOLS.match(made_as) and made_as not in VULN_DRIVERS)
+
+
 def new_driver(r, path):
     """(level, words to add) for a driver that was just set up. r: the result of its file, None when that is not there."""
     low = path.lower()
@@ -2246,6 +2256,8 @@ def new_driver(r, path):
     if weak := VULN_DRIVERS.get(os.path.basename(low)) or VULN_DRIVERS.get(made_as):
         return 'medium', (f'{weak}. Hardware tools and games use it, but attackers can bring along a known-weak driver to switch off '
                           'security. Fine if you have just installed or started such a tool.')
+    if tool_driver(r):
+        return 'low', ''
     if path and E.user_writable(path):
         return ('medium' if HARDWARE_TOOLS.search(low) else 'high'), 'It loads from a folder that every program of yours can change.'
     if not r:
@@ -2277,6 +2289,8 @@ def audit_drivers():
             if not os.path.isfile(low):
                 out.append(finding('Drivers', 'low', f'leftover driver entry {sk} (file is gone)', low, '',
                                    'Harmless leftover from a tool that unpacked a driver to Temp.'))
+            elif tool_driver(next(iter(E.scan_files([low], {'defender': False, 'online': False}, total=1)), None)):
+                out.append(finding('Drivers', 'low', f'driver {sk} of a hardware tool, checked by Microsoft', low, low))
             elif HARDWARE_TOOLS.search(low):
                 out.append(finding('Drivers', 'medium', f'hardware-monitor driver {sk} runs from a temporary folder', low, low,
                                    'CPU-Z/HWiNFO-type tools do this. Fine if you use such a tool; otherwise investigate.'))
