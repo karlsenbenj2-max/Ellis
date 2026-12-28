@@ -8,8 +8,9 @@ from unittest import mock
 
 from tests import _env  # noqa: F401
 import engine as E
-from tests.test_attached_files import rate
+from tests.test_attached_files import eml, rate, seven, zipped
 from tests.test_build_files import HARM
+from tests.test_same_in_every_place import tgz
 
 RUN = 'new Active' + 'XObject("WScr' + 'ipt.Shell").Run(' + repr(HARM) + ')'
 SMALL = 4096                                                    # what stands for a megabyte: 32 of them are 128 KB
@@ -40,6 +41,20 @@ class BehindFiller(unittest.TestCase):
         line, bad = KINDS['a.ps1']
         with small():
             self.assertGreaterEqual(rate('a.ps1', b'\xff\xfe' + (line * 9000 + bad).encode('utf-16-le'))['score'], 80)
+
+    def test_inside_an_archive(self):
+        line, bad = KINDS['a.ps1']
+        long = (line * (600_000 // len(line)) + bad).encode()                  # more than is read of any other file in there (256 KB here)
+        for kind, d in (('a.zip', zipped({'run.ps1': long})), ('a.tgz', tgz({'run.ps1': long})), ('a.7z', seven(long))):
+            with self.subTest(kind), small():
+                self.assertGreaterEqual(rate(kind, d)['score'], 60)
+        self.assertEqual((E.read_most('a.ps1'), E.read_most('a.html'), E.read_most('a.exe')), (256 * E.MB, 256 * E.MB, 64 * E.MB))
+
+    def test_an_attachment_behind_a_long_mail(self):
+        d = eml(HARM.encode())
+        self.assertEqual(E.READ_CAPS['eml'], E.MAIL_READ)
+        self.assertEqual(E.MAIL_READ, 64 * E.MB)
+        self.assertGreaterEqual(rate('a.eml', d)['score'], 60)
 
     def test_harmless_ones_get_few_points(self):
         for name, (line, _) in KINDS.items():

@@ -4,6 +4,17 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.61
+
+- `.tar.gz`, `.tgz`, `.tar.xz` and `.tar.bz2` files are read to the end (up to 4 GB unpacked). Before, only the first 64 MB were
+  unpacked: behind one large harmless file a harmful one was not seen, and the archive was "not fully checked".
+- An archive inside an archive is read up to 256 MB instead of 64 MB.
+
+## 2026-12-29.60
+
+- A script or web page inside an archive or disk image is read up to 256 MB instead of 64 MB: one that is mostly filler packs to a
+  few kilobytes. An e-mail is read up to 64 MB instead of 32 MB, which is more than mail servers pass on.
+
 ## 2026-12-29.59
 
 - PDFs over 16 MB are read to the end. Before, only the first 16 MB were, so what starts a script or a program could stand behind a

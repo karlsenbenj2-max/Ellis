@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-29.59'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.61'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -6612,6 +6612,13 @@ class OtherPacking:
         self.copy = self.dir = None
 
 
+def read_most(name, depth=1):
+    """How much of a file in an archive is read. A script or web page may be longer than that and still run, and packs to next to
+    nothing when it is mostly filler, so more of it is read (all but its first part is only searched, see far_text). Of an archive
+    in an archive too: a zip has its list at the end. (Only of one that is not inside a third, or they would all be in memory.)"""
+    return 256 * MB if ext_of(name) in DRESSED_EXT or not depth and ext_of(name) in ARCHIVE else 64 * MB
+
+
 def zip_read(zf, zi, most, other):
     """The first `most` bytes of a file in a zip."""
     if zi.compress_type in OtherPacking.METHODS:
@@ -6827,7 +6834,7 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
             continue
         mname = zi.filename.rstrip('/')
         try:
-            data = zip_read(zf, zi, min(zi.file_size, 64 * MB) + 1, other)
+            data = zip_read(zf, zi, min(zi.file_size, read_most(zi.filename, depth)) + 1, other)
             if full and not room.starts_something(data):
                 ctx['budget'] -= len(data)
                 over += 1
@@ -6846,7 +6853,7 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
                 unopened.append((mname, e.__class__.__name__))
             continue
         ctx['budget'] -= len(data)
-        if zi.file_size < 64 * MB and len(data) > zi.file_size:
+        if len(data) > zi.file_size:
             bomb(r, f'"{mname[:60]}" unpacks to more than its declared size (lies about its contents)')
             continue
         subs = []
@@ -7082,29 +7089,90 @@ def gz_stored_name(data):
     return h[i:end].decode('latin1').replace('\\', '/').rsplit('/', 1)[-1] if end > 0 else ''
 
 
+class _Unpacked:
+    """What a packed file unpacks to, as a file that is read from the front to the back: only the last 64 KB before the present place are
+    kept. It ends early when the packed data is damaged (why) or at a limit (stopped). share: one byte in so many counts against
+    what Ellis reads in one scan; most of a long tar is only passed over."""
+    KEPT = 64 * KB
+
+    def __init__(self, pieces, ctx, most=1 * GB):
+        self.pieces, self.ctx, self.most, self.share = pieces, ctx, most, 1
+        self.buf, self.start, self.pos, self.total = bytearray(), 0, 0, 0       # buf[0] is the byte at place `start`
+        self.done, self.stopped, self.why = False, False, ''
+
+    @property
+    def cut(self):
+        return self.stopped or bool(self.why)
+
+    def _more(self):
+        extra = min(self.pos - self.KEPT - self.start, len(self.buf))
+        if extra > 0:
+            del self.buf[:extra]
+            self.start += extra
+        if self.done:
+            return False
+        try:
+            c = next(self.pieces, None)
+        except lzma.LZMAError:
+            c, self.why = None, f'needs more than {human(XZ_MEMLIMIT)} of memory to unpack, so it was not opened'
+        except _MoreData:
+            c, self.why = None, 'has other data after the compressed part, which was not checked'
+        except _BadStream as e:
+            c, self.why = None, f'compressed data is damaged ({e}), so not all of it could be checked'
+        except Exception as e:
+            c, self.why = None, f'compressed data could not be read ({e.__class__.__name__}), so not all of it was checked'
+        if c is None:
+            self.done = True
+            return False
+        self.buf += c
+        self.total += len(c)
+        self.ctx['budget'] -= len(c) // self.share
+        self.done = self.stopped = self.total > self.most or bool(ctx_expired(self.ctx))
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, to, whence=0):
+        if whence or to < self.start:
+            raise OSError('this place was passed already')
+        self.pos = to
+        return to
+
+    def read(self, n):
+        while self.start + len(self.buf) < self.pos + n and self._more():
+            pass
+        at = self.pos - self.start
+        got = bytes(memoryview(self.buf)[at:at + n]) if at < len(self.buf) else b''
+        self.pos += len(got)
+        return got
+
+    def to_the_end(self):
+        """The rest is only counted (whether the end is damaged, whether it unpacks to far too much)."""
+        self.pos = max(self.pos, self.start + len(self.buf))
+        while self._more():
+            self.pos = self.start + len(self.buf)
+
+
 def analyze_stream(r, data, kind, name, ctx, depth, path=None):
     csize = len(data)
-    total, head, stopped = 0, bytearray(), False
-    src = open_shared(path) if path else io.BytesIO(bytes(data))
-    try:
-        with src:
-            for c in _stream_chunks(kind, src):
-                if len(head) < 64 * MB:
-                    head += c[:64 * MB - len(head)]
-                total += len(c)
-                ctx['budget'] -= len(c)
-                if total > 1 * GB or ctx_expired(ctx):
-                    stopped = True
-                    break
-    except lzma.LZMAError:
-        incomplete(r, f'needs more than {human(XZ_MEMLIMIT)} of memory to unpack, so it was not opened')
-    except _MoreData:
-        incomplete(r, 'has other data after the compressed part, which was not checked')
-    except _BadStream as e:
-        incomplete(r, f'compressed data is damaged ({e}), so not all of it could be checked')
-    except Exception as e:
-        incomplete(r, f'compressed data could not be read ({e.__class__.__name__}), so not all of it was checked')
-    analyze_unpacked(r, data, kind, name, bytes(head), total, stopped, csize, ctx, depth)
+    with open_shared(path) if path else io.BytesIO(bytes(data)) as src:
+        out = _Unpacked(_stream_chunks(kind, src), ctx)
+        is_tar = tar_header(out.read(512))
+        out.seek(0)
+        if is_tar:                                  # read to its end, however long: what comes first in it says nothing about the rest
+            out.most, out.share = 4 * GB, 4
+            analyze_tar(r, out, ctx, depth, packed=csize)
+            head = b''
+        else:
+            head = out.read(64 * MB)
+        out.to_the_end()
+    if out.why:
+        incomplete(r, out.why)
+    if is_tar:
+        _unpacked_size(r, kind, out.total, out.stopped, csize)
+    else:
+        analyze_unpacked(r, data, kind, name, head, out.total, out.stopped, csize, ctx, depth)
 
 
 def analyze_zst(r, path, ctx, depth):
@@ -7141,14 +7209,18 @@ def analyze_zst(r, path, ctx, depth):
     return True
 
 
-def analyze_unpacked(r, data, kind, name, head, total, stopped, csize, ctx, depth):
-    """What came out of a single packed file: head is its beginning, total its whole size as far as it was unpacked."""
-    if stopped and kind != 'zst' or stopped and total > len(head):
+def _unpacked_size(r, kind, total, stopped, csize, had=0):
+    if stopped and kind != 'zst' or stopped and total > had:
         incomplete(r, f'only the first {human(total)} was unpacked (time/size limit)')
     ratio = total / max(csize, 1)
     r['details']['archive'] = f'{human(csize)} packed -> {"more than " if stopped else ""}{human(total)}'
     if (stopped and ratio > 100) or (total > 500 * MB and ratio > 300):
         bomb(r, f'{kind} data expands {ratio:,.0f}x ({human(csize)} -> {"over " if stopped else ""}{human(total)})')
+
+
+def analyze_unpacked(r, data, kind, name, head, total, stopped, csize, ctx, depth):
+    """What came out of a single packed file: head is its beginning, total its whole size as far as it was unpacked."""
+    _unpacked_size(r, kind, total, stopped, csize, len(head))
     inner = re.sub(r'\.(gz|tgz|bz2|tbz2?|xz|txz|lzma|tlz|zst|tzst)$', '', name, flags=re.I)
     if tar_header(head):
         analyze_tar(r, io.BytesIO(bytes(head)), ctx, depth, partial=stopped or total > len(head), packed=csize)
@@ -7270,7 +7342,7 @@ def analyze_tar(r, fobj, ctx, depth, partial=False, packed=1):
                         continue
                     f = f or tf.extractfile(ti)
                     if f:
-                        data = head + f.read(64 * MB - len(head))
+                        data = head + f.read(read_most(ti.name, depth) - len(head))
                         ctx['budget'] -= len(data)
                         if full and not part.starts_something(data):
                             skipped += 1
@@ -7284,12 +7356,12 @@ def analyze_tar(r, fobj, ctx, depth, partial=False, packed=1):
             else:
                 # tarfile stops without an error at a damaged block; other unpackers skip it and carry on, so
                 # whatever follows was not checked.
-                if not partial:
+                if not partial and not getattr(fobj, 'cut', False):
                     fobj.seek(tf.offset)
                     if fobj.read(1 * MB).strip(b'\0'):
                         incomplete(r, 'the tar archive has more data after a damaged block, which was not checked')
     except Exception as e:
-        if not partial:
+        if not partial and not getattr(fobj, 'cut', False):
             add(r, 6, f'tar archive is damaged ({e.__class__.__name__})')
             _incomplete(r, 'the tar archive is damaged, so not all of it was checked')
     if skipped:
@@ -8588,7 +8660,7 @@ def analyze_libarchive(r, path, kind, ctx, depth, others=None):
                 f = f or tf.extractfile(ti)
                 if not f:
                     continue
-                data = head + f.read(min(ti.size, 64 * MB) - len(head))
+                data = head + f.read(min(ti.size, read_most(mname, depth)) - len(head))
                 ctx['budget'] -= len(data)
                 if full and not room.starts_something(data):
                     skipped += 1
@@ -8797,7 +8869,7 @@ def analyze_iso(r, data, ctx, depth, truncated=False):
         if isinstance(e[1], int):
             return bytes(data[e[1] * 2048: e[1] * 2048 + min(e[2], most)])
         return udffile.read(data, e[1], min(e[2], most))
-    image_files(r, entries, lambda e: part(e, 64 * MB), ctx, depth, peek=lambda e: part(e, 20))
+    image_files(r, entries, lambda e: part(e, read_most(e[0], depth)), ctx, depth, peek=lambda e: part(e, 20))
 
 
 PEEK_MAX = 20000                # files in one image whose first bytes are read to see what they really are
@@ -8907,7 +8979,7 @@ def analyze_disk(r, data, ctx, depth, truncated=False, raw=False):
         incomplete(r, f'only the first {human(len(data))} of this disk image was read')
     # A Windows-formatted disk always has hidden housekeeping files of its own; only a hidden program is worth a word.
     entries = [(nm, rd, size, hid and ext_of(nm) in DANGEROUS) for nm, size, hid, rd in files]
-    image_files(r, entries, lambda e: e[1](64 * MB), ctx, depth, peek=lambda e: e[1](20))
+    image_files(r, entries, lambda e: e[1](read_most(e[0], depth)), ctx, depth, peek=lambda e: e[1](20))
 
 
 def analyze_wim(r, data, ctx, depth, truncated=False):
@@ -8946,7 +9018,7 @@ def analyze_wim(r, data, ctx, depth, truncated=False):
             incomplete(r, f'{lost:,} of the settings in this provisioning package could not be read')
         if first:
             add(r, 15, f'is a provisioning package: whoever opens it and agrees lets it set up Windows and run a command with full rights ("{first[:60]}")')
-    image_files(r, entries, lambda e: e[1](64 * MB), ctx, depth, peek=lambda e: e[1](20), also=also)
+    image_files(r, entries, lambda e: e[1](read_most(e[0], depth)), ctx, depth, peek=lambda e: e[1](20), also=also)
 
 
 RTF_READ = 32 * MB
@@ -9136,7 +9208,7 @@ def analyze_rtf(r, data, ctx, depth):
     merge_members(r, members)
 
 
-MAIL_READ = 32 * MB
+MAIL_READ = 64 * MB
 
 
 def _mail_name(part):
