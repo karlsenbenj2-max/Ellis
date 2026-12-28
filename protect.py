@@ -201,8 +201,7 @@ def scrub_stored_secrets(keys):
             clean = E.scrub_secret(text, *keys)
             if clean != text:
                 tmp = path + '.tmp'
-                with open(tmp, 'w', encoding='utf-8', errors='surrogateescape', newline='') as f:
-                    f.write(clean)
+                seal.write_synced(tmp, clean.encode('utf-8', 'surrogateescape'))
                 if path == E.INTEL_FILE:            # sealed: this change is Ellis's own (one made by others stays noticed)
                     state = seal.late_state(path)
                     if state == seal.BUSY:
@@ -333,8 +332,15 @@ def history_add(level, title, detail='', path='', source=''):
          'detail': str(detail or '')[:3000], 'path': path or '', 'source': source}
     with _hist_lock:
         try:
-            with open(HISTORY_FILE, 'a', encoding='utf-8', errors='backslashreplace') as f:
-                f.write(json.dumps(e, ensure_ascii=False) + '\n')
+            line = json.dumps(e, ensure_ascii=False) + '\n'
+            with open(HISTORY_FILE, 'ab+') as f:
+                # A power cut can leave half a line, or a stretch of zeros, at the end. On a line of its own the new
+                # entry can still be read; behind such a rest it would be lost with it.
+                if f.seek(0, os.SEEK_END):
+                    f.seek(-1, os.SEEK_END)
+                    if f.read(1) != b'\n':
+                        line = '\n' + line
+                f.write(line.encode('utf-8', 'backslashreplace'))
         except (OSError, ValueError):
             pass
 
@@ -373,8 +379,8 @@ def history_prune():
             return
         tmp = HISTORY_FILE + '.tmp'
         try:
-            with open(tmp, 'w', encoding='utf-8', errors='backslashreplace') as f:
-                f.writelines(json.dumps(e, ensure_ascii=False) + '\n' for e in keep)
+            seal.write_synced(tmp, ''.join(json.dumps(e, ensure_ascii=False) + '\n' for e in keep)
+                              .encode('utf-8', 'backslashreplace'))
             os.replace(tmp, HISTORY_FILE)
         except OSError:
             pass

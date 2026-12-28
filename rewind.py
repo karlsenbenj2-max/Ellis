@@ -577,6 +577,8 @@ class Vault:
         try:
             with open(tmp, 'wb') as f:
                 f.write(data)
+                f.flush()
+                os.fsync(f.fileno())            # really on the disk before it replaces the file: this is the user's own
             if zone:
                 try:
                     with open(tmp + ':Zone.Identifier', 'wb') as f:

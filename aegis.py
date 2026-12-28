@@ -886,10 +886,9 @@ def install_model(blob, sha, models_dir):
         return 'the new model is not newer than the one in use'
     os.makedirs(models_dir, exist_ok=True)
     path = os.path.join(models_dir, 'aegis_model.json')
-    for name, data in ((path, blob), (path + '.sha256', sha.encode())):
-        with open(name + '.tmp', 'wb') as f:
-            f.write(data)
     import seal
+    for name, data in ((path, blob), (path + '.sha256', sha.encode())):
+        seal.write_synced(name + '.tmp', data)      # else, after a power cut, it looks as if someone had changed it
     seal.about_to_write(path, blob)
     os.replace(path + '.tmp', path)
     os.replace(path + '.sha256.tmp', path + '.sha256')

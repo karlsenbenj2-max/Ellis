@@ -7,6 +7,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **A glass look, and four colours to choose from.** Settings, Appearance: Glass lays see-through cards over a soft light. Glass and Modern (the look of 1.8.8) come in Ember (the usual orange), Ocean, Violet and Sakura. Text stays readable in every one, and red, orange, yellow and green beside a result still always mean its risk. A new Ellis, and Setup, start with Glass. An Ellis that you already have keeps its look until you choose another.
 - On a laptop with Windows set to 150%, the whole menu fits again: "Settings" was half hidden behind the picture of Akari, who now gets a little smaller there.
 - Ellis needs a little less processor time while it only watches (about 2% of one processor core). On Windows 11 24H2 and newer, listing the running programs costs less than a tenth of what it did. It looks as often as before.
+- **A crash of the PC no longer empties what Ellis has just saved.** When Windows crashed or lost power within seconds of a save, some files could be left holding only zeros: files that Rewind had put back, the protection history, the list of programs seen before, results of earlier scans, a downloaded detection model, and Ellis's own files right after an update. Ellis now waits until they are on the disk. The first entry in the history after a crash is not lost any more either.
 
 ## 1.8.8
 

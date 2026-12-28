@@ -1758,6 +1758,8 @@ def _cache_save():
     try:
         with open(tmp, 'w', encoding='utf-8') as fh:
             fh.write(snap)
+            fh.flush()
+            os.fsync(fh.fileno())       # its seal is: after a power cut the two would not match, as if someone had changed it
         seal.about_to_write(CACHE_FILE, snap)
         os.replace(tmp, CACHE_FILE)
     except OSError:

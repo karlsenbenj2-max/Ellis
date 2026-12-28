@@ -108,6 +108,10 @@ public sealed class EngineClient : IDisposable
         var tmp = dir + ".part-" + Environment.ProcessId;
         if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
         zip.ExtractToDirectory(tmp);
+        // Really on the disk before the folder counts as complete: a PC that crashes right after an update could be left with
+        // files of the right size and nothing in them, and the next start would fail.
+        Parallel.ForEach(Directory.GetFiles(tmp, "*", SearchOption.AllDirectories), new ParallelOptions { MaxDegreeOfParallelism = 4 }, f =>
+            Again(() => { using var h = new FileStream(f, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete); h.Flush(true); }));
         File.WriteAllText(System.IO.Path.Combine(tmp, ".complete"), hash);
         Again(() => { if (Directory.Exists(dir)) Directory.Delete(dir, true); });
         Again(() => Directory.Move(tmp, dir));

@@ -56,6 +56,8 @@ class Prevalence:
         try:
             with open(tmp, 'w', encoding='utf-8') as f:
                 f.write(data)
+                f.flush()
+                os.fsync(f.fileno())                # a power cut must not empty it: every program would look new again
             os.replace(tmp, self.path)
         except OSError:
             pass
