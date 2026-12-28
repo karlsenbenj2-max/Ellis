@@ -5,8 +5,10 @@ choice never stops the settings from loading. (That they can be read is checked 
 import os
 import re
 import unittest
+from unittest import mock
 
 from tests import _env
+import app as A
 import protect as P
 
 
@@ -26,7 +28,46 @@ class Looks(unittest.TestCase):
         self.assertEqual((P.DEFAULTS['ui_theme'], P.DEFAULTS['ui_accent']), ('glass', 'ember'))
         self.assertIn('const string Usual = "glass"', read('native', 'EllisNative', 'Core', 'Theme.cs'))
 
-    def test_an_older_ellis_keeps_its_look(self):
+    def start(self, state, unread=False, **settings):
+        """One start of Ellis with this state and these settings."""
+        core = mock.Mock(state=state, settings=dict(P.DEFAULTS, **settings), state_unread=unread)
+        A.switch_to_glass(core)
+        return core
+
+    def test_an_ellis_from_before_glass_gets_it_once(self):
+        c = self.start({'last_scan': 1}, ui_theme='modern')
+        self.assertEqual((c.settings['ui_theme'], c._save_settings.call_count, c._save_state.call_count, c.notice.call_count), ('glass', 1, 1, 1))
+        again = self.start(c.state, ui_theme='modern')          # Modern, chosen after that
+        self.assertEqual((again.settings['ui_theme'], again._save_settings.call_count, again.notice.call_count), ('modern', 0, 0))
+
+    def test_a_look_that_was_chosen_stays(self):
+        for chosen in ({'ui_theme': 'legacy'}, {'ui_theme': 'modern', 'ui_accent': 'sakura'}, {'ui_theme': 'glass', 'ui_accent': 'ocean'}):
+            c = self.start({'last_scan': 1}, **chosen)
+            self.assertEqual({k: c.settings[k] for k in chosen}, chosen)
+            c._save_settings.assert_not_called()
+            c.notice.assert_not_called()
+
+    def test_an_ellis_that_was_hardly_used_gets_it_too(self):
+        self.assertEqual(self.start({}, ui_theme='modern').settings['ui_theme'], 'glass')           # nothing scanned: no state yet
+
+    def test_nothing_is_switched_when_a_file_cannot_be_read(self):
+        c = self.start({}, unread=True, ui_theme='modern')
+        self.assertEqual((c.settings['ui_theme'], c.state), ('modern', {}))
+        with mock.patch.dict(P._unread, settings=True):
+            self.assertEqual(self.start({'last_scan': 1}, ui_theme='modern').settings['ui_theme'], 'modern')
+
+    def test_a_switch_that_could_not_be_saved_is_tried_again(self):
+        core = mock.Mock(state={'last_scan': 1}, settings=dict(P.DEFAULTS, ui_theme='modern'), state_unread=False)
+        core._save_settings.side_effect = OSError
+        A.switch_to_glass(core)
+        self.assertEqual((core.settings['ui_theme'], core.state), ('modern', {'last_scan': 1}))
+        core.notice.assert_not_called()
+
+    def test_the_engine_does_it_before_the_window_asks(self):
+        host = read('native', 'engine', 'engine_host.py')
+        self.assertLess(host.index('A.switch_to_glass(core)'), host.index('A.start_checks(core)'))
+
+    def test_loading_alone_changes_no_look(self):
         """Up to 1.8.8 the file held every setting, so also "modern" for those who never chose."""
         old = {k: v for k, v in P.DEFAULTS.items() if k != 'ui_accent'}
         P.save_settings(dict(old, ui_theme='modern'))

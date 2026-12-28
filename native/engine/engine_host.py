@@ -148,6 +148,10 @@ def build_core(tray_mode):
     if A.E.MIGRATED:
         core.notice('info', f'Settings, quarantine and hardening backup from {os.path.basename(A.E.OLD_APP_DIR)} '
                             f'were copied to {A.E.APP_DIR}. The old folder was left untouched.')
+    try:
+        A.switch_to_glass(core)
+    except Exception:
+        A.log_crash('look')
     A.start_checks(core)
     A.listen_for_second_instance(core)
 

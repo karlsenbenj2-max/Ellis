@@ -2,6 +2,10 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **Glass is the look for everyone now.** 1.8.9 gave it only to a new Ellis. An Ellis that shows the usual Modern look switches to Glass once, at the first start of this version, and says so. Legacy, and Modern in another colour than Ember, stay as they are. To go back: Settings, Appearance, Modern; that choice is kept.
+
 ## 1.8.9
 
 - **A glass look, and four colours to choose from.** Settings, Appearance: Glass lays see-through cards over a soft light. Glass and Modern (the look of 1.8.8) come in Ember (the usual orange), Ocean, Violet and Sakura. Text stays readable in every one, and red, orange, yellow and green beside a result still always mean its risk. A new Ellis, and Setup, start with Glass. An Ellis that you already have keeps its look until you choose another.

@@ -3741,6 +3741,24 @@ def tell_outside_changes(core):
             log_crash('notification')
 
 
+def switch_to_glass(core):
+    """Once per PC: an Ellis from before Glass gets it too. Up to 1.8.8 the settings file held "modern" also for those who never
+    chose a look. Legacy, and Modern in another colour, were chosen and stay; so does Modern when it is chosen after this."""
+    if core.state.get('glass_offered') or core.state_unread or P._unread['settings']:
+        return
+    s = core.settings
+    if s.get('ui_theme') == 'modern' and s.get('ui_accent') == P.DEFAULTS['ui_accent']:
+        s['ui_theme'] = 'glass'
+        try:
+            core._save_settings()
+        except OSError:                         # not saved: as it was, and tried again at the next start
+            s['ui_theme'] = 'modern'
+            return
+        core.notice('info', 'Ellis has a new look, Glass. The one from before is still there: Settings, Appearance, Modern.')
+    core.state['glass_offered'] = True
+    core._save_state()
+
+
 def tell_missing_rules(core):
     """An installed Ellis without its named rules (YARA) finds less, and used to say nothing about it. Said in the window at
     every start; in the history and as a Windows notification once for each reason."""
