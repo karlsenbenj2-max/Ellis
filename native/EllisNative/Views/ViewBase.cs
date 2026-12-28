@@ -17,7 +17,7 @@ public abstract class ViewBase : UserControl, IView
     /// <summary>The page heading with optional buttons on the right (index.html .vh).</summary>
     protected static FrameworkElement Header(string title, string? sub, params UIElement[] right)
     {
-        var dp = new DockPanel { Margin = new Thickness(24, 20, 24, 14), LastChildFill = true };
+        var dp = new DockPanel { Margin = new Thickness(24, 22, 24, 16), LastChildFill = true };
         var rp = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
         foreach (var r in right) { if (r is FrameworkElement fe) fe.Margin = new Thickness(8, 0, 0, 6); rp.Children.Add(r); }
         DockPanel.SetDock(rp, Dock.Right);

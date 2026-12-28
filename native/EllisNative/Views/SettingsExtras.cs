@@ -278,7 +278,7 @@ public sealed partial class SettingsView
         }, Sel("update_check", "Check automatically", ("off", "Off"), ("notify", "Tell me"), ("auto", "Install automatically")));
         _updNotesText = new TextBlock { TextWrapping = TextWrapping.Wrap, FontFamily = Ui.Mono, FontSize = 12, Margin = new Thickness(10) };
         _updNotesText.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
-        var box = new Border { BorderThickness = new Thickness(1), Margin = new Thickness(0, 10, 0, 0), Child = new ScrollViewer { Content = _updNotesText, MaxHeight = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
+        var box = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 10, 0, 0), Child = new ScrollViewer { Content = _updNotesText, MaxHeight = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
         box.SetResourceReference(Border.BackgroundProperty, "Paper");
         box.SetResourceReference(Border.BorderBrushProperty, "Line");
         _updNotes = new Expander { Header = Ui.T("What's new", null, 13, "Rust"), Content = box, Margin = new Thickness(0, 12, 0, 4), Visibility = Visibility.Collapsed };
@@ -585,8 +585,8 @@ public sealed partial class SettingsView
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var kind = new TextBlock { Text = J.Str(x, "kind") == "folder" ? "FOLDER" : "FILE", FontFamily = Ui.Mono, FontSize = 10.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), MinWidth = 48 };
-            kind.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
+            var kind = new TextBlock { Text = J.Str(x, "kind") == "folder" ? "Folder" : "File", FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), MinWidth = 48 };
+            kind.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
             g.Children.Add(kind);
             var path = J.Str(x, "path");
             var p = Ui.Mid(path, true);
@@ -665,21 +665,18 @@ public sealed partial class SettingsView
     {
         static SolidColorBrush B(string hex) => (SolidColorBrush)new BrushConverter().ConvertFromString(hex)!;
         var c = new Canvas { Width = 126, Height = 70, ClipToBounds = true };
-        void R(double l, double t, double w, double h, string fill)
+        void R(double l, double t, double w, double h, string fill, double round = 0)
         {
-            var r = new System.Windows.Shapes.Rectangle { Width = w, Height = h, Fill = B(fill) };
+            var r = new System.Windows.Shapes.Rectangle { Width = w, Height = h, RadiusX = round, RadiusY = round, Fill = B(fill) };
             Canvas.SetLeft(r, l); Canvas.SetTop(r, t); c.Children.Add(r);
         }
         if (modern)
         {
-            c.Background = B("#0e1012");
-            R(0, 0, 26, 70, "#15181b"); R(26, 0, 1, 70, "#2a3036"); R(0, 14, 2, 6, "#ff7a2f");
-            R(27, 0, 99, 9, "#15181b"); R(27, 9, 99, 1, "#2a3036");
-            var dot = new System.Windows.Shapes.Ellipse { Width = 3, Height = 3, Fill = B("#3fd68a") };
-            Canvas.SetLeft(dot, 32); Canvas.SetTop(dot, 3); c.Children.Add(dot);
-            R(33, 17, 40, 6, "#e4e8eb");
-            R(33, 29, 86, 6, "#2a3036"); R(33, 29, 52, 6, "#ff7a2f");
-            R(33, 46, 80, 2, "#2a3036"); R(33, 54, 56, 2, "#2a3036");
+            c.Background = B("#131518");
+            R(0, 0, 28, 70, "#0d0f11"); R(4, 12, 20, 7, "#23272c", 2); R(7, 24, 14, 2, "#424a53"); R(7, 31, 14, 2, "#424a53"); R(7, 38, 14, 2, "#424a53");
+            R(35, 8, 84, 32, "#1a1d21", 4);
+            R(41, 14, 10, 10, "#23483a", 5); R(56, 15, 30, 4, "#eceff2", 2); R(56, 22, 20, 2, "#aab3bc"); R(41, 30, 26, 6, "#ff7a2f", 2);
+            R(35, 46, 84, 17, "#1a1d21", 4); R(41, 53, 40, 2, "#424a53");
         }
         else
         {
@@ -691,7 +688,7 @@ public sealed partial class SettingsView
             R(34, 40, 82, 1, "#dcd8cf"); R(34, 48, 82, 1, "#dcd8cf");
             R(34, 58, 50, 2, "#b4471f");
         }
-        return new Border { BorderThickness = new Thickness(1), BorderBrush = B(modern ? "#2a3036" : "#dcd8cf"), CornerRadius = new CornerRadius(2), Child = c, ClipToBounds = true };
+        return new Border { BorderThickness = new Thickness(1), BorderBrush = B(modern ? "#2b3036" : "#dcd8cf"), Child = c, ClipToBounds = true };
     }
 
     void RenderThemePick()

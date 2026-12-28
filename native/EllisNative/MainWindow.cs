@@ -16,8 +16,8 @@ using Ellis.Views;
 namespace Ellis;
 
 /// <summary>
-/// The Ellis window: the sidebar (logo, sections, Akari, the real-time line and the version), the status bar, the
-/// notices and the page for the open section. The same layout as index.html, built from WPF controls.
+/// The Ellis window: the sidebar (logo, sections, Akari, the real-time line and the version), the notices and the page
+/// for the open section.
 /// </summary>
 public sealed class MainWindow : Window
 {
@@ -27,19 +27,14 @@ public sealed class MainWindow : Window
     readonly Dictionary<string, TextBlock> _navN = new();
     readonly Dictionary<string, FrameworkElement> _views = new();
     readonly ContentControl _host = new() { Focusable = false };
-    readonly StackPanel _notices = new() { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 8, 16, 0), MaxWidth = 520 };
+    readonly StackPanel _notices = new() { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 14, 16, 0), MaxWidth = 520 };
     readonly Grid _overlay = new() { Visibility = Visibility.Collapsed };
     readonly Akari _buddy = new() { Width = 112, Height = 112, Cursor = Cursors.Hand, HorizontalAlignment = HorizontalAlignment.Left };
     readonly TranslateTransform _hop = new();
-    readonly TextBlock _say = new() { FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 10), MinHeight = 18 };
-    readonly Rectangle _watchSq = new() { Width = 7, Height = 7, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-    readonly TextBlock _watch = new() { FontSize = 10.5, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
-    readonly TextBlock _ver = new() { FontSize = 10.5, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
-    // status bar
-    readonly Border _sb = new() { Height = 32, BorderThickness = new Thickness(0, 0, 0, 1) };
-    readonly Ellipse _sbDot = new() { Width = 8, Height = 8, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-    readonly TextBlock _sbText = new() { FontWeight = FontWeights.Bold };
-    readonly TextBlock _sbAv = new(), _sbJob = new(), _sbQ = new(), _sbScore = new();
+    readonly TextBlock _say = new() { FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
+    readonly Ellipse _watchDot = new() { Width = 8, Height = 8, Margin = new Thickness(0, 5, 8, 0), VerticalAlignment = VerticalAlignment.Top };
+    readonly TextBlock _watch = new() { FontSize = 12.5, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+    readonly TextBlock _ver = new() { FontSize = 12, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap };
     TrayIcon? _ni;
     bool _quitting;
 
@@ -69,7 +64,7 @@ public sealed class MainWindow : Window
         Motion.Changed += () => { if (S.LogShown) S.AlertsSeen(); };
         IsVisibleChanged += (_, _) => OnScreen(IsVisible && WindowState != WindowState.Minimized);
         StateChanged += (_, _) => OnScreen(IsVisible && WindowState != WindowState.Minimized);
-        Theme.Changed += () => { RenderStatusbar(); RenderSide(); Theme.TitleBar(this); };
+        Theme.Changed += () => { RenderSide(); Theme.TitleBar(this); };
         SourceInitialized += (_, _) => Theme.TitleBar(this);
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, e) =>
         {
@@ -84,16 +79,11 @@ public sealed class MainWindow : Window
         var root = new Grid();
         root.SetResourceReference(Panel.BackgroundProperty, "Paper");
         root.SetResourceReference(TextElement.ForegroundProperty, "Ink");
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(188) });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(226) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         root.Children.Add(BuildSide());
         var main = new Grid();
-        main.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        main.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        main.Children.Add(BuildStatusbar());
-        Grid.SetRow(_host, 1);
         main.Children.Add(_host);
-        Grid.SetRow(_notices, 1);
         Panel.SetZIndex(_notices, 10);
         main.Children.Add(_notices);
         Grid.SetColumn(main, 1);
@@ -108,46 +98,44 @@ public sealed class MainWindow : Window
     UIElement BuildSide()
     {
         var side = new Border { BorderThickness = new Thickness(0, 0, 1, 0) };
-        side.SetResourceReference(Border.BackgroundProperty, "Surface");
-        side.SetResourceReference(Border.BorderBrushProperty, "Line");
+        side.SetResourceReference(Border.BackgroundProperty, "Side");
+        side.SetResourceReference(Border.BorderBrushProperty, "Line2");
         var g = new Grid();
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        var brand = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(16, 18, 12, 20) };
-        brand.Children.Add(new Mark { Width = 22, Height = 22, Margin = new Thickness(0, 0, 10, 0) });
-        var bn = new TextBlock { Text = "ELLIS", FontFamily = Ui.Mono, FontSize = 13, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
-        bn.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+        var brand = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(20, 20, 12, 18) };
+        brand.Children.Add(new Mark { Width = 24, Height = 24, Margin = new Thickness(0, 0, 10, 0) });
+        var bn = Ui.T("Ellis", "H2", wrap: false);
+        bn.VerticalAlignment = VerticalAlignment.Center;
         brand.Children.Add(bn);
         g.Children.Add(brand);
 
         var nav = new StackPanel();
-        (string key, string label)[] items =
+        (string key, string sign, string label)[] items =
         {
-            ("overview", "Home"), ("scan", "Scan"), ("check", "System check"), ("realtime", "Real-time protection"),
-            ("quarantine", "Quarantine"), ("blocked", "Blocked programs"), ("other", "Tools"), ("harden", "Harden Windows"), ("settings", "Settings"),
+            ("overview", "\uE80F", "Home"), ("scan", "\uE721", "Scan"), ("check", "\uE9D5", "System check"), ("realtime", "\uEA18", "Real-time protection"),
+            ("quarantine", "\uE7B8", "Quarantine"), ("blocked", "\uE733", "Blocked programs"), ("other", "\uE90F", "Tools"), ("harden", "\uE72E", "Harden Windows"),
+            ("settings", "\uE713", "Settings"),
         };
-        int i = 0;
-        foreach (var (key, label) in items)
+        foreach (var (key, sign, label) in items)
         {
-            i++;
             var row = new Grid();
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var n = new TextBlock { Text = i.ToString("00"), FontFamily = Ui.Mono, FontSize = 10.5, VerticalAlignment = VerticalAlignment.Center };
-            n.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
+            var n = Ui.Icon(sign);
             var t = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-            var c = new TextBlock { FontFamily = Ui.Mono, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
-            c.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
-            Grid.SetColumn(t, 1); Grid.SetColumn(c, 2);
-            row.Children.Add(n); row.Children.Add(t); row.Children.Add(c);
+            var c = Ui.Even(new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold });
+            var pill = new Border { Child = c, CornerRadius = new CornerRadius(9), Padding = new Thickness(7, 0, 7, 1), Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+            Grid.SetColumn(t, 1); Grid.SetColumn(pill, 2);
+            row.Children.Add(n); row.Children.Add(t); row.Children.Add(pill);
             var rb = new RadioButton { Style = Ui.S("NavButton"), Content = row, Tag = key };
             AutomationName(rb, label);
             rb.Checked += (_, _) => { n.SetResourceReference(TextBlock.ForegroundProperty, "Rust"); if (S.View != key) Go(key); };
-            rb.Unchecked += (_, _) => n.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
-            if (key == "other") rb.Margin = new Thickness(0, 14, 0, 0);       // .nav-gap
+            rb.Unchecked += (_, _) => n.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
+            if (key == "other") rb.Margin = new Thickness(0, 14, 0, 0);
             _nav[key] = rb; _navN[key] = c;
             nav.Children.Add(rb);
         }
@@ -155,23 +143,18 @@ public sealed class MainWindow : Window
         Grid.SetRow(navScroll, 1);
         g.Children.Add(navScroll);
 
-        var foot = new StackPanel { Margin = new Thickness(16, 0, 16, 16) };
-        var rule = new Border { Height = 1, Margin = new Thickness(-4, 0, -4, 16) };
-        rule.SetResourceReference(Border.BackgroundProperty, "Line2");
-        foot.Children.Add(rule);
+        var foot = new StackPanel { Margin = new Thickness(20, 8, 16, 18) };
         _buddy.RenderTransform = _hop;
         _buddy.MouseLeftButtonUp += (_, _) => Buddy.Review(Buddy.ReviewMs);       // click Akari: she has a think
         _buddy.ToolTip = "Akari";
         foot.Children.Add(_buddy);
         _say.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         foot.Children.Add(_say);
-        var wl = new DockPanel();
-        DockPanel.SetDock(_watchSq, Dock.Left);
-        wl.Children.Add(_watchSq);
-        _watch.FontFamily = Ui.Mono;
+        var wl = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+        DockPanel.SetDock(_watchDot, Dock.Left);
+        wl.Children.Add(_watchDot);
         wl.Children.Add(_watch);
         foot.Children.Add(wl);
-        _ver.FontFamily = Ui.Mono;
         _ver.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
         foot.Children.Add(_ver);
         Grid.SetRow(foot, 2);
@@ -182,51 +165,6 @@ public sealed class MainWindow : Window
     }
 
     static void AutomationName(DependencyObject d, string name) => System.Windows.Automation.AutomationProperties.SetName(d, name);
-
-    UIElement BuildStatusbar()
-    {
-        _sb.SetResourceReference(Border.BackgroundProperty, "Surface");
-        _sb.SetResourceReference(Border.BorderBrushProperty, "Line");
-        var dp = new DockPanel { Margin = new Thickness(24, 0, 8, 0), LastChildFill = false };
-        TextElementMono(dp);
-        var state = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 0) };
-        state.Children.Add(_sbDot); state.Children.Add(_sbText);
-        dp.Children.Add(state);
-        foreach (var t in new[] { _sbAv, _sbJob })
-        {
-            var cell = Cell(t);
-            DockPanel.SetDock(cell, Dock.Left);
-            dp.Children.Add(cell);
-        }
-        foreach (var t in new[] { _sbScore, _sbQ })
-        {
-            var cell = Cell(t);
-            DockPanel.SetDock(cell, Dock.Right);
-            dp.Children.Add(cell);
-        }
-        _sbJob.SetResourceReference(TextBlock.ForegroundProperty, "Rust");
-        _sb.Child = dp;
-        return _sb;
-    }
-
-    Border Cell(TextBlock t)
-    {
-        t.VerticalAlignment = VerticalAlignment.Center;
-        t.TextTrimming = TextTrimming.CharacterEllipsis;
-        t.MaxWidth = 280;
-        var b = new Border { BorderThickness = new Thickness(1, 0, 0, 0), Padding = new Thickness(14, 0, 14, 0), Child = t };
-        b.SetResourceReference(Border.BorderBrushProperty, "Line2");
-        t.IsVisibleChanged += (_, _) => { };
-        return b;
-    }
-
-    static void TextElementMono(FrameworkElement e)
-    {
-        TextElement.SetFontFamily(e, Ui.Mono);
-        TextElement.SetFontSize(e, 10.5);
-        TextElement.SetFontWeight(e, FontWeights.Medium);
-        e.SetResourceReference(TextElement.ForegroundProperty, "Ink2");
-    }
 
     // ================================================================= start
 
@@ -247,6 +185,15 @@ public sealed class MainWindow : Window
         S.NoticeRaised += (l, t, s) => Notice(l, t, s);
         S.GoRequested += v => Go(v);
         Akari.Preload();
+#if DEBUG
+        if (Environment.GetCommandLineArgs().Contains("--snap"))
+        {
+            // the pictures are taken beside the screen, out of the way of whatever is going on there
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = -6000; Top = 0;
+            ShowActivated = ShowInTaskbar = false;
+        }
+#endif
         if (!_tray) Show();
         // The icon comes first: with an engine that never answers, everything below waits, and an Ellis started with
         // Windows would then run without a window, an icon or a word.
@@ -283,9 +230,8 @@ public sealed class MainWindow : Window
         {
             // the web page's "•" on Settings while changes wait for Apply
             var n = Pending.Items.Count;
-            _navN["settings"].Text = n > 0 ? "•" : "";
+            NavCount("settings", n > 0 ? "•" : "", true);
             _navN["settings"].ToolTip = n > 0 ? "Changes not applied yet" : null;
-            _navN["settings"].SetResourceReference(TextBlock.ForegroundProperty, n > 0 ? "Rust" : "Ink2");
         };
         Go("overview");
         bool needWelcome = J.Bool(S.State, "first_run");
@@ -334,11 +280,40 @@ public sealed class MainWindow : Window
         Directory.CreateDirectory(dir);
         await Task.Delay(4000);
         HideOverlay();
+        if (Environment.GetCommandLineArgs().Contains("--snap-fill")) await SnapFill();
         foreach (var v in ViewKeys.All)
         {
             Go(v);
             await Task.Delay(2500);
             Save(System.IO.Path.Combine(dir, v + ".png"));
+            if (Grid1() is { Items.Count: > 0 } rows)
+            {
+                rows.SelectedIndex = 0;
+                await Task.Delay(700);
+                Save(System.IO.Path.Combine(dir, v + "-details.png"));
+            }
+        }
+        if (Environment.GetCommandLineArgs().Contains("--snap-fill"))
+        {
+            // the question sheet, and the two older looks
+            _ = Dispatcher.BeginInvoke(async () =>
+            {
+                await Task.Delay(1200);
+                foreach (var w in Application.Current.Windows.OfType<SheetWindow>().ToList()) { Save(System.IO.Path.Combine(dir, "sheet.png"), w); w.Close(); }
+            });
+            Go("scan");
+            Actions.AskScan("full");
+            foreach (var dark in new[] { true, false })
+            {
+                Theme.DarkForPictures = dark;
+                Theme.Apply("legacy");
+                foreach (var v in new[] { "overview", "scan", "settings", "other" })
+                {
+                    Go(v); await Task.Delay(1200);
+                    Save(System.IO.Path.Combine(dir, "legacy-" + (dark ? "dark-" : "light-") + v + ".png"));
+                }
+            }
+            Theme.Apply("modern");
         }
         ShowOverlay(new AgreeView(HideOverlay)); await Task.Delay(1500); Save(System.IO.Path.Combine(dir, "agree.png"));
         ShowOverlay(new WelcomeView(HideOverlay)); await Task.Delay(2500); Save(System.IO.Path.Combine(dir, "welcome.png"));
@@ -353,17 +328,7 @@ public sealed class MainWindow : Window
         S.HandleEvent(new JsonObject { ["type"] = "rt_event", ["item"] = new JsonObject { ["time"] = DateTime.Now.ToString("HH:mm:ss"), ["level"] = "medium", ["title"] = "Test event while away", ["detail"] = "", ["path"] = "" } });
         await Task.Delay(800); RealtimeView.WantLog = true; Go("realtime"); await Task.Delay(1500); Save(System.IO.Path.Combine(dir, "small-realtime-log-back.png"));
         // how many events the app holds and how many the list shows: they must be the same, however many there are
-        DataGrid? log = null;
-        void FindGrid(DependencyObject d)
-        {
-            for (int i = 0, n = VisualTreeHelper.GetChildrenCount(d); i < n && log == null; i++)
-            {
-                var c = VisualTreeHelper.GetChild(d, i);
-                if (c is DataGrid g && g.IsVisible) { log = g; return; }
-                FindGrid(c);
-            }
-        }
-        FindGrid((DependencyObject)_host.Content);
+        var log = Grid1();
         File.WriteAllText(System.IO.Path.Combine(dir, "eventlog.txt"), $"events {S.Events.Count}, shown {log?.Items.Count ?? -1}");
         Go("settings"); await Task.Delay(2000); Save(System.IO.Path.Combine(dir, "small-settings.png"));
         Go("scan"); await Task.Delay(1500); Save(System.IO.Path.Combine(dir, "small-scan.png"));
@@ -379,6 +344,29 @@ public sealed class MainWindow : Window
             Go("scan"); await Task.Delay(2500); Save(System.IO.Path.Combine(dir, "scan-done.png"));
         }
         QuitAll();
+    }
+
+    /// <summary>Test aid (--snap-fill): made-up rows, so the pictures show the lists as they look in use.</summary>
+    async Task SnapFill()
+    {
+        void Ev(string json) => S.HandleEvent((JsonObject)JsonNode.Parse(json)!);
+        string[] levels = { "critical", "high", "medium", "medium" }, scores = { "96", "71", "44", "38" };
+        string[] files = { "invoice_2291.pdf.exe", "setup-helper.scr", "report-final.docm", "old-tool.zip" };
+        Ev("""{"type":"scan_start","label":"Threat scan","kind":"quick","total":1840}""");
+        Go("scan");
+        Ev("""{"type":"scan_stage","stages":[{"key":"a","label":"Running programs","state":"done"},{"key":"b","label":"Start-up items","state":"done"},{"key":"c","label":"Downloads and Desktop","state":"run"},{"key":"d","label":"Start-up folders","state":"wait"}]}""");
+        Ev("""{"type":"scan_progress","done":612,"total":1840,"scanned":702,"detections":0,"path":"C:\\Users\\Public\\Downloads\\photos-2026.zip"}""");
+        await Task.Delay(1500);
+        Save(System.IO.Path.Combine(Environment.GetCommandLineArgs().SkipWhile(x => x != "--snap").Skip(1).First(), "scanning.png"));
+        for (int i = 0; i < files.Length; i++)
+            Ev($$"""{"type":"scan_result","item":{"id":"t{{i}}","path":"C:\\Users\\Public\\Downloads\\{{files[i]}}","level":"{{levels[i]}}","score":{{scores[i]}},"verdict":"{{(i == 0 ? "Very likely malware" : i == 1 ? "High risk" : "Needs a look")}}","sha256":"{{new string('a', 64)}}","reasons":[[40,"Two file endings: it pretends to be a document",true],[12,"Came from the internet",false]]} }""");
+        Ev("""{"type":"scan_done","files":1840,"scanned":1840,"counts":{"critical":1,"high":1,"medium":2,"low":1836},"errors":0}""");
+        Ev("""{"type":"findings","items":[{"id":"f1","level":"high","area":"Start-up items","title":"A program in the Temp folder starts with Windows","path":"C:\\Users\\Public\\x.exe"},{"id":"f2","level":"medium","area":"Windows security","title":"The firewall is off for public networks"},{"id":"f3","level":"info","area":"Drivers","title":"No unusual drivers"}]}""");
+        string[] titles = { "Program started: notepad.exe", "New start-up entry added", "New download checked: photo.jpg", "A script asked to run hidden" }, lv = { "low", "medium", "low", "high" };
+        for (int i = 0; i < titles.Length; i++)
+            Ev($$"""{"type":"rt_event","item":{"time":"14:0{{i}}:27","level":"{{lv[i]}}","title":"{{titles[i]}}","detail":"","path":""} }""");
+        await Task.Delay(2000);                 // the end of a scan asks the engine for its state again
+        Ev("""{"type":"score","score":74}""");
     }
 
     /// <summary>Test aid: turns the wheel on the Settings page (two notches down, later five up) and writes where the
@@ -461,9 +449,26 @@ public sealed class MainWindow : Window
         File.WriteAllLines(file, lines);
     }
 
-    void Save(string path)
+    /// <summary>The list of the page that is open.</summary>
+    DataGrid? Grid1()
     {
-        var el = (FrameworkElement)Content;
+        DataGrid? found = null;
+        void Look(DependencyObject d)
+        {
+            for (int i = 0, n = VisualTreeHelper.GetChildrenCount(d); i < n && found == null; i++)
+            {
+                var c = VisualTreeHelper.GetChild(d, i);
+                if (c is DataGrid g && g.IsVisible) { found = g; return; }
+                Look(c);
+            }
+        }
+        Look((DependencyObject)_host.Content);
+        return found;
+    }
+
+    void Save(string path, Window? other = null)
+    {
+        var el = (FrameworkElement)(other ?? this).Content;
         var dpi = VisualTreeHelper.GetDpi(this);
         var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)(el.ActualWidth * dpi.DpiScaleX), (int)(el.ActualHeight * dpi.DpiScaleY), dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
         bmp.Render(el);
@@ -551,8 +556,7 @@ public sealed class MainWindow : Window
         if (d.Contains("side")) RenderSide();
         if (d.Contains("navn")) RenderNavCounts();
         foreach (var v in _views.Values) if (v is IView iv) { try { iv.Render(d); } catch (Exception ex) { App.LogUi("render " + iv.Key, ex); } }
-        if (d.Contains("side") || d.Contains("overview") || d.Contains("scanprog") || d.Contains("checkprog") || d.Contains("statusbar")) RenderStatusbar();
-        if (d.Contains("side") || d.Contains("statusbar")) UpdateTray();
+        if (d.Contains("side")) UpdateTray();
     }
 
     void RenderSide()
@@ -561,10 +565,11 @@ public sealed class MainWindow : Window
         if (st == null) return;
         bool lost = S.Lost && !S.EngineGone;            // then what was last heard is not known to be true any more
         bool on = J.Bool(st, "realtime_on") && !lost, quiet = J.Bool(st, "quiet");
-        _watchSq.Fill = Theme.Brush(on ? "Ok" : lost ? "High" : "Critical");
-        _watch.Text = (lost ? "Ellis is not answering" : (on ? "Real-time protection on" : "Real-time protection off") + (on && quiet ? " · quiet mode" : "")).ToUpperInvariant();
+        var problem = S.Protection().problems.FirstOrDefault();
+        _watchDot.Fill = Theme.Brush(lost || on && problem != null ? "High" : on ? "Ok" : "Critical");
+        _watch.Text = lost ? "Ellis is not answering" : (on ? "Real-time protection on" : "Real-time protection off") + (on && quiet ? " · quiet mode" : "");
         _watch.SetResourceReference(TextBlock.ForegroundProperty, on || lost ? "Ink" : "Critical");
-        _watch.ToolTip = lost ? S.Protection().problems.FirstOrDefault() : on && quiet ? "A full-screen app is running, so notifications are held until it closes." : null;
+        _watch.ToolTip = lost || on && problem != null ? problem : on && quiet ? "A full-screen app is running, so notifications are held until it closes." : null;
         _ver.Text = "Version " + J.Str(st, "version", Setup.Inst.Version) + (J.Bool(st, "is_admin") ? " · administrator" : "");
         if (Buddy.SayKey is "watch" or "off" or "") Buddy.IdleSay();
     }
@@ -573,10 +578,7 @@ public sealed class MainWindow : Window
     {
         void Set(string key, long n, bool hot)
         {
-            var t = _navN[key];
-            t.Text = n > 0 ? Fmt.Num(n) : "";
-            t.SetResourceReference(TextBlock.ForegroundProperty, hot && n > 0 ? "Rust" : "Ink2");
-            t.FontWeight = hot && n > 0 ? FontWeights.Bold : FontWeights.Normal;
+            NavCount(key, n > 0 ? Fmt.Num(n) : "", hot);
         }
         Set("scan", S.OpenThreats(), true);
         Set("check", S.SeriousFindings(), true);
@@ -586,45 +588,15 @@ public sealed class MainWindow : Window
         Set("other", S.UpdatesPending, false);
     }
 
-    DoubleAnimation? _pulse;
-    void RenderStatusbar()
+    /// <summary>The number (or dot) at the end of a line of the menu. hot: something there wants a look.</summary>
+    void NavCount(string key, string text, bool hot)
     {
-        var st = S.State;
-        if (st == null) return;
-        _sb.Visibility = Theme.IsModern ? Visibility.Visible : Visibility.Collapsed;      // Modern only, like the page
-        var mode = S.ShieldMode();
-        _sbText.Text = Store.ShieldWords[mode].ToUpperInvariant();
-        _sbText.SetResourceReference(TextBlock.ForegroundProperty, mode == "off" ? "Critical" : "Ink");
-        _sbDot.Fill = Theme.Brush(mode switch { "armed" => "Ok", "partial" => "High", "off" => "Critical", _ => "Ink3" });
-        if (mode == "armed" && !Buddy.ReducedMotion)
-        {
-            if (_pulse == null) { _pulse = new DoubleAnimation(1, 0.35, TimeSpan.FromSeconds(1.3)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever }; Motion.Loop(_sbDot, OpacityProperty, _pulse, _sbDot); }
-        }
-        else if (_pulse != null) { _sbDot.BeginAnimation(OpacityProperty, null); _pulse = null; }
-        ((FrameworkElement)_sbText.Parent).ToolTip = string.Join(" ", S.Protection().problems) is { Length: > 0 } probs ? probs : null;
-        var av = J.Str(st, "av_name");
-        bool isDef = av == "" || av.Contains("defender", StringComparison.OrdinalIgnoreCase);
-        var dm = J.Str(st, "defender_mode");
-        _sbAv.Text = (dm == "active" ? (isDef ? "Defender active" : av + " active")
-            : dm == "passive" ? (isDef ? "Other antivirus" : av) + " active"
-            : dm == "off" ? "Defender off" : "Antivirus unknown").ToUpperInvariant();
-        string job = "";
-        if (S.Scanning)
-        {
-            var p = S.ScanProg; long tot = J.Long(p, "total");
-            job = tot > 0 ? "Scan " + Math.Min(100, (int)Math.Round(J.Long(p, "done") * 100.0 / tot)) + "%" : "Scan starting";
-        }
-        else if (S.Checking)
-        {
-            var p = S.CheckProg; long steps = J.Long(p, "steps");
-            job = steps > 0 ? "Check " + J.Long(p, "step") + "/" + steps : "Check starting";
-        }
-        else if (S.UpdInstalling) job = "Updating apps";
-        _sbJob.Text = job.ToUpperInvariant();
-        ((FrameworkElement)_sbJob.Parent).Visibility = job == "" ? Visibility.Collapsed : Visibility.Visible;
-        _sbQ.Text = ("Quarantine " + Fmt.Num(J.Long(st, "quarantine_count"))).ToUpperInvariant();
-        var sc = J.Num(st, "score");
-        _sbScore.Text = sc != null ? "SCORE " + Math.Round(sc.Value) : "SCORE --";
+        var t = _navN[key];
+        var pill = (Border)t.Parent;
+        t.Text = text;
+        t.SetResourceReference(TextBlock.ForegroundProperty, hot ? "Rust" : "Ink2");
+        pill.SetResourceReference(Border.BackgroundProperty, hot ? "RustSoft" : "Raised");
+        pill.Visibility = text == "" ? Visibility.Collapsed : Visibility.Visible;
     }
 
     void OnBuddy()
@@ -632,6 +604,8 @@ public sealed class MainWindow : Window
         if (_buddy.Clip != Buddy.Clip) _buddy.Clip = Buddy.Clip;
         _hop.Y = Buddy.Hopping ? -5 : 0;
         _say.Text = Buddy.SayText;
+        // on her own she would only repeat the line about real-time protection right below her
+        _say.Visibility = Buddy.SayKey is "watch" or "off" or "" ? Visibility.Collapsed : Visibility.Visible;
     }
 
     // ================================================================= notices
@@ -639,17 +613,22 @@ public sealed class MainWindow : Window
     public Border Notice(string level, string text, bool sticky)
     {
         var l = (level ?? "info").ToLowerInvariant();
-        var card = new Border { BorderThickness = new Thickness(3, 1, 1, 1), Padding = new Thickness(12, 8, 8, 8), Margin = new Thickness(0, 0, 0, 6) };
+        var card = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 10, 10, 10), Margin = new Thickness(0, 0, 0, 8) };
         card.SetResourceReference(Border.BackgroundProperty, "Raised");
-        var key = l switch { "critical" or "error" => "Critical", "high" or "warning" => "High", "medium" => "Medium", "ok" or "low" => "Ok", _ => "Line3" };
-        card.BorderBrush = Theme.Brush(key);
+        var key = l switch { "critical" or "error" => "Critical", "high" or "warning" => "High", "medium" => "Medium", "ok" or "low" => "Ok", _ => "Info" };
+        card.SetResourceReference(Border.BorderBrushProperty, "Line3");
         card.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 14, ShadowDepth = 3, Opacity = 0.35 };
         var dp = new DockPanel();
-        var x = new Button { Content = "DISMISS", Style = Ui.S("BtnSmall"), FontFamily = Ui.Mono, FontSize = 10.5, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top };
+        var x = new Button { Content = "Dismiss", Style = Ui.S("BtnSmall"), Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top };
         x.Click += (_, _) => _notices.Children.Remove(card);
         DockPanel.SetDock(x, Dock.Right);
         dp.Children.Add(x);
+        var dot = new Ellipse { Width = 8, Height = 8, Margin = new Thickness(0, 10, 10, 0), VerticalAlignment = VerticalAlignment.Top };
+        dot.SetResourceReference(Shape.FillProperty, key);
+        DockPanel.SetDock(dot, Dock.Left);
+        dp.Children.Add(dot);
         var t = Ui.T(text ?? "", "Body");
+        t.Margin = new Thickness(0, 4, 0, 4);
         Ui.Live(t, urgent: l is "critical" or "high" or "error" or "warning");
         var copy = new MenuItem { Header = "Copy" };
         copy.Click += (_, _) => { try { Clipboard.SetText(text ?? ""); } catch { } };

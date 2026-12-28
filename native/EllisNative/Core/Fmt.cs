@@ -226,8 +226,11 @@ public static class Fmt
     }
 
     // ---- level colours (follow the theme)
-    public static Brush LevelBrush(string? level) => Theme.Brush(Lvl(level) switch
+    public static Brush LevelBrush(string? level) => Theme.Brush(LevelKey(level));
+
+    /// <summary>The name of a level's colour in the look that is on.</summary>
+    public static string LevelKey(string? level) => Lvl(level) switch
     {
         "critical" => "Critical", "high" => "High", "medium" => "Medium", "low" => "Low", "ok" => "Ok", _ => "Info",
-    });
+    };
 }

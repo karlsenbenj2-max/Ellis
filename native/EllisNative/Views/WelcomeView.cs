@@ -219,7 +219,7 @@ public sealed class WelcomeView : UserControl
         // ---- nav
         _back = Ui.Btn("Back", () => { if (_step > 1) Go(_step - 1); });
         _dots = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        for (int i = 0; i < N; i++) _dots.Children.Add(new Rectangle { Width = 6, Height = 6, Margin = new Thickness(0, 0, 6, 0) });
+        for (int i = 0; i < N; i++) _dots.Children.Add(new Ellipse { Width = 7, Height = 7, Margin = new Thickness(0, 0, 6, 0) });
         _next = Ui.Btn("Next", NextClick, "BtnBig");
 
         var pageHost = new Grid();
@@ -232,7 +232,7 @@ public sealed class WelcomeView : UserControl
 
     internal static TextBlock StepText(string text)
     {
-        var t = new TextBlock { Text = text.ToUpperInvariant(), FontFamily = Ui.Mono, FontSize = 12, FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center };
+        var t = new TextBlock { Text = text, FontSize = 14, VerticalAlignment = VerticalAlignment.Center };
         t.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         return t;
     }
@@ -295,9 +295,8 @@ public sealed class WelcomeView : UserControl
 
     static TextBlock SideH(string text)
     {
-        var t = new TextBlock { Text = text.ToUpperInvariant(), FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 10) };
-        if (Theme.IsModern) t.FontFamily = Ui.Mono;
-        t.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
+        var t = new TextBlock { Text = text, FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 10) };
+        t.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
         return t;
     }
 
@@ -386,7 +385,7 @@ public sealed class WelcomeView : UserControl
         return b;
     }
 
-    /// <summary>.w-points: numbered rows (01, 02…), each a heading and a line of text; two columns for step 7.</summary>
+    /// <summary>.w-points: numbered rows, each a heading and a line of text; two columns for step 7.</summary>
     static FrameworkElement Points(bool two, params (string h, string p)[] items)
     {
         var g = new Grid { MaxWidth = two ? double.PositiveInfinity : 760, HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -401,9 +400,9 @@ public sealed class WelcomeView : UserControl
         for (int i = 0; i < items.Length; i++)
         {
             var row = new Grid();
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var n = new TextBlock { Text = (i + 1).ToString("00"), FontFamily = Ui.Mono, FontSize = Theme.IsModern ? 11 : 12, Margin = new Thickness(0, 3, 0, 0) };
+            var n = new TextBlock { Text = (i + 1).ToString(), FontSize = 14, FontWeight = FontWeights.SemiBold };
             n.SetResourceReference(TextBlock.ForegroundProperty, "Rust");
             row.Children.Add(n);
             var body = new StackPanel();
@@ -518,11 +517,11 @@ public sealed class WelcomeView : UserControl
     {
         _step = n;
         for (int i = 0; i < _pages.Count; i++) _pages[i].Visibility = i + 1 == n ? Visibility.Visible : Visibility.Collapsed;
-        _stepText.Text = ("Step " + n + " of " + N).ToUpperInvariant();
+        _stepText.Text = "Step " + n + " of " + N;
         _back.Visibility = n == 1 ? Visibility.Hidden : Visibility.Visible;
         _next.Content = n == N ? "Finish setup" : "Next";
         for (int i = 0; i < _dots.Children.Count; i++)
-            ((Rectangle)_dots.Children[i]).SetResourceReference(Shape.FillProperty, i + 1 == n ? "Rust" : i + 1 < n ? "Ink3" : "Line");
+            ((Ellipse)_dots.Children[i]).SetResourceReference(Shape.FillProperty, i + 1 == n ? "Rust" : i + 1 < n ? "Ink3" : "Line3");
         if (n == 4) { DailyNote(); _ = Tz(); }
         if (n == 5) _ = LoadHarden();
         if (n == N) Summary();
@@ -627,8 +626,7 @@ public sealed class WelcomeView : UserControl
             var dp = new DockPanel { LastChildFill = true };
             if (optional)
             {
-                var o = new TextBlock { Text = Theme.IsModern ? "OPTIONAL" : "Optional", FontSize = 11, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-                if (Theme.IsModern) o.FontFamily = Ui.Mono;
+                var o = new TextBlock { Text = "Optional", FontSize = 12, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
                 o.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
                 DockPanel.SetDock(o, Dock.Right);
                 dp.Children.Add(o);

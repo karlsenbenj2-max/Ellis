@@ -52,7 +52,7 @@ public sealed class AgreeView : UserControl
         for (int i = 0; i < Rules.Length; i++)
         {
             rules.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var n = new TextBlock { Text = (i + 1) + ".", FontFamily = Ui.Mono, FontWeight = FontWeights.SemiBold, FontSize = 15, Margin = new Thickness(0, 0, 0, 10) };
+            var n = new TextBlock { Text = (i + 1) + ".", FontWeight = FontWeights.SemiBold, FontSize = 15, Margin = new Thickness(0, 0, 0, 10) };
             n.SetResourceReference(TextBlock.ForegroundProperty, "Rust");
             Grid.SetRow(n, i); rules.Children.Add(n);
             var t = new TextBlock { Text = Rules[i], FontSize = 15, LineHeight = 22, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) };

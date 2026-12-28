@@ -37,7 +37,7 @@ public sealed class QuarantineView : ViewBase
             new[]
             {
                 new ListGridA.Col("Date", 150, -1, m => J.Str(m, "quarantined_at") is { Length: > 0 } q ? q : J.Str(m, "id"),
-                    m => { var t = Ui.T(Fmt.Short(m["quarantined_at"]), wrap: false, brush: "Ink2"); t.FontFamily = Ui.Mono; t.FontSize = 12; return t; }),
+                    m => { var t = Ui.T(Fmt.Short(m["quarantined_at"]), wrap: false, brush: "Ink2"); return Ui.Even(t); }),
                 new ListGridA.Col("Risk", 100, -1, m => Fmt.Rank(J.Str(m, "level")) * 1000 + (J.Num(m, "score") ?? 0), m => Ui.Risk(J.Str(m, "level"))),
                 new ListGridA.Col("Name", null, 1, m => J.Str(m, "name"), m => Ui.Mid(J.Str(m, "name"))),
                 new ListGridA.Col("Original location", null, 1, m => J.Str(m, "original_path"), m =>
@@ -116,7 +116,7 @@ public sealed class QuarantineView : ViewBase
         double? score = J.Num(q, "score");
         pane.Children.Add(DetailA.Verdict(
             Ui.Risk(J.Str(q, "level"), J.Bool(q, "damaged") ? "Details lost" : J.Str(q, "level") == "unknown" ? "Unknown" : null),
-            score != null ? Mono(Fmt.Num(score.Value) + " / 100") : null,
+            score != null ? Quiet(Fmt.Num(score.Value) + " / 100") : null,
             string.IsNullOrEmpty(J.Str(q, "verdict")) ? null : J.Str(q, "verdict")));
         var sha = J.Str(q, "sha256");
         var look = Ui.Btn("Look up hash", () => Actions.LookupHash(sha), "BtnSmall");
@@ -144,9 +144,9 @@ public sealed class QuarantineView : ViewBase
         pane.Children.Add(DetailA.Sec("File", facts));
     }
 
-    static TextBlock Mono(string text)
+    static TextBlock Quiet(string text)
     {
-        var t = new TextBlock { Text = text, FontFamily = Ui.Mono, FontSize = 12 };
+        var t = new TextBlock { Text = text, FontSize = 13 };
         t.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         return t;
     }

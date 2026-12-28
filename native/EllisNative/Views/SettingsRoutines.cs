@@ -55,22 +55,23 @@ public sealed partial class SettingsView
         _dailyStatus = Status();
         _dailyStatus.Margin = new Thickness(0, 8, 0, 8);
         ctl.Children.Add(_dailyStatus);
-        var legend = Ui.T("IT RUNS", null, 11, "Ink3");
-        legend.FontFamily = Ui.Mono;
-        legend.Margin = new Thickness(0, 0, 0, 6);
+        var legend = Ui.T("What it runs", size: 13, weight: FontWeights.SemiBold);
+        legend.Margin = new Thickness(0, 4, 0, 6);
         ctl.Children.Add(legend);
+        var tasks = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
+        ctl.Children.Add(tasks);
         foreach (var (key, name, sub) in DailyTasks)
         {
-            var cb = new CheckBox { Content = CheckText(name, sub), Tag = key, Margin = new Thickness(0, 0, 0, 6), HorizontalAlignment = HorizontalAlignment.Left };
+            var cb = new CheckBox { Content = CheckText(name, sub), Tag = key, Margin = new Thickness(0, 4, 16, 6), HorizontalAlignment = HorizontalAlignment.Left };
             AutomationProperties.SetName(cb, name);
             cb.Checked += (_, _) => DailyTaskChanged(cb);
             cb.Unchecked += (_, _) => DailyTaskChanged(cb);
             _dailyChecks.Add(cb);
-            ctl.Children.Add(cb);
+            tasks.Children.Add(cb);
         }
         _dailyHist = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
         ctl.Children.Add(_dailyHist);
-        _dailyRow = Row(f, "Run daily check for the day", new[]
+        _dailyRow = WideRow(f, "Run daily check for the day", new[]
         {
             "One button for your daily look-over. It runs what you tick, one after the other, and keeps a record of every run. Threat, quick and full scans never start by themselves.",
             "Once a day: after a finished run the button opens again at 12:00 am. A run counts towards your streak when it finishes every step and includes a scan or the system check.",
@@ -126,7 +127,7 @@ public sealed partial class SettingsView
         ctl.Children.Add(steps);
         _weeklyHist = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
         ctl.Children.Add(_weeklyHist);
-        _weeklyRow = Row(f, "Run weekly check", new[]
+        _weeklyRow = WideRow(f, "Run weekly check", new[]
         {
             "A deeper once-a-week routine in one button: a full scan of every internal and USB drive, a restore point and a clean-up on top of the daily checks. Start it when the PC can stay on for a while. You can keep using it, and every run is recorded.",
             "Once a week: after a finished run the button opens again on Monday at 12:00 am.",
@@ -430,7 +431,7 @@ public sealed partial class SettingsView
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(124) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var when = Ui.T(DayTime(r["when"], true), "Mono", wrap: false);
+            var when = Ui.Even(Ui.T(DayTime(r["when"], true), size: 12.5, wrap: false));
             when.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
             g.Children.Add(when);
             var lines = string.Join(" · ", J.Arr(r, "lines").Select(x => x?.ToString() ?? ""));
@@ -438,7 +439,7 @@ public sealed partial class SettingsView
             what.Margin = new Thickness(10, 0, 10, 0);
             Grid.SetColumn(what, 1);
             g.Children.Add(what);
-            var took = Ui.T(Secs(J.Num(r, "seconds") ?? 0), "Mono", wrap: false);
+            var took = Ui.Even(Ui.T(Secs(J.Num(r, "seconds") ?? 0), size: 12.5, wrap: false));
             took.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
             Grid.SetColumn(took, 2);
             g.Children.Add(took);

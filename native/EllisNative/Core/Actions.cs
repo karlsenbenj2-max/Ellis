@@ -307,7 +307,8 @@ public static class Actions
             var g = new Grid { Margin = new Thickness(0, 2, 0, 2) };
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var pt = new TextBlock { Text = (p > 0 ? "+" : p < 0 ? "−" : "") + Math.Abs(p), FontFamily = Ui.Mono, FontSize = 12 };
+            var pt = new TextBlock { Text = (p > 0 ? "+" : p < 0 ? "−" : "") + Math.Abs(p), FontSize = 13, FontWeight = FontWeights.SemiBold };
+            Ui.Even(pt);
             pt.SetResourceReference(TextBlock.ForegroundProperty, p < 0 ? "Low" : "High");
             g.Children.Add(pt);
             var tx = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13 };
@@ -315,7 +316,7 @@ public static class Actions
             tx.Inlines.Add(new System.Windows.Documents.Run(x.Count > 1 ? x[1]?.ToString() ?? "" : ""));
             if (x.Count > 2 && x[2] is JsonValue hv && hv.TryGetValue(out bool hard) && hard)
             {
-                var tag = new System.Windows.Documents.Run("  FIRM EVIDENCE") { FontFamily = Ui.Mono, FontSize = 10 };
+                var tag = new System.Windows.Documents.Run("  Firm evidence") { FontSize = 12, FontWeight = FontWeights.SemiBold };
                 tag.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "Rust");
                 tx.Inlines.Add(tag);
             }
@@ -336,7 +337,7 @@ public static class Actions
             Height = double.NaN, MinHeight = 60, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalContentAlignment = VerticalAlignment.Top, Padding = new Thickness(8), Margin = new Thickness(0, 6, 0, 0),
         };
-        var exp = new Expander { Header = Ui.T("FULL REPORT", "HSec", wrap: false), Content = tb, IsExpanded = open, Margin = new Thickness(0, 12, 0, 0) };
+        var exp = new Expander { Header = Ui.T("Full report", "HSec", wrap: false), Content = tb, IsExpanded = open, Margin = new Thickness(0, 12, 0, 0) };
         bool loaded = false;
         async void Load()
         {
@@ -566,7 +567,7 @@ public static class Pending
     {
         var bar = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(24, 10, 24, 10), Visibility = Visibility.Collapsed };
         bar.SetResourceReference(Border.BackgroundProperty, "Raised");
-        bar.SetResourceReference(Border.BorderBrushProperty, "Rust");
+        bar.SetResourceReference(Border.BorderBrushProperty, "Line3");
         var dp = new DockPanel();
         var apply = Ui.Btn("Apply changes", () => _ = Apply(), "BtnPrimary");
         var discard = Ui.Btn("Discard", Discard);

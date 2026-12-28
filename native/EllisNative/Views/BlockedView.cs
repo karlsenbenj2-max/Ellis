@@ -51,9 +51,9 @@ public sealed class BlockedView : ViewBase
         if (J.Str(r, "error") is { Length: > 0 } err) _body.Children.Add(Ui.P("Gatekeeper has a problem: " + err, "High"));
 
         var caution = Ui.P("Ellis could be completely wrong about any of these programs. It judges by patterns that malware often has; it does not know the program, and safe programs sometimes look the same. If you know where a program came from and trust it, allow or unblock it.", "Ink");
-        var cb = new Border { BorderThickness = new Thickness(3, 0, 0, 0), Padding = new Thickness(12, 8, 12, 2), Margin = new Thickness(0, 4, 0, 14), Child = caution };
-        cb.SetResourceReference(Border.BorderBrushProperty, "Rust");
-        _body.Children.Add(cb);
+        caution.Margin = new Thickness(0);
+        caution.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+        _body.Children.Add(new Border { Style = Ui.S("Callout"), Margin = new Thickness(0, 6, 0, 0), Child = caution });
 
         _body.Children.Add(Ui.HSec("Paused, waiting for your answer"));
         if (held.Count == 0) _body.Children.Add(Ui.P("Nothing is paused."));
@@ -68,7 +68,7 @@ public sealed class BlockedView : ViewBase
                 Ui.Btn("Block", () => Act("gate_end", pid?.DeepClone(), name + " was closed and is blocked."), "BtnSmall")));
         }
 
-        _body.Children.Add(Ui.HSec("Blocked", new Thickness(0, 18, 0, 6)));
+        _body.Children.Add(Ui.HSec("Blocked"));
         if (locked.Count == 0) _body.Children.Add(Ui.P("No program is blocked. A program gets here only when you choose Block."));
         else _body.Children.Add(Ui.P("Windows refuses to start these files (\"Access is denied\"). They are not deleted or moved. If one was not harmful, unblock it."));
         foreach (var f in locked)
@@ -81,7 +81,7 @@ public sealed class BlockedView : ViewBase
                     name + " can be started again.", name + " was taken off the list. Windows still refuses to start that file."), "BtnSmall")));
         }
 
-        _body.Children.Add(Ui.HSec("Allowed by you", new Thickness(0, 18, 0, 6)));
+        _body.Children.Add(Ui.HSec("Allowed by you"));
         if (allowed.Count == 0) _body.Children.Add(Ui.P("You have not allowed any program Ellis paused."));
         else _body.Children.Add(Ui.P("Ellis does not pause these programs. \"Ask again\" takes one off this list."));
         foreach (var a in allowed)
@@ -148,9 +148,6 @@ public sealed class BlockedView : ViewBase
                 sp.Children.Add(b);
             }
         }
-        var card = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(14, 12, 14, 12), Margin = new Thickness(0, 6, 0, 2), Child = sp };
-        card.SetResourceReference(Border.BackgroundProperty, "Surface");
-        card.SetResourceReference(Border.BorderBrushProperty, "Line");
-        return card;
+        return Ui.Card(sp, margin: new Thickness(0, 6, 0, 6));
     }
 }

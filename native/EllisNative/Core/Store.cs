@@ -70,7 +70,7 @@ public sealed class Store
     public const int LostAfterMs = 45000;
 
     /// <summary>Parts that need drawing again: side, navn, overview, scan, scanprog, check, checkprog, realtime,
-    /// rtlog, quarantine, harden, settings, other, statusbar.</summary>
+    /// rtlog, quarantine, harden, settings, other.</summary>
     public event Action<HashSet<string>>? Flushed;
     /// <summary>Every engine event (from poll), after the shared handling.</summary>
     public event Action<JsonObject>? EventArrived;
@@ -96,7 +96,6 @@ public sealed class Store
         var d = _dirty;
         _dirty = new HashSet<string>();
         if (State == null) return;
-        if (d.Contains("side") || d.Contains("overview") || d.Contains("scanprog") || d.Contains("checkprog")) d.Add("statusbar");
         Flushed?.Invoke(d);
     }
 
@@ -229,7 +228,7 @@ public sealed class Store
         finally { _gateBusy = false; }
     }
 
-    // ---- protection (shared by the status bar, the sidebar, Home and the tray)
+    // ---- protection (shared by the sidebar, Home and the tray)
     public (string state, List<string> problems) Protection()
     {
         var st = State;

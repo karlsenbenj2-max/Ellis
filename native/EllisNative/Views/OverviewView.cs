@@ -14,8 +14,8 @@ namespace Ellis.Views;
 
 /// <summary>
 /// Home / Overview (index.html #view-overview; app.js avLine, attentionItems, renderOverview, renderStreak,
-/// syncRoutineButtons). The Modern hero (status readout, score, the 20-segment gauge, corner brackets), the daily
-/// streak card, "Needs attention", the last scan, the action buttons, and the "This PC" ledger with recent activity.
+/// syncRoutineButtons). The protection card with the security score and the action buttons, the daily streak card,
+/// "Needs attention", the last scan, and "This PC" with recent activity.
 /// Drawn only while it is the open page, as in app.js.
 /// </summary>
 public sealed class OverviewView : ViewBase
@@ -23,12 +23,9 @@ public sealed class OverviewView : ViewBase
     public override string Key => "overview";
 
     // hero
-    readonly Border _heroCard;
-    readonly Border _cornerTL, _cornerBR;
-    readonly Ellipse _dot;
-    readonly TextBlock _readout, _status, _sub, _scoreN, _scoreWhen;
-    readonly Run _scoreWord;
-    readonly Border[] _segs = new Border[20];
+    readonly Border _badge;
+    readonly TextBlock _shield, _readout, _status, _sub, _scoreN, _scoreWord, _scoreWhen;
+    readonly WPath _ring;
     // streak
     readonly Border _streak;
     readonly FrameworkElement _flame;
@@ -40,7 +37,7 @@ public sealed class OverviewView : ViewBase
     // the rest
     readonly StackPanel _attn;
     readonly TextBlock _last;
-    readonly Button _actScan, _actCheck, _actDaily, _actWeekly, _actRt;
+    readonly Button _actOn, _actScan, _actCheck, _actDaily, _actWeekly, _actRt;
     readonly StackPanel _ledger;
     readonly StackPanel _events;
     readonly Grid _layout;
@@ -48,82 +45,58 @@ public sealed class OverviewView : ViewBase
 
     public OverviewView()
     {
-        // ================================================================ hero
+        // ================================================================ protection, score and actions
+        _shield = Ui.Icon("\uEA18", 26);
+        _shield.HorizontalAlignment = HorizontalAlignment.Center;
+        _badge = new Border { Width = 56, Height = 56, CornerRadius = new CornerRadius(28), Child = _shield, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 18, 0) };
+        _readout = Ui.T("Checking…", "H1", size: 26);
+        _status = Ui.T("", "Body", size: 14);
+        _status.Margin = new Thickness(0, 6, 0, 0);
+        _sub = Ui.T("Loading…", "Body", brush: "Ink2");
+        _sub.Margin = new Thickness(0, 4, 0, 0);
+        var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        words.Children.Add(_readout); words.Children.Add(_status); words.Children.Add(_sub);
+
+        _scoreN = Ui.Even(Ui.T("–", "H1", size: 32, wrap: false));
+        _scoreN.HorizontalAlignment = HorizontalAlignment.Center;
+        var of = Ui.T("of 100", size: 12, brush: "Ink2", wrap: false);
+        of.HorizontalAlignment = HorizontalAlignment.Center;
+        of.Margin = new Thickness(0, -4, 0, 0);
+        var num = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        num.Children.Add(_scoreN); num.Children.Add(of);
+        var track = new Ellipse { StrokeThickness = RingWidth };
+        track.SetResourceReference(Shape.StrokeProperty, "Raised2");
+        _ring = new WPath { StrokeThickness = RingWidth, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+        var dial = new Grid { Width = RingSize, Height = RingSize, HorizontalAlignment = HorizontalAlignment.Center };
+        dial.Children.Add(track); dial.Children.Add(_ring); dial.Children.Add(num);
+        _scoreWord = Ui.T("Security score", size: 13, wrap: false, weight: FontWeights.SemiBold);
+        _scoreWord.HorizontalAlignment = HorizontalAlignment.Center;
+        _scoreWord.Margin = new Thickness(0, 8, 0, 0);
+        _scoreWhen = Ui.T("No system check yet", size: 12, brush: "Ink2", wrap: false);
+        _scoreWhen.HorizontalAlignment = HorizontalAlignment.Center;
+        var score = new StackPanel { Margin = new Thickness(24, 0, 0, 0), MinWidth = 130 };
+        score.Children.Add(dial); score.Children.Add(_scoreWord); score.Children.Add(_scoreWhen);
+
+        _actOn = Act("Turn on protection", () => _ = Actions.SetRealtime(true), "BtnPrimary");
+        _actScan = Act("Threat scan", () => Actions.AskScan("threat"), "BtnPrimary");
+        _actCheck = Act("System check", () => { S.Go("check"); Actions.RunCheck("all"); });
+        _actDaily = Act("Daily check", () => OpenRoutine("daily"));
+        _actWeekly = Act("Weekly check", () => OpenRoutine("weekly"));
+        _actRt = Act("Real-time settings", () => S.Go("realtime"));
+        var actions = new WrapPanel { Margin = new Thickness(0, 18, -8, -8) };
+        System.Windows.Automation.AutomationProperties.SetName(actions, "Actions");
+        foreach (var b in new[] { _actOn, _actScan, _actCheck, _actDaily, _actWeekly, _actRt }) { b.Margin = new Thickness(0, 0, 8, 8); actions.Children.Add(b); }
+
         var hero = new Grid();
+        hero.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         hero.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         hero.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        for (int r = 0; r < 4; r++) hero.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-        _dot = new Ellipse { Width = 12, Height = 12, Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center };
-        _dot.SetResourceReference(Shape.FillProperty, "Ink3");
-        _readout = new TextBlock { Text = "CHECKING…", FontFamily = Ui.Mono, FontSize = 32, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
-        _readout.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
-        var readout = new DockPanel();
-        DockPanel.SetDock(_dot, Dock.Left);
-        readout.Children.Add(_dot);
-        readout.Children.Add(_readout);
-        hero.Children.Add(readout);
-
-        _status = new TextBlock { Text = "Loading…", FontSize = 15, FontWeight = FontWeights.Medium, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 14, 0, 0) };
-        _status.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
-        Grid.SetRow(_status, 1); hero.Children.Add(_status);
-        _sub = Ui.T("", size: 13, brush: "Ink2");
-        _sub.Margin = new Thickness(0, 2, 0, 0);
-        Grid.SetRow(_sub, 2); hero.Children.Add(_sub);
-
-        var score = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(32, 0, 0, 0) };
-        var num = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        _scoreN = new TextBlock { Text = "–", FontFamily = Ui.Mono, FontSize = 64, FontWeight = FontWeights.SemiBold, LineHeight = 58, LineStackingStrategy = LineStackingStrategy.BlockLineHeight };
-        _scoreN.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
-        var of = new TextBlock { Text = "/ 100", FontFamily = Ui.Mono, FontSize = 12, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(6, 0, 0, 6) };
-        of.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
-        num.Children.Add(_scoreN); num.Children.Add(of);
-        score.Children.Add(num);
-        var label = new TextBlock { FontFamily = Ui.Mono, FontSize = 10.5, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
-        label.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
-        label.Inlines.Add(new Run("SECURITY SCORE"));
-        _scoreWord = new Run("") { FontWeight = FontWeights.Bold };
-        label.Inlines.Add(new Run("  "));
-        label.Inlines.Add(_scoreWord);
-        score.Children.Add(label);
-        _scoreWhen = Ui.T("No system check yet", size: 12, brush: "Ink2", wrap: false);
-        _scoreWhen.HorizontalAlignment = HorizontalAlignment.Right;
-        _scoreWhen.Margin = new Thickness(0, 2, 0, 0);
-        score.Children.Add(_scoreWhen);
-        Grid.SetColumn(score, 1); Grid.SetRowSpan(score, 3); hero.Children.Add(score);
-
-        var gauge = new StackPanel { Margin = new Thickness(0, 22, 0, 0) };
-        var segs = new UniformGrid { Columns = 20, Rows = 1, Height = 16 };
-        for (int i = 0; i < 20; i++)
-        {
-            var s = new Border { Margin = new Thickness(0, 0, i < 19 ? 3 : 0, 0) };
-            s.SetResourceReference(Border.BackgroundProperty, "Line2");
-            _segs[i] = s;
-            segs.Children.Add(s);
-        }
-        gauge.Children.Add(segs);
-        var scale = new Grid { Margin = new Thickness(0, 7, 0, 0) };
-        string[] marks = { "0", "25", "50", "75", "100" };
-        for (int i = 0; i < 9; i++) scale.ColumnDefinitions.Add(new ColumnDefinition { Width = i % 2 == 0 ? GridLength.Auto : new GridLength(1, GridUnitType.Star) });
-        for (int i = 0; i < marks.Length; i++)
-        {
-            var t = new TextBlock { Text = marks[i], FontFamily = Ui.Mono, FontSize = 10.5 };
-            t.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
-            Grid.SetColumn(t, i * 2);
-            scale.Children.Add(t);
-        }
-        gauge.Children.Add(scale);
-        Grid.SetRow(gauge, 3); Grid.SetColumnSpan(gauge, 2); hero.Children.Add(gauge);
-
-        _heroCard = new Border { Child = hero, BorderThickness = new Thickness(1), Padding = new Thickness(26, 22, 26, 20) };
-        _heroCard.SetResourceReference(Border.BackgroundProperty, "Surface");
-        _heroCard.SetResourceReference(Border.BorderBrushProperty, "Line");
-        _cornerTL = Corner(true);
-        _cornerBR = Corner(false);
-        var heroHost = new Grid { Margin = new Thickness(0, 0, 0, 30) };
-        heroHost.Children.Add(_heroCard);
-        heroHost.Children.Add(_cornerTL);
-        heroHost.Children.Add(_cornerBR);
+        hero.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        hero.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        hero.Children.Add(_badge);
+        Grid.SetColumn(words, 1); words.VerticalAlignment = VerticalAlignment.Top; hero.Children.Add(words);
+        Grid.SetColumn(score, 2); hero.Children.Add(score);
+        Grid.SetRow(actions, 1); Grid.SetColumnSpan(actions, 3); hero.Children.Add(actions);
 
         // ================================================================ streak
         _flO = new WPath { Data = Geometry.Parse("M8 .8C9.2 4 13.6 6.4 14.2 11.2C14.8 15.9 11.8 19.2 8 19.2C4.2 19.2 1.2 16.4 1.6 12.4C1.9 9.6 3.6 8 4.6 6.6C4.9 8.6 5.8 9.6 6.8 9.9C6.2 6.6 6.6 3.4 8 .8Z") };
@@ -140,55 +113,40 @@ public sealed class OverviewView : ViewBase
         var stRow = new DockPanel();
         DockPanel.SetDock(_flame, Dock.Left);
         stRow.Children.Add(_flame); stRow.Children.Add(stText);
-        _streak = new Border { Child = stRow, BorderThickness = new Thickness(1), Padding = new Thickness(16, 12, 16, 12), Margin = new Thickness(0, 0, 0, 28), Visibility = Visibility.Collapsed };
+        _streak = new Border { Child = stRow, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Padding = new Thickness(18, 12, 18, 12), Margin = new Thickness(0, 16, 0, 0), Visibility = Visibility.Collapsed };
         _streak.SetResourceReference(Border.BackgroundProperty, "Surface");
         _streak.SetResourceReference(Border.BorderBrushProperty, "Line");
 
-        // ================================================================ attention, last scan, actions
+        // ================================================================ attention, last scan
         _attn = new StackPanel();
-        var attnBox = new Border { Child = _attn, BorderThickness = new Thickness(0, 1, 0, 0), Margin = new Thickness(0, 0, 0, 24) };
-        attnBox.SetResourceReference(Border.BorderBrushProperty, "Line");
         _last = Ui.T("", size: 13, brush: "Ink2");
-        _last.Margin = new Thickness(0, 0, 0, 20);
+        _last.Margin = new Thickness(0, 14, 0, 0);
 
-        _actScan = Act("Threat scan", () => Actions.AskScan("threat"), "BtnPrimary");
-        _actCheck = Act("System check", () => { S.Go("check"); Actions.RunCheck("all"); });
-        _actDaily = Act("Daily check", () => OpenRoutine("daily"));
-        _actWeekly = Act("Weekly check", () => OpenRoutine("weekly"));
-        _actRt = Act("Turn on real-time protection", () =>
-        {
-            if (J.Bool(S.State, "realtime_on")) S.Go("realtime"); else _ = Actions.SetRealtime(true);
-        });
-        var actions = new WrapPanel();
-        System.Windows.Automation.AutomationProperties.SetName(actions, "Actions");
-        foreach (var b in new[] { _actScan, _actCheck, _actDaily, _actWeekly, _actRt }) { b.Margin = new Thickness(0, 0, 8, 8); actions.Children.Add(b); }
-
-        var main = new StackPanel { MaxWidth = 780 };
-        main.Children.Add(heroHost);
+        var main = new StackPanel();
+        main.Children.Add(Ui.Card(hero, new Thickness(22, 22, 22, 22)));
         main.Children.Add(_streak);
-        main.Children.Add(Ui.HSec("Needs attention", new Thickness(0, 0, 0, 10)));
-        main.Children.Add(attnBox);
+        main.Children.Add(Ui.HSec("Needs attention", new Thickness(0, 24, 0, 10)));
+        main.Children.Add(Ui.Card(_attn, new Thickness(0)));
         main.Children.Add(_last);
-        main.Children.Add(actions);
         _main = main;
 
-        // ================================================================ ledger
-        _ledger = new StackPanel { Margin = new Thickness(0, 0, 0, 28) };
+        // ================================================================ this PC, recent activity
+        _ledger = new StackPanel();
         _events = new StackPanel();
-        var side = new StackPanel();
-        side.Children.Add(Ui.HSec("This PC", new Thickness(0, 0, 0, 10)));
-        side.Children.Add(_ledger);
-        side.Children.Add(Ui.HSec("Recent activity", new Thickness(0, 0, 0, 10)));
-        side.Children.Add(_events);
-        var sideBox = new Border { Child = side, BorderThickness = new Thickness(1), Padding = new Thickness(18, 18, 18, 10), VerticalAlignment = VerticalAlignment.Top };
-        sideBox.SetResourceReference(Border.BackgroundProperty, "Surface");
-        sideBox.SetResourceReference(Border.BorderBrushProperty, "Line");
-        System.Windows.Automation.AutomationProperties.SetName(sideBox, "This PC");
-        _side = sideBox;
+        var pc = new StackPanel();
+        pc.Children.Add(Ui.HSec("This PC", new Thickness(0, 0, 0, 8)));
+        pc.Children.Add(_ledger);
+        var recent = new StackPanel();
+        recent.Children.Add(Ui.HSec("Recent activity", new Thickness(0, 0, 0, 6)));
+        recent.Children.Add(_events);
+        var side = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
+        side.Children.Add(Ui.Card(pc));
+        side.Children.Add(Ui.Card(recent, margin: new Thickness(0, 16, 0, 0)));
+        _side = side;
 
-        _layout = new Grid { Margin = new Thickness(24, 26, 24, 24) };
+        _layout = new Grid { Margin = new Thickness(24, 24, 24, 24), MaxWidth = 1180, HorizontalAlignment = HorizontalAlignment.Left };
         _layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        _layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
+        _layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
         _layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(288) });
         _layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         _layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -215,7 +173,7 @@ public sealed class OverviewView : ViewBase
         _wide = wide;
         if (wide)
         {
-            _layout.ColumnDefinitions[1].Width = new GridLength(28);
+            _layout.ColumnDefinitions[1].Width = new GridLength(16);
             _layout.ColumnDefinitions[2].Width = new GridLength(288);
             Grid.SetRow(_side, 0); Grid.SetColumn(_side, 2); Grid.SetColumnSpan(_side, 1);
             _side.Margin = new Thickness(0);
@@ -225,7 +183,7 @@ public sealed class OverviewView : ViewBase
             _layout.ColumnDefinitions[1].Width = new GridLength(0);
             _layout.ColumnDefinitions[2].Width = new GridLength(0);
             Grid.SetRow(_side, 1); Grid.SetColumn(_side, 0); Grid.SetColumnSpan(_side, 3);
-            _side.Margin = new Thickness(0, 28, 0, 0);
+            _side.Margin = new Thickness(0, 24, 0, 0);
         }
     }
 
@@ -236,17 +194,18 @@ public sealed class OverviewView : ViewBase
         return b;
     }
 
-    static Border Corner(bool topLeft)
+    const double RingSize = 112, RingWidth = 9;
+
+    /// <summary>The part of the score's ring that is filled, clockwise from the top.</summary>
+    static Geometry Arc(double share)
     {
-        var b = new Border
-        {
-            Width = 14, Height = 14, IsHitTestVisible = false, Margin = new Thickness(-1),
-            HorizontalAlignment = topLeft ? HorizontalAlignment.Left : HorizontalAlignment.Right,
-            VerticalAlignment = topLeft ? VerticalAlignment.Top : VerticalAlignment.Bottom,
-            BorderThickness = topLeft ? new Thickness(2, 2, 0, 0) : new Thickness(0, 0, 2, 2),
-        };
-        b.SetResourceReference(Border.BorderBrushProperty, "Ok");
-        return b;
+        double c = RingSize / 2, r = c - RingWidth / 2;
+        if (share <= 0) return Geometry.Empty;
+        if (share >= 1) return new EllipseGeometry(new Point(c, c), r, r);
+        double a = 2 * Math.PI * share;
+        var fig = new PathFigure { StartPoint = new Point(c, c - r) };
+        fig.Segments.Add(new ArcSegment(new Point(c + r * Math.Sin(a), c - r * Math.Cos(a)), new Size(r, r), 0, share > 0.5, SweepDirection.Clockwise, true));
+        return new PathGeometry(new[] { fig });
     }
 
     void OpenRoutine(string kind)
@@ -284,8 +243,6 @@ public sealed class OverviewView : ViewBase
         var o = new List<Attn>();
         if (J.Str(st, "defender_mode") == "off" && IsDefender(J.Str(st, "av_name")))
             o.Add(new("critical", "No antivirus is running in real time", "Microsoft Defender is off and Windows names no other antivirus that is on.", "Run system check", () => { S.Go("check"); Actions.RunCheck("posture"); }));
-        if (!J.Bool(st, "realtime_on"))
-            o.Add(new("high", "Real-time protection is off", "New downloads, start-up changes and pasted commands are not being checked.", "Turn on", () => _ = Actions.SetRealtime(true)));
         var prot = S.Protection();
         if (prot.state == "partial")
         {
@@ -365,37 +322,31 @@ public sealed class OverviewView : ViewBase
         bool on = J.Bool(st, "realtime_on");
         bool defOff = J.Str(st, "defender_mode") == "off";
         var prot = S.Protection();
-        _status.Text = prot.state == "protected" ? "Real-time protection is on."
-            : prot.state == "checking" ? "Checking which antivirus is active…"
-            : !on ? "Real-time protection is off."
-            : defOff ? "Real-time protection is on, but no antivirus is active."
+        // the big words say the state; this line only what is to add to them
+        _status.Text = prot.state is "protected" or "checking" ? ""
+            : S.EngineGone ? Store.GoneText
+            : !on ? "New downloads, start-up changes and pasted commands are not being checked."
+            : defOff ? "No antivirus is active."
             : prot.problems.FirstOrDefault() is { Length: > 0 } p0 ? p0 : "Real-time protection needs attention.";
+        _status.Visibility = _status.Text == "" ? Visibility.Collapsed : Visibility.Visible;
         _sub.Text = S.Scanning ? "A scan is running. " + AvLine(st) : S.Checking ? "A system check is running. " + AvLine(st) : AvLine(st);
 
         double? sc = J.Num(st, "score");
         int? score = sc == null ? null : (int)Math.Round(sc.Value, MidpointRounding.AwayFromZero);
         _scoreN.Text = score == null ? "–" : score.Value.ToString(CultureInfo.InvariantCulture);
-        _scoreN.FontWeight = score == null ? FontWeights.Light : FontWeights.SemiBold;
         _scoreN.SetResourceReference(TextBlock.ForegroundProperty, score == null ? "Ink3" : "Ink");
-        _scoreWord.Text = score == null ? "" : (score >= 80 ? "good" : score >= 60 ? "fair" : "needs work").ToUpperInvariant();
+        _scoreWord.Text = "Security score" + (score == null ? "" : score >= 80 ? ": good" : score >= 60 ? ": fair" : ": low");
         var lc = J.Obj(st, "last_check");
         var when = lc?["when"];
         _scoreWhen.Text = score == null ? "No system check yet" : when != null && !string.IsNullOrEmpty(J.Str(lc, "when")) ? "Checked " + Fmt.When(when) : "From the last system check";
 
-        // Modern hero: the readout, the state colour and the gauge
         var mode = S.ShieldMode();
-        string band = score == null ? "none" : score >= 80 ? "good" : score >= 60 ? "fair" : "poor";
-        string bandKey = band switch { "fair" => "Medium", "poor" => "Critical", _ => "Ok" };
-        string hc = mode switch { "partial" => "High", "off" => "Critical", _ => "Ok" };
-        _cornerTL.SetResourceReference(Border.BorderBrushProperty, hc);
-        _cornerBR.SetResourceReference(Border.BorderBrushProperty, hc);
-        _dot.SetResourceReference(Shape.FillProperty, mode switch { "armed" => "Ok", "partial" => "High", "off" => "Critical", _ => "Ink3" });
-        _readout.Text = Store.ShieldWords[mode].ToUpperInvariant();
-        _readout.SetResourceReference(TextBlock.ForegroundProperty, mode == "off" ? "Critical" : "Ink");
-        if (band == "none") _scoreWord.SetResourceReference(TextElement.ForegroundProperty, "Ink2");
-        else _scoreWord.SetResourceReference(TextElement.ForegroundProperty, bandKey);
-        int lit = score == null ? 0 : (int)Math.Round(Math.Max(0, Math.Min(100, score.Value)) / 5.0, MidpointRounding.AwayFromZero);
-        for (int i = 0; i < 20; i++) _segs[i].SetResourceReference(Border.BackgroundProperty, i < lit ? bandKey : "Line2");
+        string key = mode switch { "armed" => "Ok", "partial" => "High", "off" => "Critical", _ => "Info" };
+        _badge.SetResourceReference(Border.BackgroundProperty, key + "Soft");
+        _shield.SetResourceReference(TextBlock.ForegroundProperty, key);
+        _readout.Text = Store.ShieldWords[mode];
+        _ring.Data = Arc((score ?? 0) / 100.0);
+        _ring.SetResourceReference(Shape.StrokeProperty, score >= 80 ? "Ok" : score >= 60 ? "Medium" : "Critical");
 
         // needs attention
         _attn.Children.Clear();
@@ -403,16 +354,15 @@ public sealed class OverviewView : ViewBase
         if (items.Count == 0)
         {
             var none = Ui.T("Nothing needs attention.", size: 13.5, brush: "Ink2");
-            _attn.Children.Add(AttnRow(none, null, null));
+            _attn.Children.Add(Ui.CardRow(none, true));
         }
         foreach (var it in items)
         {
             var what = new StackPanel();
-            what.Children.Add(Ui.T(it.Text, size: 13.5));
+            what.Children.Add(Ui.T(it.Text, size: 13.5, weight: FontWeights.SemiBold));
             if (!string.IsNullOrEmpty(it.Sub)) what.Children.Add(Ui.T(it.Sub, size: 13, brush: "Ink2"));
             var fn = it.Fn;
-            var link = Ui.Link(it.Act, () => fn());
-            _attn.Children.Add(AttnRow(what, Ui.Risk(it.Level), link));
+            _attn.Children.Add(Ui.CardRow(AttnRow(what, Ui.Risk(it.Level), Ui.Btn(it.Act, () => fn(), "BtnSmall")), _attn.Children.Count == 0));
         }
 
         RenderStreak();
@@ -431,7 +381,9 @@ public sealed class OverviewView : ViewBase
         }
         _last.Visibility = ls != null ? Visibility.Visible : Visibility.Collapsed;
 
-        _actRt.Content = on ? "Real-time settings" : "Turn on real-time protection";
+        _actOn.Visibility = mode == "off" && !S.EngineGone ? Visibility.Visible : Visibility.Collapsed;
+        _actRt.Visibility = mode == "off" ? Visibility.Collapsed : Visibility.Visible;
+        _actScan.Style = Ui.S(_actOn.Visibility == Visibility.Visible ? "Btn" : "BtnPrimary");
         _actScan.IsEnabled = !S.Scanning;
         _actCheck.IsEnabled = !S.Checking;
 
@@ -457,7 +409,7 @@ public sealed class OverviewView : ViewBase
         _events.Children.Clear();
         var evs = S.Events.Skip(Math.Max(0, S.Events.Count - 5)).Reverse().ToList();
         if (evs.Count == 0)
-            _events.Children.Add(Ui.T(on ? "Nothing yet. Events appear here as they happen." : "Real-time protection is off.", size: 13, brush: "Ink2"));
+            _events.Children.Add(Ui.T(on ? "Nothing yet. Events appear here as they happen." : "Nothing yet.", size: 13, brush: "Ink2"));
         bool first = true;
         foreach (var e in evs)
         {
@@ -467,36 +419,38 @@ public sealed class OverviewView : ViewBase
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var tt = new TextBlock { Text = shortT, FontFamily = Ui.Mono, FontSize = 11, ToolTip = full, Margin = new Thickness(0, 1, 0, 0) };
+            var tt = Ui.Even(new TextBlock { Text = shortT, FontSize = 12, ToolTip = full, VerticalAlignment = VerticalAlignment.Center });
             tt.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
             g.Children.Add(tt);
             var lv = Fmt.Lvl(J.Str(e, "level"));
-            var sq = new Rectangle { Width = 7, Height = 7, Fill = Fmt.LevelBrush(lv), Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = Fmt.LevelLabel[lv] };
+            var sq = new Ellipse { Width = 8, Height = 8, Fill = Fmt.LevelBrush(lv), Margin = new Thickness(0, 1, 8, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = Fmt.LevelLabel[lv] };
             var title = new TextBlock { Text = J.Str(e, "title"), FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, ToolTip = J.Str(e, "title") };
             title.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
             var t = new DockPanel();
             DockPanel.SetDock(sq, Dock.Left);
             t.Children.Add(sq); t.Children.Add(title);
             Grid.SetColumn(t, 2); g.Children.Add(t);
-            var row = new Border { Child = g, Padding = new Thickness(0, 5, 0, 5), BorderThickness = new Thickness(0, first ? 0 : 1, 0, 0) };
+            var row = new Border { Child = g, Padding = new Thickness(0, 7, 0, 7), BorderThickness = new Thickness(0, first ? 0 : 1, 0, 0) };
             row.SetResourceReference(Border.BorderBrushProperty, "Line2");
             _events.Children.Add(row);
             first = false;
         }
     }
 
-    static FrameworkElement AttnRow(FrameworkElement what, FrameworkElement? risk, FrameworkElement? act)
+    static FrameworkElement AttnRow(FrameworkElement what, FrameworkElement risk, FrameworkElement act)
     {
         var g = new Grid();
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(risk == null ? 0 : 100) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(88) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        if (risk != null) { risk.VerticalAlignment = VerticalAlignment.Top; risk.Margin = new Thickness(0, 4, 12, 0); g.Children.Add(risk); }
+        risk.VerticalAlignment = VerticalAlignment.Top;
+        g.Children.Add(risk);
+        what.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(what, 1); g.Children.Add(what);
-        if (act != null) { act.Margin = new Thickness(12, 2, 0, 0); act.VerticalAlignment = VerticalAlignment.Top; Grid.SetColumn(act, 2); g.Children.Add(act); }
-        var b = new Border { Child = g, Padding = new Thickness(0, 10, 0, 10), BorderThickness = new Thickness(0, 0, 0, 1) };
-        b.SetResourceReference(Border.BorderBrushProperty, "Line2");
-        return b;
+        act.Margin = new Thickness(16, 0, 0, 0);
+        act.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(act, 2); g.Children.Add(act);
+        return g;
     }
 
     // ================================================================= renderStreak / syncRoutineButtons

@@ -60,16 +60,16 @@ public sealed class RealtimeView : ViewBase
         var header = Header("Real-time protection", null, swRow);
 
         // ---- top part: sub line, layers, options
-        var top = new StackPanel { Margin = new Thickness(24, 0, 24, 8) };
+        var top = new StackPanel { MaxWidth = 1040, HorizontalAlignment = HorizontalAlignment.Left };
         _sub = Ui.T("", "Body");
         _sub.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         _sub.Margin = new Thickness(0, 0, 0, 6);
         top.Children.Add(_sub);
         top.Children.Add(Ui.HSec("Protection layers"));
         _layers = new StackPanel();
-        top.Children.Add(_layers);
+        top.Children.Add(Ui.Card(_layers, new Thickness(0)));
         top.Children.Add(Ui.HSec("Watch for"));
-        var opts = new Grid { MaxWidth = 1040, HorizontalAlignment = HorizontalAlignment.Left };
+        var opts = new Grid();
         opts.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         opts.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
         opts.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -77,7 +77,7 @@ public sealed class RealtimeView : ViewBase
         foreach (var (k, label) in Pending.RtOpts)
         {
             if (i % 2 == 0) opts.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var cb = new CheckBox { Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, FontSize = 13 }, Margin = new Thickness(0, 4, 0, 4) };
+            var cb = new CheckBox { Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, FontSize = 13 }, Margin = new Thickness(0, 5, 0, 5) };
             string key = k;
             cb.Checked += (_, _) => { if (!_syncing) Pending.Stage(key, true); };
             cb.Unchecked += (_, _) => { if (!_syncing) Pending.Stage(key, false); };
@@ -87,7 +87,7 @@ public sealed class RealtimeView : ViewBase
             _opts[k] = cb;
             i++;
         }
-        top.Children.Add(opts);
+        top.Children.Add(Ui.Card(opts, new Thickness(18, 10, 18, 10)));
         var topScroll = new ScrollViewer { Content = top, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
 
         // ---- the event log
@@ -96,7 +96,7 @@ public sealed class RealtimeView : ViewBase
             e => J.Str(e, "_seq"),
             new[]
             {
-                new ListGridA.Col("Time", 108, -1, e => J.Num(e, "_seq") ?? 0, e => { var t = Ui.T(Fmt.TimeOf(e["time"]), wrap: false, brush: "Ink2"); t.FontFamily = Ui.Mono; t.FontSize = 12; return t; }),
+                new ListGridA.Col("Time", 108, -1, e => J.Num(e, "_seq") ?? 0, e => { var t = Ui.T(Fmt.TimeOf(e["time"]), wrap: false, brush: "Ink2"); return Ui.Even(t); }),
                 new ListGridA.Col("Risk", 100, -1, e => Fmt.Rank(J.Str(e, "level")) * 1e7 + (J.Num(e, "_seq") ?? 0), e => Ui.Risk(J.Str(e, "level"))),
                 new ListGridA.Col("Event", null, 1, e => J.Str(e, "title"), e =>
                 {
@@ -132,10 +132,18 @@ public sealed class RealtimeView : ViewBase
         }, "BtnSmall", "Clears this list. The saved 30-day history is kept.");
         var tbBtns = Ui.Row(exportCsv, exportHtml, clear);
         tbBtns.HorizontalAlignment = HorizontalAlignment.Right;
-        var toolbar = new DockPanel { Margin = new Thickness(24, 6, 12, 6) };
+        var toolbar = new DockPanel { Margin = new Thickness(24, 4, 12, 8) };
         DockPanel.SetDock(tbBtns, Dock.Right);
         toolbar.Children.Add(tbBtns);
         toolbar.Children.Add(_tally);
+        toolbar.SizeChanged += (_, e) =>
+        {
+            // no room for both: the buttons go below the counts
+            bool narrow = e.NewSize.Width < 560;
+            DockPanel.SetDock(tbBtns, narrow ? Dock.Bottom : Dock.Right);
+            tbBtns.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+            _tally.Margin = new Thickness(0, 0, 0, narrow && _tally.Children.Count > 0 ? 8 : 0);
+        };
 
         var main = new DockPanel();
         DockPanel.SetDock(toolbar, Dock.Top);
@@ -149,14 +157,12 @@ public sealed class RealtimeView : ViewBase
         // The settings and the log used to share the page, one above the other, and neither had room.
         _protectPane = topScroll;
         _logPane = split;
-        _tabProtect = Tab("Protection", true);
-        _tabLog = Tab("Event log", false);
+        _tabProtect = Ui.Tab("Protection", "realtime-tab", true);
+        _tabLog = Ui.Tab("Event log", "realtime-tab", false);
         _tabLogText = (TextBlock)_tabLog.Content;
         var tabs = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(24, 0, 24, 8) };
         tabs.Children.Add(_tabProtect);
         tabs.Children.Add(_tabLog);
-        var tabLine = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Child = tabs };
-        tabLine.SetResourceReference(Border.BorderBrushProperty, "Line");
         _tabProtect.Checked += (_, _) => ShowTab();
         _tabLog.Checked += (_, _) => ShowTab();
 
@@ -166,8 +172,8 @@ public sealed class RealtimeView : ViewBase
         page.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetRow(header, 0); page.Children.Add(header);
-        Grid.SetRow(tabLine, 1); page.Children.Add(tabLine);
-        top.Margin = new Thickness(24, 10, 24, 8);
+        Grid.SetRow(tabs, 1); page.Children.Add(tabs);
+        top.Margin = new Thickness(24, 6, 24, 24);
         Grid.SetRow(topScroll, 2); page.Children.Add(topScroll);
         Grid.SetRow(split, 2); page.Children.Add(split);
         var bar = Pending.ApplyBar();
@@ -185,56 +191,12 @@ public sealed class RealtimeView : ViewBase
 
     // ------------------------------------------------------------------ the two tabs
 
-    RadioButton Tab(string label, bool on)
-    {
-        var tpl = new ControlTemplate(typeof(RadioButton));
-        var bd = new FrameworkElementFactory(typeof(Border));
-        bd.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
-        bd.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
-        bd.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
-        bd.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
-        var cp = new FrameworkElementFactory(typeof(ContentPresenter));
-        cp.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
-        bd.AppendChild(cp);
-        tpl.VisualTree = bd;
-        var rb = new RadioButton
-        {
-            Template = tpl, GroupName = "realtime-tab", IsChecked = on, Padding = new Thickness(14, 6, 14, 6),
-            BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, -1, 0), Cursor = Cursors.Hand, FontSize = 13,
-            Content = new TextBlock { Text = label },
-        };
-        AutomationProps(rb, label);
-        rb.MouseEnter += (_, _) => TabLook();
-        rb.MouseLeave += (_, _) => TabLook();
-        rb.GotKeyboardFocus += (_, _) => TabLook();
-        rb.LostKeyboardFocus += (_, _) => TabLook();
-        return rb;
-    }
-
-    void TabLook()
-    {
-        foreach (var rb in new[] { _tabProtect, _tabLog })
-        {
-            if (rb == null) continue;
-            bool on = rb.IsChecked == true, hot = rb.IsMouseOver || rb.IsKeyboardFocused;
-            rb.SetResourceReference(BackgroundProperty, on || hot ? "Raised" : "Surface");
-            rb.SetResourceReference(BorderBrushProperty, on || rb.IsKeyboardFocused ? "Line3" : "Line");
-            if (rb.Content is TextBlock t)
-            {
-                t.SetResourceReference(TextBlock.ForegroundProperty, on ? "Ink" : "Ink2");
-                t.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
-            }
-            Panel.SetZIndex(rb, on ? 1 : 0);
-        }
-    }
-
     void ShowTab()
     {
         if (_tabLog == null || _logPane == null) return;
         bool log = _tabLog.IsChecked == true;
         _protectPane.Visibility = log ? Visibility.Collapsed : Visibility.Visible;
         _logPane.Visibility = log ? Visibility.Visible : Visibility.Collapsed;
-        TabLook();
         S.LogOpen = log;
         if (log) RenderRtLog();
         if (log && Visible) S.AlertsSeen();
@@ -311,18 +273,15 @@ public sealed class RealtimeView : ViewBase
         _layers.Children.Clear();
         var layers = J.Arr(S.State, "layers").OfType<JsonObject>().ToList();
         if (layers.Count == 0) return;
-        var top = new Border { BorderThickness = new Thickness(0, 1, 0, 0) };
-        top.SetResourceReference(Border.BorderBrushProperty, "Line");
-        _layers.Children.Add(top);
         foreach (var l in layers)
         {
             var state = J.Str(l, "state");
             if (S.Lost && !S.EngineGone && state != "planned") state = "unknown";
             var (cls, word) = LayerState.TryGetValue(state, out var ls) ? ls : ("", state);
             var g = new Grid();
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star), MinWidth = 170 });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(132) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(176) });
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var name = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13.5, VerticalAlignment = VerticalAlignment.Center };
@@ -332,17 +291,15 @@ public sealed class RealtimeView : ViewBase
             role.SetResourceReference(TextElement.ForegroundProperty, "Ink2");
             name.Inlines.Add(role);
             g.Children.Add(name);
-            var chip = Ui.T(word, wrap: false, size: 12, brush: cls == "ok" ? "Ok" : cls == "warn" ? "Medium" : "Ink", weight: FontWeights.SemiBold);
-            chip.Margin = new Thickness(14, 0, 14, 0);
-            chip.VerticalAlignment = VerticalAlignment.Center;
+            var chip = Ui.Pill(word, cls == "ok" ? "Ok" : cls == "warn" ? "Medium" : "Info");
+            chip.Margin = new Thickness(12, 0, 0, 0);
             Grid.SetColumn(chip, 1); g.Children.Add(chip);
             var can = Ui.T(LayerCan.TryGetValue(J.Str(l, "can"), out var c) ? c : J.Str(l, "can"), size: 12.5, brush: "Ink2");
             can.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(can, 2); g.Children.Add(can);
             var what = Ui.T(J.Str(l, "what"), "Hint");
             Grid.SetRow(what, 1); Grid.SetColumnSpan(what, 3); g.Children.Add(what);
-            var row = new Border { Child = g, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(2, 10, 2, 10) };
-            row.SetResourceReference(Border.BorderBrushProperty, "Line2");
+            var row = Ui.CardRow(g, _layers.Children.Count == 0);
             if (state == "planned") row.Opacity = 0.7;
             _layers.Children.Add(row);
         }
@@ -383,11 +340,6 @@ public sealed class RealtimeView : ViewBase
     {
         _tally.Children.Clear();
         if (_tabLogText != null) _tabLogText.Text = S.Events.Count == 0 ? "Event log" : "Event log (" + Fmt.Num(S.Events.Count) + ")";
-        var t = Ui.T("Event log", "Body", wrap: false);
-        t.FontWeight = FontWeights.SemiBold;
-        t.Margin = new Thickness(0, 0, 16, 0);
-        t.VerticalAlignment = VerticalAlignment.Center;
-        _tally.Children.Add(t);
         if (S.Events.Count == 0) return;
         var c = new Dictionary<string, int>();
         foreach (var e in S.Events) { var l = J.Str(e, "level"); c[l] = c.TryGetValue(l, out var n) ? n + 1 : 1; }
@@ -541,7 +493,7 @@ internal sealed class ListGridA : Grid
         {
             var col = new FnColumnA
             {
-                Header = c.Label.ToUpperInvariant(), Make = c.Render, SortKey = c.Sort, DefDir = c.Dir, SortMemberPath = "K", CanUserSort = true,
+                Header = c.Label, Make = c.Render, SortKey = c.Sort, DefDir = c.Dir, SortMemberPath = "K", CanUserSort = true,
                 Width = c.Width is double w ? new DataGridLength(w) : new DataGridLength(c.Star, DataGridLengthUnitType.Star),
             };
             _dg.Columns.Add(col);
@@ -576,9 +528,8 @@ internal sealed class ListGridA : Grid
         _dg.LoadingRow += (_, _) => _empty.Visibility = Visibility.Collapsed;
 
         var foot = new DockPanel { Margin = new Thickness(0) };
-        var fb = new Border { Child = foot, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(12, 5, 12, 5) };
-        fb.SetResourceReference(Border.BorderBrushProperty, "Line");
-        fb.SetResourceReference(Border.BackgroundProperty, "Surface");
+        var fb = new Border { Child = foot, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(24, 7, 16, 8) };
+        fb.SetResourceReference(Border.BorderBrushProperty, "Line2");
         // the counts keep their room; the key hint fills what is left and trims with "…" (full text as a tooltip)
         _footN = Ui.T("", wrap: false, size: 12, brush: "Ink2");
         _footSel = Ui.T("", wrap: false, size: 12, brush: "Ink2");
@@ -588,6 +539,7 @@ internal sealed class ListGridA : Grid
         DockPanel.SetDock(left, Dock.Left);
         foot.Children.Add(left);
         var k = Ui.T(keys, wrap: false, size: 11.5, brush: "Ink3");
+        k.TextTrimming = TextTrimming.CharacterEllipsis;
         k.Margin = new Thickness(16, 0, 0, 0);
         k.TextAlignment = TextAlignment.Right;
         k.ToolTip = keys;
@@ -755,8 +707,7 @@ internal static class DetailA
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(340), MinWidth = 240 });
         Grid.SetColumn(main, 0); g.Children.Add(main);
-        var s = new GridSplitter { Width = 5, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, ResizeBehavior = GridResizeBehavior.PreviousAndNext, Focusable = false };
-        s.SetResourceReference(Control.BackgroundProperty, "Line");
+        var s = Ui.Splitter();
         Grid.SetColumn(s, 1); g.Children.Add(s);
         Grid.SetColumn(detail, 2); g.Children.Add(detail);
         return g;

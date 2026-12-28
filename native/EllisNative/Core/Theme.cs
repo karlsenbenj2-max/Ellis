@@ -18,17 +18,17 @@ public static class Theme
 
     static readonly Dictionary<string, string> Modern = new()
     {
-        ["Paper"] = "#0e1012", ["Surface"] = "#15181b", ["Raised"] = "#1b1f23", ["Raised2"] = "#22272c",
-        ["Ink"] = "#e4e8eb", ["Ink2"] = "#a3adb6", ["Ink3"] = "#7d8790",
-        ["Line"] = "#2a3036", ["Line2"] = "#1f2428", ["Line3"] = "#3a424a",
-        ["Rust"] = "#ff7a2f", ["RustHover"] = "#ff9152", ["OnRust"] = "#0e1012",
-        ["Hover"] = "#1b1f23", ["Sel"] = "#2a1f16", ["SelLine"] = "#5c3b22", ["Backdrop"] = "#B8050607",
-        ["Ok"] = "#3fd68a", ["Critical"] = "#ff5a52", ["High"] = "#ff9b3d", ["Medium"] = "#f2c94c", ["Low"] = "#3fd68a", ["Info"] = "#8b96a0",
+        ["Side"] = "#0d0f11", ["Paper"] = "#131518", ["Surface"] = "#1a1d21", ["Raised"] = "#23272c", ["Raised2"] = "#2c3137",
+        ["Ink"] = "#eceff2", ["Ink2"] = "#aab3bc", ["Ink3"] = "#87919b",
+        ["Line"] = "#2b3036", ["Line2"] = "#24292e", ["Line3"] = "#424a53",
+        ["Rust"] = "#ff7a2f", ["RustHover"] = "#ff9152", ["OnRust"] = "#160d06",
+        ["Hover"] = "#1d2125", ["Sel"] = "#33251b", ["SelLine"] = "#5c3b22", ["Backdrop"] = "#B8050607",
+        ["Ok"] = "#4cd295", ["Critical"] = "#ff6b63", ["High"] = "#ffa24a", ["Medium"] = "#f2c94c", ["Low"] = "#4cd295", ["Info"] = "#93a0ab",
         ["Logo"] = "#d9532c",
     };
     static readonly Dictionary<string, string> LegacyLight = new()
     {
-        ["Paper"] = "#f6f4ef", ["Surface"] = "#fbfaf7", ["Raised"] = "#efece5", ["Raised2"] = "#e8e4dc",
+        ["Side"] = "#efece5", ["Paper"] = "#f6f4ef", ["Surface"] = "#fbfaf7", ["Raised"] = "#efece5", ["Raised2"] = "#e2dcd1",
         ["Ink"] = "#1d1d1b", ["Ink2"] = "#5c5a55", ["Ink3"] = "#8a877f",
         ["Line"] = "#dcd8cf", ["Line2"] = "#e8e4dc", ["Line3"] = "#cfcac0",
         ["Rust"] = "#b4471f", ["RustHover"] = "#9a3b18", ["OnRust"] = "#ffffff",
@@ -38,7 +38,7 @@ public static class Theme
     };
     static readonly Dictionary<string, string> LegacyDark = new()
     {
-        ["Paper"] = "#1b1a18", ["Surface"] = "#222120", ["Raised"] = "#282724", ["Raised2"] = "#2f2e2b",
+        ["Side"] = "#161513", ["Paper"] = "#1b1a18", ["Surface"] = "#222120", ["Raised"] = "#282724", ["Raised2"] = "#2f2e2b",
         ["Ink"] = "#e9e6df", ["Ink2"] = "#aba79e", ["Ink3"] = "#7f7b73",
         ["Line"] = "#34322e", ["Line2"] = "#2b2a27", ["Line3"] = "#45423d",
         ["Rust"] = "#d0643a", ["RustHover"] = "#de7a52", ["OnRust"] = "#1b1a18",
@@ -48,10 +48,17 @@ public static class Theme
     };
 
     /// <summary>Applies "modern" or "legacy"; anything else means Modern, as in applyTheme().</summary>
+#if DEBUG
+    public static bool? DarkForPictures;
+#endif
     public static void Apply(string? t)
     {
         var v = t == "legacy" ? "legacy" : "modern";
+#if DEBUG
+        bool dark = DarkForPictures ?? WindowsDark();
+#else
         bool dark = WindowsDark();
+#endif
         var key = v + (v == "legacy" && dark ? "-dark" : "");
         if (key == _appliedKey) return;
         _appliedKey = key;
@@ -66,10 +73,8 @@ public static class Theme
             res[k + "Color"] = c;
         }
         // tints used for hovers and badges
-        Tint(res, "RustSoft", pal["Rust"], 0x26);
-        Tint(res, "CriticalSoft", pal["Critical"], 0x22);
-        Tint(res, "HighSoft", pal["High"], 0x22);
-        Tint(res, "OkSoft", pal["Ok"], 0x22);
+        Tint(res, "RustSoft", pal["Rust"], 0x22);
+        foreach (var k in new[] { "Critical", "High", "Medium", "Ok", "Info" }) Tint(res, k + "Soft", pal[k], 0x22);
         Changed?.Invoke();
     }
     static string _appliedKey = "";
@@ -88,7 +93,7 @@ public static class Theme
             var h = new System.Windows.Interop.WindowInteropHelper(w).Handle;
             if (h == IntPtr.Zero) return;
             var res = Application.Current.Resources;
-            if (res["PaperColor"] is not Color paper || res["InkColor"] is not Color ink || res["Line2Color"] is not Color line) return;
+            if (res["SideColor"] is not Color paper || res["InkColor"] is not Color ink || res["Line2Color"] is not Color line) return;
             int Ref(Color c) => c.R | (c.G << 8) | (c.B << 16);                    // COLORREF is 0x00BBGGRR
             int dark = (paper.R + paper.G + paper.B) / 3 < 128 ? 1 : 0;
             DwmSetWindowAttribute(h, 20, ref dark, sizeof(int));                   // DWMWA_USE_IMMERSIVE_DARK_MODE

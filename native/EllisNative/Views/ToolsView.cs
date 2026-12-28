@@ -98,7 +98,7 @@ public sealed class ToolsView : ViewBase
         var formWrap = new Grid(); formWrap.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = 680 });
         formWrap.Children.Add(form);
         _linkOut = new StackPanel { Margin = new Thickness(0, 12, 0, 0), MaxWidth = 680, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
-        page.Children.Add(Section(true, "Check a link",
+        page.Children.Add(Section("Check a link",
             "Paste a web address from an email, text or pop-up before you open it. It is checked on this PC against Ellis's rules and the threat lists: the link is not opened or sent anywhere.",
             null, formWrap, _linkOut));
 
@@ -107,9 +107,9 @@ public sealed class ToolsView : ViewBase
         _picksExt = DevList(); _picksApps = DevList();
         var pkNote = Ui.T("Keep one antivirus with real-time protection: Microsoft Defender (with Ellis as a second opinion) is enough. The free Malwarebytes app only scans when you ask, so it doesn't clash with Defender.", size: 13, brush: "Ink2");
         pkNote.Margin = new Thickness(0, 12, 0, 0); pkNote.MaxWidth = 640; pkNote.HorizontalAlignment = HorizontalAlignment.Left;
-        page.Children.Add(Section(false, "Recommended add-ons",
+        page.Children.Add(Section("Recommended add-ons",
             "Free extensions and apps that cover what an antivirus can't: scam sites, phishing and reused passwords. Each button opens the official store or download page in your browser. Ellis doesn't install anything itself, isn't connected with the makers of these products, and nobody pays for a place here.",
-            new UIElement[] { _picksBtn }, PkH("Browser extensions", 4), WrapList(_picksExt), PkH("Apps", 16), WrapList(_picksApps), pkNote));
+            new UIElement[] { _picksBtn }, PkH("Browser extensions", 4), _picksExt, PkH("Apps", 16), _picksApps, pkNote));
 
         // ---------------------------------------------------- software updates
         _updCheck = Ui.Btn("Check for updates", () => _ = UpdScan(), "BtnPrimary");
@@ -139,14 +139,14 @@ public sealed class ToolsView : ViewBase
         _updBody = new StackPanel();
         _updWrap = UpdTable();
         _updWrap.Visibility = Visibility.Collapsed;
-        page.Children.Add(Section(false, "Software updates", "Helps you keep your apps patched against known security holes.",
+        page.Children.Add(Section("Software updates", "Helps you keep your apps patched against known security holes.",
             new UIElement[] { _updCheck }, _updNoWinget, bar, _updWrap));
 
         // ---------------------------------------------------- device security
         _devBtn = Ui.Btn("Check again", () => _ = LoadDevice(true));
         _devList = DevList();
-        page.Children.Add(Section(false, "Device security", "Hardware and Windows protections. Read-only: Ellis shows them and links to the right Windows page.",
-            new UIElement[] { _devBtn }, WrapList(_devList)));
+        page.Children.Add(Section("Device security", "Hardware and Windows protections. Read-only: Ellis shows them and links to the right Windows page.",
+            new UIElement[] { _devBtn }, _devList));
 
         // ---------------------------------------------------- compact tools
         _wifiBtn = Ui.Btn("Check Wi-Fi", () => _ = LoadWifi()); _wifiOut = Read();
@@ -218,11 +218,9 @@ public sealed class ToolsView : ViewBase
 
     // ================================================================ builders
 
-    /// <summary>A .ot section: heading (mono capitals in Modern), lede, buttons on the right, then the body.</summary>
-    static FrameworkElement Section(bool first, string title, string lede, UIElement[]? acts, params UIElement[] body)
+    /// <summary>One tool in its card: heading, lede, buttons on the right, then the body.</summary>
+    static FrameworkElement Section(string title, string lede, UIElement[]? acts, params UIElement[] body)
     {
-        var b = new Border { BorderThickness = new Thickness(0, first ? 0 : 1, 0, 0), Padding = new Thickness(0, first ? 4 : 16, 0, 22) };
-        b.SetResourceReference(Border.BorderBrushProperty, "Line");
         var sp = new StackPanel();
         var head = new DockPanel { Margin = new Thickness(0, 0, 0, 12), LastChildFill = true };
         if (acts != null && acts.Length > 0)
@@ -235,34 +233,24 @@ public sealed class ToolsView : ViewBase
         head.Children.Add(TitleBlock(title, lede));
         sp.Children.Add(head);
         foreach (var x in body) sp.Children.Add(x);
-        b.Child = sp;
-        return b;
+        return Ui.Card(sp, CardPadding, CardGap);
     }
+
+    static readonly Thickness CardPadding = new(20, 18, 20, 18), CardGap = new(0, 0, 0, 14);
 
     static FrameworkElement TitleBlock(string title, string lede)
     {
         var t = new StackPanel();
-        t.Children.Add(OtH2(title));
+        t.Children.Add(Ui.T(title, "HSec", size: 15));
         var l = Ui.T(lede, size: 13, brush: "Ink2");
-        l.Margin = new Thickness(0, 4, 0, 0); l.MaxWidth = 580; l.HorizontalAlignment = HorizontalAlignment.Left;
+        l.Margin = new Thickness(0, -3, 0, 0); l.MaxWidth = 640; l.HorizontalAlignment = HorizontalAlignment.Left;
         t.Children.Add(l);
         return t;
-    }
-
-    static TextBlock OtH2(string title)
-    {
-        var h = new TextBlock { Text = Theme.IsModern ? title.ToUpperInvariant() : title, TextWrapping = TextWrapping.Wrap };
-        if (Theme.IsModern) { h.FontFamily = Ui.Mono; h.FontSize = 12.5; h.FontWeight = FontWeights.Bold; }
-        else { h.Style = Ui.S("H2"); }
-        h.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
-        return h;
     }
 
     /// <summary>A .ot.compact section: title and lede on the left, the reading and its button on the right.</summary>
     static FrameworkElement Compact(string title, string lede, StackPanel read, Button btn)
     {
-        var b = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 16, 0, 22) };
-        b.SetResourceReference(Border.BorderBrushProperty, "Line");
         var g = new Grid();
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
@@ -275,8 +263,7 @@ public sealed class ToolsView : ViewBase
         outp.Children.Add(btn);
         Grid.SetColumn(outp, 2);
         g.Children.Add(outp);
-        b.Child = g;
-        return b;
+        return Ui.Card(g, CardPadding, CardGap);
     }
 
     static StackPanel Read() => new() { MinHeight = 20 };
@@ -290,22 +277,12 @@ public sealed class ToolsView : ViewBase
 
     static StackPanel DevList() => new();
 
-    static Border WrapList(StackPanel list)
-    {
-        var b = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Child = list };
-        b.SetResourceReference(Border.BorderBrushProperty, "Line");
-        return b;
-    }
-
-    /// <summary>chipEl(): OK / Check / Fix / Unknown in its colour (Modern: a small outlined mono label).</summary>
+    /// <summary>chipEl(): OK / Check / Fix / Unknown in its colour.</summary>
     static FrameworkElement ChipEl(string state, string? label = null)
     {
         var s = Chip.ContainsKey(state) ? state : "unknown";
-        string key = s switch { "ok" => "Ok", "warn" => "Medium", "bad" => "Critical", _ => "Info" };
-        var t = new TextBlock { Text = (label ?? Chip[s]).ToUpperInvariant(), FontFamily = Ui.Mono, FontSize = 10, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
-        t.SetResourceReference(TextBlock.ForegroundProperty, key);
-        var b = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(2), Padding = new Thickness(6, 3, 7, 3), Child = t, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
-        b.SetResourceReference(Border.BorderBrushProperty, key);
+        var b = Ui.Pill(label ?? Chip[s], s switch { "ok" => "Ok", "warn" => "Medium", "bad" => "Critical", _ => "Info" });
+        b.VerticalAlignment = VerticalAlignment.Top;
         return b;
     }
 
@@ -319,7 +296,7 @@ public sealed class ToolsView : ViewBase
     static TextBlock Val(string text)
     {
         var t = new TextBlock { Text = text, FontSize = 22, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, ToolTip = string.IsNullOrEmpty(text) ? null : text };
-        t.FontFamily = Theme.IsModern ? Ui.Mono : (FontFamily)Application.Current.Resources["FDisplay"];
+        t.FontFamily = (FontFamily)Application.Current.Resources["FDisplay"];
         t.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
         return t;
     }
@@ -343,7 +320,7 @@ public sealed class ToolsView : ViewBase
         return t;
     }
 
-    /// <summary>A row of the .dev list: chip | what | actions, with a bottom rule.</summary>
+    /// <summary>A row of the .dev list: chip | what | actions, with a line above.</summary>
     static Border DevRow(FrameworkElement chip, FrameworkElement what, FrameworkElement? acts, double chipCol)
     {
         var g = new Grid();
@@ -355,7 +332,7 @@ public sealed class ToolsView : ViewBase
         Grid.SetColumn(what, 1);
         g.Children.Add(what);
         if (acts != null) { acts.Margin = new Thickness(12, 0, 0, 0); acts.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(acts, 2); g.Children.Add(acts); }
-        var b = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 10, 0, 10), Child = g };
+        var b = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 11, 0, 11), Child = g };
         b.SetResourceReference(Border.BorderBrushProperty, "Line2");
         return b;
     }
@@ -514,7 +491,7 @@ public sealed class ToolsView : ViewBase
     void SyncPending()
     {
         S.UpdatesPending = UpdPending().Count;
-        S.Mark("navn", "statusbar");
+        S.Mark("navn");
     }
 
     async Task UpdScan()
@@ -620,18 +597,16 @@ public sealed class ToolsView : ViewBase
         string[] hs = { "App", "Installed", "Available", "Source", "Status" };
         for (int i = 0; i < hs.Length; i++)
         {
-            var t = new TextBlock { Text = Theme.IsModern ? hs[i].ToUpperInvariant() : hs[i], FontSize = Theme.IsModern ? 11 : 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
-            if (Theme.IsModern) t.FontFamily = Ui.Mono;
+            var t = new TextBlock { Text = hs[i], FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
             t.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
             Put(head, t, i + 1);
         }
         var hb = new Border { Child = head, BorderThickness = new Thickness(0, 0, 0, 1) };
         hb.SetResourceReference(Border.BorderBrushProperty, "Line");
-        hb.SetResourceReference(Border.BackgroundProperty, "Surface");
         var sp = new StackPanel();
         sp.Children.Add(hb);
         sp.Children.Add(_updBody);
-        var wrap = new Border { BorderThickness = new Thickness(1), Child = sp };
+        var wrap = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Child = sp };
         wrap.SetResourceReference(Border.BorderBrushProperty, "Line");
         return wrap;
     }
@@ -659,12 +634,11 @@ public sealed class ToolsView : ViewBase
             idt.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
             app.Children.Add(idt);
             Put(g, app, 1);
-            var cur = new TextBlock { Text = it.Current != "" ? it.Current : "Unknown", FontFamily = Ui.Mono, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = it.Current, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
+            var cur = new TextBlock { Text = it.Current != "" ? it.Current : "Unknown", FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = it.Current, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
             cur.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
             Put(g, cur, 2);
-            var av = new TextBlock { Text = it.Available, FontFamily = Ui.Mono, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = it.Available, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
-            av.SetResourceReference(TextBlock.ForegroundProperty, Theme.IsModern ? "Rust" : "Ink");
-            if (!Theme.IsModern) av.FontWeight = FontWeights.SemiBold;
+            var av = new TextBlock { Text = it.Available, FontSize = 13, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = it.Available, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
+            av.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
             Put(g, av, 3);
             var src = new TextBlock { Text = it.Source, FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
             src.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
@@ -707,8 +681,7 @@ public sealed class ToolsView : ViewBase
                 _ => "Failed" + (p.Message != "" ? ": " + p.Message : ""),
             };
             if (p.State == "running") sp.Children.Add(UBar());
-            var t = new TextBlock { Text = Theme.IsModern ? text.ToUpperInvariant() : text, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-            if (Theme.IsModern) { t.FontFamily = Ui.Mono; t.FontSize = 11; t.FontWeight = FontWeights.Medium; } else t.FontSize = 12.5;
+            var t = new TextBlock { Text = text, FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
             t.SetResourceReference(TextBlock.ForegroundProperty, p.State switch { "running" => "Ink", "done" => "Low", "failed" => "Critical", _ => "Ink2" });
             if (p.State is "done" or "failed") t.FontWeight = FontWeights.SemiBold;
             sp.Children.Add(t);
@@ -728,7 +701,7 @@ public sealed class ToolsView : ViewBase
     static FrameworkElement UBar()
     {
         var track = new Border { Width = 36, Height = 2, ClipToBounds = true, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-        track.SetResourceReference(Border.BackgroundProperty, Theme.IsModern ? "Line2" : "Line");
+        track.SetResourceReference(Border.BackgroundProperty, "Raised2");
         var seg = new Rectangle { Width = 14.4, Height = 2, HorizontalAlignment = HorizontalAlignment.Left };
         seg.SetResourceReference(Shape.FillProperty, "Rust");
         var tt = new TranslateTransform();
@@ -780,7 +753,7 @@ public sealed class ToolsView : ViewBase
         foreach (var it in list.Take(8))
         {
             var dp = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
-            var vv = new TextBlock { Text = (it.Current != "" ? it.Current : "?") + " → " + it.Available, FontFamily = Ui.Mono, FontSize = 12, Margin = new Thickness(8, 0, 0, 0) };
+            var vv = new TextBlock { Text = (it.Current != "" ? it.Current : "?") + " → " + it.Available, FontSize = 13, Margin = new Thickness(8, 0, 0, 0) };
             vv.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
             DockPanel.SetDock(vv, Dock.Right);
             dp.Children.Add(vv);
@@ -808,7 +781,7 @@ public sealed class ToolsView : ViewBase
         foreach (var id in want2) _updProg[id] = new Prog { State = "queued" };
         S.UpdInstalling = true;
         RenderUpdates();
-        S.Mark("side", "navn", "statusbar");
+        S.Mark("side", "navn");
         var r = await S.Call("updates_install", want2);
         if (J.IsErr(r))
         {
@@ -816,7 +789,7 @@ public sealed class ToolsView : ViewBase
             S.UpdInstalling = false;
             S.Notice("high", "Could not start the updates: " + ErrOf(r));
             RenderUpdates();
-            S.Mark("side", "navn", "statusbar");
+            S.Mark("side", "navn");
         }
     }
 

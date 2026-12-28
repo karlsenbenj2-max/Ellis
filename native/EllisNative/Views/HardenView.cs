@@ -31,18 +31,16 @@ public sealed class HardenView : ViewBase
 
         var page = new StackPanel { Margin = new Thickness(24, 0, 24, 24), MaxWidth = 860, HorizontalAlignment = HorizontalAlignment.Left };
         var lede = Ui.T("Turns on protections Windows already has but leaves off. Ellis writes a PowerShell script, saves your current settings first, and Windows asks for administrator permission before anything changes. Some items need a restart.", "Lede");
-        lede.Margin = new Thickness(0, 0, 0, 16);
+        lede.Margin = new Thickness(0);
         page.Children.Add(lede);
 
         _passiveText = Ui.T("", "Body");
-        _passive = new Border { Style = Ui.S("Callout"), Child = _passiveText, Visibility = Visibility.Collapsed };
+        _passive = new Border { Style = Ui.S("Callout"), Child = _passiveText, Margin = new Thickness(0, 16, 0, 0), Visibility = Visibility.Collapsed };
         page.Children.Add(_passive);
 
         _list = new StackPanel();
-        var listBorder = new Border { Child = _list, BorderThickness = new Thickness(0, 1, 0, 0) };
-        listBorder.SetResourceReference(Border.BorderBrushProperty, "Line");
         System.Windows.Automation.AutomationProperties.SetName(_list, "Protections to turn on");
-        page.Children.Add(listBorder);
+        page.Children.Add(_list);
 
         var foot = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
         _status = Ui.T("", wrap: true, size: 13, brush: "Ink2");
@@ -93,43 +91,34 @@ public sealed class HardenView : ViewBase
         _boxes.Clear();
         var rec = items.Where(x => J.Bool(x, "default")).ToList();
         var opt = items.Where(x => !J.Bool(x, "default")).ToList();
-        if (rec.Count > 0) { _list.Children.Add(Group("Recommended")); foreach (var x in rec) _list.Children.Add(Item(x, false)); }
-        if (opt.Count > 0) { _list.Children.Add(Group("Optional, with trade-offs")); foreach (var x in opt) _list.Children.Add(Item(x, true)); }
+        Group("Recommended", rec);
+        Group("Optional, with trade-offs", opt);
     }
 
-    static FrameworkElement Group(string text)
+    void Group(string title, List<JsonObject> items)
     {
-        var t = Ui.T(text.ToUpperInvariant(), "HSec", wrap: false);
-        t.Margin = new Thickness(0);
-        var b = new Border { Child = t, Padding = new Thickness(12, 16, 12, 8), BorderThickness = new Thickness(0, 0, 0, 1) };
-        b.SetResourceReference(Border.BorderBrushProperty, "Line");
-        return b;
+        if (items.Count == 0) return;
+        var rows = new StackPanel();
+        foreach (var x in items) rows.Children.Add(Item(x));
+        _list.Children.Add(Ui.HSec(title));
+        _list.Children.Add(Ui.Card(rows, new Thickness(6)));
     }
 
-    FrameworkElement Item(JsonObject x, bool optional)
+    FrameworkElement Item(JsonObject x)
     {
         var key = J.Str(x, "key");
         var cb = new CheckBox { IsChecked = J.Bool(x, "default"), VerticalAlignment = VerticalAlignment.Center };
         System.Windows.Automation.AutomationProperties.SetName(cb, J.Str(x, "label"));
         _boxes[key] = cb;
         var g = new Grid();
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.Children.Add(cb);
         var label = Ui.T(J.Str(x, "label"), size: 13);
         label.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(label, 1); g.Children.Add(label);
-        if (optional)
-        {
-            var o = Ui.T("OPTIONAL", wrap: false, size: 11.5, brush: "Ink2");
-            o.Margin = new Thickness(12, 0, 0, 0);
-            o.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetColumn(o, 2); g.Children.Add(o);
-        }
-        var row = new Border { Child = g, Padding = new Thickness(12, 9, 12, 9), BorderThickness = new Thickness(0, 0, 0, 1), Background = System.Windows.Media.Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Hand };
-        row.SetResourceReference(Border.BorderBrushProperty, "Line2");
-        row.MouseEnter += (_, _) => row.SetResourceReference(Border.BackgroundProperty, "Hover");
+        var row = new Border { Child = g, Padding = new Thickness(12, 9, 12, 9), CornerRadius = new CornerRadius(6), Background = System.Windows.Media.Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Hand };
+        row.MouseEnter += (_, _) => row.SetResourceReference(Border.BackgroundProperty, "Raised");
         row.MouseLeave += (_, _) => row.Background = System.Windows.Media.Brushes.Transparent;
         // the whole row is the label: a click anywhere toggles the box
         row.MouseLeftButtonUp += (_, e) => { if (!cb.IsMouseOver) { cb.IsChecked = cb.IsChecked != true; e.Handled = true; } };

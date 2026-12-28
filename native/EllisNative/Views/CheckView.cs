@@ -50,14 +50,13 @@ public sealed class CheckView : ViewBase
         var head = Header("System check", null, _run);
 
         // ---- what to check (fieldset.seg)
-        var seg = new WrapPanel { Margin = new Thickness(24, 0, 24, 14) };
+        var seg = new WrapPanel { Margin = new Thickness(24, 0, 24, 12) };
         System.Windows.Automation.AutomationProperties.SetName(seg, "What to check");
         foreach (var (k, label) in Areas)
         {
-            var rb = SegButton(label, k == "all");
+            var rb = Ui.Tab(label, "check-which", k == "all");
             rb.Tag = k;
-            rb.Checked += (_, _) => { S.CheckWhich = k; Look(); };
-            rb.Unchecked += (_, _) => Look();
+            rb.Checked += (_, _) => S.CheckWhich = k;
             _radios.Add(rb);
             seg.Children.Add(rb);
         }
@@ -75,7 +74,7 @@ public sealed class CheckView : ViewBase
         _ok = new CheckBox { Content = "Show passed and info items", VerticalAlignment = VerticalAlignment.Center };
         _ok.Checked += (_, _) => { _showOk = true; _grid!.Refilter(); S.Mark("check"); };
         _ok.Unchecked += (_, _) => { _showOk = false; _grid!.Refilter(); S.Mark("check"); };
-        var toolbar = new DockPanel { Margin = new Thickness(16, 8, 12, 8) };
+        var toolbar = new DockPanel { Margin = new Thickness(24, 10, 12, 8) };
         DockPanel.SetDock(_ok, Dock.Right);
         toolbar.Children.Add(_ok);
         toolbar.Children.Add(_tally);
@@ -140,7 +139,6 @@ public sealed class CheckView : ViewBase
             _status.Text = (steps > 1 ? "Step " + Fmt.Num(step) + " of " + Fmt.Num(steps) + ": " : "Checking ") + name + "…";
         };
         CheckDetail(new List<JsonObject>());
-        Look();
     }
 
     void Fit()
@@ -148,53 +146,6 @@ public sealed class CheckView : ViewBase
         var h = Math.Max(_outer.ViewportHeight > 0 ? _outer.ViewportHeight : _outer.ActualHeight, _top.ActualHeight + 300);
         if (double.IsNaN(_page.Height) || Math.Abs(_page.Height - h) > 0.5) _page.Height = h;
     }
-
-    // ------------------------------------------------------------------ the segmented area picker
-
-    static RadioButton SegButton(string label, bool isChecked)
-    {
-        var tpl = new ControlTemplate(typeof(RadioButton));
-        var bd = new FrameworkElementFactory(typeof(Border));
-        bd.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
-        bd.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
-        bd.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
-        bd.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
-        var cp = new FrameworkElementFactory(typeof(ContentPresenter));
-        cp.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-        bd.AppendChild(cp);
-        tpl.VisualTree = bd;
-        var rb = new RadioButton
-        {
-            Template = tpl, GroupName = "check-which", IsChecked = isChecked, Padding = new Thickness(12, 5, 12, 5),
-            BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, -1, 6), Cursor = Cursors.Hand, FontSize = 13,
-            Content = new TextBlock { Text = label },
-        };
-        return rb;
-    }
-
-    void Look()
-    {
-        foreach (var rb in _radios)
-        {
-            bool on = rb.IsChecked == true;
-            bool hot = rb.IsEnabled && (rb.IsMouseOver || rb.IsKeyboardFocused);
-            rb.SetResourceReference(Control.BackgroundProperty, on || hot ? "Raised" : "Surface");
-            rb.SetResourceReference(Control.BorderBrushProperty, on || rb.IsKeyboardFocused ? "Line3" : "Line");
-            if (rb.Content is TextBlock t) t.SetResourceReference(TextBlock.ForegroundProperty, on ? "Ink" : "Ink2");
-            if (on) Panel.SetZIndex(rb, 1); else Panel.SetZIndex(rb, 0);
-            rb.Opacity = rb.IsEnabled ? 1 : 0.5;
-            if (!_hooked.Contains(rb))
-            {
-                _hooked.Add(rb);
-                rb.MouseEnter += (_, _) => Look();
-                rb.MouseLeave += (_, _) => Look();
-                rb.GotKeyboardFocus += (_, _) => Look();
-                rb.LostKeyboardFocus += (_, _) => Look();
-                rb.IsEnabledChanged += (_, _) => Look();
-            }
-        }
-    }
-    readonly HashSet<RadioButton> _hooked = new();
 
     // ------------------------------------------------------------------ start and end (beginCheck/endCheck)
 
@@ -305,7 +256,7 @@ public sealed class CheckView : ViewBase
         pane.Children.Add(ScHelp.Title(J.Str(it, "title")));
         var vrow = new WrapPanel { Margin = new Thickness(0, 4, 0, 8) };
         var risk = Ui.Risk(J.Str(it, "level")); risk.Margin = new Thickness(0, 0, 12, 4); vrow.Children.Add(risk);
-        var area = new TextBlock { Text = J.Str(it, "area"), FontFamily = Ui.Mono, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 4) };
+        var area = new TextBlock { Text = J.Str(it, "area"), FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 4) };
         area.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         vrow.Children.Add(area);
         pane.Children.Add(vrow);

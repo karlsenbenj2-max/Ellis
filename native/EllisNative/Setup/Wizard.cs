@@ -33,6 +33,14 @@ public class WizardShell : Window
 
     protected WizardShell(string title, string product, double w, double h, string railNote)
     {
+#if DEBUG
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ELLIS_SETUP_SNAP")))
+        {
+            // the pictures are taken beside the screen
+            Loaded += (_, _) => Left = -6000;
+            ShowActivated = ShowInTaskbar = false;
+        }
+#endif
         Title = title;
         Width = w; Height = h;
         ResizeMode = ResizeMode.CanMinimize;
@@ -50,7 +58,7 @@ public class WizardShell : Window
         // ---- the rail
         var rail = new DockPanel { Margin = new Thickness(20, 22, 16, 16) };
         var railBg = new Border { Child = rail, BorderThickness = new Thickness(0, 0, 1, 0) };
-        railBg.SetResourceReference(Border.BackgroundProperty, "Surface");
+        railBg.SetResourceReference(Border.BackgroundProperty, "Side");
         railBg.SetResourceReference(Border.BorderBrushProperty, "Line");
         var brand = new StackPanel { Orientation = Orientation.Horizontal };
         brand.Children.Add(new Mark { Width = 26, Height = 26, Margin = new Thickness(0, 0, 10, 0) });
@@ -205,10 +213,8 @@ public class WizardShell : Window
     {
         var sp = new StackPanel();
         foreach (var k in kids) sp.Children.Add(k);
-        var b = new Border { Child = sp, Padding = new Thickness(12, 9, 12, 9), BorderThickness = new Thickness(3, 0, 0, 0), Margin = new Thickness(0, 10, 0, 0) };
-        var (bg, line) = kind switch { "err" => ("CriticalSoft", "Critical"), "warn" => ("HighSoft", "High"), _ => ("RustSoft", "Rust") };
-        b.SetResourceReference(Border.BackgroundProperty, bg);
-        b.SetResourceReference(Border.BorderBrushProperty, line);
+        var b = new Border { Child = sp, Padding = new Thickness(14, 10, 14, 10), CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 10, 0, 0) };
+        b.SetResourceReference(Border.BackgroundProperty, kind switch { "err" => "CriticalSoft", "warn" => "HighSoft", _ => "RustSoft" });
         return b;
     }
 
@@ -250,7 +256,6 @@ public class WizardShell : Window
         {
             var d = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
             var w = Ui.T(word.GetValueOrDefault(t.State, ""), size: 12, wrap: false);
-            w.FontFamily = Ui.Mono;
             w.SetResourceReference(TextBlock.ForegroundProperty, t.State switch { "ok" => "Ok", "bad" => "Critical", "run" => "Rust", _ => "Ink3" });
             DockPanel.SetDock(w, Dock.Right);
             d.Children.Add(w);
@@ -290,7 +295,7 @@ public sealed class SetupWindow : WizardShell
     // options and terms
     CheckBox _accept = null!, _oStart = null!, _oDesktop = null!, _oAuto = null!, _oLaunch = null!;
     // install
-    readonly ProgressBar _meter = new() { Height = 6, Minimum = 0, Maximum = 100, Margin = new Thickness(0, 14, 0, 6) };
+    readonly ProgressBar _meter = new() { Style = Ui.S("Bar"), Minimum = 0, Maximum = 100, Margin = new Thickness(0, 14, 0, 6) };
     readonly TextBlock _hInstall = H1("Installing"), _cntFiles = Ui.T("", size: 12.5, brush: "Ink2"), _cntBytes = Ui.T("", size: 12.5, brush: "Ink2");
     readonly TextBlock _toDir = Ui.T("", size: 13, brush: "Ink2");
     readonly StackPanel _tasks = new() { Margin = new Thickness(0, 14, 0, 0) };

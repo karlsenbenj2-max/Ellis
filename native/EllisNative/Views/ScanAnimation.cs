@@ -50,7 +50,7 @@ public sealed class ScanAnimation : UserControl
     readonly SvRain _rain;
     readonly Akari _akari;
     readonly TextBlock _dur, _scannedT, _detT;
-    readonly Rectangle _detSq;
+    readonly Ellipse _detSq;
     readonly Border _led;
     readonly TextBlock _labelT, _title, _pathT;
     readonly Border _stagesBox;
@@ -80,26 +80,15 @@ public sealed class ScanAnimation : UserControl
         var screen = new Grid { Width = 260, Height = 190, ClipToBounds = false };
         screen.Children.Add(_rain);
         screen.Children.Add(_akari);
-        _well = new Border { Width = 292, Padding = new Thickness(15), BorderThickness = new Thickness(1), Child = screen, Margin = new Thickness(5) };
-        var scan = new Rectangle { Margin = new Thickness(6), IsHitTestVisible = false, Fill = Scanlines() };
-        var figure = new Grid { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-5, -5, 0, 0) };
+        _well = new Border { Width = 292, Padding = new Thickness(15), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Child = screen };
+        var scan = new Rectangle { Margin = new Thickness(1), RadiusX = 9, RadiusY = 9, IsHitTestVisible = false, Fill = Scanlines() };
+        var figure = new Grid { HorizontalAlignment = HorizontalAlignment.Left };
         figure.Children.Add(_well);
         figure.Children.Add(scan);
-        foreach (var (h, v) in new[] { (HorizontalAlignment.Left, VerticalAlignment.Top), (HorizontalAlignment.Right, VerticalAlignment.Top), (HorizontalAlignment.Left, VerticalAlignment.Bottom), (HorizontalAlignment.Right, VerticalAlignment.Bottom) })
-        {
-            var br = new Border
-            {
-                Width = 9, Height = 9, HorizontalAlignment = h, VerticalAlignment = v, IsHitTestVisible = false,
-                BorderThickness = new Thickness(h == HorizontalAlignment.Left ? 1 : 0, v == VerticalAlignment.Top ? 1 : 0, h == HorizontalAlignment.Right ? 1 : 0, v == VerticalAlignment.Bottom ? 1 : 0),
-            };
-            br.SetResourceReference(Border.BorderBrushProperty, "Line3");
-            figure.Children.Add(br);
-        }
-
         _dur = StatValue("0:00:00");
         _scannedT = StatValue("0");
         _detT = StatValue("0");
-        _detSq = new Rectangle { Width = 7, Height = 7, Margin = new Thickness(0, 0, 8, 1), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+        _detSq = new Ellipse { Width = 8, Height = 8, Margin = new Thickness(0, 0, 8, 1), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
         _detSq.SetResourceReference(Shape.FillProperty, "Critical");
         var detVal = new StackPanel { Orientation = Orientation.Horizontal };
         detVal.Children.Add(_detSq); detVal.Children.Add(_detT);
@@ -107,19 +96,19 @@ public sealed class ScanAnimation : UserControl
         stats.Children.Add(Stat("Scan duration", _dur, false));
         stats.Children.Add(Stat("Items scanned", _scannedT, true));
         stats.Children.Add(Stat("Detections", detVal, true));
-        var statsBox = new Border { Width = 292, Margin = new Thickness(0, 20, 0, 0), BorderThickness = new Thickness(1), Child = stats, HorizontalAlignment = HorizontalAlignment.Left };
-        statsBox.SetResourceReference(Border.BackgroundProperty, "Surface");
-        statsBox.SetResourceReference(Border.BorderBrushProperty, "Line");
+        var statsBox = Ui.Card(stats, new Thickness(0), new Thickness(0, 16, 0, 0));
+        statsBox.Width = 292;
+        statsBox.HorizontalAlignment = HorizontalAlignment.Left;
 
         _left = new StackPanel();
         _left.Children.Add(figure);
         _left.Children.Add(statsBox);
 
         // ================================================= right column
-        _led = new Border { Width = 7, Height = 7, Margin = new Thickness(0, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center };
-        _labelT = new TextBlock { FontFamily = Ui.Mono, FontSize = 10.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        _led = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center };
+        _labelT = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         _labelT.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
-        var eyebrow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
+        var eyebrow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
         eyebrow.Children.Add(_led); eyebrow.Children.Add(_labelT);
 
         _title = new TextBlock { FontFamily = (FontFamily)Application.Current.Resources["FDisplay"], FontSize = 26, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
@@ -129,13 +118,12 @@ public sealed class ScanAnimation : UserControl
         _pathT.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
 
         _stagesList = new StackPanel();
-        _stagesBox = new Border { BorderThickness = new Thickness(1), Child = _stagesList, Visibility = Visibility.Collapsed };
-        _stagesBox.SetResourceReference(Border.BackgroundProperty, "Surface");
-        _stagesBox.SetResourceReference(Border.BorderBrushProperty, "Line");
+        _stagesBox = Ui.Card(_stagesList, new Thickness(5));
+        _stagesBox.Visibility = Visibility.Collapsed;
 
         _progLabel = new TextBlock { FontWeight = FontWeights.SemiBold, FontSize = 14 };
         _progLabel.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
-        _progCount = new TextBlock { FontFamily = Ui.Mono, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Bottom };
+        _progCount = new TextBlock { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Bottom };
         _progCount.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         var progRow = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
         DockPanel.SetDock(_progCount, Dock.Right);
@@ -143,12 +131,11 @@ public sealed class ScanAnimation : UserControl
         _progBar = new SvSlide(3, "Line2", 1);
         var progSp = new StackPanel();
         progSp.Children.Add(progRow); progSp.Children.Add(_progBar);
-        _prog = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(16, 14, 16, 16), Child = progSp, Visibility = Visibility.Collapsed };
-        _prog.SetResourceReference(Border.BackgroundProperty, "Surface");
-        _prog.SetResourceReference(Border.BorderBrushProperty, "Line");
+        _prog = Ui.Card(progSp);
+        _prog.Visibility = Visibility.Collapsed;
 
         _summary = new TextBlock { FontSize = 14, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 18, 0, 0), MaxWidth = 560, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
-        _note_ = new TextBlock { FontFamily = Ui.Mono, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0), Visibility = Visibility.Collapsed };
+        _note_ = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0), Visibility = Visibility.Collapsed };
         _note_.SetResourceReference(TextBlock.ForegroundProperty, "Critical");
 
         _pause = SvBtn("Pause", "Btn"); _pause.Click += (_, _) => TogglePause();
@@ -215,9 +202,9 @@ public sealed class ScanAnimation : UserControl
 
     static TextBlock StatValue(string text)
     {
-        var t = new TextBlock { Text = text, FontFamily = Ui.Mono, FontSize = 16, FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center };
+        var t = new TextBlock { Text = text, FontSize = 16, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         t.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
-        return t;
+        return Ui.Even(t);
     }
 
     static FrameworkElement Stat(string label, FrameworkElement value, bool rule)
@@ -225,17 +212,17 @@ public sealed class ScanAnimation : UserControl
         var dp = new DockPanel();
         DockPanel.SetDock(value, Dock.Right);
         dp.Children.Add(value);
-        var l = new TextBlock { Text = label.ToUpperInvariant(), FontFamily = Ui.Mono, FontSize = 10.5, FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center };
-        l.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
+        var l = new TextBlock { Text = label, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        l.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         dp.Children.Add(l);
-        var b = new Border { Padding = new Thickness(14, 12, 14, 11), Child = dp, BorderThickness = new Thickness(0, rule ? 1 : 0, 0, 0) };
+        var b = new Border { Padding = new Thickness(18, 11, 18, 11), Child = dp, BorderThickness = new Thickness(0, rule ? 1 : 0, 0, 0) };
         b.SetResourceReference(Border.BorderBrushProperty, "Line2");
         return b;
     }
 
     static Button SvBtn(string text, string style)
     {
-        var b = new Button { Content = text, Style = Ui.S(style), MinWidth = 92, Height = 32, Margin = new Thickness(0, 0, 8, 8) };
+        var b = new Button { Content = text, Style = Ui.S(style), MinWidth = 92, Margin = new Thickness(0, 0, 8, 8) };
         return b;
     }
 
@@ -575,7 +562,7 @@ public sealed class ScanAnimation : UserControl
         bool active = ph is "running" or "paused";
         bool alert = _det > 0;
         LedLook();
-        _labelT.Text = (_label.Length > 0 ? _label : "Threat scan").ToUpperInvariant();
+        _labelT.Text = _label.Length > 0 ? _label : "Threat scan";
         Ui.Say(_title, ph == "paused" ? "Paused"
             : ph == "done" ? "Threat scan complete"
             : ph == "stopped" ? "Scan stopped"
@@ -656,29 +643,27 @@ internal sealed class SvStage
 internal sealed class SvStageRow
 {
     public readonly Grid Root;
-    readonly TextBlock _idx, _label, _state;
+    readonly TextBlock _label, _state;
     readonly ContentControl _icon;
-    readonly Rectangle _rule;
+    readonly Border _back = new() { CornerRadius = new CornerRadius(6) };
     readonly SvSlide _hair;
     string _iconKey = "";
 
     public SvStageRow(int i, bool ruleAbove)
     {
-        Root = new Grid { MinHeight = 46 };
-        var body = new Grid { Margin = new Thickness(16, 0, 16, 0) };
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+        Root = new Grid { MinHeight = 44 };
+        Root.Children.Add(_back);
+        var body = new Grid { Margin = new Thickness(13, 0, 13, 0) };
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _idx = new TextBlock { Text = (i + 1).ToString("00"), FontFamily = Ui.Mono, FontSize = 10.5, VerticalAlignment = VerticalAlignment.Center };
         _icon = new ContentControl { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center, Focusable = false, IsTabStop = false };
         _label = new TextBlock { FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        _state = new TextBlock { FontFamily = Ui.Mono, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(_idx, 0); Grid.SetColumn(_icon, 2); Grid.SetColumn(_label, 4); Grid.SetColumn(_state, 6);
-        body.Children.Add(_idx); body.Children.Add(_icon); body.Children.Add(_label); body.Children.Add(_state);
+        _state = new TextBlock { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(_label, 2); Grid.SetColumn(_state, 4);
+        body.Children.Add(_icon); body.Children.Add(_label); body.Children.Add(_state);
         if (ruleAbove)
         {
             var top = new Rectangle { Height = 1, VerticalAlignment = VerticalAlignment.Top };
@@ -686,10 +671,7 @@ internal sealed class SvStageRow
             Root.Children.Add(top);
         }
         Root.Children.Add(body);
-        _rule = new Rectangle { Width = 2, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-1, -1, 0, -1), Visibility = Visibility.Collapsed };
-        _rule.SetResourceReference(Shape.FillProperty, "Rust");
-        Root.Children.Add(_rule);
-        _hair = new SvSlide(2, null, 0.75) { VerticalAlignment = VerticalAlignment.Bottom, Visibility = Visibility.Collapsed };
+        _hair = new SvSlide(2, null, 0.75) { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(6, 0, 6, 0), Visibility = Visibility.Collapsed };
         Root.Children.Add(_hair);
     }
 
@@ -698,13 +680,11 @@ internal sealed class SvStageRow
         bool run = s.State == "run";
         _label.Text = s.Label;
         _state.Text = stateText;
-        if (run) Root.SetResourceReference(Panel.BackgroundProperty, "Raised"); else Root.Background = Brushes.Transparent;
-        _idx.SetResourceReference(TextBlock.ForegroundProperty, run ? "Rust" : "Ink3");
+        if (run) _back.SetResourceReference(Border.BackgroundProperty, "Raised"); else _back.Background = Brushes.Transparent;
         _label.SetResourceReference(TextBlock.ForegroundProperty, s.State is "done" or "run" ? "Ink" : s.State is "wait" or "skip" ? "Ink3" : "Ink2");
         _label.FontWeight = run ? FontWeights.SemiBold : FontWeights.Normal;
         _label.TextDecorations = s.State == "skip" ? TextDecorations.Strikethrough : null;
         _state.SetResourceReference(TextBlock.ForegroundProperty, run ? "Ink2" : "Ink3");
-        _rule.Visibility = run ? Visibility.Visible : Visibility.Collapsed;
         _hair.Visibility = run ? Visibility.Visible : Visibility.Collapsed;
         if (run) _hair.Set(frac, held, reduced);
         var key = s.State + (run && held ? ":held" : "") + (reduced ? ":r" : "");

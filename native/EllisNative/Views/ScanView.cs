@@ -63,10 +63,11 @@ public sealed class ScanView : ViewBase
         var head = Header("Scan", null, _stop);
 
         // ---- the four scan choices (.scan-pick)
-        _pick = new UniformGrid { Columns = 4, Margin = new Thickness(24, 0, 14, 14) };
+        _pick = new UniformGrid { Columns = 4, Margin = new Thickness(24, 0, 12, 8) };
         _pick.Children.Add(PickCard("threat", "Threat scan", "Running programs and start-up items first, then Downloads, Desktop and start-up folders.", true));
         _pick.Children.Add(PickCard("quick", "Quick scan", "Only Downloads, Desktop and start-up folders, where most malware lands.", false));
-        _pick.Children.Add(PickCard("full", "Full scan", "Every internal and USB drive of this PC (not discs, mounted ISO images or network drives), checking the file types malware uses: programs, scripts, shortcuts, archives, documents and web pages, and any program or shortcut saved under another ending. Can take a while.", false));
+        _pick.Children.Add(PickCard("full", "Full scan", "Every internal and USB drive of this PC, checking the file types malware uses. Can take a while.", false,
+            "Not discs, mounted ISO images or network drives. Checked are programs, scripts, shortcuts, archives, documents and web pages, and any program or shortcut saved under another ending."));
         _pick.Children.Add(CustomCard());
         _pick.SizeChanged += (_, e) => { int c = e.NewSize.Width < 720 ? 2 : 4; if (_pick.Columns != c) _pick.Columns = c; };
 
@@ -79,7 +80,7 @@ public sealed class ScanView : ViewBase
         _status = Ui.T("Pick a scan above. Only files that need a look are listed.", size: 13, brush: "Ink2");
         Ui.Live(_status);
         _bar = new ProgressBar { Style = Ui.S("Bar"), Minimum = 0, Maximum = 100, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
-        _pathCnt = new TextBlock { FontFamily = Ui.Mono, FontSize = 12, Margin = new Thickness(0, 0, 8, 0) };
+        _pathCnt = new TextBlock { FontSize = 12.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 8, 0) };
         _pathCnt.SetResourceReference(TextBlock.ForegroundProperty, "Rust");
         DockPanel.SetDock(_pathCnt, Dock.Left);
         _pathText = Ui.Mid("", true);
@@ -87,7 +88,7 @@ public sealed class ScanView : ViewBase
         _path = new DockPanel { Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
         _path.Children.Add(_pathCnt);
         _path.Children.Add(_pathText);
-        _prog = new StackPanel { Margin = new Thickness(24, 0, 24, 12) };
+        _prog = new StackPanel { Margin = new Thickness(24, 0, 24, 14) };
         _prog.Children.Add(_status);
         _prog.Children.Add(_bar);
         _prog.Children.Add(_path);
@@ -104,7 +105,7 @@ public sealed class ScanView : ViewBase
         _quar.IsEnabled = false;
         var tools = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         tools.Children.Add(_filter); tools.Children.Add(_clean); tools.Children.Add(_quar);
-        var toolbar = new DockPanel { Margin = new Thickness(16, 8, 12, 8), LastChildFill = false };
+        var toolbar = new DockPanel { Margin = new Thickness(24, 10, 12, 8), LastChildFill = false };
         DockPanel.SetDock(tools, Dock.Right);
         toolbar.Children.Add(_tally);
         toolbar.Children.Add(tools);
@@ -128,7 +129,7 @@ public sealed class ScanView : ViewBase
             new[]
             {
                 new ScCol("risk", "Risk", 92) { Dir = -1, Sort = r => (double)(Fmt.Rank(J.Str(r, "level")) * 1000 + (J.Num(r, "score") ?? 0)), Render = r => Ui.Risk(J.Str(r, "level")) },
-                new ScCol("score", "Score", 60) { Dir = -1, Num = true, Sort = r => J.Num(r, "score") ?? 0, Render = r => ScCell.Text(Fmt.Num(J.Num(r, "score") ?? 0), mono: true) },
+                new ScCol("score", "Score", 60) { Dir = -1, Num = true, Sort = r => J.Num(r, "score") ?? 0, Render = r => Ui.Even(ScCell.Text(Fmt.Num(J.Num(r, "score") ?? 0))) },
                 new ScCol("verdict", "Verdict", star: 22) { Sort = r => J.Str(r, "verdict"), Render = r => ScCell.Text(J.Bool(r, "quarantined") ? "Quarantined" : J.Str(r, "verdict"), tip: J.Str(r, "verdict")) },
                 new ScCol("name", "File", star: 40) { Sort = r => J.Str(r, "name"), Render = r => ScCell.Text(J.Str(r, "name"), tip: J.Str(r, "name")) },
                 new ScCol("folder", "Folder", star: 28) { Sort = r => J.Str(r, "folder"), Render = r => ScCell.Text(J.Str(r, "folder"), tip: J.Str(r, "folder"), brush: "Ink2") },
@@ -201,23 +202,23 @@ public sealed class ScanView : ViewBase
 
     // ------------------------------------------------------------------ building blocks
 
-    Button PickCard(string kind, string title, string text, bool rec)
+    Button PickCard(string kind, string title, string text, bool rec, string? more = null)
     {
         var sp = new StackPanel();
-        if (rec)
-        {
-            var tag = new TextBlock { Text = "RECOMMENDED", FontSize = 10.5, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 4) };
-            tag.SetResourceReference(TextBlock.ForegroundProperty, "Rust");
-            sp.Children.Add(tag);
-        }
-        sp.Children.Add(Ui.T(title, size: 14, weight: FontWeights.SemiBold));
-        var t = Ui.T(text, size: 12, brush: "Ink2");
-        t.Margin = new Thickness(0, 4, 0, 0);
-        t.LineHeight = 17;
+        var head = new WrapPanel();
+        var name = Ui.T(title, size: 14, wrap: false, weight: FontWeights.SemiBold);
+        name.Margin = new Thickness(0, 0, 8, 0);
+        head.Children.Add(name);
+        if (rec) head.Children.Add(Ui.Pill("Recommended", "Rust"));
+        sp.Children.Add(head);
+        var t = Ui.T(text, size: 12.5, brush: "Ink2", weight: FontWeights.Normal);
+        t.Margin = new Thickness(0, 6, 0, 0);
+        t.LineHeight = 18;
         sp.Children.Add(t);
         var b = ScHelp.CardButton(sp, rec);
         System.Windows.Automation.AutomationProperties.SetName(b, title);
-        System.Windows.Automation.AutomationProperties.SetHelpText(b, (rec ? "Recommended. " : "") + text);
+        System.Windows.Automation.AutomationProperties.SetHelpText(b, (rec ? "Recommended. " : "") + text + (more == null ? "" : " " + more));
+        b.ToolTip = more;
         b.Click += (_, _) => Actions.AskScan(kind);
         _pickBtns.Add(b);
         return b;
@@ -228,9 +229,9 @@ public sealed class ScanView : ViewBase
         var sp = new DockPanel { LastChildFill = false };
         var top = new StackPanel();
         top.Children.Add(Ui.T("Choose what to scan", size: 14, weight: FontWeights.SemiBold));
-        var t = Ui.T("Pick files or a folder. Or right-click anything in File Explorer and choose Scan with Ellis.", size: 12, brush: "Ink2");
-        t.Margin = new Thickness(0, 4, 0, 0);
-        t.LineHeight = 17;
+        var t = Ui.T("Pick files or a folder. Or right-click anything in File Explorer and choose Scan with Ellis.", size: 12.5, brush: "Ink2");
+        t.Margin = new Thickness(0, 6, 0, 0);
+        t.LineHeight = 18;
         top.Children.Add(t);
         DockPanel.SetDock(top, Dock.Top);
         sp.Children.Add(top);
@@ -242,10 +243,7 @@ public sealed class ScanView : ViewBase
         btns.Children.Add(files); btns.Children.Add(folder);
         DockPanel.SetDock(btns, Dock.Bottom);
         sp.Children.Add(btns);
-        var card = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(14, 12, 14, 12), MinHeight = 96, Margin = new Thickness(0, 0, 10, 10), Child = sp, CornerRadius = new CornerRadius(2) };
-        card.SetResourceReference(Border.BackgroundProperty, "Surface");
-        card.SetResourceReference(Border.BorderBrushProperty, "Line");
-        return card;
+        return Ui.Card(sp, new Thickness(16, 14, 16, 14), new Thickness(0, 0, 12, 12));
     }
 
     async void CleanChanged()
@@ -423,7 +421,7 @@ public sealed class ScanView : ViewBase
         pane.Children.Add(ScHelp.PathText(J.Str(it, "path")));
         var vrow = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
         var risk = Ui.Risk(J.Str(it, "level")); risk.Margin = new Thickness(0, 0, 12, 4); vrow.Children.Add(risk);
-        var score = new TextBlock { Text = Fmt.Num(J.Num(it, "score") ?? 0) + " / 100", FontFamily = Ui.Mono, FontSize = 12, Margin = new Thickness(0, 0, 12, 4), VerticalAlignment = VerticalAlignment.Center };
+        var score = new TextBlock { Text = Fmt.Num(J.Num(it, "score") ?? 0) + " / 100", FontSize = 13, Margin = new Thickness(0, 0, 12, 4), VerticalAlignment = VerticalAlignment.Center };
         score.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         vrow.Children.Add(score);
         var vt = Ui.T(J.Str(it, "verdict"), size: 13); vt.VerticalAlignment = VerticalAlignment.Center; vt.Margin = new Thickness(0, 0, 0, 4);
@@ -509,23 +507,10 @@ internal static class ScHelp
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 300 });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(340), MinWidth = 240 });
-        var mainHost = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Child = main };
-        mainHost.SetResourceReference(Border.BorderBrushProperty, "Line");
-        mainHost.SetResourceReference(Border.BackgroundProperty, "Paper");
-        g.Children.Add(mainHost);
-        var sp = new GridSplitter { Width = 5, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, ResizeBehavior = GridResizeBehavior.PreviousAndNext, Focusable = false, Background = Brushes.Transparent };
-        var spLine = new Border { BorderThickness = new Thickness(0, 1, 0, 0) };
-        spLine.SetResourceReference(Border.BorderBrushProperty, "Line");
-        spLine.SetResourceReference(Border.BackgroundProperty, "Paper");
-        Grid.SetColumn(spLine, 1);
-        g.Children.Add(spLine);
-        Grid.SetColumn(sp, 1);
-        g.Children.Add(sp);
-        var detailHost = new Border { BorderThickness = new Thickness(1, 1, 0, 0), Child = detail };
-        detailHost.SetResourceReference(Border.BorderBrushProperty, "Line");
-        detailHost.SetResourceReference(Border.BackgroundProperty, "Surface");
-        Grid.SetColumn(detailHost, 2);
-        g.Children.Add(detailHost);
+        g.Children.Add(main);
+        var bar = Ui.Splitter();
+        Grid.SetColumn(bar, 1); g.Children.Add(bar);
+        Grid.SetColumn(detail, 2); g.Children.Add(detail);
         return g;
     }
 
@@ -646,7 +631,7 @@ internal static class ScHelp
         bd.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
         bd.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
         bd.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
-        bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(2));
+        bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
         var cp = new FrameworkElementFactory(typeof(ContentPresenter));
         cp.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
         cp.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Top);
@@ -654,8 +639,8 @@ internal static class ScHelp
         tpl.VisualTree = bd;
         var b = new Button
         {
-            Template = tpl, Content = content, Padding = new Thickness(14, 12, 14, 12), MinHeight = 96, Height = double.NaN, BorderThickness = new Thickness(1),
-            Margin = new Thickness(0, 0, 10, 10), HorizontalContentAlignment = HorizontalAlignment.Stretch, Cursor = Cursors.Hand,
+            Template = tpl, Content = content, Padding = new Thickness(16, 14, 16, 14), Height = double.NaN, BorderThickness = new Thickness(1),
+            Margin = new Thickness(0, 0, 12, 12), HorizontalContentAlignment = HorizontalAlignment.Stretch, Cursor = Cursors.Hand,
             FocusVisualStyle = null,
         };
         string idleLine = rec ? "Rust" : "Line";
@@ -666,7 +651,7 @@ internal static class ScHelp
             bool hot = b.IsEnabled && (b.IsMouseOver || b.IsKeyboardFocused);
             b.SetResourceReference(Control.BorderBrushProperty, hot && !rec ? "Ink3" : idleLine);
             b.BorderThickness = new Thickness(b.IsKeyboardFocused ? 2 : 1);
-            b.Padding = b.IsKeyboardFocused ? new Thickness(13, 11, 13, 11) : new Thickness(14, 12, 14, 12);
+            b.Padding = b.IsKeyboardFocused ? new Thickness(15, 13, 15, 13) : new Thickness(16, 14, 16, 14);
             b.Opacity = b.IsEnabled ? 1 : 0.5;
         }
         b.MouseEnter += (_, _) => Look();
@@ -771,7 +756,7 @@ internal sealed class ScColumn : DataGridColumn
     public ScColumn(ScCol def, Func<Func<JsonObject, bool>?> gone)
     {
         Def = def; _gone = gone;
-        Header = def.Label.ToUpperInvariant();
+        Header = def.Label;
         SortMemberPath = def.Key;
         CanUserSort = true;
         Width = def.Px > 0 ? new DataGridLength(def.Px) : new DataGridLength(def.Star > 0 ? def.Star : 1, DataGridLengthUnitType.Star);
@@ -880,9 +865,8 @@ internal sealed class ScGrid : DockPanel
         };
         ApplySort();
 
-        var foot = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(8, 5, 16, 5), ToolTip = keys };
-        foot.SetResourceReference(Border.BackgroundProperty, "Surface");
-        foot.SetResourceReference(Border.BorderBrushProperty, "Line");
+        var foot = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(24, 7, 16, 8), ToolTip = keys };
+        foot.SetResourceReference(Border.BorderBrushProperty, "Line2");
         var fp = new StackPanel { Orientation = Orientation.Horizontal };
         fp.Children.Add(_footN); fp.Children.Add(_footSel); fp.Children.Add(_footNote);
         foot.Child = fp;
@@ -890,7 +874,9 @@ internal sealed class ScGrid : DockPanel
         Children.Add(foot);
 
         _empty = Ui.T(empty, size: 13, brush: "Ink2");
-        _empty.Margin = new Thickness(16, 44, 16, 0);
+        _empty.Margin = new Thickness(24, 48, 24, 0);
+        _empty.HorizontalAlignment = HorizontalAlignment.Center;
+        _empty.TextAlignment = TextAlignment.Center;
         _empty.VerticalAlignment = VerticalAlignment.Top;
         _empty.IsHitTestVisible = false;
         var host = new Grid();
@@ -902,7 +888,7 @@ internal sealed class ScGrid : DockPanel
 
     static TextBlock Foot()
     {
-        var t = new TextBlock { FontFamily = Ui.Mono, FontSize = 11, Margin = new Thickness(0, 0, 12, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+        var t = new TextBlock { FontSize = 12, Margin = new Thickness(0, 0, 16, 0), TextTrimming = TextTrimming.CharacterEllipsis };
         t.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         return t;
     }

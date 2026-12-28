@@ -601,11 +601,11 @@ static class Program
         var rt = (RealtimeView)View("realtime");
         typeof(Store).GetMethod("ContactLost", Any)?.Invoke(S, null);
         rt.Render(new HashSet<string> { "realtime" }); Side();
-        Check("without contact the sidebar does not say protection is on", !Text(w, "_watch").Contains("PROTECTION ON"), Text(w, "_watch"));
+        Check("without contact the sidebar does not say protection is on", !Text(w, "_watch").Contains("protection on"), Text(w, "_watch"));
         Check("... nor does the Real-time page", Text(rt, "_switchLabel") == "Unknown", Text(rt, "_switchLabel"));
         S.Heard();
         rt.Render(new HashSet<string> { "realtime" }); Side();
-        Check("with contact they do again", Text(w, "_watch").Contains("PROTECTION ON") && Text(rt, "_switchLabel") == "On", Text(w, "_watch"));
+        Check("with contact they do again", Text(w, "_watch").Contains("protection on") && Text(rt, "_switchLabel") == "On", Text(w, "_watch"));
 
         var check = View("check"); var scan = View("scan");
         S.Gate = Obj("""{"ok":true,"mode":"block","realtime_on":true,"held":[],"locked":[],"allowed":[]}""");
@@ -627,7 +627,7 @@ static class Program
         Pump(7000);
         Check("a warning stays until it is dismissed, a remark does not", cards.Children.Count == 2, cards.Children.Count);     // the warning, and the engine's end
         Check("after the engine stops, protection is off", S.Protection().state == "off", S.Protection().state);
-        Check("the sidebar says so", Text(w, "_watch").Contains("OFF"), Text(w, "_watch"));
+        Check("the sidebar says so", Text(w, "_watch").Contains("protection off"), Text(w, "_watch"));
         Check("closing the window closes Ellis", !J.Bool(S.State, "realtime_on"));
     }
 }

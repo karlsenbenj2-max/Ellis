@@ -55,33 +55,88 @@ public static class Ui
         });
     }
 
-    /// <summary>.h-sec: small mono capitals with a short rule before them (Modern).</summary>
+    /// <summary>The heading of a part of a page.</summary>
     public static FrameworkElement HSec(string text, Thickness? margin = null)
     {
-        var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = margin ?? new Thickness(0, 18, 0, 10) };
-        var rule = new Rectangle { Width = 10, Height = 1, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-        rule.SetResourceReference(Shape.FillProperty, "Ink3");
-        sp.Children.Add(rule);
-        var t = T(text.ToUpperInvariant(), "HSec", wrap: false);
-        t.Margin = new Thickness(0);
-        sp.Children.Add(t);
-        return sp;
+        var t = T(text, "HSec", wrap: false);
+        t.Margin = margin ?? new Thickness(0, 22, 0, 8);
+        return t;
     }
 
-    /// <summary>riskEl(): a coloured square and the level name in mono capitals.</summary>
+    /// <summary>A sign from Windows' own icon font.</summary>
+    public static TextBlock Icon(string sign, double size = 16, string brush = "Ink2")
+    {
+        var t = new Sign { Text = sign, FontFamily = (FontFamily)Application.Current.Resources["FIcon"], FontSize = size, FontWeight = FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center };
+        t.SetResourceReference(TextBlock.ForegroundProperty, brush);
+        return t;
+    }
+
+    /// <summary>Digits of one width, so that numbers under one another line up and a counter does not wobble.</summary>
+    public static TextBlock Even(TextBlock t) { Typography.SetNumeralAlignment(t, FontNumeralAlignment.Tabular); return t; }
+
+    /// <summary>A rounded box on the page. Lists go in without padding, their rows bring their own.</summary>
+    public static Border Card(UIElement child, Thickness? padding = null, Thickness? margin = null) =>
+        new() { Style = S("Panel"), Child = child, Padding = padding ?? new Thickness(18, 16, 18, 16), Margin = margin ?? default };
+
+    /// <summary>One row of a list in a Card, with a line above it unless it is the first.</summary>
+    public static Border CardRow(UIElement child, bool first)
+    {
+        var b = new Border { Child = child, Padding = new Thickness(18, 13, 18, 13), BorderThickness = new Thickness(0, first ? 0 : 1, 0, 0) };
+        b.SetResourceReference(Border.BorderBrushProperty, "Line2");
+        return b;
+    }
+
+    /// <summary>A short word on a tint of its colour ("Installed", "Not run yet today"). key: Ok, Medium, High, Critical, Info or Rust.</summary>
+    public static Border Pill(string text, string key)
+    {
+        var t = new TextBlock { Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold, LineHeight = double.NaN, VerticalAlignment = VerticalAlignment.Center };
+        t.SetResourceReference(TextBlock.ForegroundProperty, key);
+        var b = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(9, 1, 9, 2), MinHeight = 19, Child = t, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+        b.SetResourceReference(Border.BackgroundProperty, key + "Soft");
+        return b;
+    }
+
+    /// <summary>One of a row of tabs.</summary>
+    public static RadioButton Tab(string label, string group, bool on)
+    {
+        var rb = new RadioButton { Style = S("Tab"), GroupName = group, IsChecked = on, Content = new TextBlock { Text = label } };
+        AutomationProperties.SetName(rb, label);
+        return rb;
+    }
+
+    /// <summary>The bar between a list and its details: a thin line that is easy to grab.</summary>
+    public static GridSplitter Splitter()
+    {
+        var line = new FrameworkElementFactory(typeof(Border));
+        line.SetValue(FrameworkElement.WidthProperty, 1.0);
+        line.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Left);
+        line.SetResourceReference(Border.BackgroundProperty, "Line");
+        var grab = new FrameworkElementFactory(typeof(Border));
+        grab.SetResourceReference(Border.BackgroundProperty, "Surface");
+        grab.AppendChild(line);
+        return new GridSplitter
+        {
+            Width = 6, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, ResizeBehavior = GridResizeBehavior.PreviousAndNext,
+            Focusable = false, Template = new ControlTemplate(typeof(GridSplitter)) { VisualTree = grab },
+        };
+    }
+
+    /// <summary>riskEl(): a coloured dot and the name of the level.</summary>
     public static FrameworkElement Risk(string? level, string? label = null)
     {
         var name = (level ?? "").ToLowerInvariant();
         var l = Fmt.Lvl(name);
         var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        var sq = new Rectangle { Width = 7, Height = 7, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center, Fill = Fmt.LevelBrush(l) };
-        sp.Children.Add(sq);
+        var dot = new Ellipse { Width = 8, Height = 8, Margin = new Thickness(0, 1, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        dot.SetResourceReference(Shape.FillProperty, Fmt.LevelKey(l));
+        sp.Children.Add(dot);
         var t = new TextBlock
         {
-            Text = (label ?? Fmt.Label(name)).ToUpperInvariant(), FontFamily = Mono, FontSize = 11,
-            FontWeight = l is "critical" or "high" ? FontWeights.Bold : FontWeights.Medium,
-            Foreground = Fmt.LevelBrush(l), VerticalAlignment = VerticalAlignment.Center,
+            Text = label ?? Fmt.Label(name), FontSize = 13,
+            FontWeight = l is "critical" or "high" ? FontWeights.SemiBold : FontWeights.Medium,
+            VerticalAlignment = VerticalAlignment.Center,
         };
+        t.SetResourceReference(TextBlock.ForegroundProperty, Fmt.LevelKey(l));
         sp.Children.Add(t);
         return sp;
     }
@@ -129,7 +184,7 @@ public static class Ui
         return t;
     }
 
-    /// <summary>A two-column facts list (.facts / .ledger): label in mono capitals, value text.</summary>
+    /// <summary>A two-column facts list (.facts / .ledger).</summary>
     public static Grid Facts(IEnumerable<(string label, object value)> rows, double labelWidth = 110)
     {
         var g = new Grid();
@@ -214,7 +269,13 @@ public static class Ui
     }
 }
 
-/// <summary>The modal confirm sheet: title, body, Cancel and OK. Modern shows the two corner brackets.</summary>
+/// <summary>An icon: decoration, so a screen reader is not told about it.</summary>
+sealed class Sign : TextBlock
+{
+    protected override System.Windows.Automation.Peers.AutomationPeer? OnCreateAutomationPeer() => null;
+}
+
+/// <summary>The modal confirm sheet: title, body, Cancel and OK.</summary>
 public sealed class SheetWindow : Window
 {
     public SheetWindow(string title, IEnumerable<object?> body, string ok, bool danger, bool focusCancel)
@@ -230,17 +291,11 @@ public sealed class SheetWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         // never taller than the screen: on a small or strongly scaled one the text scrolls, and the buttons stay in sight
         var outer = new Grid { Margin = new Thickness(8), MaxHeight = Math.Max(120, SystemParameters.WorkArea.Height - 16) };
-        var card = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(24, 20, 24, 18) };
+        var card = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(24, 20, 24, 18) };
         card.SetResourceReference(Border.BackgroundProperty, "Surface");
         card.SetResourceReference(Border.BorderBrushProperty, "Line3");
         card.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 24, ShadowDepth = 6, Opacity = 0.45 };
         outer.Children.Add(card);
-        if (Theme.IsModern)
-        {
-            string key = danger ? "Critical" : "Rust";
-            outer.Children.Add(Corner(key, true));
-            outer.Children.Add(Corner(key, false));
-        }
         var sp = new Grid();
         sp.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         sp.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -270,20 +325,6 @@ public sealed class SheetWindow : Window
         Content = outer;
         Loaded += (_, _) => (focusCancel ? (UIElement)cancel : okb).Focus();
         MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch { } };
-    }
-
-    static FrameworkElement Corner(string brush, bool topLeft)
-    {
-        var b = new Border
-        {
-            Width = 14, Height = 14,
-            HorizontalAlignment = topLeft ? HorizontalAlignment.Left : HorizontalAlignment.Right,
-            VerticalAlignment = topLeft ? VerticalAlignment.Top : VerticalAlignment.Bottom,
-            BorderThickness = topLeft ? new Thickness(2, 2, 0, 0) : new Thickness(0, 0, 2, 2),
-            IsHitTestVisible = false,
-        };
-        b.SetResourceReference(Border.BorderBrushProperty, brush);
-        return b;
     }
 }
 

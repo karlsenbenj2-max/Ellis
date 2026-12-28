@@ -150,11 +150,9 @@ public sealed partial class SettingsView : ViewBase
 
     StackPanel Section(string title)
     {
-        _page.Children.Add(Ui.HSec(title, new Thickness(0, 28, 0, 10)));
+        _page.Children.Add(Ui.HSec(title, new Thickness(0, 26, 0, 10)));
         var form = new StackPanel();
-        var b = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Child = form };
-        b.SetResourceReference(Border.BorderBrushProperty, "Line");
-        _page.Children.Add(b);
+        _page.Children.Add(Ui.Card(form, new Thickness(0)));
         return form;
     }
 
@@ -164,17 +162,37 @@ public sealed partial class SettingsView : ViewBase
         var g = new Grid();
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 160 });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = 360 });
-        var left = new StackPanel();
-        left.Children.Add(Ui.T(label, "Body", size: 14, weight: FontWeights.SemiBold));
-        foreach (var h in hints) left.Children.Add(Hint(h));
+        // a switch or a list to pick from takes only the room it needs, the rest is for the text
+        g.ColumnDefinitions.Add(ctl is CheckBox or ComboBox ? new ColumnDefinition { Width = GridLength.Auto } : new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = 360 });
+        var left = RowText(label, hints);
         foreach (var e in extraLeft) left.Children.Add(e);
         g.Children.Add(left);
         if (ctl is FrameworkElement fe) { fe.Margin = new Thickness(0, 3, 0, 0); fe.VerticalAlignment = VerticalAlignment.Top; }
         Grid.SetColumn(ctl, 2);
         g.Children.Add(ctl);
-        var b = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 14, 0, 14), Child = g };
-        b.SetResourceReference(Border.BorderBrushProperty, "Line2");
+        return AddRow(form, g);
+    }
+
+    /// <summary>A row whose control needs the whole width: it stands below the text.</summary>
+    static Border WideRow(StackPanel form, string label, IEnumerable<string> hints, FrameworkElement ctl)
+    {
+        var all = RowText(label, hints);
+        ctl.Margin = new Thickness(0, 14, 0, 0);
+        all.Children.Add(ctl);
+        return AddRow(form, all);
+    }
+
+    static StackPanel RowText(string label, IEnumerable<string> hints)
+    {
+        var sp = new StackPanel();
+        sp.Children.Add(Ui.T(label, "Body", weight: FontWeights.SemiBold));
+        foreach (var h in hints) { var t = Hint(h); t.MaxWidth = 720; t.HorizontalAlignment = HorizontalAlignment.Left; sp.Children.Add(t); }
+        return sp;
+    }
+
+    static Border AddRow(StackPanel form, UIElement content)
+    {
+        var b = Ui.CardRow(content, form.Children.Count == 0);
         form.Children.Add(b);
         return b;
     }
@@ -189,7 +207,7 @@ public sealed partial class SettingsView : ViewBase
     /// <summary>A checkbox bound to one setting (input[data-setting]): changing it stages the change.</summary>
     CheckBox Chk(string key, string label)
     {
-        var cb = new CheckBox { HorizontalAlignment = HorizontalAlignment.Left };
+        var cb = new CheckBox { Style = Ui.S("SwitchBox"), HorizontalAlignment = HorizontalAlignment.Right };
         AutomationProperties.SetName(cb, label);
         Pending.Names[key] = label;
         cb.Checked += (_, _) => { if (!_sync) Pending.Stage(key, true); };
@@ -201,7 +219,7 @@ public sealed partial class SettingsView : ViewBase
     /// <summary>A select bound to one setting (select[data-setting]).</summary>
     ComboBox Sel(string key, string label, params (string value, string text)[] opts)
     {
-        var c = new ComboBox { HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 160 };
+        var c = new ComboBox { HorizontalAlignment = HorizontalAlignment.Right, MinWidth = 160 };
         AutomationProperties.SetName(c, label);
         Pending.Names[key] = label;
         foreach (var (v, t) in opts) c.Items.Add(new ComboBoxItem { Content = t, Tag = v });
@@ -227,24 +245,11 @@ public sealed partial class SettingsView : ViewBase
 
     static Button Small(string text, Action onClick, bool primary = false) => Ui.Btn(text, onClick, primary ? "BtnPrimarySmall" : "BtnSmall");
 
-    /// <summary>.chip ok|warn|bad: Modern draws a coloured outline, Legacy a coloured square before the word.</summary>
+    /// <summary>.chip ok|warn|bad</summary>
     static Border Chip(string cls, string text)
     {
-        string key = cls == "ok" ? "Ok" : cls == "warn" ? "Medium" : cls == "bad" ? "Critical" : "Info";
-        bool modern = Theme.IsModern;
-        var b = new Border { BorderThickness = new Thickness(modern ? 1 : 0), CornerRadius = new CornerRadius(2), Padding = modern ? new Thickness(6, 1, 7, 2) : new Thickness(0), Margin = new Thickness(0, 0, 4, 0) };
-        b.SetResourceReference(Border.BorderBrushProperty, key);
-        var sp = new StackPanel { Orientation = Orientation.Horizontal };
-        if (!modern)
-        {
-            var sq = new System.Windows.Shapes.Rectangle { Width = 8, Height = 8, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
-            sq.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, cls == "ok" ? "Low" : key);
-            sp.Children.Add(sq);
-        }
-        var t = new TextBlock { Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        t.SetResourceReference(TextBlock.ForegroundProperty, modern ? key : "Ink");
-        sp.Children.Add(t);
-        b.Child = sp;
+        var b = Ui.Pill(text, cls == "ok" ? "Ok" : cls == "warn" ? "Medium" : cls == "bad" ? "Critical" : "Info");
+        b.Margin = new Thickness(0, 0, 6, 0);
         return b;
     }
 

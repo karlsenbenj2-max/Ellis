@@ -59,7 +59,7 @@ static class SpokenWindow
         Reads("an item with lost details is unknown", """{"name":"Damaged item 7","level":"unknown","damaged":true}""", "Damaged item 7, Unknown");
         Reads("... and an event without a level is not", """{"title":"USB drive checked"}""", "USB drive checked, Info");
         var shown = ((Panel)Ui.Risk("unknown")).Children.OfType<TextBlock>().Single().Text;
-        Check("the lists show the same word", shown == "UNKNOWN", shown);
+        Check("the lists show the same word", shown == "Unknown", shown);
     }
 
     /// <summary>1920x1080 at 200% leaves 492 units of height: a sheet must keep its buttons inside that.</summary>
