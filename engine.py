@@ -86,7 +86,9 @@ HANDS_OVER = set('xml provxml csproj vbproj fsproj vcxproj proj targets props xs
 SCRIPT_COMPILED = set('a3x pyc jsc'.split())
 # Text files that open in a Windows tool and can make it run or fetch something. They are read by their own small
 # rules (analyze_launcher_file); they are not "dangerous" types, because an ordinary one is harmless.
-LAUNCHER = set('msc rdp iqy slk application appref-ms jnlp theme diagcab xbap udl wcx osdx'.split())
+LAUNCHER = set('msc rdp iqy slk application appref-ms jnlp theme diagcab xbap udl wcx osdx '
+               'oqy dqy rqy odc m3u m3u8 asx wax wvx wpl zpl pls xspf mst'.split())
+PLAYLIST = set('m3u m3u8 asx wax wvx wpl zpl pls xspf'.split())
 SHORTCUT = set('lnk url website'.split())
 ARCHIVE = set('zip gz tgz bz2 tbz tbz2 xz txz tar 7z rar cab iso img ima vfd vhd vhdx one onepkg eml msg ics asar '
               'zst tzst lzma tlz cpio lzh lha pyz pyzw wim esd swm ppkg uue uu '
@@ -1877,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-29.49'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.50'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -5585,6 +5587,12 @@ def pdf_object_streams(b, limit=8 * MB, report=False, objects=None, ctx=None):
     return (text, unread) if report else text
 
 
+_DATA_SOURCE = re.compile(r'(?:^|[;>])\s{0,9}(?:data source|server|address|addr|network address)\s{0,9}=\s{0,9}"?(?:tcp:|np:)?([^;,"\\\s<]{1,255})', re.M)
+# \\server\ or file://server/ - but //server/ alone is a web address in the playlists of streams, and file:///folder/ is on this PC
+_LIST_SHARE = re.compile(r'(?<![\w.:)/\\])(?:file:(?:/{4,5}|/{2}|/{0,3}\\\\)|\\\\)([\w.@-]{3,255})(?=[\\/])')
+_RUNS_BY_DDE = re.compile(r'=\s*(?:cmd|msexcel|powershell)\s*\|')
+
+
 def analyze_launcher_file(r, data, ext, ctx=None):
     """Small text files that make a Windows tool do something when double-clicked."""
     t = get_text(data, 4 * MB)
@@ -5607,7 +5615,7 @@ def analyze_launcher_file(r, data, ext, ctx=None):
         if re.search(r'https?://', t):
             add(r, 12, 'Excel web query: makes Excel fetch content from a website into a spreadsheet')
     elif ext == 'slk':
-        if re.search(r'eexec\s*\(|=\s*(cmd|msexcel|powershell)\s*\|', t):
+        if re.search(r'eexec\s*\(', t) or _RUNS_BY_DDE.search(t):
             add(r, 30, 'spreadsheet (.slk) that tells Excel to run a command')
         analyze_script_text(r, t, ctx=ctx)
     elif ext in ('application', 'appref-ms', 'jnlp', 'xbap'):
@@ -5618,9 +5626,18 @@ def analyze_launcher_file(r, data, ext, ctx=None):
             add(r, 20, 'theme file that loads a file from a network share, which can send your Windows sign-in to '
                        'that computer')
     elif ext == 'udl':
-        m = re.search(r'(?:^|;)\s{0,9}(?:data source|server|address|addr|network address)\s{0,9}=\s{0,9}"?(?:tcp:|np:)?([^;,"\\\s]{1,255})', t, re.M)
+        m = _DATA_SOURCE.search(t)
         if m and '.' in m[1].strip('.') and not private_ip(m[1]) and not m[1].endswith(('.local', '.localhost', '.lan', '.internal')):
             add(r, 20, f'opens a sign-in window of Windows for a database at "{m[1][:60]}": the name and password typed there go to that computer')
+    elif ext in PLAYLIST:
+        if any(far_address('//' + m[1]) for m in itertools.islice(_LIST_SHARE.finditer(t), 20000)):
+            add(r, 20, 'playlist that loads a file from a share of another computer, which can send your Windows sign-in to it')
+    elif ext in ('oqy', 'dqy', 'rqy', 'odc'):
+        if _RUNS_BY_DDE.search(t):
+            add(r, 30, 'database query for Excel that tells it to run a command')
+        m = _DATA_SOURCE.search(t)
+        if m and far_address('//' + m[1]) or ext != 'odc' and re.search(r'https?://', t):
+            add(r, 12, 'database query: makes Excel fetch content from another computer into a spreadsheet')
     elif ext in ('wcx', 'osdx'):
         m = re.search(r'https?://[^\s"\'<>]{1,2000}', re.sub(r'\bxmlns(?::\w{1,30})?\s{0,5}=\s{0,5}(?:"[^"]{0,300}"|\'[^\']{0,300}\')', '', t))
         if m:
@@ -5814,10 +5831,10 @@ def analyze_ole(r, data, name, ctx=None):
     # (parts that lie scattered over the file: once more, in one piece, or nothing in them is found)
     missed = []
     b += b''.join(b'\0' * 64 + x for x in ole_big_streams(b, 4000, missed=missed, small=True, split=True))
-    if missed and ext not in ('msi', 'msp'):
+    if missed and ext not in ('msi', 'msp', 'mst'):
         incomplete(r, 'some parts of this document could not be read: there are too many of them, or several share the same place')
-    if ext in ('msi', 'msp'):
-        r['details']['type'] = 'Windows installer package'
+    if ext in ('msi', 'msp', 'mst'):
+        r['details']['type'] = 'changes to a Windows installer package' if ext == 'mst' else 'Windows installer package'
         if re.search(rb'(powershell|mshta|cmd\.exe /c|frombase64string)', b, re.I):
             add(r, 15, 'installer contains script command lines')
             low = b.lower()
@@ -9921,9 +9938,9 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     elif kind == 'lnk':
         analyze_lnk(r, data, ctx)
     elif kind == 'ole':
-        if ext in OFFICE or ext in ('msi', 'msp') or not analyze_msg(r, data, ctx, depth):
+        if ext in OFFICE or ext in ('msi', 'msp', 'mst') or not analyze_msg(r, data, ctx, depth):
             analyze_ole(r, data, name, ctx)
-        if ext_of(name) in ('msi', 'msp'):
+        if ext_of(name) in ('msi', 'msp', 'mst'):
             installer_payloads(r, data, kind, ctx, depth, truncated)
     elif kind == 'pdf':
         analyze_pdf(r, data, ctx, depth)

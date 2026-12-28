@@ -141,13 +141,18 @@ class SelfExtractors(unittest.TestCase):
 @unittest.skipUnless(os.path.isfile(os.path.join(SYS, 'makecab.exe')), "needs Windows' makecab.exe")
 class Msi(unittest.TestCase):
     def test_cabinet_inside_msi_is_checked(self):
+        for kind in ('msi', 'mst'):             # a package, and a file of changes to one
+            with self.subTest(kind):
+                self.cabinet_inside(kind)
+
+    def cabinet_inside(self, kind):
         d = bad_payload_folder()
         cab = os.path.join(d, 'files.cab')
         subprocess.run([os.path.join(SYS, 'makecab.exe'), os.path.join(d, DISGUISED), cab], check=True,
                        capture_output=True)
         with open(cab, 'rb') as f:
             cabdata = f.read()
-        p = os.path.join(_env.work_dir('msi'), 'package.msi')
+        p = os.path.join(_env.work_dir('msi'), 'package.' + kind)
         with open(p, 'wb') as f:
             f.write(ole_file([os.urandom(6000), cabdata.ljust(4096, b'\x00')]))
         r = scan(p)

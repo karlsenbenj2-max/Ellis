@@ -4,6 +4,15 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.50
+
+**More kinds of files that make Windows or Excel fetch or run something:**
+
+- Playlists (`.m3u`, `.asx`, `.wpl`, `.pls`, `.xspf` and others) that load a file from a share of another computer on the internet: 20.
+  A share in the own network does not count.
+- Database queries for Excel (`.oqy`, `.dqy`, `.rqy`, `.odc`): running a command 30, fetching from another computer 12.
+- Changes to an installer (`.mst`) are read like the installer itself; `.pssc` and `.psrc` of PowerShell like other lists of commands.
+
 ## 2026-12-29.49
 
 **Code in AI models outside of saved Python objects** (`modelcode.py`; nothing is loaded or run):
