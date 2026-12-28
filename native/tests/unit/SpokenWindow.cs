@@ -112,7 +112,7 @@ static class SpokenWindow
         Check("the test can listen like a screen reader", listen.IsCompletedSuccessfully && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged), listen.Exception);
 
         AutomationLiveSetting Tone(string level) =>
-            AutomationProperties.GetLiveSetting((TextBlock)((DockPanel)main.Notice(level, "tone " + level, true).Child).Children[1]);
+            AutomationProperties.GetLiveSetting(((DockPanel)main.Notice(level, "tone " + level, true).Child).Children.OfType<TextBlock>().First(t => t.Text.Contains("tone")));
         main.Notice("high", "Could not quarantine x.exe", false);
         Check("a notice is read out", Hears("Could not quarantine x.exe"), All());
         main.Notice("info", "Nothing was checked", false);

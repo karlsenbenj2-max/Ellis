@@ -11,6 +11,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
@@ -192,6 +193,16 @@ static class MoreWindow
             if (m == null) Check("the window tells the store whether it is on screen", false); else m.Invoke(w, new object[] { on });
             Motion.Set(on);         // as Motion.Watch does for a window that is really there
         }
+        // a low window: the menu scrolls to the page that is open
+        var all = (FrameworkElement)w.Content;
+        all.Measure(new Size(960, 580)); all.Arrange(new Rect(0, 0, 960, 580)); all.UpdateLayout();
+        w.Go("settings"); Pump(100); all.UpdateLayout();
+        var here = ((Dictionary<string, RadioButton>)Field(w, "_nav"))["settings"];
+        DependencyObject up = here;
+        while (up is not (null or ScrollViewer)) up = VisualTreeHelper.GetParent(up);
+        var menu = up as ScrollViewer;
+        double end = menu == null ? 0 : here.TranslatePoint(new Point(0, here.ActualHeight), menu).Y;
+        Check("the open page can be seen in the menu of a low window", menu is { ScrollableHeight: > 0 } && end <= menu.ActualHeight + 1, end + " of " + menu?.ActualHeight);
         var log = (RadioButton)Field(v, "_tabLog");
         w.Go("realtime");
         Check("going to the page clears the count", S.UnseenAlerts == 0, S.UnseenAlerts);

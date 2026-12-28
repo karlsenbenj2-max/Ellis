@@ -520,6 +520,7 @@ public sealed class MainWindow : Window
         if (!ViewKeys.All.Contains(view)) view = "overview";
         S.View = view;
         if (_nav.TryGetValue(view, out var rb) && rb.IsChecked != true) rb.IsChecked = true;
+        if (rb != null) rb.BringIntoView();                    // in a low window the menu scrolls
         var el = ViewFor(view);
         _host.Content = el;
         if (view == "realtime") { S.UnseenAlerts = 0; S.Mark("navn"); }
