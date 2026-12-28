@@ -43,6 +43,16 @@ class LargePayload(unittest.TestCase):
         self.assertEqual(webcode._LONG.sub('', text), text)
         self.assertLess(time.process_time() - t, 5)
 
+    def test_blocks_of_a_program_are_found_from_their_first_letter_only(self):
+        import re
+        import time
+        text = ('a' * 4095 + ' ') * 500
+        t = time.process_time()
+        self.assertEqual(E._BLOCK.sub('', text), text)
+        self.assertLess(time.process_time() - t, 1)
+        mixed = 'x' * 4095 + ' ' + 'y' * 4096 + '.' + 'z' * 9000 + '=' + 'a' * 4096     # the same blocks as when every letter is tried
+        self.assertEqual([m.span() for m in E._BLOCK.finditer(mixed)], [m.span() for m in re.finditer('[a-z0-9+/]{4096,}', mixed)])
+
 
 class LargeNotebook(unittest.TestCase):
     def book(self, words):

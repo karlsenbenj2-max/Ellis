@@ -4227,7 +4227,7 @@ def big_program(ext, t):
     return ext in ('js', 'mjs', 'cjs') and len(t) > 256 * KB and not _HOST_USED.search(t)
 
 
-_BLOCK = re.compile(r'[a-z0-9+/]{4096,}+')
+_BLOCK = re.compile(r'(?<![a-z0-9+/])[a-z0-9+/]{4096,}+')            # (only from its first letter on: see longest_b64_run)
 _PART, _LAP = 96 * KB, 32 * KB
 _LOCAL_STATE = re.compile(r'\blocal state\b')
 # (a program that writes a line of PowerShell and puts a text of its own into it this way, as VS Code does for its terminal)
