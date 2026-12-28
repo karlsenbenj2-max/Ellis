@@ -977,6 +977,7 @@ ConvertTo-Json -Compress -InputObject $o
             try:
                 self.look_again_at_the_rules()
                 self.watch_once()
+                E.cache_rest()
                 tell_outside_changes(self)
                 if time.time() - last_av >= self.AV_REFRESH_EVERY:
                     last_av = time.time()

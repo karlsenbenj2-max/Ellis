@@ -1586,20 +1586,42 @@ def hash_all(r, m, f=None, cancel=None):
 # Keyed by path + size + modified time, so any change to a file throws its entry away. Only facts about the bytes are
 # kept (hashes, Authenticode result); every risk rule still runs on every scan, so new rules and threat lists apply.
 CACHE_FILE = os.path.join(APP_DIR, 'scan-cache.json')
-CACHE_MAX = 100000                          # about 40 MB at most; a PC with 10,000 files to check has 4 MB
+CACHE_MAX = 100000                          # about 60 MB at most, and only while files are checked (cache_rest)
 SIG_CACHE_DAYS = 7                          # signatures are re-checked weekly, so a newly revoked certificate shows up
 _fc = {'data': None, 'dirty': 0, 'gen': None}
 _fc_lock = threading.Lock()
 
 
+def _read_entries(text):
+    """{path: entry} of a saved cache, each entry as the text it was saved as. One entry after another: parsed in one go, the
+    objects of all of them leave holes between the texts that stay, and 30,000 files then took 79 MB instead of 20."""
+    start = re.match(r'\{"v":[12],"f":\{', text)
+    if not start:
+        d = json.loads(text)
+        d = d['f'] if isinstance(d, dict) and d.get('v') in (1, 2) and isinstance(d.get('f'), dict) else {}
+        return {k: json.dumps(e, separators=(',', ':')) for k, e in d.items()}
+    out, i, read = {}, start.end(), json.JSONDecoder().raw_decode
+    while text[i:i + 1] == '"':
+        key, i = read(text, i)
+        if text[i:i + 1] != ':':
+            raise ValueError('no entry')
+        end = read(text, i + 1)[1]
+        out[key], i = text[i + 1:end], end + (text[end:end + 1] == ',')
+    if text[i:].strip() != '}}':
+        raise ValueError('cut off')
+    return out
+
+
 def _fcache():
+    _fc['used'] = time.monotonic()
     if _fc['data'] is None:
-        d = None
+        f = {}
         state = seal.check(CACHE_FILE)
+        _fc['busy'] = state == seal.BUSY
         try:
             if state not in (seal.CHANGED, seal.BUSY):      # a cache changed outside Ellis is not believed: files are checked again
-                with open(CACHE_FILE, encoding='utf-8') as f:
-                    d = json.load(f)
+                with open(CACHE_FILE, encoding='utf-8') as fh:
+                    f = _read_entries(fh.read())
         except (OSError, ValueError):
             pass
         if state == seal.CHANGED:
@@ -1607,11 +1629,25 @@ def _fcache():
             _fc['dirty'] = 1
         elif state == seal.UNSEALED:
             seal.seal_now(CACHE_FILE)
-        f = d['f'] if isinstance(d, dict) and d.get('v') in (1, 2) and isinstance(d.get('f'), dict) else {}
-        for k in f:                         # each entry as text, the way it is saved: as Python objects they take several times as much
-            f[k] = json.dumps(f[k], separators=(',', ':'))
         _fc['data'] = f
     return _fc['data']
+
+
+def cache_rest(after=600, save_every=3600):
+    """Lets go of what is remembered once nothing has asked for it for `after` seconds: up to 60 MB, read again in a moment
+    when a file has to be looked at. What is not saved yet is saved first, at most once in `save_every` seconds."""
+    with _fc_lock:
+        now = time.monotonic()
+        if _fc['data'] is None or now - _fc.get('used', now) < after:
+            return False
+        if _fc['dirty'] and not _fc.get('busy') and now - _fc.get('saved', now - save_every) < save_every:
+            return False
+    cache_save()
+    with _fc_lock:
+        if _fc['dirty'] and not _fc.get('busy') or time.monotonic() - _fc['used'] < after:      # used meanwhile
+            return False
+        _fc['data'], _fc['dirty'] = None, 0
+    return True
 
 
 def _entry(e):
@@ -1816,8 +1852,9 @@ def cache_save():
 
 def _cache_save():
     with _fc_lock:
-        if not _fc['dirty'] or _fc['data'] is None:
+        if not _fc['dirty'] or _fc['data'] is None or _fc.get('busy'):      # (busy: another program had the file open, so it was not read. What is in it stays)
             return
+        _fc['saved'] = time.monotonic()
         f = _fc['data']
         _trim(f)
         snap = '{"v":2,"f":{' + ','.join(

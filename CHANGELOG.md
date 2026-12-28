@@ -12,6 +12,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - Folders with several Python programs are scanned in about 40% less time: exact copies of a file that had nothing in it are taken apart once per scan.
 - **New: Ellis looks inside AI models and Blender scenes.** A model (`.pkl`, `.pt`, `.ckpt`, `.joblib`) or a scene (`.blend`) from the internet can run a command as soon as a program loads it. Ellis finds such commands without loading the file.
 - Ellis reads the commands in instructions for AI assistants (`SKILL.md`, `AGENTS.md`, `.cursorrules`), and in scripts of Godot, Adobe programs, 3ds Max, Maya and AutoCAD, C# source, `.yml`, `.toml`, `.mof`, `.rdp` and Dockerfiles.
+- Ellis uses much less memory on a PC with many files: what it remembers of 30,000 checked files took 79 MB, now 21 MB, and nothing while there is nothing to check.
 - Fewer false alarms for programs made with Electron. What the browser engine in them can do (follow keys, copy the screen, change its own privileges) counts a fifth, so NZXT CAM, SteelSeries GG, Medal and CrosshairX are no longer Suspicious, and an unsigned app is no longer High for that alone. The app's own code is still checked and counts in full.
 - The text of very large programs is searched up to 256 MB (was 160 MB).
 - The largest CUDA library of PyTorch and a game library that its maker signed with a certificate of its own are no longer Suspicious.

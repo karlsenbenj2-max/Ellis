@@ -120,6 +120,63 @@ class ScanCacheInMemory(unittest.TestCase):
             E._fc['data'] = None                # as after a restart
         self.assertTrue(all(isinstance(e, str) for e in E._fcache().values()))
 
+    def test_let_go_when_nothing_asks(self):
+        st = os.stat(self.f)
+        E.cache_put(self.f, st, 'h', ['1', '2', '3'])
+        if not E.cache_get(self.f, st, 'h'):
+            self.skipTest('this drive has no change numbers')
+        self.assertFalse(E.cache_rest(), 'just used')
+        self.assertTrue(E.cache_rest(after=0))
+        self.assertIsNone(E._fc['data'])
+        self.assertFalse(E.cache_rest(after=0), 'nothing left to let go of')
+        self.assertEqual(E.cache_get(self.f, st, 'h'), ['1', '2', '3'], 'saved first and read again')
+        E.cache_put(self.f, st, 's', ['x'])
+        self.assertFalse(E.cache_rest(after=0), 'not written to the disk again and again')
+        self.assertEqual(E.cache_get(self.f, st, 's'), ['x'])
+        self.assertTrue(E.cache_rest(after=0, save_every=0))
+        self.assertEqual(E.cache_get(self.f, st, 's'), ['x'])
+
+    def test_a_file_that_could_not_be_read_is_not_saved_over(self):
+        st = os.stat(self.f)
+        E.cache_put(self.f, st, 'h', ['1', '2', '3'])
+        E.cache_save()
+        with open(E.CACHE_FILE, 'rb') as f:
+            before = f.read()
+        E._fc['data'] = None
+        with mock.patch.object(E.seal, 'check', return_value=E.seal.BUSY):
+            self.assertIsNone(E.cache_get(self.f, st, 'h'))
+        E.cache_put('C:\\other.bin', st, 'h', ['4', '5', '6'], key=[1, 2, 3, 4, 5])
+        E.cache_save()
+        with open(E.CACHE_FILE, 'rb') as f:
+            self.assertEqual(f.read(), before)
+        self.assertTrue(E.cache_rest(after=0))
+        self.assertIn(self.f.lower(), E._fcache())
+
+    def test_reading_entry_by_entry(self):
+        want = {'c:\\a "b" \u00e4.exe': {'k': [1, 2], 'v': {'n': None, 't': 'x}},"y":{'}}, 'c:\\c.dll': {}}
+        for f in ({}, want):
+            for text in (json.dumps({'v': 2, 'f': f}, separators=(',', ':')), json.dumps({'v': 1, 'f': f}, indent=1)):
+                got = E._read_entries(text)
+                self.assertEqual({k: json.loads(e) for k, e in got.items()}, f)
+                self.assertTrue(all(isinstance(e, str) and ': ' not in e for e in got.values()))
+        text = json.dumps({'v': 2, 'f': want}, separators=(',', ':'))
+        for cut in range(1, len(text)):
+            with self.assertRaises(ValueError):
+                E._read_entries(text[:cut])
+        self.assertEqual(E._read_entries('{"v":9,"f":{"a":{}}}'), {})
+
+    def test_reading_leaves_no_holes(self):
+        entry = {'k': [1, 2, 3, 4, 5], 'h': ['a' * 64, 'b' * 40, 'c' * 32], 'v': {'g': 'x' * 12, 'why': [['some text', i] for i in range(12)]}}
+        text = json.dumps({'v': 2, 'f': {f'c:\\users\\example\\folder\\file {i}.dll': entry for i in range(4000)}}, separators=(',', ':'))
+        tracemalloc.start()
+        try:
+            got = E._read_entries(text)
+            now, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(len(got), 4000)
+        self.assertLess(peak - now, 200_000, 'the objects of only one entry at a time')
+
     def test_what_a_caller_changes_does_not_change_the_cache(self):
         st = os.stat(self.f)
         E.cache_put(self.f, st, 'h', ['1', '2', '3'])
