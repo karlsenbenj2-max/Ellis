@@ -48,7 +48,7 @@ class BehindFiller(unittest.TestCase):
         for kind, d in (('a.zip', zipped({'run.ps1': long})), ('a.tgz', tgz({'run.ps1': long})), ('a.7z', seven(long))):
             with self.subTest(kind), small():
                 self.assertGreaterEqual(rate(kind, d)['score'], 60)
-        self.assertEqual((E.read_most('a.ps1'), E.read_most('a.html'), E.read_most('a.exe')), (256 * E.MB, 256 * E.MB, 64 * E.MB))
+        self.assertEqual((E.read_most('a.ps1', E.GB), E.read_most('a.html', E.GB), E.read_most('a.exe', E.GB)), (256 * E.MB, 256 * E.MB, 64 * E.MB))
 
     def test_an_attachment_behind_a_long_mail(self):
         d = eml(HARM.encode())

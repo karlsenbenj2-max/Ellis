@@ -4,7 +4,9 @@
 what a .tar.gz unpacks to were read. The limits are made small here. Files made here, in memory only."""
 import io
 import random
+import sys
 import tarfile
+import time
 import unittest
 from unittest import mock
 
@@ -55,7 +57,23 @@ class LongArchives(unittest.TestCase):
         self.assertGreater(len(inner), 64 * SMALL)
         with mock.patch.object(E, 'MB', SMALL):
             self.assertGreaterEqual(rate('a.zip', zipped({'inner.zip': inner}))['score'], 60)
-        self.assertEqual([E.read_most('a.zip', d) // E.MB for d in (0, 1, 2)], [256, 64, 64])      # not all of them in memory at once
+        self.assertEqual([E.read_most('a.zip', E.GB, d) // E.MB for d in (0, 1, 2)], [256, 64, 64])      # not all of them in memory at once
+
+    def test_a_program_is_read_whole_or_as_before(self):
+        def most(size, depth=0, **left):
+            return E.read_most('a.exe', size * E.MB, depth, {**E.new_ctx(), **left}) // E.MB
+        self.assertEqual((most(100), most(256), most(257), most(100, 1)), (256, 256, 64, 64))
+        # when much was read before, or little time is left, the rest of the archive matters more
+        self.assertEqual((most(100, budget=500 * E.MB), most(100, deadline=time.time() + 30)), (64, 64))
+
+    def test_a_large_program_in_a_zip_is_checked_to_its_end(self):
+        with open(sys.executable, 'rb') as f:
+            d = f.read()
+        kb = len(d) // 100                                                      # so large that it is over 64 "MB" and under 256
+        with mock.patch.object(E, 'MB', kb):
+            self.assertTrue(rate('a.zip', zipped({'in.zip': zipped({'a.exe': d})}))['incomplete'])          # too deep for that
+            r = rate('a.zip', zipped({'a.exe': d}))
+        self.assertFalse(r['incomplete'], r['details'])
 
     def test_a_limit_is_said(self):
         d = tar('w:gz', [('p/big.bin', LARGE), ('p/run.ps1', HARM.encode())])

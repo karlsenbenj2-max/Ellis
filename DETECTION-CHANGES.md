@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.63
+
+- A program of up to 256 MB inside an archive is read whole. Only its first 64 MB were, so its signature, what a setup carries and the
+  learned check were left out. Of 17 real archives with such a program none was fully checked, now 10 are, and a signed tool that was
+  Medium there (28) is Low (5). Past 256 MB, or when much of the archive's time is used up, it is the first 64 MB as before.
+
 ## 2026-12-29.62
 
 - Old Office documents, RTF documents, Outlook mails (`.msg`) and calendar files (`.ics`) are read up to 128 MB instead of 32 MB,

@@ -25,6 +25,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fixed:** `.tar.gz` and `.tar.xz` files are checked to the end. Only the first 64 MB of what they unpack to were read, so one
   large file at the front hid everything after it. Large archives inside archives, mails, calendar files, OneNote files, RTF and
   old Office documents are read further, too.
+- Programs of up to 256 MB inside an archive are checked whole, with their signature and what a setup carries (64 MB before).
 - **Fixed:** PDFs over 16 MB, such as scanned books, are checked to the end and no longer say "not fully checked".
 - Setups of large Electron apps are read up to the app itself, which lies at the end, and an unsigned one is no longer
   "suspicious" for its size alone.

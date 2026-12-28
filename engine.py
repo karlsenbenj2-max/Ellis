@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-29.62'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.63'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -6612,11 +6612,16 @@ class OtherPacking:
         self.copy = self.dir = None
 
 
-def read_most(name, depth=1):
+def read_most(name, size, depth=1, ctx=None):
     """How much of a file in an archive is read. A script or web page may be longer than that and still run, and packs to next to
     nothing when it is mostly filler, so more of it is read (all but its first part is only searched, see far_text). Of an archive
-    in an archive too: a zip has its list at the end. (Only of one that is not inside a third, or they would all be in memory.)"""
-    return 256 * MB if ext_of(name) in DRESSED_EXT or not depth and ext_of(name) in ARCHIVE else 64 * MB
+    in an archive too: a zip has its list at the end. (Only of one that is not inside a third, or they would all be in memory.)
+    And of a program: its signature and what a setup carries are behind it. (Not when that would leave too little for the rest, or
+    is still not all of it.)"""
+    ext = ext_of(name)
+    whole = ext in DRESSED_EXT or not depth and (ext in ARCHIVE or ext in EXEC and size <= 256 * MB and ctx is not None
+                                                 and ctx['budget'] > 512 * MB and ctx['deadline'] - time.time() > 55)
+    return 256 * MB if whole else 64 * MB
 
 
 def zip_read(zf, zi, most, other):
@@ -6834,7 +6839,7 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
             continue
         mname = zi.filename.rstrip('/')
         try:
-            data = zip_read(zf, zi, min(zi.file_size, read_most(zi.filename, depth)) + 1, other)
+            data = zip_read(zf, zi, min(zi.file_size, read_most(zi.filename, zi.file_size, depth, ctx)) + 1, other)
             if full and not room.starts_something(data):
                 ctx['budget'] -= len(data)
                 over += 1
@@ -7342,7 +7347,7 @@ def analyze_tar(r, fobj, ctx, depth, partial=False, packed=1):
                         continue
                     f = f or tf.extractfile(ti)
                     if f:
-                        data = head + f.read(read_most(ti.name, depth) - len(head))
+                        data = head + f.read(read_most(ti.name, ti.size, depth, ctx) - len(head))
                         ctx['budget'] -= len(data)
                         if full and not part.starts_something(data):
                             skipped += 1
@@ -8660,7 +8665,7 @@ def analyze_libarchive(r, path, kind, ctx, depth, others=None):
                 f = f or tf.extractfile(ti)
                 if not f:
                     continue
-                data = head + f.read(min(ti.size, read_most(mname, depth)) - len(head))
+                data = head + f.read(min(ti.size, read_most(mname, ti.size, depth, ctx)) - len(head))
                 ctx['budget'] -= len(data)
                 if full and not room.starts_something(data):
                     skipped += 1
@@ -8869,7 +8874,7 @@ def analyze_iso(r, data, ctx, depth, truncated=False):
         if isinstance(e[1], int):
             return bytes(data[e[1] * 2048: e[1] * 2048 + min(e[2], most)])
         return udffile.read(data, e[1], min(e[2], most))
-    image_files(r, entries, lambda e: part(e, read_most(e[0], depth)), ctx, depth, peek=lambda e: part(e, 20))
+    image_files(r, entries, lambda e: part(e, read_most(e[0], e[2], depth, ctx)), ctx, depth, peek=lambda e: part(e, 20))
 
 
 PEEK_MAX = 20000                # files in one image whose first bytes are read to see what they really are
@@ -8979,7 +8984,7 @@ def analyze_disk(r, data, ctx, depth, truncated=False, raw=False):
         incomplete(r, f'only the first {human(len(data))} of this disk image was read')
     # A Windows-formatted disk always has hidden housekeeping files of its own; only a hidden program is worth a word.
     entries = [(nm, rd, size, hid and ext_of(nm) in DANGEROUS) for nm, size, hid, rd in files]
-    image_files(r, entries, lambda e: e[1](read_most(e[0], depth)), ctx, depth, peek=lambda e: e[1](20))
+    image_files(r, entries, lambda e: e[1](read_most(e[0], e[2], depth, ctx)), ctx, depth, peek=lambda e: e[1](20))
 
 
 def analyze_wim(r, data, ctx, depth, truncated=False):
@@ -9018,7 +9023,7 @@ def analyze_wim(r, data, ctx, depth, truncated=False):
             incomplete(r, f'{lost:,} of the settings in this provisioning package could not be read')
         if first:
             add(r, 15, f'is a provisioning package: whoever opens it and agrees lets it set up Windows and run a command with full rights ("{first[:60]}")')
-    image_files(r, entries, lambda e: e[1](read_most(e[0], depth)), ctx, depth, peek=lambda e: e[1](20), also=also)
+    image_files(r, entries, lambda e: e[1](read_most(e[0], e[2], depth, ctx)), ctx, depth, peek=lambda e: e[1](20), also=also)
 
 
 RTF_READ = 128 * MB
