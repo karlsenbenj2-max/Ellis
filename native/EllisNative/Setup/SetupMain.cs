@@ -101,7 +101,7 @@ public static class SetupMain
         {
             try
             {
-                Theme.Apply("modern");
+                Theme.Apply(Theme.Usual);
                 var w = new SetupWindow(inst);
                 app.MainWindow = w;
                 w.ShowDialog();
@@ -184,7 +184,7 @@ public static class SetupMain
                 return 3;
             }
             if (quiet) return un.Run(f.Contains("--delete-data"), f.Contains("--delete-quarantine")) ? 0 : 1;
-            Theme.Apply("modern");
+            Theme.Apply(Theme.Usual);
             var hard = f.Contains("--files-only") ? null : Uninstaller.HardeningInfo();
             var w = new UninstallWindow(un, hard);
             app.MainWindow = w;

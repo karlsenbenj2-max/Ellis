@@ -157,7 +157,19 @@ static class MoreWindow
         Pending.Discard();
         Check("... and go back together", Theme.Current == "modern" && Theme.Accent == "ember", Theme.Current + " " + Theme.Accent);
         Theme.Apply("neon", "beige");
-        Check("a look from another version is the usual one here", Theme.Current == "modern" && Theme.Accent == "ember", Theme.Current + " " + Theme.Accent);
+        Check("a look from another version is the usual one here", Theme.Current == Theme.Usual && Theme.Accent == "ember", Theme.Current + " " + Theme.Accent);
+        // the window opens in the saved look, before the engine has said a word
+        var file = System.IO.Path.Combine(DataDir.Path, "settings.json");
+        bool own = System.IO.File.Exists(file);
+        foreach (var (text, look, colour) in new[] { ("""{"ui_theme":"modern","ui_accent":"sakura"}""", "modern", "sakura"), ("""{"ui_theme":"modern"}""", "modern", "ember"),
+            ("""{"ui_theme":7,"ui_accent":[]}""", Theme.Usual, "ember"), ("not settings", Theme.Usual, "ember"), ("", Theme.Usual, "ember") })
+        {
+            if (own) break;                                                        // (never over a file that somebody else made)
+            if (text == "") System.IO.File.Delete(file); else System.IO.File.WriteAllText(file, text);
+            Theme.ApplySaved();
+            Check("the window opens in the saved look: " + (text == "" ? "no file" : text), Theme.Current == look && Theme.Accent == colour, Theme.Current + " " + Theme.Accent);
+        }
+        Check("... tried with a file of its own", !own);
         Readable();
         Theme.Apply("modern");
     }

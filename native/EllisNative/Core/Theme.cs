@@ -7,7 +7,7 @@ using Microsoft.Win32;
 namespace Ellis.Core;
 
 /// <summary>
-/// The looks as brush resources: Modern (dark, compact; the default), Glass (see-through cards over a soft light) and Legacy (the
+/// The looks as brush resources: Glass (see-through cards over a soft light; the default), Modern (dark, compact) and Legacy (the
 /// paper look, light or dark following Windows). Modern and Glass come in the colours of Accents; Legacy keeps its own. XAML uses
 /// {DynamicResource Ink} etc., so switching repaints everything.
 /// What lies under what: Ground (windows and whole pages), Side and Surface on it, Raised on those. Float and Sheet are for what
@@ -16,6 +16,8 @@ namespace Ellis.Core;
 /// </summary>
 public static class Theme
 {
+    /// <summary>The look of a new Ellis and of Setup, and of settings that name none (protect.DEFAULTS says the same).</summary>
+    public const string Usual = "glass";
     public static string Current { get; private set; } = "";
     public static string Accent { get; private set; } = "";
     public static bool IsModern => Current != "legacy";
@@ -72,6 +74,22 @@ public static class Theme
         ["Logo"] = "#d9532c",
     };
 
+    /// <summary>The saved look, read before the engine has answered, so that the window does not open in another one first. It only
+    /// looks at the two names; the engine reads and checks the settings.</summary>
+    public static void ApplySaved()
+    {
+        System.Text.Json.Nodes.JsonObject? saved = null;
+        try
+        {
+            using var f = new System.IO.FileStream(System.IO.Path.Combine(DataDir.Path, "settings.json"), System.IO.FileMode.Open, System.IO.FileAccess.Read,
+                System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete);
+            if (f.Length < 1 << 20) saved = System.Text.Json.Nodes.JsonNode.Parse(f) as System.Text.Json.Nodes.JsonObject;
+        }
+        catch { }                                                                  // a new Ellis has none yet; a damaged one is the engine's to report
+        try { Apply(saved); }
+        catch { Apply(Usual); }
+    }
+
     /// <summary>The look in these settings (a look or colour that this version does not know means the usual one).</summary>
     public static void Apply(System.Text.Json.Nodes.JsonObject? settings) => Apply(J.Str(settings, "ui_theme"), J.Str(settings, "ui_accent"));
 
@@ -85,7 +103,7 @@ public static class Theme
 #if DEBUG
         if (LookForPictures is { Length: 2 } l && t != "legacy") (t, accent) = (l[0], l[1]);
 #endif
-        var v = t is "legacy" or "glass" ? t : "modern";
+        var v = t is "legacy" or "modern" ? t : Usual;
         var a = Accents.FirstOrDefault(x => x.key == accent);
         if (a.key == null) a = Accents[0];
 #if DEBUG

@@ -631,7 +631,7 @@ public sealed partial class SettingsView
     {
         var f = Section("Appearance");
         var pick = new WrapPanel();
-        foreach (var (key, name) in new[] { ("modern", "Modern"), ("glass", "Glass"), ("legacy", "Legacy") })
+        foreach (var (key, name) in new[] { ("glass", "Glass"), ("modern", "Modern"), ("legacy", "Legacy") })
         {
             var rb = ThemeRadio(key, name);
             rb.Margin = new Thickness(0, 0, 16, 8);
@@ -641,7 +641,7 @@ public sealed partial class SettingsView
         AutomationProperties.SetName(pick, "Look");
         WideRow(f, "Look", new[]
         {
-            "Modern is dark and compact. Glass lays see-through cards over a soft light. Legacy is the original paper look, which follows Windows light or dark mode. You see it straight away; **Apply changes** keeps it.",
+            "Glass lays see-through cards over a soft light. Modern is plain, dark and compact. Legacy is the original paper look, which follows Windows light or dark mode. You see it straight away; **Apply changes** keeps it.",
         }, pick);
         var colours = new WrapPanel { MaxWidth = 280, HorizontalAlignment = HorizontalAlignment.Left };
         foreach (var a in Theme.Accents)
@@ -653,7 +653,7 @@ public sealed partial class SettingsView
         AutomationProperties.SetName(colours, "Colour");
         _accentRow = Row(f, "Colour", new[]
         {
-            "For Modern and Glass: the main button, the open page and links. Red, orange, yellow and green beside a result always mean its risk.",
+            "For Glass and Modern: the main button, the open page and links. Red, orange, yellow and green beside a result always mean its risk.",
         }, colours);
     }
 

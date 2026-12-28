@@ -46,12 +46,12 @@ public class WizardShell : Window
         ResizeMode = ResizeMode.CanMinimize;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         UseLayoutRounding = true;
-        SetResourceReference(BackgroundProperty, "Paper");
+        SetResourceReference(BackgroundProperty, "Ground");
         SetResourceReference(ForegroundProperty, "Ink");
         try { Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/Resources/ellis.ico")); } catch { }
 
         var root = new Grid();
-        root.SetResourceReference(Panel.BackgroundProperty, "Paper");
+        root.SetResourceReference(Panel.BackgroundProperty, "Ground");
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(206) });
         root.ColumnDefinitions.Add(new ColumnDefinition());
 
