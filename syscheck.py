@@ -1909,6 +1909,36 @@ def audit_persistence(progress=None):
     return out
 
 
+# Sites that malware sends to a fake page, by a whole part of the name ("reset.example.com" is not ESET); "bank" also inside a word
+_KNOWN_SITE = re.compile(r'(?:^|[.-])(?:google|gmail|youtube|microsoft|microsoftonline|windowsupdate|live|outlook|office|defender|malwarebytes|paypal|amazon|apple|icloud|'
+                         r'facebook|instagram|steam(?:community|powered)?|discord(?:app)?|github|roblox|epicgames|coinbase|binance|virustotal|avast|avg|kaspersky|eset|norton|'
+                         r'mcafee|bitdefender|sophos|avira)(?=[.-]|$)|bank', re.I)
+# Sites that keep a PC safe: malware blocks these. (Lists against advertisements block other names of the same makers.)
+_SAFETY_SITE = re.compile(r'(?:^|\.)(?:windowsupdate|update\.microsoft|download\.microsoft|wdcp\.microsoft|wdcpalt\.microsoft|smartscreen\.microsoft|smartscreen-prod\.microsoft|'
+                          r'defender\.microsoft|security\.microsoft|malwarebytes|virustotal|avast|avg|kaspersky|eset|norton|mcafee|bitdefender|sophos|avira|bleepingcomputer)\.[a-z]{2,6}$', re.I)
+_NOWHERE = re.compile(r'0(?:\.0){0,3}|127(?:\.\d{1,3}){1,3}|::1?')
+
+
+def hosts_findings(text, path=''):
+    """What the hosts file of Windows does. An entry is an address and the names that lead there; a name that leads nowhere is blocked,
+    which lists against advertisements and trackers do by the thousand."""
+    entries, bad = [], []
+    for line in text.splitlines():
+        words = line.lstrip('\ufeff').split('#')[0].split()
+        if len(words) < 2 or not re.fullmatch(r'[\d.]{1,15}|[\da-f:.%]{2,60}', words[0], re.I):
+            continue
+        entries.append(' '.join(words))
+        rule = _SAFETY_SITE if _NOWHERE.fullmatch(words[0]) else _KNOWN_SITE
+        if any(rule.search(w.rstrip('.')) for w in words[1:]):
+            bad.append(' '.join(words))
+    if bad:
+        return [finding('Network', 'high', 'hosts file redirects well-known websites', '\n'.join(bad[:30]), path,
+                        'Malware edits this to block security sites or send you to fake ones.')]
+    if entries:
+        return [finding('Network', 'low', f'hosts file has {len(entries)} custom entries', '\n'.join(entries[:40]), path)]
+    return []
+
+
 def audit_wmi_and_misc():
     out = []
     ps = r'''
@@ -1930,14 +1960,8 @@ ConvertTo-Json -Compress -InputObject $c
     # hosts file
     hp = os.path.join(WINDIR, r'System32\drivers\etc\hosts')
     try:
-        lines = [l.strip() for l in open(hp, encoding='utf-8', errors='replace') if l.strip() and not l.strip().startswith('#')]
-        bad = [l for l in lines if re.search(r'(google|microsoft|windowsupdate|defender|malwarebytes|bank|paypal|'
-                                             r'steam|discord|virustotal|avast|kaspersky|eset|norton)', l, re.I)]
-        if bad:
-            out.append(finding('Network', 'high', 'hosts file redirects well-known websites',
-                               '\n'.join(bad[:30]), hp, 'Malware edits this to block security sites or send you to fake ones.'))
-        elif lines:
-            out.append(finding('Network', 'low', f'hosts file has {len(lines)} custom entries', '\n'.join(lines[:40]), hp))
+        with open(hp, encoding='utf-8-sig', errors='replace') as f:
+            out += hosts_findings(f.read(16 * 1024 * 1024), hp)
     except OSError:
         pass
     # proxy
@@ -1987,7 +2011,7 @@ GOOD_EXT = {'cjpalhdlnbpafiamejdnhcphjbkeiagm': 'uBlock Origin', 'nngceckbapebfi
             'ghmbeldphafepmbegfdlkpapadhbakde': 'Proton Pass', 'jplgfhpmjnbigmhklmmbgecoobifkmpa': 'Proton VPN',
             'cimighlppcgcoapaliogpjjdehbnofhn': 'uBlock Origin Lite (Edge)', 'jbkfoedolllekgbhcbcoahefnbanhhlh': 'Bitwarden (Edge)'}
 LOCATIONS = {1: 'web store', 2: 'external file', 3: 'registry', 4: 'loaded unpacked (developer mode)', 5: 'built-in',
-             6: 'external file', 7: 'policy', 8: 'command line', 9: 'policy', 10: 'built-in'}
+             6: 'web store, asked for by a program', 7: 'policy', 8: 'command line', 9: 'policy', 10: 'built-in'}
 RISKY_PERMS = {'debugger': 15, 'nativeMessaging': 6, 'proxy': 12, 'management': 10, 'cookies': 8, 'webRequest': 4,
                'webRequestBlocking': 4, 'declarativeNetRequest': 2, 'scripting': 4, 'clipboardRead': 8, 'history': 4,
                'downloads': 3, 'privacy': 6, 'tabCapture': 6, 'desktopCapture': 6, 'browsingData': 4, 'webNavigation': 2}
@@ -2121,7 +2145,10 @@ def audit_extensions():
                     elif loc in (7, 9):
                         pts += 15
                         why.insert(0, 'forced in by a policy')
-                    elif loc in (2, 3, 6, 8):
+                    elif loc == 6 and not s.get('was_installed_by_default'):
+                        pts += 12
+                        why.insert(0, 'another program on this PC asked the browser to add it')
+                    elif loc in (2, 3, 8):
                         pts += 12
                         why.insert(0, f'installed from outside the store ({LOCATIONS.get(loc)})')
                     upd = man.get('update_url', '')
@@ -2138,7 +2165,10 @@ def audit_extensions():
                         # came from the store and updates from it.
                         official = not upd or re.match(r'https://(clients2\.google\.com|edge\.microsoft\.com|'
                                                        r'extension-updates\.opera\.com)/', upd)
-                        if loc == 1 and official:
+                        # (6: a program asked for it, such as an antivirus program for its own, and the browser fetched it from the store)
+                        asked = loc == 6 and upd and any(os.path.isfile(os.path.join(x, '_metadata', 'verified_contents.json'))
+                                                         for x in (d, os.path.join(prof, 'Extensions', eid, f'{man.get("version")}_0')))
+                        if (loc == 1 or asked) and official:
                             pts = min(pts, 10)
                             name = GOOD_EXT[eid]
                         else:
