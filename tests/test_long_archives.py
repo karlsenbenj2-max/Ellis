@@ -75,6 +75,22 @@ class LongArchives(unittest.TestCase):
             r = rate('a.zip', zipped({'a.exe': d}))
         self.assertFalse(r['incomplete'], r['details'])
 
+    def test_large_scripts_do_not_use_up_the_time_of_a_small_one(self):
+        filler = b'// a note about nothing at all, really\n' * 3000
+        files = {**{f'a{i}.ps1': filler for i in range(8)}, 'z.ps1': HARM.encode()}
+        clock = [time.time()]
+        real = E.analyze_blob
+
+        def slow(r, name, data, *a, **k):                                       # as if each large one took 20 of the 90 seconds
+            clock[0] += 20 if len(data) == len(filler) else 0
+            return real(r, name, data, *a, **k)
+        with mock.patch.object(E, 'analyze_blob', slow), mock.patch.object(E.time, 'time', lambda: clock[0]):
+            r = E.new_result('a.zip')
+            slow(r, 'a.zip', zipped(files), E.new_ctx(), 0)
+            E.finalize(r)
+        self.assertGreaterEqual(r['score'], 60)
+        self.assertTrue(r['incomplete'])
+
     def test_a_limit_is_said(self):
         d = tar('w:gz', [('p/big.bin', LARGE), ('p/run.ps1', HARM.encode())])
         with mock.patch.object(E, 'GB', 60_000):                              # 4 of them are the most that is unpacked

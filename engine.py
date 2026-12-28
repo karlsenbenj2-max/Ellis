@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-29.63'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.64'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -6819,8 +6819,9 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
         except Exception as e:
             unopened.append((zi.filename, e.__class__.__name__))
     other.close()
+    # (the small ones first: a few hundred megabytes of harmless scripts in front would use up the time)
     todo.sort(key=lambda zi: (ext_of(zi.filename) not in DANGEROUS and zi.filename not in really, ext_of(zi.filename) in _IN_HUNDREDS,
-                              ext_of(zi.filename) not in INTERESTING_EXT - SCRIPT_MORE))
+                              ext_of(zi.filename) not in INTERESTING_EXT - SCRIPT_MORE, zi.file_size))
     over = looked = 0
     room = _Room()
     other = OtherPacking(src, todo[:2000], ctx)
@@ -8923,7 +8924,7 @@ def image_files(r, entries, read, ctx, depth, peek=None, also=()):
                 texts.append(e)
         if len(rest) > PEEK_MAX:
             incomplete(r, f'{len(rest) - PEEK_MAX:,} files in the disk image were not looked at (limit of {PEEK_MAX:,})')
-    todo.sort(key=lambda e: (e[0] not in also and ext_of(e[0]) not in DANGEROUS and ext_of(e[0]) in INTERESTING_EXT, ext_of(e[0]) in SCRIPT_MORE))
+    todo.sort(key=lambda e: (e[0] not in also and ext_of(e[0]) not in DANGEROUS and ext_of(e[0]) in INTERESTING_EXT, ext_of(e[0]) in SCRIPT_MORE, e[2]))
     todo, room, over = todo + texts, _Room(), 0
     for k, e in enumerate(todo):
         if ctx_expired(ctx):

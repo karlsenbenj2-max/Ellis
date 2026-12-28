@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.64
+
+- In an archive or disk image the small files of each kind are opened first. Before, some hundred megabytes of harmless scripts in front of
+  a harmful one could use up the 90 seconds a file gets. 1,055 real archives: the same ratings, a tenth less time.
+
 ## 2026-12-29.63
 
 - A program of up to 256 MB inside an archive is read whole. Only its first 64 MB were, so its signature, what a setup carries and the
