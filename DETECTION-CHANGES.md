@@ -4,6 +4,16 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.49
+
+**Code in AI models outside of saved Python objects** (`modelcode.py`; nothing is loaded or run):
+
+- Keras models (`.keras`, `.h5`): a Lambda layer whose function starts programs or runs code is High. An ordinary one, which only
+  calculates, is named in the details and does not count.
+- Templates of language models (`.gguf`, `tokenizer_config.json`, `.jinja`): one that breaks out of Jinja to reach Python is High.
+- Checked with 734 real model descriptions, templates and models: none flagged.
+- Recording keystrokes counts a third instead of half in libraries for windows (SDL2 from an older game was Suspicious with 20).
+
 ## 2026-12-29.48
 
 False alarms from a check of a whole PC:

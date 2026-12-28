@@ -98,7 +98,7 @@ OFFICE = set('doc docm docx dot dotm dotx xls xlsm xlsx xlsb xlt xltm xltx xlam 
              'odt ods odp odg odb ott ots otp otg fodt fods fodp fodg odm oth sxw sxc sxi sxd stw stc sti std '
              'mdb mde mda accdb accde accda accdr adp ade'.split())
 DANGEROUS = EXEC | SCRIPT | SHORTCUT
-LOADED = set('pkl pickle joblib dill blend'.split())        # saved Python objects and Blender scenes (see analyze_loaded)
+LOADED = set('pkl pickle joblib dill blend keras'.split())        # saved Python objects and Blender scenes (see analyze_loaded)
 INTERESTING_EXT = DANGEROUS | ARCHIVE | WEB | OFFICE | LAUNCHER | SCRIPT_MORE | LOADED | {'pdf', 'a3x'}
 LOOKS_HARMLESS = set('pdf doc docx xls xlsx ppt pptx txt rtf jpg jpeg png gif bmp webp mp3 mp4 mov avi mkv wav csv'.split())
 PE_OK_EXT = set('exe dll sys scr com cpl ocx drv efi xll node pyd mui bin dat tmp ax tlb winmd api asi pak '
@@ -1877,7 +1877,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-29.48'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.49'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2878,7 +2878,7 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
             if lib and text.startswith(('can write code into other running programs', 'checks whether it is being watched')):
                 pts, text = pts // 2, text + f' (normal for {lib}, so it counts less)'
             if toolkit and text in TOOLKIT_NORMAL:
-                pts, text = pts // 2, text + ' (normal for a window toolkit library, so it counts less)'
+                pts, text = pts // 3, text + ' (normal for a window toolkit library, so it counts less)'
             elif text_window and text in TOOLKIT_NORMAL:
                 pts, text = pts // 3, text + ' (normal for a program with a text window of its own, so it counts less)'
             elif debugger and text.startswith('can write code into other running programs'):
@@ -4448,15 +4448,21 @@ def rate_given(r, kind, code, ctx=None):
 
 
 _RUNS_TEXT = re.compile(rb'\biex\b|invoke-expression', re.I)
-_SHELL_NAMED = re.compile(rb'powershell|pwsh|mshta|rundll32|regsvr32|certutil|bitsadmin|schtasks|wmic|msiexec|vssadmin|wbadmin|bcdedit|netsh|'
-                          rb'\b(?:cmd|reg|net|sc)(?:\.exe)?["\'`]?[ \t),]', re.I)
+_SHELL_WORDS = tuple(x.encode() for x in 'powershell pwsh mshta rundll32 regsvr32 certutil bitsadmin schtasks wmic msiexec vssadmin wbadmin bcdedit netsh'.split())
+_SHELL_SHORT = re.compile(rb'(?<![a-z0-9_])(?:cmd|reg|net|sc)(?:\.exe)?["\'`]?[ \t),]')
+
+
+def _names_a_shell(data):
+    """Is one of the shells and tools of Windows named here? In a few milliseconds per MB, for every source file goes through this."""
+    low = data.lower()
+    return any(x in low for x in _SHELL_WORDS) or _SHELL_SHORT.search(low) is not None
 
 
 def hands_a_shell(data, name):
     """Whether this is a build file, a hook of Git or program code that names a shell of Windows (few do: a look that costs next to nothing)."""
     import coderules as C
     kind = C.build_kind(name) or name.lower().endswith('config') and not ext_of(name)
-    return bool(kind) and (_SHELL_NAMED.search(data[:4 * MB]) or kind == 'told' and _RUNS_TEXT.search(data[:4 * MB])) is not None
+    return bool(kind) and (_names_a_shell(bytes(data[:4 * MB])) or kind == 'told' and _RUNS_TEXT.search(data[:4 * MB]) is not None)
 
 
 _RUNS_SOMETHING = re.compile(r'\beval\b|\bexec|\bspawn|child_process|\bsystem\b|popen|passthru|shell_exec|proc_open|new Function|create_function|\bassert\s?\(|\$\w{1,40}\s?\(\s?["\']|\bqx\b|%x\W', re.I)
@@ -4507,13 +4513,19 @@ def analyze_pickle(r, data, start, name, ctx, depth):
         if used:
             r['details']['saved Python object'] = f'uses {", ".join(used[:6])}{" and more" if len(used) > 6 else ""}'
         return
+    loaded_calls(r, calls, 'saved Python object (such as an AI model)', name, ctx, depth)
+
+
+def loaded_calls(r, calls, what, name, ctx, depth):
+    """Rates what runs when a file is loaded: [(name of the function, its kind, [texts it is given])]."""
+    import pickled
     worst = {}
     for f, kind, texts in calls:
         worst.setdefault(kind, []).append(f)
     # What a pickle calls first is its strongest sign. The others say more about the same thing.
     for i, kind in enumerate(sorted(worst, key=lambda k: -_LOADED_POINTS[k][0])):
         pts, text = _LOADED_POINTS[kind]
-        add(r, pts if not i else 10, f'saved Python object (such as an AI model) that {text}: {", ".join(dict.fromkeys(worst[kind]))[:100]}', True)
+        add(r, pts if not i else 10, f'{what} that {text}: {", ".join(dict.fromkeys(worst[kind]))[:100]}', True)
     # What it runs is text in it: rated like a script. The commands and the code each count once more by what they do.
     for kind, ext in (('runs', 'cmd'), ('code', 'py')):
         text = '\n'.join(x if isinstance(x, str) else x.decode('utf-8', 'replace') for _, k, got in calls if k == kind for x in got
@@ -4541,6 +4553,9 @@ def analyze_scene(r, data, name, ctx, depth):
         carried_files(r, code, name + '.py', analyze_script(r, code, name + '.py', ctx), ctx, depth)
 
 
+_TEMPLATE_EXT = {'jinja', 'jinja2', 'j2'}
+
+
 def analyze_loaded(r, data, name, ctx, depth):
     import blendfile
     import pickled
@@ -4550,6 +4565,17 @@ def analyze_loaded(r, data, name, ctx, depth):
     start, what = pickled.start(data, ext_of(name))
     if start is not None:
         analyze_pickle(r, what, start, name, ctx, depth)
+        return
+    ext, head = ext_of(name), bytes(data[:8])
+    if ext == 'json' or ext in _TEMPLATE_EXT or head == b'\x89HDF\r\n\x1a\n' or head[:4] == b'GGUF':
+        import modelcode
+        calls, number = modelcode.layers(data) if ext == 'json' or head[:4] == b'\x89HDF' else ([], 0)
+        if number:
+            r['details']['AI model'] = f'has {number} layer{"s" if number > 1 else ""} with Python code of its own'
+        if calls:
+            loaded_calls(r, calls, 'AI model with Python code in one of its layers', name, ctx, depth)
+        if modelcode.template(data, name, ext):
+            add(r, 55, 'template of an AI model that breaks out of its limits to run code as soon as the model is used', True)
 
 
 def python_inside(data, ext):

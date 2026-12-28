@@ -155,10 +155,10 @@ class BrowserEngine(unittest.TestCase):
 class WindowToolkit(unittest.TestCase):
     """tk86.dll in Git for Windows was rated Medium for keystrokes and screenshots (2026-12-11)."""
 
-    def test_toolkit_library_counts_half(self):
+    def test_toolkit_library_counts_a_third(self):
         r = scan('tk86.dll', pe(TOOLKIT, exports=300))
-        self.assertEqual(points(r, 'can record keystrokes'), [5])
-        self.assertEqual(points(r, 'can take screenshots'), [4])
+        self.assertEqual(points(r, 'can record keystrokes'), [3])
+        self.assertEqual(points(r, 'can take screenshots'), [2])
 
     def test_few_exports_still_full_points(self):
         r = scan('hook.dll', pe(TOOLKIT, exports=3))
