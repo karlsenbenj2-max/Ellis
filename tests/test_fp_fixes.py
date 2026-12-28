@@ -342,7 +342,11 @@ class ManyFilesInAMod(unittest.TestCase):
         self.assertEqual((r['score'], r['incomplete']), (0, False), r['reasons'])
 
     def test_the_limits_still_hold(self):
-        self.assertTrue(self.jar(5, scripts=420)['incomplete'])
+        with mock.patch.object(E, 'MB', 1024):                      # (400, and more while they are small)
+            self.assertTrue(E._Room().take(5))
+            room = E._Room()
+            self.assertEqual(sum(room.take(100) for _ in range(600)), 400)
+        self.assertFalse(self.jar(5, scripts=420)['incomplete'])
         self.assertTrue(self.jar(5, large=420)['incomplete'])
 
     def test_thousands_of_small_files_are_all_looked_at(self):

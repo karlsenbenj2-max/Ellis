@@ -4,6 +4,13 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.54
+
+- An archive with more than 400 scripts: a harmful one behind them was not read (5 points instead of 100). The limit goes by amount
+  now: 400 programs, scripts and documents, and more as long as they are not over 8 MB together. A script beyond that is read at
+  least, and one that starts something goes through all the rules. In a `.zip`, PowerShell and batch files come before the
+  JavaScript, Python and Lua files, which harmless packages have hundreds of.
+
 ## 2026-12-29.53
 
 - In `.tar.gz`, `.tgz`, `.7z`, `.rar`, `.cab`, `.iso`, `.vhd` and others only files with a known ending were opened, so build files,

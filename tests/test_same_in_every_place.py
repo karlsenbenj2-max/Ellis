@@ -8,6 +8,7 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
 from tests import _env  # noqa: F401
 import engine as E
@@ -66,7 +67,19 @@ class QuickLook(unittest.TestCase):
     def test_a_large_package(self):
         r = rate('a.tgz', tgz({**{f'p/{i}.json': b'{"a": %d}' % i for i in range(3000)}, 'p/package.json': KINDS['package.json'](HARM).encode()}))
         self.assertEqual((worst(r), r['incomplete']), (100, False))
-        self.assertTrue(rate('a.tgz', tgz({f'p/{i}.js': b'var a = %d;' % i for i in range(450)}))['incomplete'])
+        self.assertFalse(rate('a.tgz', tgz({f'p/{i}.js': b'var a = %d;' % i for i in range(450)}))['incomplete'])
+
+    def test_behind_hundreds_of_harmless_scripts(self):
+        bad = {'zz.js': 'require("child_process").exec(' + repr(HARM) + ')', 'zz.ps1': HARM, 'zz.py': 'import os\nos.system(' + repr(HARM) + ')'}
+        for many, size in ((450, 60), (420, 1500)):                 # (small ones, and more than 8 "MB" together)
+            for ending in ('js', 'py'):
+                fill = {f'p/{i:04}.{ending}': b'# %d\n' % i + b'x' * size if ending == 'py' else b'// %d\n' % i + b'x' * size for i in range(many)}
+                name = 'zz.' + ending if size > 60 else 'zz.ps1'
+                for where, pack in (('a.tgz', tgz), ('a.zip', zipped)):
+                    with self.subTest(many=many, ending=ending, where=where), mock.patch.object(E, 'MB', 65536):
+                        r = rate(where, pack({**fill, 'p/' + name: bad[name].encode()}))
+                        self.assertGreaterEqual(worst(r), 90)
+                        self.assertEqual(r['incomplete'], size > 60)        # what was left out is said
 
 
 if __name__ == '__main__':

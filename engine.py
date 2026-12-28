@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-29.53'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.54'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -6715,9 +6715,10 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
         except Exception as e:
             unopened.append((zi.filename, e.__class__.__name__))
     other.close()
-    todo.sort(key=lambda zi: (ext_of(zi.filename) not in DANGEROUS and zi.filename not in really,
+    todo.sort(key=lambda zi: (ext_of(zi.filename) not in DANGEROUS and zi.filename not in really, ext_of(zi.filename) in _IN_HUNDREDS,
                               ext_of(zi.filename) not in INTERESTING_EXT - SCRIPT_MORE))
-    over = heavy = looked = 0
+    over = looked = 0
+    room = _Room()
     other = OtherPacking(src, todo[:2000], ctx)
     copies.append(other)
     for k, zi in enumerate(todo):
@@ -6728,13 +6729,17 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
         # Small files with a harmless name take next to no time, and some programs bring hundreds (the time zones of
         # Tcl, which comes with Python's own window toolkit), so they have a limit of their own.
         large = zi.file_size > 256 * KB or zi.filename in really or ext_of(zi.filename) in INTERESTING_EXT
-        if large and heavy >= 400 or looked >= 2000:
+        full = large and not room.take(zi.file_size)
+        if full and not room.may_look(zi.filename, zi.file_size) or looked >= 2000:
             over += 1
             continue
-        heavy += large
         mname = zi.filename.rstrip('/')
         try:
             data = zip_read(zf, zi, min(zi.file_size, 64 * MB) + 1, other)
+            if full and not room.starts_something(data):
+                ctx['budget'] -= len(data)
+                over += 1
+                continue
             if k >= 2000 and not large:
                 # A game mod brings 20,000 small pictures and lists. Of these only what is something else than its name says,
                 # or names a shell or tool of Windows, goes through all the rules.
@@ -7092,8 +7097,36 @@ def _nothing_to_check(name, data):
     return name.replace('\\', '/').rpartition('/')[2].lower() not in modelcode.TEMPLATE_FILES
 
 
+_IN_HUNDREDS = {'js', 'mjs', 'py', 'pyw', 'jar'} | SCRIPT_MORE         # the scripts that harmless packages have hundreds of
+_STARTS_SOMETHING = re.compile(rb'child_process|os\.system|subprocess|popen|(?<![.\w])(?:eval|exec|execfile)\s?\(|new function\s?\(|fromcharcode|b64decode|\batob\(|wscript|activexobject|'
+                               rb'/dev/tcp|urlretrieve|os\.execute|api\.telegram|/webhooks/', re.I)
+
+
+class _Room:
+    """How many programs, scripts and documents of one archive go through all the rules: 400, and more while they are small. Scripts beyond
+    that are read at least, and those that start something go through all the rules as well: otherwise a harmful one would only need
+    enough harmless ones in front of it."""
+    def __init__(self):
+        self.n = self.size = self.looked = self.looked_size = 0
+
+    def take(self, size):
+        if self.n >= 4000 or self.n >= 400 and self.size + size > 8 * MB:
+            return False
+        self.n, self.size = self.n + 1, self.size + size
+        return True
+
+    def may_look(self, name, size):
+        return size <= 512 * KB and ext_of(name) in SCRIPT | SCRIPT_MORE and self.looked < 1000 and self.looked_size < 8 * MB
+
+    def starts_something(self, data):
+        if not _names_a_shell(data) and not _STARTS_SOMETHING.search(data):
+            return False
+        self.looked, self.looked_size = self.looked + 1, self.looked_size + len(data)
+        return True
+
+
 def analyze_tar(r, fobj, ctx, depth, partial=False, packed=1):
-    members, declared, n, skipped, more, heavy, looked = [], 0, 0, 0, 0, 0, 0
+    members, declared, n, skipped, looked, room, more = [], 0, 0, 0, 0, _Room(), _Room()
     if partial:
         incomplete(r, 'only the start of this tar archive was checked')
     try:
@@ -7129,15 +7162,18 @@ def analyze_tar(r, fobj, ctx, depth, partial=False, packed=1):
                 elif tar_file(ti) and named:
                     # (a game mod's hundreds of Lua files have a limit of their own: they must not use up the other one)
                     extra = ext_of(ti.name) in SCRIPT_MORE and not is_program_start(head)
-                    if small or (more if extra else heavy) >= 400:
+                    part = more if extra else room
+                    full = small or not part.take(ti.size)
+                    if full and (small or not part.may_look(ti.name, ti.size)):
                         skipped += 1
                         continue
-                    more += extra
-                    heavy += not extra
                     f = f or tf.extractfile(ti)
                     if f:
                         data = head + f.read(64 * MB - len(head))
                         ctx['budget'] -= len(data)
+                        if full and not part.starts_something(data):
+                            skipped += 1
+                            continue
                         sub = new_result(r['path'] + '!' + ti.name, ti.size)
                         if len(data) >= ti.size:
                             listed_hash(sub, data)

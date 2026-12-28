@@ -335,7 +335,11 @@ class MoreScriptTypes(unittest.TestCase):
                 t.addfile(ti, io.BytesIO(data))
         seen, was = [], E.analyze_blob
         with mock.patch.object(E, 'analyze_blob', lambda r, name, *a, **k: (seen.append(name), was(r, name, *a, **k))[1]):
-            r = self.file('mod.tar', b.getvalue())
+            self.assertFalse(self.file('mod.tar', b.getvalue())['incomplete'])          # (small ones are all read)
+            self.assertIn('m/run.bat', seen)
+            seen.clear()
+            with mock.patch.object(E._Room, 'take', lambda room, size: (setattr(room, 'n', room.n + 1), room.n <= 200)[1]):
+                r = self.file('mod.tar', b.getvalue())
         self.assertIn('m/run.bat', seen)
         self.assertTrue(r['incomplete'])                # and the files left out are not kept quiet
         # in a zip, the other files that can carry an attack still come before them
