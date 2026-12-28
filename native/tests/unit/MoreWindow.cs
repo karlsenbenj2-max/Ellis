@@ -193,16 +193,23 @@ static class MoreWindow
             if (m == null) Check("the window tells the store whether it is on screen", false); else m.Invoke(w, new object[] { on });
             Motion.Set(on);         // as Motion.Watch does for a window that is really there
         }
-        // a low window: the menu scrolls to the page that is open
+        // a low window: Akari gets smaller so that the whole menu fits; in a very low one she goes, and the menu scrolls to the open page
         var all = (FrameworkElement)w.Content;
-        all.Measure(new Size(960, 580)); all.Arrange(new Rect(0, 0, 960, 580)); all.UpdateLayout();
-        w.Go("settings"); Pump(100); all.UpdateLayout();
+        var akari = (FrameworkElement)Field(w, "_buddy");
         var here = ((Dictionary<string, RadioButton>)Field(w, "_nav"))["settings"];
-        DependencyObject up = here;
-        while (up is not (null or ScrollViewer)) up = VisualTreeHelper.GetParent(up);
-        var menu = up as ScrollViewer;
-        double end = menu == null ? 0 : here.TranslatePoint(new Point(0, here.ActualHeight), menu).Y;
-        Check("the open page can be seen in the menu of a low window", menu is { ScrollableHeight: > 0 } && end <= menu.ActualHeight + 1, end + " of " + menu?.ActualHeight);
+        foreach (var high in new[] { 780, 580, 565, 420, 565, 780 })
+        {
+            w.Go("overview"); Pump(50);
+            for (var i = 0; i < 2; i++) { all.Measure(new Size(960, high)); all.Arrange(new Rect(0, 0, 960, high)); all.UpdateLayout(); }
+            w.Go("settings"); Pump(100); all.UpdateLayout();
+            DependencyObject up = here;
+            while (up is not (null or ScrollViewer)) up = VisualTreeHelper.GetParent(up);
+            var menu = up as ScrollViewer;
+            double end = menu == null ? 0 : here.TranslatePoint(new Point(0, here.ActualHeight), menu).Y, size = akari.Visibility == Visibility.Visible ? akari.Height : 0;
+            Check("the open page can be seen in the menu of a window " + high + " high", menu != null && end <= menu.ActualHeight + 1, end + " of " + menu?.ActualHeight);
+            Check("... which scrolls only when it is very low", menu?.ScrollableHeight > 0 == high < 500, menu?.ScrollableHeight);
+            Check("... and Akari takes what is left", high > 700 ? size == 112 : high > 500 ? size is >= 48 and < 112 : size == 0, size);
+        }
         var log = (RadioButton)Field(v, "_tabLog");
         w.Go("realtime");
         Check("going to the page clears the count", S.UnseenAlerts == 0, S.UnseenAlerts);

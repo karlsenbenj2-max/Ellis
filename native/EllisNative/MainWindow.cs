@@ -159,6 +159,15 @@ public sealed class MainWindow : Window
         foot.Children.Add(_ver);
         Grid.SetRow(foot, 2);
         g.Children.Add(foot);
+        // In a low window (a laptop at 150%) Akari gets smaller, so that the whole menu fits, and goes when too little is left of her.
+        void MakeRoom(object? o, SizeChangedEventArgs e)
+        {
+            var others = brand.DesiredSize.Height + nav.DesiredSize.Height + foot.DesiredSize.Height - _buddy.DesiredSize.Height;
+            var size = Math.Clamp(Math.Floor(g.ActualHeight - others), 0, 112);
+            _buddy.Visibility = size < 48 ? Visibility.Collapsed : Visibility.Visible;
+            if (size >= 48) _buddy.Width = _buddy.Height = size;
+        }
+        foreach (var x in new FrameworkElement[] { g, nav, foot }) x.SizeChanged += MakeRoom;
         side.Child = g;
         Buddy.Changed += OnBuddy;
         return side;
@@ -280,6 +289,7 @@ public sealed class MainWindow : Window
         Directory.CreateDirectory(dir);
         await Task.Delay(4000);
         HideOverlay();
+        if (int.TryParse(Environment.GetCommandLineArgs().SkipWhile(x => x != "--snap-dpi").Skip(1).FirstOrDefault(), out var dots)) await SnapDpi(dots);
         if (Environment.GetCommandLineArgs().SkipWhile(x => x != "--snap-readme").Skip(1).FirstOrDefault() is { } sample)
         {
             await SnapReadme((JsonObject)JsonNode.Parse(File.ReadAllText(sample))!, dir);
@@ -351,6 +361,21 @@ public sealed class MainWindow : Window
         }
         QuitAll();
     }
+
+    /// <summary>Test aid (--snap-dpi <96 to 288>): draws the pages as on a screen with this scaling (120 is 125%, 144 is 150%), in the size
+    /// Ellis opens in on a laptop screen of 1920 x 1080 dots. The window is told so as Windows does when it moves to such a screen.</summary>
+    async Task SnapDpi(int dots)
+    {
+        var k = dots / 96.0;
+        Width = Math.Max(MinWidth, Math.Min(1240, 1920 / k - 40)); Height = Math.Max(MinHeight, Math.Min(780, 1032 / k - 80));
+        await Task.Delay(300);
+        var place = new[] { -6000, 0, -6000 + (int)(Width * k), (int)(Height * k) };
+        SendMessage(new System.Windows.Interop.WindowInteropHelper(this).Handle, 0x02E0, dots | dots << 16, place);       // WM_DPICHANGED
+        await Task.Delay(800);
+        if (VisualTreeHelper.GetDpi(this).PixelsPerInchX != dots) throw new InvalidOperationException("the scaling was not taken over");
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, nint w, int[] place);
 
     /// <summary>The README's pictures (--snap-readme <json>), with the made-up data of the web preview: nothing of this PC is in them.</summary>
     async Task SnapReadme(JsonObject d, string dir)

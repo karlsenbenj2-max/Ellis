@@ -4,6 +4,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 
 ## Unreleased
 
+- On a laptop with Windows set to 150%, the whole menu fits again: "Settings" was half hidden behind the picture of Akari, who now gets a little smaller there.
 - Ellis needs a little less processor time while it only watches (about 2% of one processor core). On Windows 11 24H2 and newer, listing the running programs costs less than a tenth of what it did. It looks as often as before.
 
 ## 1.8.8
