@@ -49,7 +49,7 @@ const KIND = {
   gz: 'Gzip archive', bz2: 'Bzip2 archive', xz: 'XZ archive', tar: 'TAR archive', cab: 'Cabinet archive',
   lnk: 'Shortcut', script: 'Script', pdf: 'PDF document', web: 'Web page', iso: 'Disk image', disk: 'Disk image',
   chm: 'Compiled help file', onenote: 'OneNote file', class: 'Java class', asar: 'Electron app code',
-  urlfile: 'Internet shortcut', rtf: 'RTF document', eml: 'E-mail', mso: 'Packed Office macros', wim: 'Windows image', xar: 'XAR archive', rawdisk: 'Disk image',
+  urlfile: 'Internet shortcut', rtf: 'RTF document', eml: 'E-mail', mso: 'Packed Office macros', access: 'Access database', wim: 'Windows image', xar: 'XAR archive', rawdisk: 'Disk image',
   zst: 'Zstandard archive', lzma: 'LZMA archive', cpio: 'CPIO archive', lha: 'LHA archive',
   other: 'Other file', empty: 'Empty file', cloud: 'Cloud placeholder (not downloaded)',
 };

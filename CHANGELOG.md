@@ -5,6 +5,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 ## Unreleased
 
 - **Windows images in their smallest form (`.esd`, LZMS) are opened and checked.** Ellis only said that they were not checked.
+- **Access databases (`.mdb`, `.accdb` and their relatives) are looked at.** Ellis reads their macros, and commands that other macros or fields hold. Databases that are locked with a password, or hold their macros only in compiled form, are reported as not fully checked.
 
 ## 1.8.7
 

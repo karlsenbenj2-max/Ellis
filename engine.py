@@ -95,7 +95,8 @@ RAW_DISK_EXT = set('img ima vfd flp dd raw dsk bin'.split())       # names disk-
 WEB = set('html htm shtml xhtml xht svg mht mhtml'.split())
 OFFICE = set('doc docm docx dot dotm dotx xls xlsm xlsx xlsb xlt xltm xltx xlam ppt pptm pptx potm potx ppsm ppsx ppam '
              'rtf wbk wiz xla xlw pps pot ppa sldm sldx pub mpp mpt vsd vss vst vsdm vsdx vssm vstm '
-             'odt ods odp odg odb ott ots otp otg fodt fods fodp fodg odm oth sxw sxc sxi sxd stw stc sti std'.split())
+             'odt ods odp odg odb ott ots otp otg fodt fods fodp fodg odm oth sxw sxc sxi sxd stw stc sti std '
+             'mdb mde mda accdb accde accda accdr adp ade'.split())
 DANGEROUS = EXEC | SCRIPT | SHORTCUT
 INTERESTING_EXT = DANGEROUS | ARCHIVE | WEB | OFFICE | LAUNCHER | SCRIPT_MORE | {'pdf', 'a3x'}
 LOOKS_HARMLESS = set('pdf doc docx xls xlsx ppt pptx txt rtf jpg jpeg png gif bmp webp mp3 mp4 mov avi mkv wav csv'.split())
@@ -1424,6 +1425,8 @@ def sniff(data, name=''):
         return 'chm'
     if h[:10] == b'ActiveMime':
         return 'mso'
+    if h[:19] in (b'\0\1\0\0Standard Jet DB', b'\0\1\0\0Standard ACE DB'):
+        return 'access'
     if h[:8] == b'MSWIM\0\0\0':
         return 'wim'
     if h[:6] == b'xar!\x00\x1c':
@@ -1766,7 +1769,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.41'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.42'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2210,7 +2213,7 @@ def stream_checks(r, path, ctx):
         kind = sniff(data, name)
         named = kind in ('pe', 'lnk', 'script', 'urlfile') or ext_of(name) in DANGEROUS
         text = kind == 'other' and size <= MB and b'\x00\x00\x00' not in data[:4096]
-        if not (named or text or kind in ('zip', '7z', 'rar', 'cab', 'ole', 'iso', 'disk', 'chm', 'class', 'onenote')):
+        if not (named or text or kind in ('zip', '7z', 'rar', 'cab', 'ole', 'iso', 'disk', 'chm', 'class', 'onenote', 'access')):
             continue
         sub = new_result(f'{path}!:{name}', size)
         if len(data) >= size:
@@ -2241,7 +2244,7 @@ def motw_checks(r, path):
         if ref:
             r['details']['download page'] = ref
         exec_like = r['kind'] in ('pe', 'script', 'lnk', 'urlfile', 'zip', '7z', 'rar', 'iso', 'disk', 'rawdisk', 'wim', 'xar', 'ole', 'cab',
-                                  'onenote', 'chm', 'web') or ext_of(path) in DANGEROUS
+                                  'onenote', 'chm', 'web', 'access') or ext_of(path) in DANGEROUS
         seen = set()
         for u, w in ((host, 'downloaded from'), (ref, 'download started on')):
             if u and not u.startswith(('about:', 'blob:about')):
@@ -5550,7 +5553,7 @@ def analyze_ole(r, data, name, ctx=None):
             strong_signs(r, src, ctx)
             hidden_code(r, as_is, 'vbs', ctx)
         auto = [x for x in (b'autoopen', b'auto_open', b'document_open', b'workbook_open', b'autoexec', b'auto_close')
-                if x in low]
+                if x in low and ext != 'mdb']       # (an Access program that starts by itself is an ordinary one)
         act = [w for w, rx in _MACRO_ACTS if rx.search(low)]
         if auto and act:
             add(r, 30, f'macro runs by itself when opened and can launch programs or download ({", ".join(act[:3])})')
@@ -5565,6 +5568,56 @@ def analyze_ole(r, data, name, ctx=None):
         add(r, 10, 'may contain old Excel 4.0 (XLM) macros')
     if u16_variant(b'Ole10Native') in b and re.search(rb'\.(exe|scr|js|vbs|hta|bat|cmd|lnk)\x00', b, re.I):
         add(r, 25, 'document has an embedded program or script')
+
+
+_DB_COMMAND = re.compile(r'(?:^|[\0-\x1f"=\u201c])[ \t]{0,20}((?:"?[a-z]:\\[^\0-\x1f"]{0,200}\\)?(?:cmd|powershell|pwsh|mshta|wscript|cscript|'
+                         r'rundll32|regsvr32|certutil|bitsadmin|msiexec|schtasks|curl)(?:\.exe)?"?[ \t][^\0-\x1f]{8,8000})', re.I)
+
+
+def analyze_access(r, data, ctx, truncated=False):
+    """An Access database: its macros (VBA), commands that its other macros or fields hold, and documents inside it."""
+    import jetfile
+    try:
+        db = jetfile.Database(data, lambda: ctx_expired(ctx))
+        whole = list(itertools.islice(db.project(), 4))
+        code, names, objects, commands, total = [], [], 0, {}, 0
+        for v in db.values():
+            total += len(v)
+            if v[:2] == b'\xcc\x61' and v[4:5] == b'\0' and len(v) >= 100:      # the list of names in the macro project
+                names.append(v)
+            if (at := v.find(jetfile.OLE, 0, 1024)) >= 0:
+                if objects < 20:
+                    analyze_ole(r, v[at:], 'a.doc', ctx)
+                objects += 1
+            elif s := vba_text(v):
+                code.append(s)
+            elif len(v) <= 64 * 1024 and len(commands) < 200:
+                for t in dict.fromkeys((jetfile.text_of(v), v.decode('latin-1'))):
+                    commands.update(dict.fromkeys(m[1] for m in itertools.islice(_DB_COMMAND.finditer(t), 20)))
+    except Exception:
+        incomplete(r, 'this Access database could not be read, so its macros were not checked')
+        return
+    ctx['budget'] -= total
+    for text in dict.fromkeys(db.notes):
+        incomplete(r, text)
+    if objects > 20:
+        incomplete(r, f'{objects - 20:,} more documents in this Access database were not looked at (limit of 20)')
+    if truncated:
+        incomplete(r, f'only the first {human(len(data))} of this Access database was read')
+    for b in whole:
+        analyze_ole(r, b, 'a.mdb', ctx)
+    if code:
+        as_is = '\n'.join(code)
+        src = as_is.lower()
+        add(r, 18, 'Office document with macros')
+        r['details']['macro code'] = f'{human(len(src))} read'
+        analyze_script_text(r, src, 'macro: ', ctx)
+        strong_signs(r, src, ctx)
+        hidden_code(r, as_is, 'vbs', ctx)
+    elif names or whole and 'macro code' not in r['details'] and any(u16_variant(b'_VBA_PROJECT') in b for b in whole):
+        incomplete(r, 'the macros of this Access database are only there in compiled form, which Ellis cannot read')
+    for c in commands:
+        analyze_command(r, c)
 
 
 # OneNote stores the name of an attached file as UTF-16 text that ends in a zero. ("Node.js" or "deploy.ps1" is an ordinary
@@ -8675,7 +8728,8 @@ def _mail_leftovers(raw, known, ctx):
 
 
 # What a browser never puts into a saved page: programs, scripts for Windows, shortcuts, archives and documents
-_NOT_OF_A_PAGE = {'pe', 'lnk', 'zip', '7z', 'rar', 'cab', 'iso', 'disk', 'ole', 'rtf', 'onenote', 'chm', 'class'}
+_NOT_OF_A_PAGE = {'pe', 'lnk', 'zip', '7z', 'rar', 'cab', 'iso', 'disk', 'ole', 'rtf', 'onenote', 'chm', 'class',
+                  'access'}
 
 
 def analyze_saved_page(r, data, ctx, depth):
@@ -9477,7 +9531,7 @@ ARCHIVE_KINDS = 'zip', 'gz', 'bz2', 'xz', 'tar', 'iso', '7z', 'rar', 'cab', 'ole
 LIBARCHIVE = '7z', 'rar', 'zst', 'cpio', 'lha', 'xar'         # opened with Windows' own tar.exe
 DRESSED_EXT = (SCRIPT | SCRIPT_MORE | WEB | {'url', 'website'}) - {'jar', 'chm'}
 READ_CAPS = {'script': SCRIPT_READ, 'urlfile': SCRIPT_READ, 'class': 4 * MB, 'lnk': 2 * MB, 'web': 16 * MB, 'pdf': 16 * MB,
-             'chm': 16 * MB, 'ole': 32 * MB, 'onenote': 64 * MB, 'rtf': RTF_READ, 'eml': MAIL_READ}
+             'chm': 16 * MB, 'ole': 32 * MB, 'onenote': 64 * MB, 'access': 64 * MB, 'rtf': RTF_READ, 'eml': MAIL_READ}
 
 
 def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
@@ -9558,6 +9612,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         analyze_chm(r, data)
     elif kind == 'mso':
         analyze_mso(r, data, ctx)
+    elif kind == 'access':
+        analyze_access(r, data, ctx, truncated)
     elif kind == 'web':
         analyze_web(r, data, name, ctx, depth)
         if ext == 'hta':                                # (runs as a program; what a page in a browser builds: webcode.py)
@@ -10132,7 +10188,7 @@ def online_checks(r, settings):
     except Exception:                           # it took too long or could not start
         _no_answer(r, 'Team Cymru', 0)
     vt = (settings.get('vt_key') or '').strip()
-    if vt and r['kind'] in ('pe', 'script', 'lnk', 'zip', 'ole', 'pdf', 'iso', '7z', 'rar', 'onenote', 'web'):
+    if vt and r['kind'] in ('pe', 'script', 'lnk', 'zip', 'ole', 'pdf', 'iso', '7z', 'rar', 'onenote', 'web', 'access'):
         st, j = http_json(f'https://www.virustotal.com/api/v3/files/{r["sha256"]}', {'x-apikey': vt})
         if st == 200 and j:
             a = j.get('data', {}).get('attributes', {})

@@ -4,6 +4,17 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.42
+
+**Access databases (`.mdb`, `.accdb`, `.mde`, `.accde`, `.mda`, `.accda`, `.accdr`, `.adp`, `.ade`) are read** (`jetfile.py`). Until now Ellis said nothing about them. Neither Access nor Windows' database engine is used, only the bytes of the file.
+
+- Macros (VBA) are rated by the same rules as those of other Office files. That a program written in Access starts by itself is ordinary and adds nothing.
+- Commands for Windows' own tools in Access' other macros and in text fields are rated like any command line, but only where a text, a line or a quoted part begins with one.
+- Documents inside a database are looked at as documents, the first 20 of them.
+- The simple encoding of older databases is undone, because its key stands in the file. A database that is locked with a password, or that holds its macros only in compiled form (`.accde`, `.mde`), is reported as not fully checked.
+
+The reader was compared with databases that Windows' own engine wrote (Access 97 and Access 2000 form, plain, encoded and with a password): every long value of more than 64 bytes came out the same. No database written by Access itself, with real macros in it, was available, so that part is tested only with files made for the tests.
+
 ## 2026-12-28.41
 
 **Windows images packed with LZMS (`.esd`, `.wim`) are opened,** also those in which all files are packed together as one, which is how Microsoft sends out Windows itself. Windows' own unpacker does the work (`cabinet.dll`), so nothing changes on Linux and macOS: there Ellis says that such an image was not checked. Checked with images that Windows made of 148 MB of system files (also in its LZX and XPRESS forms), and with 64,820 damaged pieces. `.esd` and `.swm` files are now looked at in the scan of a folder.
