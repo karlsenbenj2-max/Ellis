@@ -339,6 +339,7 @@ public static class Actions
             var pt = new TextBlock { Text = (p > 0 ? "+" : p < 0 ? "−" : "") + Math.Abs(p), FontSize = 13, FontWeight = FontWeights.SemiBold };
             Ui.Even(pt);
             pt.SetResourceReference(TextBlock.ForegroundProperty, p < 0 ? "Low" : "High");
+            if (Ease.Simple) { pt.Text = "•"; g.ColumnDefinitions[0].Width = new GridLength(18); }      // still in the order of their weight
             g.Children.Add(pt);
             var tx = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13 };
             tx.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
@@ -360,6 +361,7 @@ public static class Actions
     /// <summary>reportBlock(): a "Full report" expander that loads the text report when opened.</summary>
     public static FrameworkElement ReportBlock(JsonNode? id, bool open)
     {
+        if (Ease.Simple) return new Border();           // it is a text for experts: rules, points and fingerprints
         var tb = new TextBox
         {
             Text = "Loading report…", IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontFamily = Ui.Mono, FontSize = 11.5,
@@ -481,8 +483,15 @@ public static class Pending
         if (node is JsonValue nb && nb.TryGetValue(out bool b)) same = b == (saved is JsonValue svb && (svb.TryGetValue(out bool sb) ? sb : svb.TryGetValue(out string? ss) && ss != "" && ss != "0"));
         else same = JsonNode.DeepEquals(node, saved ?? JsonValue.Create("")) || (node?.ToString() ?? "") == (saved?.ToString() ?? "");
         if (same) Items.Remove(k); else Items[k] = node;
-        if (k is "ui_theme" or "ui_accent") Theme.Apply(CurStr("ui_theme"), CurStr("ui_accent"));          // the look previews at once; Apply keeps it
+        if (k is "ui_theme" or "ui_accent" or "ui_size") ShowLook();          // the look previews at once; Apply keeps it
         Changed?.Invoke();
+    }
+
+    /// <summary>Shows the look, the colour and the text size that are saved or wait for Apply.</summary>
+    public static void ShowLook()
+    {
+        Theme.Apply(CurStr("ui_theme"), CurStr("ui_accent"));
+        TextSize.Apply(CurStr("ui_size"));
     }
 
     static string TzName(string? v)
@@ -521,6 +530,8 @@ public static class Pending
         if (SecretKeys.Contains(k)) return (s != "" ? (HasKey(k) ? "Change" : "Add") : "Remove", name);
         if (k == "ui_theme") return ("Change", "appearance to " + (s == "legacy" ? "Legacy" : s == "glass" ? "Glass" : "Modern"));
         if (k == "ui_accent") return ("Change", "colour to " + (Theme.Accents.FirstOrDefault(a => a.key == s).name ?? s));
+        if (k == "ui_view") return ("Change", "to " + (s == "simple" ? "the simple view" : "the view that shows everything"));
+        if (k == "ui_size") return ("Change", "text size to " + (TextSize.All.FirstOrDefault(a => a.key == s).name ?? s));
         if (k == "daily_tasks") return ("Change", name + ": " + string.Join(", ", s.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(t => DailyNames.TryGetValue(t, out var dn) ? dn : t)));
         if (k == "time_zone") return ("Change", name + " to " + TzName(s));
         if (k == "watch_folders")
@@ -575,7 +586,7 @@ public static class Pending
         {
             if (await Save(k, v)) Items.Remove(k); else failed++;
         }
-        Theme.Apply(CurStr("ui_theme"), CurStr("ui_accent"));
+        ShowLook();
         if (failed == 0) S.Notice("low", items.Count == 1 ? "Change applied." : "All " + items.Count + " changes applied.");
         await S.RefreshState();
         Changed?.Invoke();

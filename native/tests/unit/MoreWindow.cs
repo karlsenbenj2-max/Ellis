@@ -62,6 +62,9 @@ static class MoreWindow
         MainButton((OverviewView)View("overview"));
         WhatToDo((ScanView)View("scan"), (CheckView)View("check"));
         Score((OverviewView)View("overview"), (CheckView)View("check"));
+        Size(w);
+        Finder(w, (SettingsView)View("settings"));
+        Simple(w, (ScanView)View("scan"), (SettingsView)View("settings"), (RealtimeView)View("realtime"));
         Clock();
         Crash((ScanView)View("scan"));
         SessionEnd(app);
@@ -413,7 +416,7 @@ static class MoreWindow
         Next(wv); Next(wv);
         Check("... and the third is the last", Step(wv) == "Step 3 of 3" && Shown(wv) == 8 && (string)((Button)Field(wv, "_next")).Content == "Finish setup", Step(wv) + ", page " + Shown(wv));
         int rows = ((StackPanel)Field(wv, "_summary")).Children.Count;
-        Check("... it lists only what was asked", rows == 4, rows);
+        Check("... it lists only what was asked", rows == 5, rows);
         int before = Calls("set_setting");
         Next(wv); Pump(500);
         var saved = Saved(before);
@@ -425,7 +428,7 @@ static class MoreWindow
         Pump(100);
         Check("the other steps are one press away", Step(wv) == "Step 3 of 8" && Shown(wv) == 3, Step(wv) + ", page " + Shown(wv));
         Method(wv, "Go").Invoke(wv, new object[] { 8 });
-        Check("... with their part of the list", ((StackPanel)Field(wv, "_summary")).Children.Count == 10, ((StackPanel)Field(wv, "_summary")).Children.Count);
+        Check("... with their part of the list", ((StackPanel)Field(wv, "_summary")).Children.Count == 11, ((StackPanel)Field(wv, "_summary")).Children.Count);
         Check("... and are not offered again", ((FrameworkElement)Field(wv, "_moreBox")).Visibility == Visibility.Collapsed);
         before = Calls("set_setting");
         Next(wv); Pump(500);
@@ -498,6 +501,135 @@ static class MoreWindow
         f.Remove("fix");
         Method(check, "CheckDetail").Invoke(check, new object[] { new List<JsonObject> { f } });
         Check("... also one without advice of its own", Words(check).Contains(Advice.ForFinding(f)));
+    }
+
+    static void Size(Ellis.MainWindow w)
+    {
+        Check("larger text needs room", TextSize.Fit(1.3, 1920, 1040) == 1.3 && TextSize.Fit(1.3, 1280, 672) == 1.2 && TextSize.Fit(1.3, 960, 492) == 1,
+            TextSize.Fit(1.3, 1920, 1040) + " " + TextSize.Fit(1.3, 1280, 672) + " " + TextSize.Fit(1.3, 960, 492));
+        var root = (FrameworkElement)w.Content;
+        double Shown() => root.LayoutTransform.Value.M11;
+        var work = typeof(SystemParameters).GetField("_workArea", BindingFlags.NonPublic | BindingFlags.Static);
+        _ = SystemParameters.WorkArea;
+        var real = work.GetValue(null);
+        try
+        {
+            work.SetValue(null, new Rect(0, 0, 1920, 1040));
+            Pending.Stage("ui_size", "xlarge");
+            Check("a chosen text size shows at once", TextSize.Factor == 1.3 && Shown() == 1.3 && w.MinWidth == 980 * 1.3, Shown() + ", at least " + w.MinWidth);
+            Check("... and is named in the question", Pending.Describe("ui_size", JsonValue.Create("xlarge")) == ("Change", "text size to Extra large"));
+            var ask = new SheetWindow("Title", new object[] { "Text" }, "Yes", false, true);
+            Check("... a question is as large", ask.Width == 480 * 1.3 && ((FrameworkElement)((Panel)ask.Content).Children[0]).LayoutTransform.Value.M11 == 1.3, ask.Width);
+            ask.Close();
+            Check("... and a tooltip", ((ScaleTransform)Application.Current.Resources["TextScale"]).ScaleX == 1.3);
+            Pending.Discard();
+            Check("... and goes back when discarded", TextSize.Factor == 1 && Shown() == 1 && w.MinWidth == 980, Shown());
+            TextSize.Apply("huge");
+            Check("a size from another version is the normal one", TextSize.Factor == 1);
+        }
+        finally { work.SetValue(null, real); }
+    }
+
+    /// <summary>The settings that are to be seen, by their label.</summary>
+    static List<string> Seen(SettingsView v)
+    {
+        var o = new List<string>();
+        foreach (var p in (System.Collections.IEnumerable)Field(v, "_parts"))
+        {
+            bool body = ((FrameworkElement)Field(p, "Body")).Visibility == Visibility.Visible;
+            foreach (System.Runtime.CompilerServices.ITuple r in (System.Collections.IEnumerable)Field(p, "Rows"))
+                if (body && ((FrameworkElement)r[1]).Visibility == Visibility.Visible) o.Add((string)r[0]);
+        }
+        return o;
+    }
+
+    static void Finder(Ellis.MainWindow w, SettingsView v)
+    {
+        w.Go("settings");
+        Pump(300);
+        var tabs = (Dictionary<string, RadioButton>)Field(v, "_tabs");
+        var find = (TextBox)Field(v, "_find");
+        var all = new List<string>();
+        foreach (var t in tabs.Values) { t.IsChecked = true; var s = Seen(v); Check("the tab " + t.Content + " has settings", s.Count > 0); all.AddRange(s); }
+        int rows = ((System.Collections.IEnumerable)Field(v, "_parts")).Cast<object>().Sum(p => ((System.Collections.ICollection)Field(p, "Rows")).Count);
+        Check("every setting is on one tab", all.Count == rows && all.Distinct().Count() == rows && rows > 20, all.Count + " of " + rows);
+        foreach (var label in SettingsView.FullOnly) Check("the simple view names a setting that exists: " + label, all.Contains(label));
+
+        tabs["general"].IsChecked = true;
+        find.Text = "REWIND disk";
+        Check("the search looks on every tab, for every word", Seen(v).Contains("Disk space Rewind may use") && Seen(v).Count <= 3, string.Join(" | ", Seen(v)));
+        find.Text = "font";
+        Check("... also for other words", Seen(v).Contains("Text size"), string.Join(" | ", Seen(v)));
+        find.Text = "small screen its pages still fit";
+        Check("... and in what is said about a setting", string.Join("", Seen(v)) == "Text size", string.Join(" | ", Seen(v)));
+        find.Text = "abuse.ch Auth-Key";
+        Check("... and in its name", Seen(v).Contains("abuse.ch Auth-Key"), string.Join(" | ", Seen(v)));
+        find.Text = "xyzzy";
+        Check("... and says when nothing fits", Seen(v).Count == 0 && Text(v, "_none").Contains("xyzzy"), Text(v, "_none"));
+        ((RadioButton)tabs["about"]).IsChecked = true;
+        Check("a tab ends the search", find.Text == "" && Seen(v).Contains("Settings file") && !Seen(v).Contains("Text size"), string.Join(" | ", Seen(v)));
+        v.FocusTimeZone();
+        Pump(300);
+        Check("a jump from another page opens the tab", tabs["checks"].IsChecked == true && Seen(v).Contains("Time zone for the daily check"));
+        find.Text = "colour";
+        Method(v, "ScrollToCenter").Invoke(v, new[] { Field(v, "_weeklyRow") });
+        Check("... also during a search", find.Text == "" && Seen(v).Contains("Run weekly check"), string.Join(" | ", Seen(v)));
+        tabs["general"].IsChecked = true;
+    }
+
+    static void Simple(Ellis.MainWindow w, ScanView scan, SettingsView set, RealtimeView rt)
+    {
+        void Choose(string v) { S.State["settings"]["ui_view"] = v; Ease.Look(); Pump(300); }
+        var nav = (Dictionary<string, RadioButton>)Field(w, "_nav");
+        string Menu() => string.Join(",", nav.Where(x => x.Value.Visibility == Visibility.Visible).Select(x => x.Key));
+        string Words(DependencyObject d)
+        {
+            var sb = new System.Text.StringBuilder();
+            void Walk(DependencyObject x)
+            {
+                foreach (var c in LogicalTreeHelper.GetChildren(x)) { if (c is TextBlock { Text.Length: > 0 } t) sb.Append(t.Text).Append('|'); else if (c is System.Windows.Documents.Run r) sb.Append(r.Text).Append('|'); else if (c is Button b) sb.Append('[').Append(b.Content).Append("]|"); else if (c is DependencyObject o) Walk(o); }
+            }
+            Walk(d);
+            return sb.ToString();
+        }
+        var risky = Obj("""{"id":"s1","path":"C:\\x\\invoice.exe","name":"invoice.exe","level":"critical","score":91,"verdict":"Very high risk","sha256":"abcd12","reasons":[[45,"a made-up reason"]]}""");
+        string Detail() { Method(scan, "ScanDetail").Invoke(scan, new object[] { new List<JsonObject> { risky } }); return Words((DependencyObject)Field(scan, "_detail")); }
+        S.GateHeld = 0; S.GateLocked = 0;
+        w.Go("overview");
+        Choose("full");
+        Check("the full view has every page", nav.Count == 9 && Menu().Split(',').Length == 9, Menu());
+        var full = Detail();
+        Check("... and the numbers", full.Contains("91 / 100") && full.Contains("+45") && full.Contains("abcd12") && full.Contains("[Look up hash]"), full);
+
+        Choose("simple");
+        Check("the simple view leaves two pages out", !Menu().Contains("harden") && !Menu().Contains("blocked") && Menu().Split(',').Length == 7, Menu());
+        var few = Detail();
+        Check("... and the numbers", !few.Contains("/ 100") && !few.Contains("+45") && !few.Contains("abcd12") && !few.Contains("hash"), few);
+        Check("... but no risk, reason or button to act", few.Contains("Critical") && few.Contains("Very high risk") && few.Contains("a made-up reason") && few.Contains("[Quarantine]") && few.Contains("[Allow]"), few);
+        var cols = ((DataGrid)Field(Field(scan, "_grid"), "G")).Columns;
+        Check("... the list has no column of points", cols.Count(c => c.Visibility == Visibility.Collapsed) == 1);
+        S.GateHeld = 1; S.Mark("navn"); Pump(200);
+        Check("a paused program brings its page back", Menu().Contains("blocked"), Menu());
+        S.GateHeld = 0; S.Mark("navn"); Pump(200);
+        w.Go("harden");
+        Check("an open page is in the menu", Menu().Contains("harden"), Menu());
+        w.Go("settings");
+        Check("... as long as it is open", !Menu().Contains("harden"), Menu());
+        var tabs = (Dictionary<string, RadioButton>)Field(set, "_tabs");
+        tabs["checks"].IsChecked = true;
+        Check("the simple view leaves settings out and says so", !Seen(set).Contains("Aegis learned check") && ((FrameworkElement)Field(set, "_hidden")).Visibility == Visibility.Visible);
+        ((TextBox)Field(set, "_find")).Text = "aegis learned";
+        Check("... which the search finds", Seen(set).Contains("Aegis learned check"), string.Join(" | ", Seen(set)));
+        ((TextBox)Field(set, "_find")).Text = "";
+        S.State["layers"] = JsonNode.Parse("""[{"name":"Sentinel","role":"Behaviour monitoring","can":"detects","state":"on","what":"It watches."}]""");
+        Method(rt, "RenderLayers").Invoke(rt, null);
+        var layers = Words((DependencyObject)Field(rt, "_layers"));
+        Check("the protection layers go by what they do", layers.Contains("Behaviour monitoring") && !layers.Contains("Sentinel"), layers);
+
+        int n = Calls("set_setting");
+        ((Button)Field(w, "_ease")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Pump(400);
+        Check("the switch below the menu is saved and works at once", Calls("set_setting") == n + 1 && !Ease.Simple && Menu().Contains("harden"), Menu());
     }
 
     static List<string> ButtonsIn(DependencyObject d)

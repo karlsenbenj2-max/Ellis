@@ -184,6 +184,7 @@ public sealed class RealtimeView : ViewBase
         Pending.Reset += SyncOpts;
         Pending.Changed += SyncOpts;
         Actions.ItemsChanged += () => { _grid.Repaint(); RtDetail(_grid.Selected()); };
+        Ease.Changed += () => RtDetail(_grid.Selected());
         RtDetail(new List<JsonObject>());
         RenderTally();
         _ = LoadHistory();
@@ -286,10 +287,10 @@ public sealed class RealtimeView : ViewBase
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var name = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13.5, VerticalAlignment = VerticalAlignment.Center };
             name.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
-            name.Inlines.Add(new Run(J.Str(l, "name")) { FontWeight = FontWeights.SemiBold });
+            name.Inlines.Add(new Run(J.Str(l, Ease.Simple ? "role" : "name")) { FontWeight = FontWeights.SemiBold });
             var role = new Run(" " + J.Str(l, "role"));
             role.SetResourceReference(TextElement.ForegroundProperty, "Ink2");
-            name.Inlines.Add(role);
+            if (!Ease.Simple) name.Inlines.Add(role);
             g.Children.Add(name);
             var chip = Ui.Pill(word, cls == "ok" ? "Ok" : cls == "warn" ? "Medium" : "Info");
             chip.Margin = new Thickness(12, 0, 0, 0);

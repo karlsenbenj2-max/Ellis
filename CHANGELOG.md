@@ -9,6 +9,9 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Set-up has three steps instead of eight.** The other five (free keys, the daily check, stronger Windows settings and the tour) are one press away on its last page, and stay in the menu.
 - **The security score explains itself.** "What lowers it?" on Home lists what costs points in the last system check, how many, and what to do about it.
 - **A finding opens the right page.** Where the advice names a page of Windows Security, Windows Settings or Ellis's own Harden Windows, a button takes you there.
+- **A simple view and a full one.** The simple view leaves out what needs some knowledge: points, fingerprints, keys, the names of Ellis's own parts and two pages of the menu. It never hides a risk, and Ellis protects in the same way. A new Ellis starts with it; yours keeps showing everything. The switch is below the menu.
+- **Larger text.** Settings, General: Normal, Large and Extra large. The whole window grows with the text.
+- **Settings has tabs and a search box.** The search looks through all of them, and knows other words for some settings.
 
 ## 1.8.10
 

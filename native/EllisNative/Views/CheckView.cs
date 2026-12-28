@@ -138,6 +138,7 @@ public sealed class CheckView : ViewBase
             var name = J.Str(ev, "name");
             _status.Text = (steps > 1 ? "Step " + Fmt.Num(step) + " of " + Fmt.Num(steps) + ": " : "Checking ") + name + "…";
         };
+        WatchEase();
         CheckDetail(new List<JsonObject>());
     }
 
@@ -231,6 +232,9 @@ public sealed class CheckView : ViewBase
     }
 
     // ------------------------------------------------------------------ detail pane (checkDetail)
+
+    /// <summary>The simple and the full view show different parts of it.</summary>
+    void WatchEase() => Ease.Changed += () => CheckDetail(_grid.Selected());
 
     void CheckDetail(List<JsonObject> sel)
     {

@@ -672,6 +672,7 @@
     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource Line3}"/>
     <Setter Property="MaxWidth" Value="420"/>
+    <Setter Property="LayoutTransform" Value="{DynamicResource TextScale}"/>
   </Style>
 
   <!-- a heading that folds its text away -->

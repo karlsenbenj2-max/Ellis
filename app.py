@@ -1148,6 +1148,8 @@ ConvertTo-Json -Compress -InputObject $o
         with self.lock:
             self.settings.update({'tripwire': tw, 'start_with_windows': sw, 'realtime': rt, 'first_run': False,
                                   'time_zone': tz})
+            if P.valid_choice('ui_view', choices.get('view')):
+                self.settings['ui_view'] = choices['view']
         unsaved = save_or_say(self)                     # protection starts or stops all the same
         if rt:
             self.start_monitor()

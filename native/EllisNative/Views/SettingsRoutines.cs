@@ -161,6 +161,7 @@ public sealed partial class SettingsView
 
     void ScrollToCenter(FrameworkElement row)
     {
+        OpenTabOf(row);
         try
         {
             _scroll.UpdateLayout();

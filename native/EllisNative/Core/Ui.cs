@@ -287,7 +287,7 @@ public sealed class SheetWindow : Window
         Background = Brushes.Transparent;
         ShowInTaskbar = false;
         SizeToContent = SizeToContent.Height;
-        Width = 480;
+        Width = 480 * TextSize.Factor;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         // never taller than the screen: on a small or strongly scaled one the text scrolls, and the buttons stay in sight
         var outer = new Grid { Margin = new Thickness(8), MaxHeight = Math.Max(120, SystemParameters.WorkArea.Height - 16) };
@@ -297,6 +297,7 @@ public sealed class SheetWindow : Window
         card.SetResourceReference(Border.BorderBrushProperty, "Line3");
         card.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 24, ShadowDepth = 6, Opacity = 0.45 };
         outer.Children.Add(card);
+        TextSize.Set(card);
         var sp = new Grid();
         sp.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         sp.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });

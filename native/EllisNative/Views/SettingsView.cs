@@ -32,29 +32,38 @@ public sealed partial class SettingsView : ViewBase
 
     public SettingsView()
     {
-        var lede = Ui.Rich("Changes here only take effect when you press **Apply changes** and confirm.", "Lede");
-        lede.Margin = new Thickness(0, 0, 0, 4);
+        var lede = Ui.Rich("Nothing changes until you press **Apply changes** and confirm. A look, a colour and a text size are shown at once, so that you can try them.", "Lede");
+        lede.Margin = new Thickness(0, 6, 0, 0);
         _page.Children.Add(lede);
 
+        BuildWindows();
+        BuildAppearance();
+        _buildTab = "checks";
         BuildDaily();
         BuildWeekly();
         BuildScanning();
+        _buildTab = "protection";
         BuildGate();
         BuildRewind();
+        BuildAllowed();
+        _buildTab = "updates";
         BuildUpdates();
         BuildIntel();
-        BuildAllowed();
-        BuildWindows();
-        BuildAppearance();
+        _buildTab = "about";
         BuildData();
         BuildAbout();
+        FinderEnd();
 
-        // The header sits inside the scrolling page; the apply bar stays at the bottom (position: sticky).
-        var whole = new StackPanel();
-        whole.Children.Add(Header("Settings", null));
-        whole.Children.Add(_page);
-        _scroll = Scroller(whole, 1000);
+        // the heading, the tabs and the search stay at the top, the apply bar at the bottom
+        _scroll = Scroller(_page, 1000);
+        var top = new StackPanel { MaxWidth = 1000, HorizontalAlignment = HorizontalAlignment.Left };
+        top.Children.Add(Header("Settings", null));
+        top.Children.Add(FinderBar());
         var root = new DockPanel();
+        // as wide as the page below it, up to its 1000
+        root.SizeChanged += (_, e) => top.Width = Math.Min(1000, e.NewSize.Width);
+        DockPanel.SetDock(top, Dock.Top);
+        root.Children.Add(top);
         var bar = Pending.ApplyBar();
         DockPanel.SetDock(bar, Dock.Bottom);
         root.Children.Add(bar);
@@ -66,6 +75,8 @@ public sealed partial class SettingsView : ViewBase
         Pending.Changed += OnPendingChanged;
         Pending.Reset += () => { if (S.State != null && Visible) RenderSettings(); };
         Actions.OpenRoutine = OpenRoutine;
+        Ease.Changed += Sift;
+        Sift();
     }
 
     // ================================================================= page parts
@@ -150,9 +161,8 @@ public sealed partial class SettingsView : ViewBase
 
     StackPanel Section(string title)
     {
-        _page.Children.Add(Ui.HSec(title, new Thickness(0, 26, 0, 10)));
         var form = new StackPanel();
-        _page.Children.Add(Ui.Card(form, new Thickness(0)));
+        form.Tag = NewPart(title, Ui.Card(form, new Thickness(0)));
         return form;
     }
 
@@ -170,7 +180,7 @@ public sealed partial class SettingsView : ViewBase
         if (ctl is FrameworkElement fe) { fe.Margin = new Thickness(0, 3, 0, 0); fe.VerticalAlignment = VerticalAlignment.Top; }
         Grid.SetColumn(ctl, 2);
         g.Children.Add(ctl);
-        return AddRow(form, g);
+        return AddRow(form, label, g);
     }
 
     /// <summary>A row whose control needs the whole width: it stands below the text.</summary>
@@ -179,7 +189,7 @@ public sealed partial class SettingsView : ViewBase
         var all = RowText(label, hints);
         ctl.Margin = new Thickness(0, 14, 0, 0);
         all.Children.Add(ctl);
-        return AddRow(form, all);
+        return AddRow(form, label, all);
     }
 
     static StackPanel RowText(string label, IEnumerable<string> hints)
@@ -190,10 +200,12 @@ public sealed partial class SettingsView : ViewBase
         return sp;
     }
 
-    static Border AddRow(StackPanel form, UIElement content)
+    static Border AddRow(StackPanel form, string label, UIElement content)
     {
         var b = Ui.CardRow(content, form.Children.Count == 0);
-        form.Children.Add(b);
+        var host = new Border { Child = b };
+        form.Children.Add(host);
+        ((Part)form.Tag).Rows.Add((label, host));
         return b;
     }
 

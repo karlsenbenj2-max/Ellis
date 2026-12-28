@@ -151,6 +151,7 @@ public sealed class ScanView : ViewBase
             long low = J.Long(J.Obj(S.ScanDone, "counts"), "low");
             return S.Results.Count > 0 && !S.ShowClean && S.ScanDone != null && low > 0 ? Fmt.Num(low) + " low-risk files hidden" : "";
         };
+        Ease.Changed += () => ScanDetail(_grid.Selected());
         _grid.Selected_ += sel => { ScanDetail(sel); _quar.IsEnabled = sel.Any(r => !J.Bool(r, "quarantined")); };
         _grid.Open += () => ScHelp.FocusDetail(_detail!, _detailScroll!);
         _grid.Delete += sel => _ = Actions.QuarantineFlow(sel);
@@ -423,7 +424,7 @@ public sealed class ScanView : ViewBase
         var risk = Ui.Risk(J.Str(it, "level")); risk.Margin = new Thickness(0, 0, 12, 4); vrow.Children.Add(risk);
         var score = new TextBlock { Text = Fmt.Num(J.Num(it, "score") ?? 0) + " / 100", FontSize = 13, Margin = new Thickness(0, 0, 12, 4), VerticalAlignment = VerticalAlignment.Center };
         score.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
-        vrow.Children.Add(score);
+        if (!Ease.Simple) vrow.Children.Add(score);
         var vt = Ui.T(J.Str(it, "verdict"), size: 13); vt.VerticalAlignment = VerticalAlignment.Center; vt.Margin = new Thickness(0, 0, 0, 4);
         vrow.Children.Add(vt);
         pane.Children.Add(vrow);
@@ -437,8 +438,11 @@ public sealed class ScanView : ViewBase
         pane.Children.Add(ScHelp.Btns(btns.ToArray()));
         btns = new List<UIElement>();                   // the ones for a closer look come after the reasons
         var sif = Ui.Btn("Show in folder", () => Actions.ShowInFolder(J.Str(it, "path"))); sif.IsEnabled = !quar; btns.Add(sif);
-        btns.Add(Actions.CopyButton("Copy SHA-256", sha));
-        var lk = Ui.Btn("Look up hash", () => Actions.LookupHash(sha)); lk.IsEnabled = sha != ""; btns.Add(lk);
+        if (!Ease.Simple)
+        {
+            btns.Add(Actions.CopyButton("Copy SHA-256", sha));
+            var lk = Ui.Btn("Look up hash", () => Actions.LookupHash(sha)); lk.IsEnabled = sha != ""; btns.Add(lk);
+        }
         var rw = Ui.Btn("Report wrong rating", () => Actions.ReportWrong(it), tip: "Opens the public \"Wrong detection\" form on GitHub with this file’s fingerprint and reasons. You check it before posting.");
         rw.IsEnabled = sha != ""; btns.Add(rw);
 
@@ -479,7 +483,7 @@ public sealed class ScanView : ViewBase
         if (J.Bool(it, "pup") && !J.Bool(it, "known_malware")) Fact("Potentially unwanted", "It may do things you did not ask for (see the reasons). Many people choose to remove such programs; it is your call.");
         if (allowed) Fact("Allowed", "Yes, by you" + (J.Str(it, "allowed_level") is { Length: > 0 } al ? " (was rated " + al + ")" : ""));
         if (J.Bool(it, "bomb")) Fact("Archive", "Zip bomb. Do not extract.");
-        Fact("SHA-256", sha != "" ? sha : "Not computed", true);
+        if (!Ease.Simple) Fact("SHA-256", sha != "" ? sha : "Not computed", true);
         var fsec = ScHelp.Section("File");
         fsec.Children.Add(Ui.Facts(facts, 120));
         fsec.Children.Add(ScHelp.Btns(btns.ToArray()));
@@ -868,6 +872,12 @@ internal sealed class ScGrid : DockPanel
         System.Windows.Automation.AutomationProperties.SetName(G, label);
         _cols = cols.Select(c => new ScColumn(c, () => RowGone)).ToArray();
         foreach (var c in _cols) G.Columns.Add(c);
+        void Fewer()
+        {
+            foreach (var c in _cols) if (c.Def.Key == "score") c.Visibility = Ease.Simple ? Visibility.Collapsed : Visibility.Visible;
+        }
+        Ease.Changed += Fewer;
+        Fewer();
         G.Sorting += OnSorting;
         G.SelectionChanged += (_, _) => QueueSelect();
         G.PreviewKeyDown += OnKey;

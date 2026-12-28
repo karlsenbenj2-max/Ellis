@@ -91,7 +91,11 @@ public static class Theme
     }
 
     /// <summary>The look in these settings (a look or colour that this version does not know means the usual one).</summary>
-    public static void Apply(System.Text.Json.Nodes.JsonObject? settings) => Apply(J.Str(settings, "ui_theme"), J.Str(settings, "ui_accent"));
+    public static void Apply(System.Text.Json.Nodes.JsonObject? settings)
+    {
+        Apply(J.Str(settings, "ui_theme"), J.Str(settings, "ui_accent"));
+        TextSize.Apply(J.Str(settings, "ui_size"));
+    }
 
 #if DEBUG
     public static bool? DarkForPictures;

@@ -34,6 +34,7 @@ public sealed class MainWindow : Window
     readonly TextBlock _say = new() { FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
     readonly Ellipse _watchDot = new() { Width = 8, Height = 8, Margin = new Thickness(0, 5, 8, 0), VerticalAlignment = VerticalAlignment.Top };
     readonly TextBlock _watch = new() { FontSize = 12.5, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+    Button _ease = null!;
     readonly TextBlock _ver = new() { FontSize = 12, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap };
     TrayIcon? _ni;
     bool _quitting;
@@ -45,9 +46,9 @@ public sealed class MainWindow : Window
         // A small or strongly scaled screen has less room than the usual minimum (1920x1080 at 200% leaves 960x492):
         // a taller window is centred with its title bar above the edge of the screen, out of reach.
         var wa = SystemParameters.WorkArea;
-        MinWidth = Math.Min(980, wa.Width); MinHeight = Math.Min(620, wa.Height);
-        Width = Math.Max(MinWidth, Math.Min(1240, wa.Width - 40));
-        Height = Math.Max(MinHeight, Math.Min(780, wa.Height - 80));
+        Smallest();
+        Width = Math.Max(MinWidth, Math.Min(1240 * TextSize.Factor, wa.Width - 40));
+        Height = Math.Max(MinHeight, Math.Min(780 * TextSize.Factor, wa.Height - 80));
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Icon = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Resources/ellis.ico"));
         FontFamily = (FontFamily)Application.Current.Resources["FText"];
@@ -65,6 +66,7 @@ public sealed class MainWindow : Window
         IsVisibleChanged += (_, _) => OnScreen(IsVisible && WindowState != WindowState.Minimized);
         StateChanged += (_, _) => OnScreen(IsVisible && WindowState != WindowState.Minimized);
         Theme.Changed += () => { RenderSide(); Theme.TitleBar(this); };
+        TextSize.Changed += () => { TextSize.Set((FrameworkElement)Content); Smallest(); };
         SourceInitialized += (_, _) => Theme.TitleBar(this);
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, e) =>
         {
@@ -73,6 +75,17 @@ public sealed class MainWindow : Window
     }
 
     // ================================================================= layout
+
+    /// <summary>The smallest window that a page fits in: larger with larger text.</summary>
+    void Smallest()
+    {
+        var wa = SystemParameters.WorkArea;
+        MinWidth = Math.Min(980 * TextSize.Factor, wa.Width); MinHeight = Math.Min(620 * TextSize.Factor, wa.Height);
+        if (!IsLoaded || WindowState != WindowState.Normal) return;
+        // a window that had to grow must not hang over the edge of its screen; one on another screen stays where it is
+        if (Left >= wa.Left && Left < wa.Right && Left + Math.Max(Width, MinWidth) > wa.Right) Left = Math.Max(wa.Left, wa.Right - Math.Max(Width, MinWidth));
+        if (Top >= wa.Top && Top < wa.Bottom && Top + Math.Max(Height, MinHeight) > wa.Bottom) Top = Math.Max(wa.Top, wa.Bottom - Math.Max(Height, MinHeight));
+    }
 
     UIElement Build()
     {
@@ -92,6 +105,7 @@ public sealed class MainWindow : Window
         Panel.SetZIndex(_overlay, 50);
         _overlay.SetResourceReference(Panel.BackgroundProperty, "Ground");
         root.Children.Add(_overlay);
+        TextSize.Set(root);
         return root;
     }
 
@@ -157,6 +171,12 @@ public sealed class MainWindow : Window
         foot.Children.Add(wl);
         _ver.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
         foot.Children.Add(_ver);
+        _ease = Ui.Link("", () => _ = Ease.Set(!Ease.Simple));
+        _ease.FontSize = 12;
+        _ease.HorizontalAlignment = HorizontalAlignment.Left;
+        _ease.Margin = new Thickness(0, 4, 0, 0);
+        foot.Children.Add(_ease);
+        Ease.Changed += ShowMenu;
         Grid.SetRow(foot, 2);
         g.Children.Add(foot);
         // In a low window (a laptop at 150%) Akari gets smaller, so that the whole menu fits, and goes when too little is left of her.
@@ -555,7 +575,7 @@ public sealed class MainWindow : Window
     {
         var el = (FrameworkElement)(other ?? this).Content;
         var dpi = VisualTreeHelper.GetDpi(this);
-        var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)(el.ActualWidth * dpi.DpiScaleX), (int)(el.ActualHeight * dpi.DpiScaleY), dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)(el.ActualWidth * el.LayoutTransform.Value.M11 * dpi.DpiScaleX), (int)(el.ActualHeight * el.LayoutTransform.Value.M22 * dpi.DpiScaleY), dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
         bmp.Render(el);
         var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
         enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
@@ -604,6 +624,7 @@ public sealed class MainWindow : Window
     {
         if (!ViewKeys.All.Contains(view)) view = "overview";
         S.View = view;
+        ShowMenu();
         if (_nav.TryGetValue(view, out var rb) && rb.IsChecked != true) rb.IsChecked = true;
         if (rb != null) rb.BringIntoView();                    // in a low window the menu scrolls
         var el = ViewFor(view);
@@ -660,8 +681,19 @@ public sealed class MainWindow : Window
         if (Buddy.SayKey is "watch" or "off" or "") Buddy.IdleSay();
     }
 
+    /// <summary>The simple view leaves two pages out of the menu: Harden Windows, and Blocked programs while nothing is blocked. A page
+    /// that is open, because a button led to it, is in the menu too.</summary>
+    void ShowMenu()
+    {
+        _ease.Content = Ease.Simple ? "Show everything" : "Simple view";
+        _ease.ToolTip = Ease.Simple ? "Adds points, fingerprints, keys and two pages of the menu" : "Leaves out what needs some knowledge";
+        _nav["harden"].Visibility = Ease.Simple && S.View != "harden" ? Visibility.Collapsed : Visibility.Visible;
+        _nav["blocked"].Visibility = Ease.Simple && S.View != "blocked" && S.GateHeld + S.GateLocked == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     void RenderNavCounts()
     {
+        ShowMenu();
         void Set(string key, long n, bool hot)
         {
             NavCount(key, n > 0 ? Fmt.Num(n) : "", hot);

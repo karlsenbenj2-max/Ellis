@@ -651,10 +651,18 @@ public sealed partial class SettingsView
             colours.Children.Add(rb);
         }
         AutomationProperties.SetName(colours, "Colour");
+        Row(f, "What Ellis shows", new[]
+        {
+            "The simple view leaves out what needs some knowledge: points, fingerprints, keys and two pages of the menu. It never hides a risk, and Ellis protects in the same way.",
+        }, Sel("ui_view", "What Ellis shows", ("simple", "Simple view"), ("full", "Everything")));
         _accentRow = Row(f, "Colour", new[]
         {
             "For Glass and Modern: the main button, the open page and links. Red, orange, yellow and green beside a result always mean its risk.",
         }, colours);
+        Row(f, "Text size", new[]
+        {
+            "Makes the text, and everything around it, larger. You see it straight away; **Apply changes** keeps it. On a small screen, Ellis grows only as far as its pages still fit.",
+        }, Sel("ui_size", "Text size", TextSize.All.Select(x => (x.key, x.name)).ToArray()));
     }
 
     /// <summary>Scrolls to the looks.</summary>
@@ -855,9 +863,11 @@ public sealed partial class SettingsView
 
     void BuildAbout()
     {
-        _page.Children.Add(Ui.HSec("About", new Thickness(0, 32, 0, 10)));
+        var page = new StackPanel();
+        var host = new Border { Child = page };
+        NewPart("About", host).Rows.Add(("About", host));           // one part, without rows to choose from
         _aboutFacts = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
-        _page.Children.Add(_aboutFacts);
+        page.Children.Add(_aboutFacts);
         TextBlock Indep(string text)
         {
             var t = Ui.T(text, null, 12, "Ink2");
@@ -866,12 +876,12 @@ public sealed partial class SettingsView
             t.Margin = new Thickness(0, 0, 0, 14);
             return t;
         }
-        _page.Children.Add(Indep("Ellis is free software under the GNU General Public License v3.0 or later, and comes with no warranty. It is a second opinion, not a replacement for your antivirus: keep Microsoft Defender switched on. The terms of use below say what can go wrong and what its authors don't take responsibility for. Microsoft, Microsoft Defender and Windows are trademarks of the Microsoft group of companies; Ellis is not affiliated with or endorsed by Microsoft."));
+        page.Children.Add(Indep("Ellis is free software under the GNU General Public License v3.0 or later, and comes with no warranty. It is a second opinion, not a replacement for your antivirus: keep Microsoft Defender switched on. The terms of use below say what can go wrong and what its authors don't take responsibility for. Microsoft, Microsoft Defender and Windows are trademarks of the Microsoft group of companies; Ellis is not affiliated with or endorsed by Microsoft."));
         var docs = Ui.Row(Small("Terms of use", () => OpenDoc("terms")), Small("Privacy", () => OpenDoc("privacy")), Small("How ratings work", () => OpenDoc("detections")), Small("Licence texts", () => OpenDoc("licence-texts")));
         docs.Margin = new Thickness(0, 0, 0, 14);
-        _page.Children.Add(docs);
-        _page.Children.Add(Indep("The buddy in the sidebar, on the scan screen and in the opening animation is Akari, a character made for Ellis by its author with ChatGPT image generation. The tick logo is original too."));
-        _page.Children.Add(Indep("Ellis is named after James Ellis, the British engineer who worked out public-key encryption in secret in 1970, years before it was reinvented in public. The app has no connection to him or his family."));
+        page.Children.Add(docs);
+        page.Children.Add(Indep("The buddy in the sidebar, on the scan screen and in the opening animation is Akari, a character made for Ellis by its author with ChatGPT image generation. The tick logo is original too."));
+        page.Children.Add(Indep("Ellis is named after James Ellis, the British engineer who worked out public-key encryption in secret in 1970, years before it was reinvented in public. The app has no connection to him or his family."));
         _licences = new TextBox
         {
             IsReadOnly = true, Height = double.NaN, MaxHeight = 320, FontFamily = Ui.Mono, FontSize = 12, Padding = new Thickness(8), Text = "",
@@ -879,7 +889,7 @@ public sealed partial class SettingsView
         };
         AutomationProperties.SetName(_licences, "Licences");
         var lic = new Expander { Header = Ui.T("Licences", null, 13, "Rust"), Content = _licences, HorizontalAlignment = HorizontalAlignment.Stretch };
-        _page.Children.Add(lic);
+        page.Children.Add(lic);
     }
 
     async void OpenDoc(string which)

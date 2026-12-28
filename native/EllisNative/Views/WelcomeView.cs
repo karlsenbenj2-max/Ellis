@@ -33,7 +33,7 @@ public sealed class WelcomeView : UserControl
     readonly ScrollViewer _scroll;
 
     // step 1
-    readonly CheckBox _rt, _sww, _trip;
+    readonly CheckBox _rt, _sww, _trip, _full;
     // step 2
     readonly List<(string value, CheckBox cb)> _folders = new();
     // step 3
@@ -78,6 +78,7 @@ public sealed class WelcomeView : UserControl
         // ---- 1: welcome and the three basics
         _rt = Choice("Turn on real-time protection", "Recommended. You can switch it off any time.", true);
         _sww = Choice("Start with Windows", "Keeps the watch running after a restart. Starts in the notification area.", true);
+        _full = Choice("Show everything", "For people who know computers well: points, fingerprints, keys and two more pages. You can switch at any time, below the menu.", false);
         _trip = Choice("Ransomware tripwire", "Places hidden bait files in Documents, Desktop and Pictures, and alerts you if anything changes them.", false);
         AddPage("Welcome to Ellis",
             "A file scanner, system check and real-time protection for this PC. This short setup picks the recommended settings with you. Nothing is saved until you press Finish on the last page, or Skip setup, which saves only what is ticked under The basics on this page.",
@@ -85,7 +86,7 @@ public sealed class WelcomeView : UserControl
                     ("It looks where trouble lands", "Quick scan checks Downloads, Desktop and start-up folders. Every result comes with its reasons, so you can judge for yourself."),
                     ("It watches quietly", "Real-time protection checks new downloads, programs and scripts as they start, new start-up entries and commands pasted into Win+R. It runs at low priority. Each new program that starts from outside Windows and Program Files is paused for up to 3 seconds while Ellis checks it, and a risky one stays paused until you decide."),
                     ("Your files stay on this PC", "Files a threat list, Microsoft Defender, an online look-up or a documented malware family identifies as malware go to quarantine, where you can restore them. Other files stay where they are until you decide. Online look-ups are off until you turn them on. They send file fingerprints, and your own key where a service needs one, never your files.")),
-                Side(Fieldset("The basics", false, _rt, _sww, _trip))));
+                Side(Fieldset("The basics", false, _rt, _sww, _trip, _full))));
 
         // ---- 2: folders
         var fdefs = new (string v, string t, string sub)[]
@@ -699,6 +700,7 @@ public sealed class WelcomeView : UserControl
         Yes("Start with Windows", _sww.IsChecked == true);
         Yes("Ransomware tripwire", _trip.IsChecked == true);
         Row("Watched folders", folders.Count > 0 ? ListWords(folders.Select(f => Pending.FolderNames[f]).ToList()) + ", plus start-up folders" : "Start-up folders only");
+        Row("What Ellis shows", _full.IsChecked == true ? "Everything" : "The simple view", _full.IsChecked != true);
         if (_flow == Short) return;                     // only what the pages in use asked about
         if (mb.Length > 0) Row("abuse.ch key", "Added"); else if (J.Bool(ss, "has_mb_key")) Row("abuse.ch key", "Already added"); else Row("abuse.ch key", "Not added", true);
         if (vt.Length > 0) Row("VirusTotal key", "Added"); else if (J.Bool(ss, "has_vt_key")) Row("VirusTotal key", "Already added"); else Row("VirusTotal key", "Not added", true);
@@ -743,6 +745,7 @@ public sealed class WelcomeView : UserControl
             ["realtime"] = _rt.IsChecked == true,
             ["start_with_windows"] = _sww.IsChecked == true,
             ["tripwire"] = _trip.IsChecked == true,
+            ["view"] = _full.IsChecked == true ? "full" : "simple",
             ["time_zone"] = skipped ? "auto" : TzValue(),
         };
         var r = await S.Call("finish_onboarding", choices);
