@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.8.11
 
 - **One button on Home: Check my PC.** It runs the threat scan and the system check one after the other. The first one of a day is your daily check, and you can repeat it as often as you like. The single checks are still there, under "More checks".
 - **Every result starts with what to do**, in one or two plain sentences, with the main button right below. The reasons, the score and the file's details come after it.

@@ -63,6 +63,7 @@ This repository contains no live malware or working exploits. Detection rules an
 - **Tools**: check a link without opening it, start a Microsoft Defender Offline scan, and see recommended add-ons from their official stores.
 - **Updates**: Settings > Updates checks the official GitHub releases, and **Update now** installs a newer version after checking its SHA-256 against the release's `SHA256.txt`. That shows the download is the file in the official release; Ellis is not code-signed, so it cannot show who published the release. Automatic daily checks are off until you turn them on.
 - **Guards its own choices**: before Ellis restores or allows a file rated High or Critical (or one whose rating is not known), or switches a protection off, Windows asks once more in a box outside the app. Ellis also notices when its allow list, settings or list of clean files were changed by something other than Ellis. A changed allow list or list of clean files is not used. Changed settings are still used, and Ellis tells you to check them. This catches hand edits and simple scripts; a program built to attack Ellis under your account can still get past it.
+- **For beginners and experts**: a simple view leaves out points, fingerprints and keys, and never hides a risk; the full view shows everything. The text comes in three sizes.
 - **Light on your PC**: scans run at low priority, slow down a little while you use the PC, and skip files that haven't changed since they were found clean.
 
 ## Screenshots
