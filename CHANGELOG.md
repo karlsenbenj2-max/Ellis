@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.8.9
 
 - **A glass look, and four colours to choose from.** Settings, Appearance: Glass lays see-through cards over a soft light. Glass and Modern (the look of 1.8.8) come in Ember (the usual orange), Ocean, Violet and Sakura. Text stays readable in every one, and red, orange, yellow and green beside a result still always mean its risk. A new Ellis, and Setup, start with Glass. An Ellis that you already have keeps its look until you choose another.
 - On a laptop with Windows set to 150%, the whole menu fits again: "Settings" was half hidden behind the picture of Akari, who now gets a little smaller there.
