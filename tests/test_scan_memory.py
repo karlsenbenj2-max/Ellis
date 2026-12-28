@@ -81,6 +81,57 @@ class ScanMemory(unittest.TestCase):
         self.assertEqual(first[0]['verdict'], 'No threats found')
         self.assertEqual(len(first[0]['sha256']), 64)
 
+    def copies(self, name, text, folders=3):
+        out = []
+        for i in range(folders):
+            os.makedirs(os.path.join(self.dir, f'env{i}'), exist_ok=True)
+            out.append(self.file(os.path.join(f'env{i}', name), text))
+        return out
+
+    def scan_copies(self, files):
+        with mock.patch.object(E, 'analyze_blob', side_effect=E.analyze_blob) as took:
+            out = list(E.scan_files(files, ST, total=len(files)))
+        return took.call_count, out
+
+    def test_exact_copies_are_taken_apart_once(self):
+        files = self.copies('util.py', 'def add(a, b):\n    return a + b\n')
+        n, out = self.scan_copies(files)
+        self.assertEqual(n, 1)
+        for r in out:
+            self.assertEqual((r['kind'], r['verdict'], r['sha256'], r['score']), ('script', 'No threats found', out[0]['sha256'], 0))
+
+    def test_not_one_with_another_name_or_content(self):
+        files = self.copies('util.py', 'x = 1\n', 1) + self.copies('other.py', 'x = 1\n', 1) + [self.file('util.py', 'x = 2\n')]
+        self.assertEqual(self.scan_copies(files)[0], 3)
+
+    def test_not_other_kinds_of_files(self):
+        self.assertEqual(self.scan_copies(self.copies('page.html', '<p>x</p>'))[0], 3)
+
+    def test_a_copy_of_what_was_found_is_found_too(self):
+        def rate(r, name, data, ctx, depth, **k):
+            r['kind'] = 'script'
+            E.add(r, 60, 'made up')
+        files = self.copies('util.py', 'x = 1\n')
+        with mock.patch.object(E, 'analyze_blob', rate):
+            out = list(E.scan_files(files, ST, total=3))
+        self.assertEqual([[x[1] for x in r['reasons']] for r in out], [['made up']] * 3)
+
+    def test_one_that_could_not_be_finished_says_nothing_about_the_next(self):
+        def rate(r, name, data, ctx, depth, **k):
+            r['kind'], r['incomplete'] = 'script', True
+        with mock.patch.object(E, 'analyze_blob', side_effect=rate) as took:
+            list(E.scan_files(self.copies('util.py', 'x = 1\n'), ST, total=3))
+        self.assertEqual(took.call_count, 3)
+
+    def test_the_place_of_each_copy_is_looked_at(self):
+        with mock.patch.object(E, 'location_checks', side_effect=E.location_checks) as place:
+            self.scan_copies(self.copies('util.py', 'x = 1\n'))
+        self.assertEqual(place.call_count, 3)
+
+    def test_the_next_scan_starts_afresh(self):
+        a, b = self.copies('util.py', 'x = 1\n', 2)
+        self.assertEqual(self.scan_copies([a])[0] + self.scan_copies([b])[0], 2)
+
     def test_an_entry_says_nothing_twice(self):
         p = self.file('plain.py', 'print("hello")\n')
         r = self.scan([p])[1][0]

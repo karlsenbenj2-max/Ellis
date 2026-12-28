@@ -9916,6 +9916,21 @@ def scanner_failed(r, e):
     incomplete(r, 'Ellis could not finish checking this file')
 
 
+def _analyze_once(r, m, ctx, path, size, kind):
+    """analyze_blob() for a file on disk. Python programs each bring the same thousands of files along. One with the very content
+    and name of another in which this scan (ctx['same']) found nothing at all is not taken apart again. What depends on the
+    place of a file is looked at after this, for each of them."""
+    same, name = ctx.get('same'), os.path.basename(path)
+    key = (r['sha256'], name) if same is not None and kind == 'script' and ext_of(name) in ('py', 'pyw') and r['sha256'] else None
+    if key and key in same:
+        r['kind'] = kind
+        return
+    before = dict(r, details=dict(r['details']), reasons=list(r['reasons']), members=list(r['members'])) if key else None
+    analyze_blob(r, name, m, ctx, 0, path=path, size=size, kind=kind)
+    if key and r == dict(before, kind=kind) and len(same) < 200000:
+        same.add(key)
+
+
 def analyze_file(path, ctx=None):
     """Static analysis of one file on disk (no signature/Defender/online yet)."""
     ctx = ctx or new_ctx()
@@ -9953,7 +9968,7 @@ def analyze_file(path, ctx=None):
                         r['details']['part of Ellis'] = ('unchanged since its release; the rules that read text were not '
                                                          'used on it, because it contains them')
                     else:
-                        analyze_blob(r, os.path.basename(path), m, ctx, 0, path=path, size=size, kind=kind)
+                        _analyze_once(r, m, ctx, path, size, kind)
                         known = known_file(m, size)
                         if known:
                             r['details']['known file'] = known
@@ -10544,7 +10559,7 @@ def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40
     batch_items = []
     done = 0
     gen = _fc['gen'] = verdict_gen(settings)
-    stats, keys, tool, fails = {}, {}, [], [0]
+    stats, keys, tool, fails, alike = {}, {}, [], [0], set()
 
     def still_to_ask(r):
         """A remembered result says what Ellis itself found. Was Defender asked as well, as this scan would? In a small
@@ -10663,7 +10678,7 @@ def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40
             break
         ctx = new_ctx()
         ctx['cancel'] = cancel
-        ctx['aegis'] = bool(settings.get('aegis', True))
+        ctx['aegis'], ctx['same'] = bool(settings.get('aegis', True)), alike
         st = None
         try:
             r, st = clean_result_cached(p, gen)
