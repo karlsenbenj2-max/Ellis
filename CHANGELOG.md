@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.8.7
 
 - **Commands that switch Microsoft Defender off, or have it skip a whole drive or all programs, are High by themselves.** Leaving out one folder of your own stays at Medium.
 - **Fewer false alarms about web pages:** install guides with a copy button, lists of keyboard shortcuts and articles about the "paste this command" trick are left alone.
