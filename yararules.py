@@ -21,6 +21,7 @@ Public API:
     available()        -> bool
     scan(data, name='')-> list[dict(rule, severity, points, desc, mitre)]
 """
+import importlib.util
 import io
 import os
 import sys
@@ -35,6 +36,18 @@ try:
 except Exception:                       # yara-python not installed / failed to load
     yara = None
     _AVAILABLE = False
+
+
+def _refused():
+    """yara-python is there, but Windows did not load it: it is not signed, so Smart App Control or another program that
+    decides what may run can block it."""
+    if _AVAILABLE:
+        return False
+    try:
+        spec = importlib.util.find_spec('yara')
+        return bool(spec and spec.origin and spec.origin.lower().endswith('.pyd'))
+    except (ImportError, ValueError, AttributeError):
+        return False
 
 # severity (from each rule's meta) -> engine points. Added as HARD points.
 SEVERITY_POINTS = {'critical': 60, 'high': 38, 'medium': 18, 'low': 8}
@@ -93,6 +106,8 @@ def words_in(data, words, wide=True):
 def status():
     """'' when the bundled named rules are loaded and in use, otherwise why not, in plain words. This layer switches
     itself off quietly, so without this a copy of Ellis built without it looks the same as one with it."""
+    if _refused():
+        return 'Windows did not load yara-python, which is there but not signed'
     if not _AVAILABLE:
         return 'yara-python is not part of this copy of Ellis'
     if not os.path.isfile(_bundled_rules()):

@@ -1785,6 +1785,8 @@ def verdict_gen(settings):
     try:
         import yararules
         own_rules = yararules.refresh()         # rules the user changed since are loaded now, for this scan
+        if not yararules.available():           # what was found clean without the named rules is looked at again with them
+            own_rules = f'{own_rules} without named rules'
     except Exception:
         own_rules = ''
     y, w, _ = datetime.date.today().isocalendar()

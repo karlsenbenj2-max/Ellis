@@ -18,7 +18,7 @@ class YaraStatus(unittest.TestCase):
         self.assertEqual(selftest.rules_check(True), (True, 'PASS  named rules (YARA) are loaded'))
 
     def test_status_says_why_the_layer_is_off(self):
-        with mock.patch.object(Y, '_AVAILABLE', False):
+        with mock.patch.object(Y, '_AVAILABLE', False), mock.patch.object(Y, '_refused', return_value=False):
             self.assertIn('yara-python is not part of this copy', Y.status())
         with mock.patch.object(Y, '_AVAILABLE', True), mock.patch.object(Y, '_bundled_rules', return_value='nowhere.yar'):
             self.assertIn('is missing', Y.status())

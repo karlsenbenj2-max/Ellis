@@ -67,7 +67,7 @@ public partial class App : Application
         catch (Exception ex)
         {
             LogUi("engine start", ex);
-            MessageBox.Show("Ellis could not start its engine:\n\n" + ex.Message, "Ellis", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(EngineClient.WhyNoStart(ex), "Ellis", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
             return;
         }

@@ -112,6 +112,12 @@ static class Program
             InstallFolder(scratch);
             Unpack(Path.Combine(scratch, "unpack"));
             Relaunch(Path.Combine(scratch, "inst"));
+            foreach (var code in new[] { 1260, 4551, 4559, 4581 })
+            {
+                var said = EngineClient.WhyNoStart(new System.ComponentModel.Win32Exception(code));
+                Check("an engine that Windows blocks is explained " + code, said.Contains("Windows blocked") && said.Contains("not protecting") && said.Contains("Do not turn that protection off"), said);
+            }
+            Check("another reason is told as it is", EngineClient.WhyNoStart(new IOException("disk full")).EndsWith("disk full"));
             EngineCrash(engine, client);
         }
         catch (Exception e) { Check("the tests ran to the end", false, e); }

@@ -2433,7 +2433,8 @@ def posture():
     out.append(finding('Security settings', 'ok' if sac == 1 else 'info',
                        {1: 'Smart App Control is ON (blocks untrusted apps)', 2: 'Smart App Control is in evaluation mode',
                         0: 'Smart App Control is off'}.get(sac, 'Smart App Control state unknown'),
-                       'Smart App Control blocks unknown/unsigned programs. It can only be re-enabled by resetting Windows.', ''))
+                       'Smart App Control blocks programs that are neither signed nor known to Microsoft. Before the 2026 updates '
+                       'of Windows 11 it could not be turned on again without resetting Windows, so think twice before you turn it off.', ''))
     ss = reg_get(HKLM, r'Software\Microsoft\Windows\CurrentVersion\Explorer', 'SmartScreenEnabled', None)
     pol = reg_get(HKLM, r'Software\Policies\Microsoft\Windows\System', 'EnableSmartScreen', None)
     item(None if ss is None and pol is None else (pol != 0 and ss != 'Off'), 6, 'SmartScreen checks downloaded apps',

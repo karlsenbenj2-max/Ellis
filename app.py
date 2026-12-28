@@ -3741,6 +3741,28 @@ def tell_outside_changes(core):
             log_crash('notification')
 
 
+def tell_missing_rules(core):
+    """An installed Ellis without its named rules (YARA) finds less, and used to say nothing about it. Said in the window at
+    every start; in the history and as a Windows notification once for each reason."""
+    import yararules
+    why = yararules.status() if E.built() and not yararules.available() else ''
+    before = core.state.get('rules_off') or ''
+    if why:
+        text = (f'Part of Ellis\'s detection is off: {why}. ' + (
+            'Smart App Control or another security program has probably blocked it. Do not turn that off for Ellis. Everything '
+            'else in Ellis works; a newer version of Ellis may be let through.' if yararules._refused() else
+            'Everything else in Ellis works. Installing Ellis again puts it back.'))
+        P.log_event('warning', f'named rules (YARA) are not in use: {why}')
+        core.notice('warning', text)
+        if why != before:
+            P.history_add('warning', 'Part of Ellis\'s detection is off', text, '', 'ellis')
+            if not core.window_visible():
+                P.toast('Ellis: part of its detection is off', text)
+    if why != before:
+        core.state['rules_off'] = why
+        core._save_state()
+
+
 def start_checks(core):
     """What both windows do once at the start, before real-time protection: let go of programs a crashed Ellis left
     paused (also when real-time protection stays off now), and tell what was changed or left behind."""
@@ -3759,6 +3781,10 @@ def start_checks(core):
         log_crash('threat lists')
     seal.take_over_late(E.APP_DIR)
     tell_outside_changes(core)
+    try:
+        tell_missing_rules(core)
+    except Exception:
+        log_crash('named rules')
     cleaned, stuck = P.blank_old_plain_keys()
     for old in cleaned:
         P.log_event('action', f'removed a plain-text API key from the settings file in {old}')

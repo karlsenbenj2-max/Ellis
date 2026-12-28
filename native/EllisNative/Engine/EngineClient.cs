@@ -73,6 +73,14 @@ public sealed class EngineClient : IDisposable
         new Thread(() => DrainErr(p)) { IsBackground = true, Name = "engine-err" }.Start();
     }
 
+    /// <summary>What to tell when the engine did not start. Windows' own words for a program it blocks ("An Application
+    /// Control policy has blocked this file") say neither what does that nor that nothing is being watched now.</summary>
+    public static string WhyNoStart(Exception e) => e is System.ComponentModel.Win32Exception { NativeErrorCode: 1260 or 4551 or (>= 4556 and <= 4559) or (>= 4580 and <= 4583) }
+        ? "Windows blocked a part of Ellis, so Ellis is not protecting this PC.\n\nSmart App Control, or a rule set by whoever manages this PC, "
+          + "only lets programs run that it knows. If this PC is offline, connect it and open Ellis again: Windows asks Microsoft about each program. "
+          + "Otherwise look for a newer version of Ellis. Do not turn that protection off for Ellis, and keep Microsoft Defender on."
+        : "Ellis could not start its engine, so it is not protecting this PC:\n\n" + e.Message;
+
     public static string Unpack() => UnpackTo(EngineInfo.Load(), EngineInfo.Zip, System.IO.Path.Combine(DataDir.Path, "native"));
 
     /// <summary>One process at a time: two Ellis starts right after an install each deleted the other's half-made folder.

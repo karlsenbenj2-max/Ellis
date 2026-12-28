@@ -8,6 +8,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - On a laptop with Windows set to 150%, the whole menu fits again: "Settings" was half hidden behind the picture of Akari, who now gets a little smaller there.
 - Ellis needs a little less processor time while it only watches (about 2% of one processor core). On Windows 11 24H2 and newer, listing the running programs costs less than a tenth of what it did. It looks as often as before.
 - **A crash of the PC no longer empties what Ellis has just saved.** When Windows crashed or lost power within seconds of a save, some files could be left holding only zeros: files that Rewind had put back, the protection history, the list of programs seen before, results of earlier scans, a downloaded detection model, and Ellis's own files right after an update. Ellis now waits until they are on the disk. The first entry in the history after a crash is not lost any more either.
+- **Ellis says so when Windows blocks a part of it.** Smart App Control, or a rule on a managed PC, can block programs that are not signed. If that hit the named rules (YARA), Ellis found less and said nothing; if it hit the engine, the message did not explain it. Both are told in plain words now, and files checked without the named rules are checked again later.
 
 ## 1.8.8
 
