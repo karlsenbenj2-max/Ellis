@@ -8,6 +8,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - "Threat lists are out of date" on Home and the tip under Check a link open the right setting.
 - The simple view leaves the points, fingerprint and ID out of the details of a quarantined file too, as it does on the Scan page.
 - When Ellis was closed or the PC went off in the middle of a scan, a temporary copy of an archive (up to 1 GB) could stay in Ellis's data folder for good. Ellis now deletes such copies when it starts.
+- Ellis skips files that have not changed since the last scan. With more than 30,000 files to check (a large Downloads folder with program code, for example) that never worked, and each "Check my PC" read them all again. There is now room for 100,000 files in about the same memory, and with even more, as many as fit are skipped.
 - Narrator says what the filter box on the Scan page is for. Every control on every page is now checked for this.
 
 ## 1.8.11

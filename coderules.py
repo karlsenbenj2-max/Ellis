@@ -848,7 +848,7 @@ def csharp_signs(text):
     commands = '\n'.join(x for x in dict.fromkeys(commands) if len(x) > 8)[:WINDOW]
     if commands:
         own = E.new_result('')
-        E.analyze_script_text(own, commands)
+        E.analyze_script_text(own, commands, single=True)
         for pts, why in _end(_signing(commands)) + [x[:2] for x in own['reasons'] if x[1] in SINGLE]:
             out[why] = max(pts, out.get(why, 0))
     return [(pts, why) for why, pts in out.items()]

@@ -116,7 +116,7 @@ class ScanCacheInMemory(unittest.TestCase):
             E.cache_save()
             with open(E.CACHE_FILE, encoding='utf-8') as f:
                 d = json.load(f)
-            self.assertEqual((d['v'], list(d['f']), sorted(d['f'][self.f.lower()])), (1, [self.f.lower()], ['h', 'k', 's']))
+            self.assertEqual((d['v'], list(d['f']), sorted(d['f'][self.f.lower()])), (2, [self.f.lower()], ['h', 'k', 's']))
             E._fc['data'] = None                # as after a restart
         self.assertTrue(all(isinstance(e, str) for e in E._fcache().values()))
 

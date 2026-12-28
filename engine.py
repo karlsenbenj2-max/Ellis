@@ -1178,6 +1178,9 @@ def contains_any(blob, needles, found=None):
     return hits
 
 
+NOTHING_FOUND = 'No threats found'
+
+
 def new_result(path, size=0):
     return {'path': path, 'name': os.path.basename(path.replace('!', '\\')), 'size': size, 'kind': '?',
             'reasons': [], 'details': {}, 'members': [], 'sha256': '', 'sha1': '', 'md5': '',
@@ -1343,7 +1346,7 @@ def finalize(r):
     elif s:
         v = 'Low risk'                  # something was noted, though too little to call the file suspicious
     else:
-        v = 'No threats found'
+        v = NOTHING_FOUND
     r['verdict'] = v
     return r
 
@@ -1582,9 +1585,9 @@ def hash_all(r, m, f=None, cancel=None):
 # Keyed by path + size + modified time, so any change to a file throws its entry away. Only facts about the bytes are
 # kept (hashes, Authenticode result); every risk rule still runs on every scan, so new rules and threat lists apply.
 CACHE_FILE = os.path.join(APP_DIR, 'scan-cache.json')
-CACHE_MAX = 30000                           # about 12 MB at most
+CACHE_MAX = 100000                          # about 40 MB at most; a PC with 10,000 files to check has 4 MB
 SIG_CACHE_DAYS = 7                          # signatures are re-checked weekly, so a newly revoked certificate shows up
-_fc = {'data': None, 'dirty': 0}
+_fc = {'data': None, 'dirty': 0, 'gen': None}
 _fc_lock = threading.Lock()
 
 
@@ -1603,7 +1606,7 @@ def _fcache():
             _fc['dirty'] = 1
         elif state == seal.UNSEALED:
             seal.seal_now(CACHE_FILE)
-        f = d['f'] if isinstance(d, dict) and d.get('v') == 1 and isinstance(d.get('f'), dict) else {}
+        f = d['f'] if isinstance(d, dict) and d.get('v') in (1, 2) and isinstance(d.get('f'), dict) else {}
         for k in f:                         # each entry as text, the way it is saved: as Python objects they take several times as much
             f[k] = json.dumps(f[k], separators=(',', ':'))
         _fc['data'] = f
@@ -1751,7 +1754,8 @@ def _cache_key(st, path):
     return _stat_key(st) + [file_usn(path)]
 
 
-def cache_get(path, st, part):
+def cache_get(path, st, part, other=None):
+    """What is remembered as `part` of an unchanged file, or None. With `other` a pair: that part as well (or None)."""
     with _fc_lock:
         e = _entry(_fcache().get(path.lower()))
         k = e.get('k') if e else None
@@ -1763,7 +1767,9 @@ def cache_get(path, st, part):
     usn = file_usn(path)
     # On drives without a change number (FAT, exFAT, some shares) nothing shows that a file was rewritten with its size
     # kept and its times put back, so nothing is reused there: the file is checked again.
-    return v if usn and k[4] == usn else None
+    if not usn or k[4] != usn:
+        return None
+    return (v, e.get(other)) if other else v
 
 
 def cache_put(path, st, part, value, key=None):
@@ -1781,6 +1787,24 @@ def cache_put(path, st, part, value, key=None):
         _fc['dirty'] += 1
 
 
+def _trim(f):
+    """Keeps CACHE_MAX entries. First go those that no longer count (an earlier week, earlier rules, a file that is gone), the
+    oldest first. Then the newest go, not the oldest: a scan goes through the files in the same order each time, so of more
+    files than there is room for it would always drop just those that it is about to look up, and never reuse one."""
+    over = len(f) - CACHE_MAX
+    if over <= 0:
+        return
+    if _fc['gen']:
+        now = f'"g":"{_fc["gen"]}"'
+        for key in list(itertools.islice((k for k, e in f.items() if now not in (e if isinstance(e, str) else json.dumps(e, separators=(',', ':')))), over)):
+            del f[key]
+        for key in list(f)[CACHE_MAX:]:
+            del f[key]
+    else:
+        for key in list(f)[:over]:
+            del f[key]
+
+
 _save_lock = threading.Lock()
 
 
@@ -1794,9 +1818,8 @@ def _cache_save():
         if not _fc['dirty'] or _fc['data'] is None:
             return
         f = _fc['data']
-        for key in list(f)[:max(0, len(f) - CACHE_MAX)]:
-            del f[key]
-        snap = '{"v":1,"f":{' + ','.join(
+        _trim(f)
+        snap = '{"v":2,"f":{' + ','.join(
             f"{json.dumps(k)}:{e if isinstance(e, str) else json.dumps(e, separators=(',', ':'))}" for k, e in f.items()) + '}}'
         _fc['dirty'] = 0
     tmp = CACHE_FILE + '.tmp'
@@ -1848,10 +1871,13 @@ def clean_result_cached(path, gen):
         st = os.stat(path)
     except OSError:
         return None, None
-    v = cache_get(path, st, 'v')
+    v, hashes = cache_get(path, st, 'v', 'h') or (None, None)
     if not isinstance(v, dict) or v.get('g') != gen or 'w' in v and app_code_keys(path) != v['w']:
         return None, st
     r = file_result(path, st.st_size)
+    r['verdict'] = NOTHING_FOUND
+    if hashes and len(hashes) == 3:
+        r['sha256'], r['sha1'], r['md5'] = hashes
     for k in ('kind', 'score', 'level', 'verdict', 'sha256', 'sha1', 'md5', 'signed_valid', 'signer', 'sig_status',
               'downloaded', 'company', 'original_name'):
         if k in v:
@@ -1868,9 +1894,20 @@ def remember_clean(r, st, gen, key=None):
             or r['bomb'] or r['kind'] in ('cloud', '?') or r.get('app_keys', 0) is None or r.get('alone'):
         return
     v = {k: r[k] for k in ('kind', 'score', 'level', 'verdict', 'sha256', 'sha1', 'md5', 'signed_valid', 'signer',
-                           'sig_status', 'downloaded', 'company', 'original_name') if r.get(k) not in (None, '', False, 0) or k in ('score', 'level')}
+                           'sig_status', 'downloaded', 'company', 'original_name') if r.get(k) not in (None, '', False, 0)}
+    # What most files have is left out: clean_result_cached puts it back. (There can be 100,000 of these.)
+    if v.get('level') == 'low':
+        del v['level']
+    if v.get('verdict') == NOTHING_FOUND:
+        del v['verdict']
+    if cache_get(r['path'], st, 'h') == [r['sha256'], r['sha1'], r['md5']]:
+        for k in ('sha256', 'sha1', 'md5'):
+            v.pop(k, None)
     v['reasons'] = [list(x) for x in sorted(r['reasons'], key=lambda x: -abs(x[0]))[:4]]
     v['details'] = {k: d for k, d in list(r['details'].items())[:4] if isinstance(d, str) and len(d) < 200}
+    for k in ('reasons', 'details'):
+        if not v[k]:
+            del v[k]
     v['g'], v['t'] = gen, datetime.date.today().isoformat()
     if 'app_keys' in r:
         v['w'] = r['app_keys']                  # an Electron app's own code: it can change while the program does not
@@ -3222,9 +3259,54 @@ class Near:
         return bool(cur)
 
 
+_GATES, _WORD_SETS = {}, {}
+
+
+def _gate(rx):
+    """For rule_hit(): [[number of a set of plain pieces, the pieces], ...] for each way in which a rule can be met. Each match has
+    one piece of every set in it (needed_literals), so a way with a set of which nothing is in the text is out."""
+    out = []
+    for x in rx if isinstance(rx, tuple) else (rx,):
+        if isinstance(x, tuple):
+            out += _gate(x)
+            continue
+        sets = []
+        # (every pattern of a chain has to be in the text, and of coderules.Every and its kinds, which have only `parts`)
+        for part in getattr(x, 'plain', x.parts) if isinstance(x, Near) else (re.compile(x),):
+            lits = None if part.pattern in Near.slow else needed_literals(part.pattern)
+            if lits:
+                sets.append((_WORD_SETS.setdefault(tuple(lits), len(_WORD_SETS)), tuple(lits)))
+        out.append(sets)
+    return out
+
+
+def _may_hit(rx, t, seen):
+    """Speed only: False when rule_hit() is sure to say no, seen from the plain pieces alone."""
+    ways = _GATES.get(id(rx))
+    if ways is None or ways[0] is not rx:                   # (the rule itself is kept, so its id stays its own)
+        ways = _GATES[id(rx)] = rx, _gate(rx)
+    for sets in ways[1]:
+        for n, lits in sets:
+            hit = seen.get(n)
+            if hit is None:
+                hit = False
+                for x in lits:
+                    if x in t:
+                        hit = True
+                        break
+                seen[n] = hit
+            if not hit:
+                break
+        else:
+            return True
+    return False
+
+
 def rule_hit(rx, t, seen=None):
     """Whether one SCRIPT_RULES pattern (a regex, a Near chain, or a tuple of either) is found in the text. `seen` is
     an optional dict kept for one text, so a pattern shared by several chains is looked for once (Near.search)."""
+    if seen is not None and len(t) < SPOTS_FROM and not _may_hit(rx, t, seen):
+        return False
     if isinstance(rx, tuple):
         return any(rule_hit(x, t, seen) for x in rx)
     return rx.search(t, seen) if isinstance(rx, Near) else present(re.compile(rx), t, seen)
@@ -3812,8 +3894,12 @@ def without_own_pc(t):
     return t
 
 
-def analyze_script_text(r, t, prefix='', ctx=None, rules=None):
-    """rules: only these of the SCRIPT_RULES (rate_parts has seen that the others are not in the text)."""
+def analyze_script_text(r, t, prefix='', ctx=None, rules=None, single=False):
+    """rules: only these of the SCRIPT_RULES (rate_parts has seen that the others are not in the text). single: only what is
+    enough on its own (coderules.SINGLE), for a caller that would not look at anything else."""
+    if single:
+        import coderules as C
+        rules = [x for x in SCRIPT_RULES if x[1] in C.SINGLE]
     hits, t = set(), without_own_pc(without_name_lists(t))
     if len(t) < 256 * KB:                       # takes no time worth saving
         ctx = None
@@ -3835,6 +3921,8 @@ def analyze_script_text(r, t, prefix='', ctx=None, rules=None):
             if text not in hits and rule_hit(rx, text_in, memo):
                 hits.add(text)
                 add(r, pts, prefix + text)
+    if single:
+        return
     if not js and SCRIPT_RULES[0][1] not in hits and any(rule_hit(SCRIPT_FETCHED, x, m) for x, m in zip(texts, seen)):
         hits.add(SCRIPT_RULES[0][1])
         add(r, SCRIPT_RULES[0][0], prefix + SCRIPT_RULES[0][1])
@@ -4130,7 +4218,7 @@ def rate_code(r, text, ext='', ctx=None):
     own, low = new_result(''), text.lower()
     strong_signs(own, low, ctx)
     general = new_result('')
-    analyze_script_text(general, low, ctx=ctx)
+    analyze_script_text(general, low, ctx=ctx, single=True)
     own['reasons'] += [x for x in general['reasons'] if x[1] in C.SINGLE]
     if ext in ('py', 'pyw', 'js', 'mjs', 'cjs'):
         own['reasons'] += [(pts, why, False) for pts, why in C.table_signs(low, C.JS_RULES if ext.endswith('js') else C.PY_RULES)]
@@ -10455,7 +10543,7 @@ def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40
     """Yields finished results. `files` is any iterable of paths."""
     batch_items = []
     done = 0
-    gen = verdict_gen(settings)
+    gen = _fc['gen'] = verdict_gen(settings)
     stats, keys, tool, fails = {}, {}, [], [0]
 
     def still_to_ask(r):
