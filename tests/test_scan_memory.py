@@ -3,11 +3,14 @@
 """Ellis remembers which files were clean, so that a file that has not changed is not read again (engine: "reusing clean results
 of unchanged files"). There is room for so many. With more files than that, dropping the oldest always dropped just the ones the
 next scan was about to ask for: a folder of 50,000 files was read whole every day."""
+import io
 import json
 import os
 import shutil
 import tempfile
+import threading
 import unittest
+import zipfile
 from unittest import mock
 
 import engine as E
@@ -81,6 +84,63 @@ class ScanMemory(unittest.TestCase):
             E._fc['data'] = None                            # as after a restart: read from the file
         self.assertEqual(first[0]['verdict'], 'No threats found')
         self.assertEqual(len(first[0]['sha256']), 64)
+
+    def unreadable(self):
+        """A zip whose file is packed in a way that does not exist."""
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, 'w') as z:
+            z.writestr('notes.txt', 'hello, hello, hello')
+        d = bytearray(b.getvalue())
+        d[8:10] = b'\x61\0'
+        at = d.index(b'PK\1\2') + 10
+        d[at:at + 2] = b'\x61\0'
+        p = os.path.join(self.dir, 'odd.zip')
+        with open(p, 'wb') as f:
+            f.write(d)
+        return p
+
+    def test_what_can_never_be_checked_completely(self):
+        """It took minutes in every daily check. The second time it comes to the same, that is reused, and still says so."""
+        p = [self.unreadable()]
+        n, first = self.scan(p)
+        self.assertEqual((n, first[0]['incomplete'], first[0]['level']), (1, True, 'low'))
+        self.assertEqual(self.scan(p)[0], 1)                    # once is not enough: the PC may have been busy
+        E._fc['data'] and E.cache_save()
+        E._fc['data'] = None                                    # (after a restart)
+        n, (again,) = self.scan(p)
+        self.assertEqual(n, 0)
+        self.assertTrue(again['incomplete'])
+        self.assertIn('Last check', again['details'])
+        self.assertNotIn('Last full check', again['details'])
+        for k in ('verdict', 'score', 'level', 'sha256', 'reasons'):
+            self.assertEqual(again[k], first[0][k], k)
+        self.assertNotEqual(again['verdict'], 'No threats found')
+        with mock.patch.object(E, 'RULES_REV', 'later'):        # new rules, a new week: checked again
+            self.assertEqual(self.scan(p)[0], 1)
+
+    def test_only_when_it_comes_to_the_same_twice(self):
+        p, real, k = [self.unreadable()], E.analyze_zip, [0]
+
+        def other_each_time(r, *a, **kw):
+            k[0] += 1
+            real(r, *a, **kw)
+            E.incomplete(r, f'{k[0]} files were not opened (time/size limit)')
+        with mock.patch.object(E, 'analyze_zip', other_each_time):
+            for _ in range(4):
+                self.assertEqual(self.scan(p)[0], 1)
+
+    def test_not_after_stop(self):
+        p, stop = self.unreadable(), threading.Event()
+        real = E.analyze_file
+
+        def stopped_in_the_middle(*a):
+            stop.set()
+            return real(*a)
+        for _ in range(3):
+            stop.clear()
+            with mock.patch.object(E, 'analyze_file', side_effect=stopped_in_the_middle) as read:
+                list(E.scan_files([p], ST, total=1, cancel=stop))
+            self.assertEqual(read.call_count, 1)
 
     def copies(self, name, text, folders=3):
         out = []

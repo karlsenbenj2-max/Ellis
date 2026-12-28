@@ -1912,7 +1912,7 @@ def clean_result_cached(path, gen):
     except OSError:
         return None, None
     v, hashes = cache_get(path, st, 'v', 'h') or (None, None)
-    if not isinstance(v, dict) or v.get('g') != gen or 'w' in v and app_code_keys(path) != v['w']:
+    if not isinstance(v, dict) or v.get('g') != gen or 'i' in v and not _seen_twice(v['i']) or 'w' in v and app_code_keys(path) != v['w']:
         return None, st
     r = file_result(path, st.st_size)
     r['verdict'] = NOTHING_FOUND
@@ -1924,13 +1924,29 @@ def clean_result_cached(path, gen):
             r[k] = v[k]
     r['reasons'] = [tuple(x) for x in v.get('reasons') or [] if isinstance(x, list) and len(x) == 3]
     r['details'] = dict(v.get('details') or {})
-    r['details']['Last full check'] = f'{v.get("t", "earlier")} (unchanged since, so that result was reused)'
+    r['incomplete'] = 'i' in v
+    r['details']['Last check' if 'i' in v else 'Last full check'] = f'{v.get("t", "earlier")} (unchanged since, so that result was reused)'
     r['_cached'] = True
     return r, st
 
 
-def remember_clean(r, st, gen, key=None):
-    if st is None or r.get('allowed') or r['error'] or r.get('incomplete') or r.get('not_asked') or r['level'] != 'low' or r['score'] >= 20 or r['known_malware'] \
+def _seen_twice(i):
+    return isinstance(i, list) and len(i) == 2 and i[1] == 2
+
+
+def _incomplete_again(r, st, gen):
+    """[what the check of this file came to, 1 or 2: how often in a row], for a file that could not be checked completely. Some
+    never can be (a few gigabytes, or packed in a way Ellis cannot undo), and took minutes in every daily check. The second time
+    it comes to exactly the same, that result is reused until the end of the week, and it still says "not fully checked". Once is
+    not enough: the PC may have been busy."""
+    now = hashlib.sha1(repr((r['score'], sorted((p, t) for p, t, _ in r['reasons']))).encode('utf-8', 'replace')).hexdigest()[:12]
+    v = cache_get(r['path'], st, 'v')
+    was = v.get('i') if isinstance(v, dict) and v.get('g') == gen else None
+    return [now, 2 if isinstance(was, list) and was[:1] == [now] else 1]
+
+
+def remember_clean(r, st, gen, key=None, stopped=False):
+    if st is None or r.get('allowed') or r['error'] or r.get('incomplete') and (stopped or r.get('crashed') or 'scan stopped' in r['details']) or r.get('not_asked') or r['level'] != 'low' or r['score'] >= 20 or r['known_malware'] \
             or r['bomb'] or r['kind'] in ('cloud', '?') or r.get('app_keys', 0) is None or r.get('alone'):
         return
     v = {k: r[k] for k in ('kind', 'score', 'level', 'verdict', 'sha256', 'sha1', 'md5', 'signed_valid', 'signer',
@@ -1949,6 +1965,8 @@ def remember_clean(r, st, gen, key=None):
         if not v[k]:
             del v[k]
     v['g'], v['t'] = gen, datetime.date.today().isoformat()
+    if r.get('incomplete'):
+        v['i'] = _incomplete_again(r, st, gen)
     if 'app_keys' in r:
         v['w'] = r['app_keys']                  # an Electron app's own code: it can change while the program does not
     cache_put(r['path'], st, 'v', v, key)
@@ -10964,7 +10982,7 @@ def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40
                 online_checks(r, settings)
             finalize(r)
             apply_allow(r)
-            remember_clean(r, stats.pop(r['path'], None), gen, k0)
+            remember_clean(r, stats.pop(r['path'], None), gen, k0, stopped=bool(cancel and cancel.is_set()))
         return items
 
     def not_finished(r, st, ctx):

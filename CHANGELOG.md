@@ -9,6 +9,8 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - The simple view leaves the points, fingerprint and ID out of the details of a quarantined file too, as it does on the Scan page.
 - When Ellis was closed or the PC went off in the middle of a scan, a temporary copy of an archive (up to 1 GB) could stay in Ellis's data folder for good. Ellis now deletes such copies when it starts.
 - Ellis skips files that have not changed since the last scan. With more than 30,000 files to check (a large Downloads folder with program code, for example) that never worked, and each "Check my PC" read them all again. There is now room for 100,000 files in about the same memory, and with even more, as many as fit are skipped.
+- Files that can never be checked completely (a few gigabytes, or packed in a way Ellis cannot undo) took minutes in every daily
+  check. When two checks come to the same, Ellis keeps that result for the rest of the week, and still says "not fully checked".
 - Folders with several Python programs are scanned in about 40% less time: exact copies of a file that had nothing in it are taken apart once per scan.
 - **New: Ellis looks inside AI models and Blender scenes.** A model (`.pkl`, `.pt`, `.ckpt`, `.joblib`, `.keras`, `.h5`, `.gguf`) or a scene (`.blend`) from the internet can run a command as soon as a program loads it. Ellis finds such commands without loading the file.
 - Ellis reads the commands in instructions for AI assistants (`SKILL.md`, `AGENTS.md`, `.cursorrules`), and in scripts of Godot, Adobe programs, 3ds Max, Maya and AutoCAD, C# source, `.yml`, `.toml`, `.mof`, `.rdp` and Dockerfiles.
