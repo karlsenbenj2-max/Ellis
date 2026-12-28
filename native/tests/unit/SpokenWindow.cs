@@ -163,6 +163,13 @@ static class SpokenWindow
         Pump(300);
         lock (Heard) Heard.Clear();
         Gate("block", false);
+        Pump(600);
+        Check("a line on a tab that is not open is not read out", !Heard.Any(h => h.Contains("Gatekeeper is not running")), All());
+        ((Dictionary<string, RadioButton>)Field(settings, "_tabs"))["protection"].IsChecked = true;
+        Gate("off", true);
+        Pump(300);
+        lock (Heard) Heard.Clear();
+        Gate("block", false);
         Check("the Gatekeeper line is read out", Hears("Gatekeeper is not running"), All());
         lock (Heard) Heard.Clear();
         Gate("block", false);
