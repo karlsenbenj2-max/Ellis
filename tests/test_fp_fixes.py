@@ -107,12 +107,15 @@ class BrowserEngine(unittest.TestCase):
         with mock.patch.multiple(E, ELECTRON_MIN=0, CHROMIUM_MIN=0):
             return scan(name, data)
 
-    def test_what_the_engine_does_counts_half(self):
-        for names, kind in ((ELECTRON, 'Electron'), (CHROMIUM, 'Chromium')):
+    def test_what_the_engine_does_counts_less(self):
+        """A fifth of what is left in an Electron program, which is known by thousands of its functions. (Half until 2026-12-29,
+        and keystrokes, screenshots and privileges in full: every unsigned Electron app was High with 58 points, and NZXT
+        CAM, SteelSeries GG, Medal and CrosshairX, all signed, were Suspicious.)"""
+        for names, kind, want in ((ELECTRON, 'Electron', [[2], [1], [0]]), (CHROMIUM, 'Chromium', [[10], [6], [3]])):
             r = self.rate(engine_program(names))
             self.assertEqual(r['details'].get('built on'), kind)
             self.assertEqual([points(r, s) for s in ('can write code into other', 'can decrypt passwords', 'checks whether it is being')],
-                             [[10], [6], [3]], r['reasons'])          # 38 before: with "not signed" and one more, High
+                             want, r['reasons'])
 
     def test_a_program_that_only_looks_a_little_like_one_gets_all_points(self):
         for what, data, small in (('no such section', engine_program(ELECTRON, b'.edata'), True),
@@ -132,6 +135,16 @@ class BrowserEngine(unittest.TestCase):
         self.assertEqual(points(r, 'contains commands that delete backups'), [30])
         self.assertIn(r['level'], ('high', 'critical'))
         self.assertEqual(self.rate(engine_program(CHROMIUM), 'chrome.exe')['level'], 'critical')     # an unsigned "Chrome"
+
+    def test_an_electron_program_that_can_all_the_engine_can(self):
+        can = ENGINE_CALLS + TOOLKIT + ['AdjustTokenPrivileges', 'OpenProcessToken', 'LookupPrivilegeValueW']
+        with mock.patch.dict(globals(), ENGINE_CALLS=can):
+            r, other = self.rate(engine_program(ELECTRON)), self.rate(engine_program(ELECTRON, b'.edata'))
+        told = [x for x in r['reasons'] if 'this program, so it counts less' in x[1]]
+        self.assertGreaterEqual(len(told), 5, r['reasons'])
+        self.assertLess(sum(x[0] for x in told), 12)
+        self.assertLess(sum(x[0] for x in r['reasons'] if x[1].startswith('can ')), 12)
+        self.assertGreaterEqual(sum(x[0] for x in other['reasons'] if x[1].startswith('can ')), 50)
 
     def test_a_damaged_list_of_functions(self):
         r = self.rate(engine_program(ELECTRON[:3], count=0xFFFFFFFF))

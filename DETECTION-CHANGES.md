@@ -4,6 +4,17 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.43
+
+- **Programs made with Electron:** what the browser engine in them can do (write into its own helper processes, follow keys, copy
+  the screen, change its own privileges, start with Windows) counts a fifth. It is the same in every such program. NZXT CAM,
+  SteelSeries GG, Medal and CrosshairX, all signed, were Suspicious, and any unsigned Electron app was High with 58 points and nothing
+  else against it. The app's own code is still read and counts in full. For programs that are only known as "Chromium" by two
+  names and their size, nothing changes.
+- Small scripts beside the sealed code of an Electron app leave its seal as it is when they contain none of the telling words and
+  lie where only the sealed code can load them.
+- The text of very large programs is searched up to 256 MB (was 160 MB).
+
 ## 2026-12-28.42
 
 **Access databases (`.mdb`, `.accdb`, `.mde`, `.accde`, `.mda`, `.accda`, `.accdr`, `.adp`, `.ade`) are read** (`jetfile.py`). Until now Ellis said nothing about them. Neither Access nor Windows' database engine is used, only the bytes of the file.

@@ -1129,7 +1129,7 @@ def u16_variant(s):
 
 
 STR_NEAR = 48 * MB              # of a program's text is copied and searched in one piece
-STR_FAR = 160 * MB              # and up to here a piece at a time; past it the result says the text was not all checked
+STR_FAR = 256 * MB              # and up to here a piece at a time; past it the result says the text was not all checked
 
 
 def far_hits(m, start, end, needles):
@@ -1839,7 +1839,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.42'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.43'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2865,8 +2865,11 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
             or not s.isascii() and s.encode('utf-16-le') in blob]
     if iocs:
         add(r, 45, f'contains text found in malware samples ({", ".join(iocs[:3])})', True)
-    if engine and is_dll:
-        r['reasons'] = [(p // 5, t.split(' (normal for')[0] + ' (normal for the browser engine that this library is, so it counts less)', h)
+    if engine and (is_dll or engine == 'Electron'):
+        # (The code of an Electron app is in files of its own and counts in full, see electron_checks. The program is the engine,
+        # the same in thousands of apps. A 'Chromium' program is known by less, so there only ENGINE_NORMAL counts half.)
+        what = 'that this library is' if is_dll else 'built into this program'
+        r['reasons'] = [(p // 5, t.split(' (normal for')[0] + f' (normal for the browser engine {what}, so it counts less)', h)
                         if p > 0 and not h and t.startswith(BROWSER_NORMAL) else (p, t, h) for p, t, h in r['reasons']]
     # version info
     rs_lo, rs_hi = 0, 0
@@ -7091,8 +7094,8 @@ def chromium_library(names, size):
     return ''
 
 
-# What every browser can do, and says in its texts. In the library of one it says nothing about the app.
-BROWSER_NORMAL = ('can write code into other running programs', 'can decrypt passwords Windows has saved', 'checks whether it is being watched', 'can record keystrokes',
+# What every browser can do, and says in its texts. In the library of one, and in an Electron program, it says nothing about the app.
+BROWSER_NORMAL = ('can change its own privileges', 'can write code into other running programs', 'can decrypt passwords Windows has saved', 'checks whether it is being watched', 'can record keystrokes',
                   'can take screenshots and read the clipboard', 'mentions browser password/cookie databases', 'contains commands to start itself automatically')
 
 
@@ -9587,6 +9590,17 @@ def asar_as_sealed(data, seal, ctx):
         return None
 
 
+def _says_nothing(rel, body, ctx):
+    """Whether a script beside the sealed code of an Electron app leaves the seal of that code as it is: a small one without a
+    single one of the telling words, so none of the signs come from it, and not where Electron itself starts code
+    (resources\\app, resources\\app.asar.unpacked). Anywhere else only the sealed code can load it."""
+    parts = rel.lower().replace('/', '\\').split('\\')
+    if len(parts) < 2 or parts[0] == 'app' or any(x.endswith(('.asar', '.unpacked')) for x in parts) or len(body) > MB:
+        return False
+    x = AppCode()
+    return x.feed(_as_utf8(body), ctx) and not (x.words or x.near or x.scrambled or x.marks or x.cut)
+
+
 def electron_checks(r, path, ctx):
     """The code next to an Electron program on the disk. Its signs are added to the program: that is what runs it."""
     r['app_keys'] = app_code_keys(path)                 # before reading: see cache_put
@@ -9634,7 +9648,8 @@ def electron_checks(r, path, ctx):
                     if ext not in APP_CODE_EXT and not script:
                         continue                        # a picture, a font: Node cannot run it as code
                     body = head + f.read(max(0, min(n, 64 * MB) - len(head)))
-                    sealed = sealed and apart.get(p.lower()) == hashlib.sha256(body).hexdigest()
+                    if sealed and apart.get(p.lower()) != hashlib.sha256(body).hexdigest():
+                        sealed = _says_nothing(p[len(res) + 1:], body, ctx)
                     unread += not code.feed(_as_utf8(body), ctx)
                     unread += n > 64 * MB
         except (OSError, ValueError):

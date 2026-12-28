@@ -149,6 +149,22 @@ class SealedCode(Base):
                 self.assertFalse(sealed)
                 self.assertGreaterEqual(score, 47)
 
+    def test_a_loose_script_that_says_nothing_leaves_the_seal(self):
+        # (the Claude app came with three small scripts of its own in resources\\start-scripts, and was Suspicious again)
+        good, seal = sealed_asar(self.CODE)
+        for name, data, still in (('start-scripts\\a.js', '"use strict"; let c = 5;', True), ('start-scripts\\manifest.json', '{"v": 3}', True),
+                                  ('start-scripts\\a.js', STORES, False), ('start-scripts\\a.js', HOOK, False),
+                                  ('start-scripts\\a.js', SCRAMBLED, False), ('start-scripts\\a.js', 'let c = 5;' * 200000, False),
+                                  ('a.js', 'let c = 5;', False), ('app\\lib\\a.js', 'let c = 5;', False),
+                                  ('x\\app.asar.unpacked\\a.js', 'let c = 5;', False)):
+            with self.subTest(name + ' ' + data[:12]):
+                self.setUp()
+                exe = self.build(good, seal)
+                self.write('resources\\' + name, data)
+                score, sealed = self.points(exe)
+                self.assertEqual(sealed, still)
+                (self.assertLess if still else self.assertGreaterEqual)(score, 20 if still else 47)
+
     def test_files_beside_the_archive_are_in_its_list(self):
         files = {**self.CODE, 'lib/out.js': 'let d = 6;'}
         exe = self.build(*sealed_asar(files, apart=('lib/out.js',)))

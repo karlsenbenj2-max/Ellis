@@ -10,6 +10,8 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - When Ellis was closed or the PC went off in the middle of a scan, a temporary copy of an archive (up to 1 GB) could stay in Ellis's data folder for good. Ellis now deletes such copies when it starts.
 - Ellis skips files that have not changed since the last scan. With more than 30,000 files to check (a large Downloads folder with program code, for example) that never worked, and each "Check my PC" read them all again. There is now room for 100,000 files in about the same memory, and with even more, as many as fit are skipped.
 - Folders with several Python programs are scanned in about 40% less time: exact copies of a file that had nothing in it are taken apart once per scan.
+- Fewer false alarms for programs made with Electron. What the browser engine in them can do (follow keys, copy the screen, change its own privileges) counts a fifth, so NZXT CAM, SteelSeries GG, Medal and CrosshairX are no longer Suspicious, and an unsigned app is no longer High for that alone. The app's own code is still checked and counts in full.
+- The text of very large programs is searched up to 256 MB (was 160 MB).
 - Narrator says what the filter box on the Scan page is for. Every control on every page is now checked for this.
 
 ## 1.8.11
