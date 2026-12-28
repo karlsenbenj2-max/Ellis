@@ -964,6 +964,10 @@ ConvertTo-Json -Compress -InputObject $o
 
     def _watchdog(self):
         last_av = time.time()
+        try:
+            E.clear_work_folders()              # copies of archives, left by a scan that was cut off
+        except Exception:
+            log_crash('work folders')
         while True:
             before = time.time()
             if self.auto_stop.wait(self.WATCH_EVERY):

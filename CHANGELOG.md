@@ -7,6 +7,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **The simple view never leaves out a setting that is in use.** Online look-ups that are on, a protection that is off, a saved key or a trusted launcher stay visible in Settings. The free abuse.ch key, which Ellis recommends, is always there.
 - "Threat lists are out of date" on Home and the tip under Check a link open the right setting.
 - The simple view leaves the points, fingerprint and ID out of the details of a quarantined file too, as it does on the Scan page.
+- When Ellis was closed or the PC went off in the middle of a scan, a temporary copy of an archive (up to 1 GB) could stay in Ellis's data folder for good. Ellis now deletes such copies when it starts.
 - Narrator says what the filter box on the Scan page is for. Every control on every page is now checked for this.
 
 ## 1.8.11

@@ -1626,6 +1626,51 @@ def _open_sharing_all(path, flags):
         raise
 
 
+def work_folder():
+    """A folder for the copy of an archive that Windows' tar.exe has to read. It names the process that made it, so that one
+    left behind (Ellis was ended, or the PC went off, in the middle of a scan) can be told from one in use."""
+    return tempfile.mkdtemp(prefix=f'unpack-{os.getpid()}-', dir=APP_DIR)
+
+
+def clear_work_folders(now=None):
+    """Deletes the folders of work_folder() whose process is gone. A copy can be 1 GB. Returns how many went."""
+    gone, now = 0, time.time() if now is None else now
+    try:
+        names = [n for n in os.listdir(APP_DIR) if n.startswith('unpack-')]
+    except OSError:
+        return 0
+    for n in names:
+        path, m = os.path.join(APP_DIR, n), re.fullmatch(r'unpack-(\d{1,10})-\w+', n)
+        try:
+            made = os.stat(path).st_mtime
+            if m:
+                if _still_runs(int(m[1]), made):
+                    continue
+            elif not re.fullmatch(r'unpack-\w{8}', n) or now - made < 86400:      # up to 1.8.11 the name had no process
+                continue
+            shutil.rmtree(path)                     # (never follows a link: Python refuses)
+            gone += 1
+        except OSError:
+            pass
+    return gone
+
+
+def _still_runs(pid, made):
+    """Whether the process that made a folder at the time `made` still runs, and is not a later one with the same number."""
+    if pid == os.getpid():
+        return True
+    if os.name == 'nt':
+        born = V.running_since(pid)
+        return born is not None and born / 1e7 - 11644473600 <= made + 2
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
 def open_shared(path):
     """open(path, 'rb') for a file being scanned, without getting in anyone's way and without waiting for a program that
     holds the file (V.open_to_read). Ellis keeps reading the same file to the end, whatever happens to its name.
@@ -6106,7 +6151,7 @@ class OtherPacking:
         self.number = {id(zi): k for k, zi in enumerate(self.entries)}
 
     def _write(self):
-        self.dir = tempfile.mkdtemp(prefix='unpack-', dir=APP_DIR)
+        self.dir = work_folder()
         self.copy = open(os.path.join(self.dir, 'packed.bin'), 'w+b')
         for k, zi in enumerate(self.entries):
             self.src.seek(zi.header_offset)
@@ -6686,7 +6731,7 @@ def analyze_zst(r, path, ctx, depth):
     import zstfile
     total, head, stopped, why, d = 0, bytearray(), False, '', None
     try:
-        d = tempfile.mkdtemp(prefix='unpack-', dir=APP_DIR)
+        d = work_folder()
         with open_shared(path) as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
             csize, pieces = len(m), zstfile.unpack(m, TAR_EXE, d, lambda: min(UNPACK_SECONDS, ctx['deadline'] - time.time()))
             try:
@@ -7137,7 +7182,7 @@ def _from_copy(r, blob, kind, ctx, depth):
     """Opens an archive that is only in memory, from a temporary copy. False: not possible here."""
     if depth > MAX_NEST or not TAR_EXE or not os.path.isfile(TAR_EXE) or ctx_expired(ctx):
         return False
-    d = tempfile.mkdtemp(prefix='unpack-', dir=APP_DIR)
+    d = work_folder()
     try:
         tmp = os.path.join(d, 'payload.' + kind)
         with open(tmp, 'wb') as f:
@@ -7894,7 +7939,7 @@ def cab_parts(path, ctx):
     """The files of a cabinet that tar.exe does not take but Windows does (see cabgaps.py), as a zip in memory, which is then
     checked like any other: (the zip, how many files are in it from start to end, are those all?)."""
     import cabgaps
-    d, box, n = tempfile.mkdtemp(prefix='unpack-', dir=APP_DIR), io.BytesIO(), 0
+    d, box, n = work_folder(), io.BytesIO(), 0
     left = room = min(CAB_PARTS_MAX, max(ctx['budget'], 0))          # to unpack; to keep (files can lie inside one another)
     try:
         with open_shared(path) as f, zipfile.ZipFile(box, 'w') as z:
@@ -7977,7 +8022,7 @@ def _analyze_cab(r, path, ctx, depth, own=False):
                     with open(path, 'r+b') as out:
                         out.write(start)
                 elif start:
-                    d = tempfile.mkdtemp(prefix='unpack-', dir=APP_DIR)
+                    d = work_folder()
                     path = os.path.join(d, 'payload.cab')
                     f.seek(len(start))
                     with open(path, 'wb') as out:

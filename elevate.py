@@ -254,6 +254,18 @@ def _pid_born(pid):
         _k32.CloseHandle(wintypes.HANDLE(h))
 
 
+def running_since(pid):
+    """Creation time of the process with this number, or None if there is none or it has ended. (Windows still knows an ended
+    process while any program has a handle to it.)"""
+    h = _k32.OpenProcess(0x101000, False, pid)          # ... and SYNCHRONIZE
+    if not h:
+        return None
+    try:
+        return _handle_born(h) if _k32.WaitForSingleObject(wintypes.HANDLE(h), 0) == 0x102 else None      # WAIT_TIMEOUT: runs
+    finally:
+        _k32.CloseHandle(wintypes.HANDLE(h))
+
+
 def own_child(pid, born=None):
     """True if `pid` is a helper Ellis started itself. The system check uses this rather than "its parent is Ellis",
     because a program can start a process with any parent it likes. A helper that has ended counts only when `born`,
