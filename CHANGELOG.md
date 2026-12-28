@@ -2,6 +2,10 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- Ellis needs a little less processor time while it only watches (about 2% of one processor core). On Windows 11 24H2 and newer, listing the running programs costs less than a tenth of what it did. It looks as often as before.
+
 ## 1.8.8
 
 - **The window has a new look.** Calmer colours, one typeface, rounded cards, icons in the menu, and one clear state with the security score on Home. The strip along the top is gone, because the menu already says whether real-time protection is on. Every page, button and setting is still where it was. Setup looks the same way.

@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Riza Karlsen
 """Ellis system checks: what is running, what is talking to the internet, what starts automatically,
 browser extensions, drivers, ClickFix traces and Windows security settings. Read-only."""
-import os, re, json, glob, time, ctypes, fnmatch, hashlib, socket, struct, subprocess, winreg
+import os, re, json, glob, time, array, ctypes, fnmatch, functools, hashlib, socket, struct, subprocess, winreg
 from ctypes import wintypes
 from itertools import islice
 import engine as E
@@ -933,6 +933,7 @@ k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
 k32.OpenProcess.restype = wintypes.HANDLE
 k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
 k32.CloseHandle.argtypes = [wintypes.HANDLE]
+ntdll.NtQuerySystemInformation.argtypes = [ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong)]
 ntdll.NtQueryInformationProcess.argtypes = [wintypes.HANDLE, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_ulong,
                                             ctypes.POINTER(ctypes.c_ulong)]
 
@@ -951,11 +952,11 @@ _pids = (wintypes.DWORD * 8192)()
 
 def pid_list(room=_pids):
     """The numbers of the programs running now, in Windows' order. The room is for one thread only: CommandWatch has this one,
-    another thread brings its own."""
+    another thread brings its own. An array, not a list: two of them are compared as plain bytes, which is what most looks end with."""
     got = wintypes.DWORD()
     if not _k32q.K32EnumProcesses(room, ctypes.sizeof(room), ctypes.byref(got)):
         raise ctypes.WinError()
-    return room[:got.value // 4]
+    return array.array('I', ctypes.string_at(room, got.value))
 
 
 def proc_path_cmd(pid, want_cmd=True):
@@ -1071,10 +1072,49 @@ def proc_parents(p, depth=8):
     return out
 
 
+@functools.cache
+def _me():
+    """This process as it stands in a list of programs."""
+    return os.getpid(), os.getppid(), os.path.basename(_path_cmd(wintypes.HANDLE(-1), False)[0]).lower()     # (-1: itself)
+
+
+def short_list():
+    """[(pid, parent's pid, name)] of the running processes in the short form that Windows 11 has since 24H2, without all their
+    threads: less than a tenth of the work. None where Windows does not know it, or when the answer does not name Ellis itself rightly."""
+    size, need = 1 << 17, ctypes.c_ulong()
+    for _ in range(4):
+        room = ctypes.create_string_buffer(size)
+        got = ntdll.NtQuerySystemInformation(252, room, size, ctypes.byref(need)) & 0xffffffff      # SystemBasicProcessInformation
+        if got != 0xC0000004:                       # STATUS_INFO_LENGTH_MISMATCH: more programs than there is room for
+            break
+        size = max(size, need.value) + (1 << 16)
+    if got:
+        return None
+    start, raw, at, out = ctypes.addressof(room), room.raw[:need.value], 0, []
+    try:
+        while True:
+            following, pid, parent, _, length, name = struct.unpack_from('<I4xQQQH6xQ', raw, at)
+            where = name - start
+            if name and not 0 <= where <= len(raw) - length:
+                return None
+            out.append((pid, parent, raw[where:where + length].decode('utf-16-le', 'replace') if name else '' if pid else '[System Process]'))
+            if not following:
+                break
+            at += following
+    except struct.error:
+        return None
+    return out if any((pid, parent, name.lower()) == _me() for pid, parent, name in out) else None
+
+
 def list_processes(want_cmd=True, want_path=True):
     """Running processes by PID. want_path=False skips opening each process (names and parents only): much cheaper."""
-    snap = k32.CreateToolhelp32Snapshot(0x2, 0)
     procs = {}
+    for pid, parent, name in short_list() or ():
+        path, cmd = proc_path_cmd(pid, want_cmd) if pid > 4 and want_path else ('', '')
+        procs[pid] = {'pid': pid, 'ppid': parent, 'name': name, 'path': path, 'cmd': cmd}
+    if procs:
+        return procs
+    snap = k32.CreateToolhelp32Snapshot(0x2, 0)
     if not snap or snap == wintypes.HANDLE(-1).value:
         return procs
     try:
