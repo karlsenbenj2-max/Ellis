@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.8.10
 
 - **Glass is the look for everyone now.** 1.8.9 gave it only to a new Ellis. An Ellis that shows the usual Modern look switches to Glass once, at the first start of this version, and says so. Legacy, and Modern in another colour than Ember, stay as they are. To go back: Settings, Appearance, Modern; that choice is kept.
 
