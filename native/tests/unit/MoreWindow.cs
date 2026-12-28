@@ -624,9 +624,14 @@ static class MoreWindow
         }
         var risky = Obj("""{"id":"s1","path":"C:\\x\\invoice.exe","name":"invoice.exe","level":"critical","score":91,"verdict":"Very high risk","sha256":"abcd12","reasons":[[45,"a made-up reason"]]}""");
         string Detail() { Method(scan, "ScanDetail").Invoke(scan, new object[] { new List<JsonObject> { risky } }); return Words((DependencyObject)Field(scan, "_detail")); }
+        var quar = (QuarantineView)Method(w, "ViewFor").Invoke(w, new object[] { "quarantine" });
+        var kept = Obj("""{"id":"q-0001","name":"invoice.exe","original_path":"C:\\x\\invoice.exe","level":"critical","score":91,"verdict":"Very high risk","sha256":"abcd12","reasons":[[45,"a made-up reason"]]}""");
+        string Kept() { Method(quar, "QDetail").Invoke(quar, new object[] { new List<JsonObject> { kept } }); return Words((DependencyObject)Field(quar, "_detail")); }
         S.GateHeld = 0; S.GateLocked = 0;
         w.Go("overview");
         Choose("full");
+        var all = Kept();
+        Check("the full view of a quarantined file has the numbers", all.Contains("91 / 100") && all.Contains("abcd12") && all.Contains("q-0001") && all.Contains("[Look up hash]"), all);
         Check("the full view has every page", nav.Count == 9 && Menu().Split(',').Length == 9, Menu());
         var full = Detail();
         Check("... and the numbers", full.Contains("91 / 100") && full.Contains("+45") && full.Contains("abcd12") && full.Contains("[Look up hash]"), full);
@@ -636,6 +641,9 @@ static class MoreWindow
         var few = Detail();
         Check("... and the numbers", !few.Contains("/ 100") && !few.Contains("+45") && !few.Contains("abcd12") && !few.Contains("hash"), few);
         Check("... but no risk, reason or button to act", few.Contains("Critical") && few.Contains("Very high risk") && few.Contains("a made-up reason") && few.Contains("[Quarantine]") && few.Contains("[Allow]"), few);
+        var less = Kept();
+        Check("... nor those of a quarantined file", !less.Contains("/ 100") && !less.Contains("abcd12") && !less.Contains("q-0001") && !less.Contains("hash") && !less.Contains("SHA"), less);
+        Check("... but why, and what can be done", less.Contains("Critical") && less.Contains("a made-up reason") && less.Contains("[Restore]") && less.Contains("[Delete permanently]"), less);
         var cols = ((DataGrid)Field(Field(scan, "_grid"), "G")).Columns;
         Check("... the list has no column of points", cols.Count(c => c.Visibility == Visibility.Collapsed) == 1);
         S.GateHeld = 1; S.Mark("navn"); Pump(200);

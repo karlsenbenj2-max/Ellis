@@ -67,6 +67,7 @@ public sealed class QuarantineView : ViewBase
         page.Children.Add(split);
         Content = page;
         QDetail(new List<JsonObject>());
+        Ease.Changed += () => QDetail(_grid.Selected());
     }
 
     public override void Shown() => _ = S.RefreshQuarantine();
@@ -116,16 +117,18 @@ public sealed class QuarantineView : ViewBase
         double? score = J.Num(q, "score");
         pane.Children.Add(DetailA.Verdict(
             Ui.Risk(J.Str(q, "level"), J.Bool(q, "damaged") ? "Details lost" : J.Str(q, "level") == "unknown" ? "Unknown" : null),
-            score != null ? Quiet(Fmt.Num(score.Value) + " / 100") : null,
+            score != null && !Ease.Simple ? Quiet(Fmt.Num(score.Value) + " / 100") : null,
             string.IsNullOrEmpty(J.Str(q, "verdict")) ? null : J.Str(q, "verdict")));
         var sha = J.Str(q, "sha256");
         var look = Ui.Btn("Look up hash", () => Actions.LookupHash(sha), "BtnSmall");
         look.IsEnabled = !string.IsNullOrEmpty(sha);
-        pane.Children.Add(DetailA.Btns(
+        var acts = new List<UIElement>
+        {
             Ui.Btn("Restore", () => _ = RestoreFlow(new List<JsonObject> { q }), "BtnSmall"),
             Ui.Btn("Delete permanently", () => _ = DeleteFlow(new List<JsonObject> { q }), "BtnDangerText"),
-            Actions.CopyButton("Copy SHA-256", sha, "BtnSmall"),
-            look));
+        };
+        if (!Ease.Simple) { acts.Add(Actions.CopyButton("Copy SHA-256", sha, "BtnSmall")); acts.Add(look); }
+        pane.Children.Add(DetailA.Btns(acts.ToArray()));
         var reasons = J.Arr(q, "reasons");
         if (reasons.Count > 0)
         {
@@ -133,14 +136,14 @@ public sealed class QuarantineView : ViewBase
             foreach (var t in reasons) list.Children.Add(Bullet(ReasonText(t)));
             pane.Children.Add(DetailA.Sec("Why it was quarantined", list));
         }
-        var facts = DetailA.Facts(new[]
+        var facts = DetailA.Facts(new (string, string, bool)[]
         {
             ("Quarantined", q["quarantined_at"] == null ? "" : Fmt.When(q["quarantined_at"]), false),
             ("Size", Fmt.Human(J.Num(q, "size")), false),
             ("Downloaded from", ZoneFrom(J.Str(q, "zone")), true),
             ("SHA-256", sha, true),
             ("ID", J.Str(q, "id"), true),
-        });
+        }.Where(f => !Ease.Simple || f.Item1 is not ("SHA-256" or "ID")).ToArray());
         pane.Children.Add(DetailA.Sec("File", facts));
     }
 
@@ -184,7 +187,7 @@ public sealed class QuarantineView : ViewBase
             var body = new List<object?>();
             var r0 = risky[0];
             body.Add(Ui.P(risky.Count == 1
-                ? "Ellis rated this file " + Fmt.Label(J.Str(r0, "level")) + (J.Num(r0, "score") is double sc ? " (" + Fmt.Num(sc) + "/100)" : "") + "."
+                ? "Ellis rated this file " + Fmt.Label(J.Str(r0, "level")) + (!Ease.Simple && J.Num(r0, "score") is double sc ? " (" + Fmt.Num(sc) + "/100)" : "") + "."
                 : Fmt.Plural(risky.Count, "file") + " were rated High or Critical.", "High"));
             foreach (var m in risky.Take(4))
             {
