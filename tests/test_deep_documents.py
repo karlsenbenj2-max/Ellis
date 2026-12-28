@@ -251,7 +251,7 @@ class LargeMacroPart(unittest.TestCase):
             self.assertGreaterEqual(r['score'], small['score'] - 18, part)
 
     def test_a_part_too_large_to_read_is_said(self):
-        r = self.word('word/vbaProject.bin', document(AUTO_MACRO) + bytes(33 * MB))
+        r = self.word('word/vbaProject.bin', document(AUTO_MACRO) + bytes(65 * MB))       # (64 MB of a file in an archive are read)
         self.assertTrue(r['incomplete'], why(r))
 
     def test_large_files_in_other_archives_are_as_before(self):

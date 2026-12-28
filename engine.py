@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-29.61'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.62'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -5918,8 +5918,8 @@ def ole_objects(r, b, name=''):
 
 
 def analyze_ole(r, data, name, ctx=None):
-    b = bytes(data[:32 * MB])
     ext = ext_of(name)
+    b = bytes(data[:32 * MB if ext in ('msi', 'msp', 'mst') else OLE_READ])
     # (parts that lie scattered over the file: once more, in one piece, or nothing in them is found)
     missed = []
     b += b''.join(b'\0' * 64 + x for x in ole_big_streams(b, 4000, missed=missed, small=True, split=True))
@@ -5946,7 +5946,7 @@ def analyze_ole(r, data, name, ctx=None):
         incomplete(r, 'password-protected Office document: its text is encrypted, so not all of it could be checked '
                       '(a password sent along with a document is a common way to get past scanners)')
     ole_dde(r, b, ctx)
-    ole_objects(r, bytes(data[:32 * MB]), name)
+    ole_objects(r, bytes(data[:OLE_READ]), name)
     vba = u16_variant(b'_VBA_PROJECT') in b or b'_VBA_PROJECT' in b or u16_variant(b'VBA') in b
     if vba:
         add(r, 18, 'Office document with macros')
@@ -6043,7 +6043,7 @@ _ONE_ATTACHED = b'\x9c\x1d\x00\x1c'
 
 
 def analyze_onenote(r, data):
-    b = bytes(data[:64 * MB])
+    b = bytes(data[:ONE_READ])
     if b'This program cannot be run' in b or re.search(rb'\.(hta|bat|cmd|vbs|vbe|js|wsf|exe|ps1|lnk|scr)\x00', b, re.I) \
             or _ONE_NAME.search(b) or _ONE_ATTACHED in b and any(
                 b.rfind(_ONE_ATTACHED, max(0, m.start() - 1500), m.start()) >= 0 for m in _ONE_TITLE_NAME.finditer(b)):
@@ -9021,7 +9021,10 @@ def analyze_wim(r, data, ctx, depth, truncated=False):
     image_files(r, entries, lambda e: e[1](read_most(e[0], depth)), ctx, depth, peek=lambda e: e[1](20), also=also)
 
 
-RTF_READ = 32 * MB
+RTF_READ = 128 * MB
+OLE_READ = 128 * MB        # old Office documents and Outlook mails. Of an .msi 32 MB: nearly all of one is cabinets, which are opened by themselves
+ICS_READ = 128 * MB
+ONE_READ = 128 * MB
 _RTF_TOKEN = re.compile(rb'([0-9a-fA-F]+)|\\bin(-?\d+) ?|\\[a-zA-Z]+(?:-?\d+)? ?|\\\'[0-9a-fA-F]{2}|\\.|[{}]|\\|[^0-9a-fA-F\\{}]+', re.S)
 
 
@@ -9494,7 +9497,7 @@ _MSG_STREAM = re.compile(r'__substg1\.0_(3707|3704|3703|3701)(001f|001e|0102)', 
 def analyze_msg(r, data, ctx, depth):
     """A mail saved by Outlook (.msg, a Compound File): its attachments, also those of mails attached to it, are checked
     like those of an .eml. False when it is no such mail, or holds something that only analyze_ole looks at."""
-    b = bytes(data[:32 * MB])
+    b = bytes(data[:OLE_READ])
     if u16_variant(b'__properties_version1.0') not in b:
         return False
     if depth > MAX_NEST:
@@ -9543,7 +9546,9 @@ _ICS_FILE = re.compile(rb'^ATTACH(;[^:\r\n]{0,2000}):([A-Za-z0-9+/=]{8,})', re.I
 def analyze_ics(r, data, ctx, depth):
     """Outlook and other calendars take over the files in a calendar entry as its attachments."""
     import base64
-    text = re.sub(rb'\r?\n[ \t]', b'', bytes(data[:32 * MB]))              # long lines are folded
+    text = re.sub(rb'\r?\n[ \t]', b'', bytes(data[:ICS_READ]))             # long lines are folded
+    if len(data) > ICS_READ:
+        incomplete(r, f'only the first {human(ICS_READ)} of this calendar file was read')
     todo = []
     for m in _ICS_FILE.finditer(text):
         if b'base64' in m[1].lower():
@@ -9566,7 +9571,7 @@ ONE_FILES, ONE_NAMES = 200, 6
 def onenote_files(r, data, ctx, depth):
     """The files attached to the pages of a notebook. Their names are kept elsewhere, so what does not show by itself what
     it is (a script) is read under every kind of name that is used in the notebook."""
-    b = bytes(data[:64 * MB])
+    b = bytes(data[:ONE_READ])
     blobs, i = [], b.find(_ONE_FILE)
     while i >= 0:
         size = int.from_bytes(b[i + 16:i + 24], 'little')
@@ -10141,7 +10146,7 @@ ARCHIVE_KINDS = 'zip', 'gz', 'bz2', 'xz', 'tar', 'iso', '7z', 'rar', 'cab', 'ole
 LIBARCHIVE = '7z', 'rar', 'zst', 'cpio', 'lha', 'xar'         # opened with Windows' own tar.exe
 DRESSED_EXT = (SCRIPT | SCRIPT_MORE | WEB | {'url', 'website'}) - {'jar', 'chm'}
 READ_CAPS = {'script': SCRIPT_READ, 'urlfile': SCRIPT_READ, 'class': 4 * MB, 'lnk': 2 * MB, 'web': 16 * MB, 'pdf': 16 * MB,
-             'chm': 16 * MB, 'ole': 32 * MB, 'onenote': 64 * MB, 'access': 64 * MB, 'rtf': RTF_READ, 'eml': MAIL_READ}
+             'chm': 16 * MB, 'ole': OLE_READ, 'onenote': ONE_READ, 'access': 64 * MB, 'rtf': RTF_READ, 'eml': MAIL_READ}
 
 
 FAR_PIECE, FAR_MAX = 64 * KB, 8 * MB
@@ -10394,7 +10399,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
             if truncated or size > MAIL_READ:
                 incomplete(r, f'only the first {human(min(len(data), MAIL_READ))} of this e-mail was read')
     # These kinds are read up to a fixed size. Anything beyond it was not checked, and the result says so.
-    cap = READ_CAPS.get('script' if ext in DRESSED_EXT and ext not in WEB else kind)
+    cap = 32 * MB if ext in ('msi', 'msp', 'mst') and kind == 'ole' else READ_CAPS.get('script' if ext in DRESSED_EXT and ext not in WEB else kind)
     if cap and (size > cap or (truncated and kind != 'pe')) and not pdf_whole:
         looked = (kind in ('script', 'web', 'urlfile') or ext in DRESSED_EXT) and len(data) > cap and _read_far(r, name, data, cap, ctx, depth, kind)
         # (all of a text was looked at, but not with every rule: that says as little about it as the size of a program)

@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.62
+
+- Old Office documents, RTF documents, Outlook mails (`.msg`) and calendar files (`.ics`) are read up to 128 MB instead of 32 MB,
+  OneNote files up to 128 MB instead of 64. In a calendar file an attachment behind 40 MB of description was not found, and the file was
+  called fully checked.
+
 ## 2026-12-29.61
 
 - `.tar.gz`, `.tgz`, `.tar.xz` and `.tar.bz2` files are read to the end (up to 4 GB unpacked). Before, only the first 64 MB were
