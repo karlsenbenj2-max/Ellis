@@ -638,8 +638,8 @@ internal sealed class SvStage
     public string Key, Label, State;
 }
 
-/// <summary>A row of the stage checklist (.sv-stage): index, icon, label, state, and while running a rust rule on
-/// the left and a progress hairline along the bottom.</summary>
+/// <summary>A row of the stage checklist (.sv-stage): icon, label, state, and while running a lighter ground and a
+/// progress hairline along the bottom.</summary>
 internal sealed class SvStageRow
 {
     public readonly Grid Root;
