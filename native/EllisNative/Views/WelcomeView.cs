@@ -17,6 +17,9 @@ public sealed class WelcomeView : UserControl
     static Store S => Store.I;
 
     const int N = 8;
+    /// <summary>The pages in use: the short set-up, or all of them for who asks for more on its last page.</summary>
+    static readonly int[] Short = { 1, 2, N }, Whole = { 1, 2, 3, 4, 5, 6, 7, N };
+    int[] _flow = Short;
     int _step = 1;
     bool _hdLoaded, _busy, _tzPicked;
     DateTime _skipAt = DateTime.MinValue;
@@ -47,7 +50,8 @@ public sealed class WelcomeView : UserControl
     readonly List<(string key, bool rec, CheckBox cb)> _hdItems = new();
     readonly Button _hdAll, _hdRec;
     // step 8
-    readonly StackPanel _summary;
+    readonly StackPanel _summary, _moreBox;
+    readonly Button _more;
 
     public WelcomeView(Action done)
     {
@@ -60,7 +64,7 @@ public sealed class WelcomeView : UserControl
         var top = new DockPanel { Margin = new Thickness(0, 0, 0, 20), LastChildFill = false };
         var mark = new Mark { Width = 52, Height = 52, Margin = new Thickness(0, 0, 16, 0) };
         DockPanel.SetDock(mark, Dock.Left); top.Children.Add(mark);
-        _stepText = StepText("Step 1 of 8");
+        _stepText = StepText("");
         DockPanel.SetDock(_stepText, Dock.Left); top.Children.Add(_stepText);
         var skipBox = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         _skipHint = new TextBlock { Text = "Double-click to skip", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0), Visibility = Visibility.Hidden };
@@ -214,12 +218,17 @@ public sealed class WelcomeView : UserControl
         _summary = new StackPanel { MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left };
         var sumWrap = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Child = _summary, MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left };
         sumWrap.SetResourceReference(Border.BorderBrushProperty, "Line");
-        AddPage("Ready to finish", "Check that this is what you want. Press Finish setup to save it, or go back to change something.", sumWrap);
+        _more = Ui.Btn("Show 5 more steps", () => { _flow = Whole; Go(3); });
+        var moreText = Note("Free keys for online look-ups, what the daily check does, stronger Windows settings and a short tour. You can also find all of it later in the menu.");
+        moreText.Margin = new Thickness(0, 24, 0, 8);
+        _moreBox = new StackPanel { MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left };
+        _moreBox.Children.Add(moreText); _moreBox.Children.Add(_more);
+        _more.HorizontalAlignment = HorizontalAlignment.Left;
+        AddPage("Ready to finish", "Check that this is what you want. Press Finish setup to save it, or go back to change something.", sumWrap, _moreBox);
 
         // ---- nav
-        _back = Ui.Btn("Back", () => { if (_step > 1) Go(_step - 1); });
+        _back = Ui.Btn("Back", () => { if (Place > 0) Go(_flow[Place - 1]); });
         _dots = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        for (int i = 0; i < N; i++) _dots.Children.Add(new Ellipse { Width = 7, Height = 7, Margin = new Thickness(0, 0, 6, 0) });
         _next = Ui.Btn("Next", NextClick, "BtnBig");
 
         var pageHost = new Grid();
@@ -513,15 +522,19 @@ public sealed class WelcomeView : UserControl
 
     List<string> Picked(List<(string value, CheckBox cb)> set) => set.Where(x => x.cb.IsChecked == true).Select(x => x.value).ToList();
 
-    void Go(int n)
+    int Place => Array.IndexOf(_flow, _step);
+
+    internal void Go(int n)
     {
         _step = n;
         for (int i = 0; i < _pages.Count; i++) _pages[i].Visibility = i + 1 == n ? Visibility.Visible : Visibility.Collapsed;
-        _stepText.Text = "Step " + n + " of " + N;
+        _stepText.Text = "Step " + (Place + 1) + " of " + _flow.Length;
+        _moreBox.Visibility = _flow == Short ? Visibility.Visible : Visibility.Collapsed;
+        while (_dots.Children.Count < _flow.Length) _dots.Children.Add(new Ellipse { Width = 7, Height = 7, Margin = new Thickness(0, 0, 6, 0) });
         _back.Visibility = n == 1 ? Visibility.Hidden : Visibility.Visible;
         _next.Content = n == N ? "Finish setup" : "Next";
         for (int i = 0; i < _dots.Children.Count; i++)
-            ((Ellipse)_dots.Children[i]).SetResourceReference(Shape.FillProperty, i + 1 == n ? "Rust" : i + 1 < n ? "Ink3" : "Line3");
+            ((Ellipse)_dots.Children[i]).SetResourceReference(Shape.FillProperty, i == Place ? "Rust" : i < Place ? "Ink3" : "Line3");
         if (n == 4) { DailyNote(); _ = Tz(); }
         if (n == 5) _ = LoadHarden();
         if (n == N) Summary();
@@ -533,7 +546,7 @@ public sealed class WelcomeView : UserControl
     void NextClick()
     {
         if (_step == 4 && Picked(_daily).Count == 0) { S.Notice("medium", "The daily check needs at least one thing to do."); return; }
-        if (_step < N) Go(_step + 1);
+        if (_step < N) Go(_flow[Place + 1]);
         else _ = Finish(false);
     }
 
@@ -686,6 +699,7 @@ public sealed class WelcomeView : UserControl
         Yes("Start with Windows", _sww.IsChecked == true);
         Yes("Ransomware tripwire", _trip.IsChecked == true);
         Row("Watched folders", folders.Count > 0 ? ListWords(folders.Select(f => Pending.FolderNames[f]).ToList()) + ", plus start-up folders" : "Start-up folders only");
+        if (_flow == Short) return;                     // only what the pages in use asked about
         if (mb.Length > 0) Row("abuse.ch key", "Added"); else if (J.Bool(ss, "has_mb_key")) Row("abuse.ch key", "Already added"); else Row("abuse.ch key", "Not added", true);
         if (vt.Length > 0) Row("VirusTotal key", "Added"); else if (J.Bool(ss, "has_vt_key")) Row("VirusTotal key", "Already added"); else Row("VirusTotal key", "Not added", true);
         if (_online.IsChecked == true) Row("Online look-ups", "On: sends fingerprints and your keys, never files"); else Row("Online look-ups", "Off", true);
@@ -709,9 +723,12 @@ public sealed class WelcomeView : UserControl
             var sets = new List<(string k, object v)>
             {
                 ("watch_folders", string.Join(",", Picked(_folders))),
-                ("daily_tasks", string.Join(",", Picked(_daily))),
-                ("online", _online.IsChecked == true),
             };
+            if (_flow == Whole)                             // what was never shown is not saved: it keeps its usual value
+            {
+                sets.Add(("daily_tasks", string.Join(",", Picked(_daily))));
+                sets.Add(("online", _online.IsChecked == true));
+            }
             var mb = _mb.Value; var vt = _vt.Value;
             if (mb.Length > 0) sets.Add(("mb_key", mb));
             if (vt.Length > 0) sets.Add(("vt_key", vt));

@@ -286,8 +286,9 @@ public sealed partial class SettingsView
             var beforeTier = J.Str(S.Streak, "tier");
             if (ev["streak"] is JsonObject sk) S.Streak = (JsonObject)sk.DeepClone();
             var lines = string.Join(" · ", J.Arr(l, "lines").Select(x => x?.ToString() ?? ""));
-            if (J.Bool(l, "problems")) S.Notice("high", "Daily check: " + lines);
-            else S.Notice("info", "Daily check finished: " + (lines != "" ? lines : "nothing to report") + ".");
+            var what = J.Bool(l, "again") ? "PC check" : "Daily check";
+            if (J.Bool(l, "problems")) S.Notice("high", what + ": " + lines);
+            else S.Notice("info", what + " finished: " + (lines != "" ? lines : "nothing to report") + ".");
             var k = S.Streak;
             long days = J.Long(k, "days");
             if (!IsFalse(l, "counted") && J.Bool(k, "done_today") && days > before)

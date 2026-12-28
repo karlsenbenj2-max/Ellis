@@ -2,6 +2,12 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **One button on Home: Check my PC.** It runs the threat scan and the system check one after the other. The first one of a day is your daily check, and you can repeat it as often as you like. The single checks are still there, under "More checks".
+- **Every result starts with what to do**, in one or two plain sentences, with the main button right below. The reasons, the score and the file's details come after it.
+- **Set-up has three steps instead of eight.** The other five (free keys, the daily check, stronger Windows settings and the tour) are one press away on its last page, and stay in the menu.
+
 ## 1.8.10
 
 - **Glass is the look for everyone now.** 1.8.9 gave it only to a new Ellis. An Ellis that shows the usual Modern look switches to Glass once, at the first start of this version, and says so. Legacy, and Modern in another colour than Ember, stay as they are. To go back: Settings, Appearance, Modern; that choice is kept.

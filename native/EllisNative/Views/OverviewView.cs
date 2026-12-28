@@ -37,7 +37,8 @@ public sealed class OverviewView : ViewBase
     // the rest
     readonly StackPanel _attn;
     readonly TextBlock _last;
-    readonly Button _actOn, _actScan, _actCheck, _actDaily, _actWeekly, _actRt;
+    readonly Button _actOn, _actPc, _actMore, _actScan, _actCheck, _actDaily, _actWeekly, _actRt;
+    readonly WrapPanel _more;
     readonly StackPanel _ledger;
     readonly StackPanel _events;
     readonly Grid _layout;
@@ -78,14 +79,22 @@ public sealed class OverviewView : ViewBase
         score.Children.Add(dial); score.Children.Add(_scoreWord); score.Children.Add(_scoreWhen);
 
         _actOn = Act("Turn on protection", () => _ = Actions.SetRealtime(true), "BtnPrimary");
-        _actScan = Act("Threat scan", () => Actions.AskScan("threat"), "BtnPrimary");
+        _actPc = Act(CheckPc, () => _ = Actions.CheckMyPc(), "BtnPrimary");
+        _actMore = Act("More checks", () => ShowMore(_more!.Visibility != Visibility.Visible));
+        _actScan = Act("Threat scan", () => Actions.AskScan("threat"));
         _actCheck = Act("System check", () => { S.Go("check"); Actions.RunCheck("all"); });
         _actDaily = Act("Daily check", () => OpenRoutine("daily"));
         _actWeekly = Act("Weekly check", () => OpenRoutine("weekly"));
         _actRt = Act("Real-time settings", () => S.Go("realtime"));
         var actions = new WrapPanel { Margin = new Thickness(0, 18, -8, -8) };
         System.Windows.Automation.AutomationProperties.SetName(actions, "Actions");
-        foreach (var b in new[] { _actOn, _actScan, _actCheck, _actDaily, _actWeekly, _actRt }) { b.Margin = new Thickness(0, 0, 8, 8); actions.Children.Add(b); }
+        foreach (var b in new[] { _actOn, _actPc, _actMore, _actRt }) { b.Margin = new Thickness(0, 0, 8, 8); actions.Children.Add(b); }
+        _more = new WrapPanel { Margin = new Thickness(0, 8, -8, -8) };
+        System.Windows.Automation.AutomationProperties.SetName(_more, "More checks");
+        foreach (var b in new[] { _actScan, _actCheck, _actDaily, _actWeekly }) { b.Margin = new Thickness(0, 0, 8, 8); _more.Children.Add(b); }
+        ShowMore(false);
+        var buttons = new StackPanel();
+        buttons.Children.Add(actions); buttons.Children.Add(_more);
 
         var hero = new Grid();
         hero.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -96,7 +105,7 @@ public sealed class OverviewView : ViewBase
         hero.Children.Add(_badge);
         Grid.SetColumn(words, 1); words.VerticalAlignment = VerticalAlignment.Top; hero.Children.Add(words);
         Grid.SetColumn(score, 2); hero.Children.Add(score);
-        Grid.SetRow(actions, 1); Grid.SetColumnSpan(actions, 3); hero.Children.Add(actions);
+        Grid.SetRow(buttons, 1); Grid.SetColumnSpan(buttons, 3); hero.Children.Add(buttons);
 
         // ================================================================ streak
         _flO = new WPath { Data = Geometry.Parse("M8 .8C9.2 4 13.6 6.4 14.2 11.2C14.8 15.9 11.8 19.2 8 19.2C4.2 19.2 1.2 16.4 1.6 12.4C1.9 9.6 3.6 8 4.6 6.6C4.9 8.6 5.8 9.6 6.8 9.9C6.2 6.6 6.6 3.4 8 .8Z") };
@@ -209,6 +218,15 @@ public sealed class OverviewView : ViewBase
         return new PathGeometry(new[] { fig });
     }
 
+    const string CheckPc = "Check my PC";
+
+    /// <summary>The single checks, for who wants just one of them.</summary>
+    void ShowMore(bool on)
+    {
+        _more.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        _actMore.Content = on ? "Fewer checks" : "More checks";
+    }
+
     void OpenRoutine(string kind)
     {
         if (Actions.OpenRoutine != null) Actions.OpenRoutine(kind);
@@ -280,6 +298,10 @@ public sealed class OverviewView : ViewBase
             o.Add(new(J.Str(fs[0], "level"), Fmt.Plural(fs.Count, "system check finding"), J.Str(fs[0], "title"), "Review", () => S.Go("check")));
         if (S.UnseenAlerts > 0)
             o.Add(new("high", Fmt.Plural(S.UnseenAlerts, "real-time alert") + " since you last looked", "", "Open log", () => { RealtimeView.WantLog = true; S.Go("realtime"); }));
+        // one line and one button for a PC that was never checked, in place of three
+        bool never = J.Num(st, "score") == null && J.Obj(st, "last_scan") == null && !S.Checking && !S.Scanning && !J.Bool(S.Daily ?? J.Obj(st, "daily"), "running");
+        if (never)
+            o.Add(new("info", "This PC has not been checked yet", "Looks at running programs, your usual folders and Windows' settings. It takes a few minutes.", CheckPc, () => _ = Actions.CheckMyPc()));
         bool reminders = !(Pending.Saved("check_reminders") is JsonValue rv && rv.TryGetValue(out bool rb) && !rb);
         if (reminders && !firstRun)
         {
@@ -287,12 +309,12 @@ public sealed class OverviewView : ViewBase
             var ww = S.Weekly ?? J.Obj(st, "weekly");
             bool busy = J.Bool(dd, "running") || J.Bool(ww, "running");
             long days = J.Long(S.Streak ?? J.Obj(st, "streak"), "days");
-            if (!busy && !J.Bool(dd, "locked"))
+            if (!busy && !never && !J.Bool(dd, "locked"))
             {
                 var last = J.Obj(dd, "last");
                 o.Add(new("medium", "Do your daily check",
                     (days > 0 ? "Keep your " + days + "-day streak going. " : "") + (last != null ? "Last daily check: " + Actions.LastDate(J.Str(last, "when")) + "." : "No daily check yet."),
-                    "Run daily check", () => OpenRoutine("daily")));
+                    CheckPc, () => _ = Actions.CheckMyPc()));
             }
             if (!busy && J.Bool(ww, "due"))
             {
@@ -307,9 +329,9 @@ public sealed class OverviewView : ViewBase
             o.Add(new("info", "Choose your time zone for the daily check",
                 "Your day for the daily check and streak runs from 12:00 am to 11:59 pm in it. For now it follows Windows: " + J.Str(tz, "windows_display") + ".",
                 "Choose", () => { if (Actions.OpenTimeZone != null) Actions.OpenTimeZone(); else S.Go("settings"); }));
-        if (J.Num(st, "score") == null && !S.Checking)
+        if (!never && J.Num(st, "score") == null && !S.Checking)
             o.Add(new("info", "No system check yet", "Takes about a minute and changes nothing.", "Run check", () => { S.Go("check"); Actions.RunCheck("all"); }));
-        if (J.Obj(st, "last_scan") == null && !S.Scanning)
+        if (!never && J.Obj(st, "last_scan") == null && !S.Scanning)
             o.Add(new("info", "No scan yet", "A quick scan checks Downloads, Desktop and start-up folders.", "Quick scan", () => Actions.AskScan("quick")));
         return o;
     }
@@ -330,7 +352,9 @@ public sealed class OverviewView : ViewBase
             : defOff ? "No antivirus is active."
             : prot.problems.FirstOrDefault() is { Length: > 0 } p0 ? p0 : "Real-time protection needs attention.";
         _status.Visibility = _status.Text == "" ? Visibility.Collapsed : Visibility.Visible;
-        _sub.Text = S.Scanning ? "A scan is running. " + AvLine(st) : S.Checking ? "A system check is running. " + AvLine(st) : AvLine(st);
+        var run = S.Daily ?? J.Obj(st, "daily");
+        bool routine = J.Bool(run, "running");
+        _sub.Text = routine && J.Long(run, "step") > 0 && J.Str(run, "name") != "" ? "Checking this PC, step " + J.Long(run, "step") + " of " + J.Long(run, "steps") + ": " + J.Str(run, "name") + "." : S.Scanning ? "A scan is running. " + AvLine(st) : S.Checking ? "A system check is running. " + AvLine(st) : AvLine(st);
 
         double? sc = J.Num(st, "score");
         int? score = sc == null ? null : (int)Math.Round(sc.Value, MidpointRounding.AwayFromZero);
@@ -384,7 +408,9 @@ public sealed class OverviewView : ViewBase
 
         _actOn.Visibility = mode == "off" && !S.EngineGone ? Visibility.Visible : Visibility.Collapsed;
         _actRt.Visibility = mode == "off" ? Visibility.Collapsed : Visibility.Visible;
-        _actScan.Style = Ui.S(_actOn.Visibility == Visibility.Visible ? "Btn" : "BtnPrimary");
+        _actPc.Style = Ui.S(_actOn.Visibility == Visibility.Visible ? "Btn" : "BtnPrimary");
+        _actPc.Content = S.Scanning || S.Checking ? "See progress" : CheckPc;
+        _actPc.IsEnabled = S.Scanning || S.Checking || !(routine || J.Bool(S.Weekly ?? J.Obj(st, "weekly"), "running")) && !S.EngineGone;
         _actScan.IsEnabled = !S.Scanning;
         _actCheck.IsEnabled = !S.Checking;
 

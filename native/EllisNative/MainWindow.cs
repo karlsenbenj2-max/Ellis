@@ -334,7 +334,8 @@ public sealed class MainWindow : Window
             Theme.Apply(J.Obj(S.State, "settings"));
         }
         ShowOverlay(new AgreeView(HideOverlay)); await Task.Delay(1500); Save(System.IO.Path.Combine(dir, "agree.png"));
-        ShowOverlay(new WelcomeView(HideOverlay)); await Task.Delay(2500); Save(System.IO.Path.Combine(dir, "welcome.png"));
+        var first = new WelcomeView(HideOverlay); ShowOverlay(first); await Task.Delay(2500); Save(System.IO.Path.Combine(dir, "welcome.png"));
+        first.Go(8); await Task.Delay(600); Save(System.IO.Path.Combine(dir, "welcome-last.png"));
         HideOverlay();
         Width = 980; Height = 620; Go("realtime"); await Task.Delay(2000); Save(System.IO.Path.Combine(dir, "small-realtime.png"));
         RealtimeView.WantLog = true; Go("realtime"); await Task.Delay(2000); Save(System.IO.Path.Combine(dir, "small-realtime-log.png"));

@@ -87,6 +87,21 @@ public static class Actions
     }
     public static event Action? CheckWhichChanged;
 
+    /// <summary>Home's main button: the threat scan and the system check, one after the other. Nothing is asked first: it changes
+    /// nothing, except that what the quarantine rules cover goes to quarantine, as in every scan. While something runs, it shows that.</summary>
+    public static async Task CheckMyPc()
+    {
+        if (S.Scanning) { S.Go("scan"); return; }
+        if (S.Checking) { S.Go("check"); return; }
+        var r = await S.Call("check_pc");
+        if (J.IsErr(r)) { S.Notice("medium", "Could not start checking this PC: " + J.ErrText(r)); return; }
+        var d = (JsonObject)(S.Daily ?? new JsonObject()).DeepClone();
+        d["running"] = true;
+        d["step"] = 0;
+        S.Daily = d;
+        S.Mark("overview", "settings");
+    }
+
     // ================================================================= real-time protection
 
     public static event Action<bool>? RealtimeBusy;

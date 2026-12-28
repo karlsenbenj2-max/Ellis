@@ -260,18 +260,19 @@ public sealed class CheckView : ViewBase
         area.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         vrow.Children.Add(area);
         pane.Children.Add(vrow);
-        var detail = J.Str(it, "detail");
-        if (detail != "")
-        {
-            var sec = ScHelp.Section("Detail");
-            sec.Children.Add(ScHelp.DText(detail));
-            pane.Children.Add(sec);
-        }
         var fix = J.Str(it, "fix");
         if (fix != "")
         {
             var sec = ScHelp.Section("What to do");
             sec.Children.Add(ScHelp.Fix(fix));
+            pane.Children.Add(sec);
+        }
+        else pane.Children.Add(ScHelp.Todo(Advice.ForFinding(it)));
+        var detail = J.Str(it, "detail");
+        if (detail != "")
+        {
+            var sec = ScHelp.Section("Detail");
+            sec.Children.Add(ScHelp.DText(detail));
             pane.Children.Add(sec);
         }
         var path = J.Str(it, "path");

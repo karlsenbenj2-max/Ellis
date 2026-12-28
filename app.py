@@ -1619,7 +1619,17 @@ ConvertTo-Json -Compress -InputObject $o
                                  f'({wait_text((nxt - SK.now_utc()).total_seconds())} from now).'}
         return self._start_routine('daily', tasks)
 
-    def _start_routine(self, kind, tasks):
+    PC_TASKS = ('threat', 'check')
+
+    def check_pc(self):
+        """Home's main button: the threat scan and the system check in one go. The first one of a day is the daily check, with
+        whatever else is chosen for it; after that it can be repeated, without counting again."""
+        if self.ledger and not self.ledger.can_start()[0]:
+            return self._start_routine('daily', list(self.PC_TASKS), again=True)
+        tasks = (set(self.daily_tasks()) | set(self.PC_TASKS)) - {'quick'}      # the threat scan covers the quick scan
+        return self._start_routine('daily', sorted(tasks, key=P.DAILY_TASKS.index))
+
+    def _start_routine(self, kind, tasks, again=False):
         name = 'daily check' if kind == 'daily' else 'weekly check'
         with self.lock:
             if self.daily_running or self.weekly_running:
@@ -1630,7 +1640,7 @@ ConvertTo-Json -Compress -InputObject $o
                 self.daily_running = True
             else:
                 self.weekly_running = True
-        threading.Thread(target=self._routine_worker, args=(kind, tasks), name=f'{kind}-run', daemon=True).start()
+        threading.Thread(target=self._routine_worker, args=(kind, tasks, again), name=f'{kind}-run', daemon=True).start()
         return {'ok': True, 'tasks': tasks, 'name': name}
 
     def _daily_wait_until(self, done, limit=6 * 3600):
@@ -1737,7 +1747,7 @@ ConvertTo-Json -Compress -InputObject $o
             log_crash('clock look')
 
     # ------------------------------------------------------------------ the shared runner
-    def _routine_worker(self, kind, tasks):
+    def _routine_worker(self, kind, tasks, again=False):
         labels = self.DAILY_LABELS if kind == 'daily' else self.WEEKLY_LABELS
         status = self.daily_status if kind == 'daily' else self.weekly_status
         t0, lines, problems, updates, complete, ran = time.time(), [], 0, 0, True, []
@@ -1745,7 +1755,7 @@ ConvertTo-Json -Compress -InputObject $o
         started = SK.now_utc()
         tok = None
         try:
-            if kind == 'daily' and self.ledger:
+            if kind == 'daily' and self.ledger and not again:
                 try:
                     tok = self.ledger.begin(tz, started)
                 except Exception:
@@ -1868,7 +1878,9 @@ ConvertTo-Json -Compress -InputObject $o
                 day = datetime.date.today().isoformat()
             rec = {'date': day, 'when': now_iso(), 'utc': SK.iso(started), 'tz': tz, 'tasks': list(tasks), 'lines': lines,
                    'problems': problems, 'updates': updates, 'seconds': round(time.time() - t0), 'complete': complete}
-            name = 'Daily check' if kind == 'daily' else 'Weekly check'
+            name = 'PC check' if again else 'Daily check' if kind == 'daily' else 'Weekly check'
+            if again:
+                rec['again'] = True
             if tok:
                 try:
                     e = self.ledger.finish(tok, complete, ran)
@@ -1882,7 +1894,8 @@ ConvertTo-Json -Compress -InputObject $o
                     self.state.pop('last_daily', None)
                     self.state.pop('daily_from_ts', None)
                     self.state.pop('daily_streak', None)        # the old, unsigned streak
-                    self.state['daily_history'] = (self.daily_history() + [rec])[-self.DAILY_KEEP:]
+                    if not again:                               # the day has its daily check already
+                        self.state['daily_history'] = (self.daily_history() + [rec])[-self.DAILY_KEEP:]
                 else:
                     self.weekly_running = False
                     self.state['weekly_history'] = (self.weekly_history() + [rec])[-self.WEEKLY_KEEP:]
@@ -3293,6 +3306,9 @@ class Api:
     # daily check
     def daily_run_now(self):
         return self._guard(self._c.run_daily)
+
+    def check_pc(self):
+        return self._guard(self._c.check_pc)
 
     def daily_status(self):
         return self._guard(self._c.daily_status)

@@ -428,16 +428,19 @@ public sealed class ScanView : ViewBase
         vrow.Children.Add(vt);
         pane.Children.Add(vrow);
 
+        pane.Children.Add(ScHelp.Todo(Advice.ForFile(it)));
+
         var qBtn = Ui.Btn(quar ? "Quarantined" : "Quarantine", () => _ = Actions.QuarantineFlow(new[] { it }), rank >= 3 && !quar ? "BtnPrimary" : "Btn");
         qBtn.IsEnabled = !quar;
         var btns = new List<UIElement> { qBtn };
         if (!quar && !allowed && rank >= 3) btns.Add(Ui.Btn("Allow", () => _ = Actions.AllowFlow(it), tip: "Trust this exact file from now on"));
+        pane.Children.Add(ScHelp.Btns(btns.ToArray()));
+        btns = new List<UIElement>();                   // the ones for a closer look come after the reasons
         var sif = Ui.Btn("Show in folder", () => Actions.ShowInFolder(J.Str(it, "path"))); sif.IsEnabled = !quar; btns.Add(sif);
         btns.Add(Actions.CopyButton("Copy SHA-256", sha));
         var lk = Ui.Btn("Look up hash", () => Actions.LookupHash(sha)); lk.IsEnabled = sha != ""; btns.Add(lk);
         var rw = Ui.Btn("Report wrong rating", () => Actions.ReportWrong(it), tip: "Opens the public \"Wrong detection\" form on GitHub with this file’s fingerprint and reasons. You check it before posting.");
         rw.IsEnabled = sha != ""; btns.Add(rw);
-        pane.Children.Add(ScHelp.Btns(btns.ToArray()));
 
         var reasons = J.Arr(it, "reasons");
         if (reasons.Count > 0)
@@ -479,6 +482,7 @@ public sealed class ScanView : ViewBase
         Fact("SHA-256", sha != "" ? sha : "Not computed", true);
         var fsec = ScHelp.Section("File");
         fsec.Children.Add(Ui.Facts(facts, 120));
+        fsec.Children.Add(ScHelp.Btns(btns.ToArray()));
         pane.Children.Add(fsec);
         pane.Children.Add(Actions.ReportBlock(it["id"], true));
     }
@@ -577,6 +581,14 @@ internal static class ScHelp
     }
 
     /// <summary>.d-sec with its h3 heading.</summary>
+    /// <summary>What to do, in one or two plain sentences, before the reasons and the numbers.</summary>
+    public static FrameworkElement Todo(string text)
+    {
+        var t = Ui.T(text, size: 14, weight: FontWeights.SemiBold);
+        t.Margin = new Thickness(0, 0, 0, 12);
+        return t;
+    }
+
     public static StackPanel Section(string heading)
     {
         var s = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };

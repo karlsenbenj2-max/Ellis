@@ -58,6 +58,9 @@ static class MoreWindow
         Unseen(w, (RealtimeView)View("realtime"));
         Names((ScanView)View("scan"), (RealtimeView)View("realtime"));
         Skip();
+        ShortSetup();
+        MainButton((OverviewView)View("overview"));
+        WhatToDo((ScanView)View("scan"), (CheckView)View("check"));
         Clock();
         Crash((ScanView)View("scan"));
         SessionEnd(app);
@@ -392,6 +395,108 @@ static class MoreWindow
         Walk(new WelcomeView(() => { }));
         Check("the first page says what Skip setup saves", texts.Any(t => t.Contains("Skip setup") && t.Contains("ticked")));
         Check("... and does not say that nothing is saved before Finish", !texts.Any(t => t.Contains("None of these choices is saved until")));
+    }
+
+    /// <summary>Three pages, and the other five for who asks. What was not shown is not saved.</summary>
+    static void ShortSetup()
+    {
+        Answer("finish_onboarding", """{"ok":true}""");
+        Answer("harden_status", """{"managed":true}""");
+        string Step(WelcomeView v) => Text(v, "_stepText");
+        void Next(WelcomeView v) { Method(v, "NextClick").Invoke(v, null); Pump(100); }
+        int Shown(WelcomeView v) { var p = (List<FrameworkElement>)Field(v, "_pages"); return p.FindIndex(x => x.Visibility == Visibility.Visible) + 1; }
+        List<string> Saved(int from) => ((JsonArray)Wait(_engine.Call("test_calls", "set_setting"))["args"]).Skip(from).Select(a => a[0].ToString()).ToList();
+
+        var wv = new WelcomeView(() => { });
+        Check("set-up has three steps", Step(wv) == "Step 1 of 3", Step(wv));
+        Next(wv); Next(wv);
+        Check("... and the third is the last", Step(wv) == "Step 3 of 3" && Shown(wv) == 8 && (string)((Button)Field(wv, "_next")).Content == "Finish setup", Step(wv) + ", page " + Shown(wv));
+        int rows = ((StackPanel)Field(wv, "_summary")).Children.Count;
+        Check("... it lists only what was asked", rows == 4, rows);
+        int before = Calls("set_setting");
+        Next(wv); Pump(500);
+        var saved = Saved(before);
+        Check("... and only that is saved", string.Join(",", saved) == "watch_folders", string.Join(",", saved));
+
+        wv = new WelcomeView(() => { });
+        Next(wv); Next(wv);
+        ((Button)Field(wv, "_more")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Pump(100);
+        Check("the other steps are one press away", Step(wv) == "Step 3 of 8" && Shown(wv) == 3, Step(wv) + ", page " + Shown(wv));
+        Method(wv, "Go").Invoke(wv, new object[] { 8 });
+        Check("... with their part of the list", ((StackPanel)Field(wv, "_summary")).Children.Count == 10, ((StackPanel)Field(wv, "_summary")).Children.Count);
+        Check("... and are not offered again", ((FrameworkElement)Field(wv, "_moreBox")).Visibility == Visibility.Collapsed);
+        before = Calls("set_setting");
+        Next(wv); Pump(500);
+        saved = Saved(before);
+        Check("... and are saved", saved.Contains("daily_tasks") && saved.Contains("online") && saved.Contains("watch_folders"), string.Join(",", saved));
+    }
+
+    static void MainButton(OverviewView home)
+    {
+        void Press(string f) { ((Button)Field(home, f)).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Pump(300); }
+        var more = (FrameworkElement)Field(home, "_more");
+        Check("Home shows one check, not four", more.Visibility == Visibility.Collapsed);
+        Press("_actMore");
+        Check("... and the others on request", more.Visibility == Visibility.Visible);
+        Press("_actMore");
+        Check("... which closes again", more.Visibility == Visibility.Collapsed);
+
+        S.HandleEvent(Obj("""{"type":"scan_done","counts":{},"files":2,"seconds":1}"""));
+        S.Daily = Obj("""{"running":false}""");
+        home.Render(new HashSet<string> { "overview" });
+        Answer("check_pc", """{"ok":true}""");
+        int n = Calls("check_pc");
+        Press("_actPc");
+        Check("the main button checks the PC", Calls("check_pc") == n + 1);
+        home.Render(new HashSet<string> { "overview" });
+        Check("... once", J.Bool(S.Daily, "running") && !((Button)Field(home, "_actPc")).IsEnabled);
+        S.Daily = Obj("""{"running":false}""");
+        Answer("check_pc", """{"ok":false,"error":"Wait for it"}""");
+        Notices.Clear();
+        home.Render(new HashSet<string> { "overview" });
+        Press("_actPc");
+        Check("... and says why it did not", Notices.Any(x => x.text.Contains("Wait for it")) && !J.Bool(S.Daily, "running"));
+    }
+
+    static void WhatToDo(ScanView scan, CheckView check)
+    {
+        string For(string json) => Advice.ForFile(Obj(json));
+        Check("a dangerous file: do not open it", For("""{"level":"critical"}""").StartsWith("Do not open it.") && For("""{"level":"high"}""").StartsWith("Do not open it."));
+        Check("a suspicious one: be careful", For("""{"level":"medium"}""").StartsWith("Be careful"));
+        Check("a quarantined one: nothing", For("""{"level":"critical","quarantined":true}""").StartsWith("Nothing more to do."));
+        Check("an allowed one: nothing", For("""{"level":"low","allowed":true}""").StartsWith("Nothing to do."));
+        Check("a clean one is not called safe", For("""{"level":"low"}""") is var c && c.StartsWith("Nothing to do.") && !c.Contains("safe"), For("""{"level":"low"}"""));
+        Check("a file that was not read is not called clean", For("""{"level":"low","incomplete":true}""").Contains("could not check") && For("""{"level":"low","error":"x"}""").Contains("could not check"));
+        Check("... but a risky one stays risky", For("""{"level":"high","incomplete":true}""").StartsWith("Do not open it."));
+
+        List<string> Words(object view)
+        {
+            var o = new List<string>();
+            void Walk(DependencyObject d)
+            {
+                foreach (var x in LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>())
+                {
+                    if (x is TextBlock t) o.Add(t.Text);
+                    else if (x is Button b) { o.Add("[" + b.Content + "]"); continue; }
+                    Walk(x);
+                }
+            }
+            Walk((DependencyObject)Field(view, "_detail"));
+            return o;
+        }
+        var it = Obj("""{"id":"w1","path":"C:\\x\\invoice.exe","name":"invoice.exe","level":"critical","score":90,"sha256":"00","reasons":[[45,"a made-up reason"]]}""");
+        Method(scan, "ScanDetail").Invoke(scan, new object[] { new List<JsonObject> { it } });
+        var w = Words(scan);
+        int todo = w.FindIndex(x => x.StartsWith("Do not open it.")), q = w.IndexOf("[Quarantine]"), why = w.IndexOf("Why"), look = w.IndexOf("[Show in folder]");
+        Check("a result says first what to do, then why", todo >= 0 && todo < q && q < why && why < look, string.Join(" | ", w));
+        var f = Obj("""{"id":"w2","title":"A finding","level":"medium","area":"Start-up","detail":"The details","fix":"Do this"}""");
+        Method(check, "CheckDetail").Invoke(check, new object[] { new List<JsonObject> { f } });
+        w = Words(check);
+        Check("... and so does a finding", w.IndexOf("What to do") >= 0 && w.IndexOf("What to do") < w.IndexOf("Detail"), string.Join(" | ", w));
+        f.Remove("fix");
+        Method(check, "CheckDetail").Invoke(check, new object[] { new List<JsonObject> { f } });
+        Check("... also one without advice of its own", Words(check).Contains(Advice.ForFinding(f)));
     }
 
     static void Clock()
