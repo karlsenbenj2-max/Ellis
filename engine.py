@@ -1839,7 +1839,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-29.44'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.45'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2557,7 +2557,7 @@ def denoise_library(names, dlls):
 def cuda_library(names, dlls):
     """One of NVIDIA's libraries for calculating on a graphics card. They come with every AI package for Python, and NVIDIA signs
     only some. What it offers has the name of the library, and it does not reach the internet."""
-    named = sum(1 for x in names if re.match(rb'(?:__)?(?:cu(?:da|blas|fft|rand|solver|sparse|dnn|pti)|fftwf?_|nvrtc|nvJitLink|nvjitlink|nvjpeg|npp)', x))
+    named = sum(1 for x in names if re.match(rb'(?:__)?(?:cu(?:da|blas|fft|rand|solver|sparse|dnn|pti)|fftwf?_|nvrtc|nvJitLink|nvjitlink|nvjpeg|npp|\?[^@]+@cask_cu(?:blas|dnn)@@)', x))
     return len(names) >= 20 and named >= 0.9 * len(names) and \
         not {(x.decode('latin1') if isinstance(x, bytes) else x).lower() for x in dlls} & {'ws2_32.dll', 'wininet.dll', 'winhttp.dll', 'urlmon.dll'}
 
@@ -10192,7 +10192,9 @@ def apply_signature(r, st, cn, typ='', flags=None):
     elif st == 'HashMismatch':
         add(r, 45, 'its digital signature is broken - the file was changed after it was signed', True)
     elif st in ('NotTrusted', 'UnknownError') and prog:
-        add(r, 15, 'signed with a certificate Windows does not trust (self-made, expired or revoked)')
+        # (many a maker of games signs with a certificate of its own, also the UnityPlayer.dll it passes on)
+        add(r, 8 if not r['downloaded'] and r.get('looks', 1) < LOOKS_CLEAN else 15,
+            'signed with a certificate Windows does not trust (self-made, expired or revoked)')
     elif st == 'NotSigned' and r['details'].get('known file'):
         return
     elif st == 'NotSigned' and prog:

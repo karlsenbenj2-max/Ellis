@@ -4,6 +4,13 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.45
+
+- **NVIDIA's CUDA libraries with functions in a C++ namespace** (`cublasLt64_12.dll`, 660 MB, part of PyTorch) are known as such. It
+  was Suspicious (38), because it says "NVIDIA" and NVIDIA does not sign it. As before, the library must not reach the internet itself.
+- **A certificate that Windows does not trust** counts 8 instead of 15 points when the file does not come from the internet and Aegis finds it
+  less than 1% similar to malware. A game's `UnityPlayer.dll`, signed by the maker of the game itself, was Suspicious (25).
+
 ## 2026-12-29.44
 
 - **Archives in archives are opened seven levels deep** (four until now), and only what goes deeper is called a "ZIP BOMB". A setup that

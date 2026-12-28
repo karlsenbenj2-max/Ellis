@@ -171,7 +171,7 @@ class NameWithExclamationMark(unittest.TestCase):
             with mock.patch.object(E, 'analyze_file', side_effect=x):
                 self.assertEqual([r['name'] for r in E.scan_files([p], SETTINGS)], ['Knit!.txt'])
         gen = E.verdict_gen(SETTINGS)
-        with mock.patch.object(E, 'cache_get', return_value={'g': gen, 'score': 0, 'level': 'low'}):
+        with mock.patch.object(E, 'cache_get', return_value=({'g': gen, 'score': 0, 'level': 'low'}, None)):
             self.assertEqual(E.clean_result_cached(p, gen)[0]['name'], 'Knit!.txt')
 
     def test_a_file_inside_an_archive_is_still_named_after_itself(self):

@@ -12,6 +12,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - Folders with several Python programs are scanned in about 40% less time: exact copies of a file that had nothing in it are taken apart once per scan.
 - Fewer false alarms for programs made with Electron. What the browser engine in them can do (follow keys, copy the screen, change its own privileges) counts a fifth, so NZXT CAM, SteelSeries GG, Medal and CrosshairX are no longer Suspicious, and an unsigned app is no longer High for that alone. The app's own code is still checked and counts in full.
 - The text of very large programs is searched up to 256 MB (was 160 MB).
+- The largest CUDA library of PyTorch and a game library that its maker signed with a certificate of its own are no longer Suspicious.
 - Archives in archives are opened seven levels deep instead of four, so more is found, and a setup that brings another setup is no longer called a "ZIP BOMB".
 - A large zip inside another archive is no longer said to hide files when Ellis read only its first part.
 - Narrator says what the filter box on the Scan page is for. Every control on every page is now checked for this.

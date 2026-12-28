@@ -114,6 +114,26 @@ class Makers(unittest.TestCase):
                 self.assertGreaterEqual(claim, 10)
                 self.assertEqual(build, 0)
 
+    def test_cuda_with_functions_in_a_namespace(self):
+        """cublasLt64_12.dll, which comes with PyTorch, was Suspicious (38)."""
+        says = {'CompanyName': 'NVIDIA Corporation', 'ProductName': 'NVIDIA CUDA BLAS Library'}
+        offers = [b'?Initialize%d@cask_cublas@@YA?AW4Status@1@@Z' % i for i in range(60)] + [b'cublasLtMatmul', b'cublasLtCreate']
+        self.assertEqual(self.unsigned(library(offers, **says), 'cublasLt64_12.dll'), (0, 4))
+        for b in (library([x.replace(b'cask_cublas', b'tools') for x in offers], **says), library(offers, 'ws2_32.dll', **says)):
+            claim, build = self.unsigned(b, 'cublasLt64_12.dll')
+            self.assertGreaterEqual(claim, 10)
+            self.assertEqual(build, 0)
+
+    def test_a_certificate_of_its_own(self):
+        def rate(**more):
+            r = E.new_result('UnityPlayer.dll')
+            r.update({'kind': 'pe', **more})
+            E.apply_signature(r, 'NotTrusted', 'Some Studio', '')
+            return sum(p for p, t, h in r['reasons'])
+        self.assertEqual(rate(looks=0.0001), 8)
+        for more in ({}, {'looks': 0.02}, {'looks': 0.0001, 'downloaded': True}):
+            self.assertEqual(rate(**more), 15, more)
+
     def test_open_image_denoise(self):
         offers, says = [b'?f%d@oidn@@' % i for i in range(9)], {'CompanyName': 'Intel', 'ProductName': 'Intel(R) Open Image Denoise'}
         self.assertEqual(self.unsigned(library(offers, **says), 'OpenImageDenoise_core.dll'), (0, 4))
