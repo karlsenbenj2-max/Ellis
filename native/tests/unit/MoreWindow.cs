@@ -61,6 +61,7 @@ static class MoreWindow
         ShortSetup();
         MainButton((OverviewView)View("overview"));
         WhatToDo((ScanView)View("scan"), (CheckView)View("check"));
+        Score((OverviewView)View("overview"), (CheckView)View("check"));
         Clock();
         Crash((ScanView)View("scan"));
         SessionEnd(app);
@@ -497,6 +498,52 @@ static class MoreWindow
         f.Remove("fix");
         Method(check, "CheckDetail").Invoke(check, new object[] { new List<JsonObject> { f } });
         Check("... also one without advice of its own", Words(check).Contains(Advice.ForFinding(f)));
+    }
+
+    static List<string> ButtonsIn(DependencyObject d)
+    {
+        var o = new List<string>();
+        void Walk(DependencyObject x)
+        {
+            foreach (var c in LogicalTreeHelper.GetChildren(x).OfType<DependencyObject>()) { if (c is Button b) o.Add(b.Content as string); else Walk(c); }
+        }
+        Walk(d);
+        return o;
+    }
+
+    static void Score(OverviewView home, CheckView check)
+    {
+        var why = (Button)Field(home, "_why");
+        var box = (FrameworkElement)Field(home, "_whyBox");
+        var rows = (StackPanel)Field(home, "_whyRows");
+        void Draw() => home.Render(new HashSet<string> { "overview" });
+        S.HandleEvent(Obj("""{"type":"score","score":100,"lowers":[]}"""));
+        Draw();
+        Check("a full score needs no reasons", why.Visibility == Visibility.Collapsed && box.Visibility == Visibility.Collapsed);
+        S.HandleEvent(Obj("""{"type":"score","score":74,"lowers":[{"title":"A is off","level":"high","points":20,"fix":"Do A","page":"firewall"},{"title":"B is off","level":"low","points":6,"fix":"Do B","page":"harden"},{"title":"C","level":"low","points":1,"fix":"","page":""}]}"""));
+        Draw();
+        Check("a lower one offers them", why.Visibility == Visibility.Visible && box.Visibility == Visibility.Collapsed);
+        why.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Check("... and shows them", box.Visibility == Visibility.Visible && rows.Children.Count == 4, rows.Children.Count);
+        Check("... with the way to the page", string.Join(",", ButtonsIn(rows)) == "Open Windows Security,Open Harden Windows", string.Join(",", ButtonsIn(rows)));
+        var first = rows.Children[0];
+        Draw();
+        Check("... which stay when Home is drawn again", ReferenceEquals(first, rows.Children[0]));
+        int n = Calls("open_settings");
+        void Find(DependencyObject d) { foreach (var c in LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>()) { if (c is Button b) { b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); return; } Find(c); } }
+        Find(first);
+        Pump(200);
+        Check("... and open it", Calls("open_settings") == n + 1);
+        why.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Check("... and close again", box.Visibility == Visibility.Collapsed);
+
+        List<string> For(string page)
+        {
+            Method(check, "CheckDetail").Invoke(check, new object[] { new List<JsonObject> { Obj("{\"id\":\"p1\",\"title\":\"A finding\",\"level\":\"medium\",\"fix\":\"Do this\",\"page\":\"" + page + "\"}") } });
+            return ButtonsIn((DependencyObject)Field(check, "_detail"));
+        }
+        Check("a finding has a button to its page", For("windowsupdate").Contains("Open Windows Settings") && For("exclusions").Contains("Open Windows Security") && For("uac").Contains("Open the UAC settings"));
+        Check("... if it has one", !For("").Any(b => b != null && b.StartsWith("Open ")), string.Join(",", For("")));
     }
 
     static void Clock()

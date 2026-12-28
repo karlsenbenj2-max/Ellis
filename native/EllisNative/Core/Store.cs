@@ -380,7 +380,7 @@ public sealed class Store
                 if (State != null)
                 {
                     State["score"] = ev["score"]?.DeepClone();
-                    State["last_check"] = new JsonObject { ["when"] = DateTime.Now.ToString("s"), ["score"] = ev["score"]?.DeepClone() };
+                    State["last_check"] = new JsonObject { ["when"] = DateTime.Now.ToString("s"), ["score"] = ev["score"]?.DeepClone(), ["lowers"] = ev["lowers"]?.DeepClone() };
                 }
                 Mark("overview");
                 break;

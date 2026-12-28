@@ -19,6 +19,30 @@ def finding(area, level, title, detail='', path='', fix=''):
     return {'area': area, 'level': level, 'title': title, 'detail': detail, 'path': path, 'fix': fix}
 
 
+# What to do names a page: (words of the advice, that page for tools.open_settings; 'harden' is a page of Ellis). The first one
+# that fits counts.
+PAGES = (('Harden Windows page', 'harden'), ('settings > Exclusions', 'exclusions'), ('Security > Ransomware protection', 'ransomware'),
+         ('Reputation-based protection', 'smartscreen'), ('> Core isolation', 'coreisolation'),
+         ('Security > Firewall & network protection', 'firewall'), ('> Manage settings', 'threatsettings'),
+         ('> Virus & threat protection', 'threat'), ('User Account Control settings', 'uac'),
+         ('Settings > System > Remote Desktop', 'remotedesktop'), ('Settings > Windows Update', 'windowsupdate'),
+         ('Settings > Network & internet > Proxy', 'proxy'))
+
+
+def page_for(f):
+    """The page where a finding is put right, or ''."""
+    if f.get('level') == 'ok':
+        return ''
+    return next((page for words, page in PAGES if words in (f.get('fix') or '')), '')
+
+
+def lowers(findings):
+    """What the score lost points for, the most first."""
+    lost = [{'title': f['title'], 'level': f['level'], 'points': f['points'], 'fix': f.get('fix') or '', 'page': page_for(f)}
+            for f in findings if f.get('points')]
+    return sorted(lost, key=lambda x: -x['points'])
+
+
 # ----------------------------------------------------------------------------- registry helpers
 class RegValues(dict):
     """The values of a registry key. Windows takes 'taskman' and 'Taskman' for the same name, so get() and [] do too."""
@@ -2347,13 +2371,13 @@ def posture():
         nonlocal pts_total, pts_got
         pts_total += weight
         if ok is None:
-            out.append(finding('Security settings', 'info', f'{good} - could not check', detail, '', fix))
+            out.append(dict(finding('Security settings', 'info', f'{good} - could not check', detail, '', fix), points=weight / 2))
             pts_got += weight / 2
         elif ok:
             pts_got += weight
             out.append(finding('Security settings', 'ok', good, detail))
         else:
-            out.append(finding('Security settings', level_bad, bad, detail, '', fix))
+            out.append(dict(finding('Security settings', level_bad, bad, detail, '', fix), points=weight))
 
     g = s.get
     others = []                                         # switched on (1); not snoozed (2) or expired (3)
@@ -2386,28 +2410,29 @@ def posture():
                            f'Best of both: in {others[0]} settings, turn off "Always register in Windows Security Center" so '
                            'Defender stays active and both protect you.' if 'malwarebytes' in others[0].lower() else
                            f'Nothing to do while {others[0]} is on and up to date.'))
+        out[-1]['points'] = 3
     else:
       item(g('RealTimeProtectionEnabled'), 20, 'Defender real-time protection is on', 'Defender real-time protection is OFF',
          'Windows Security > Virus & threat protection > Manage settings > Real-time protection', 'critical')
     defender_item(g('IsTamperProtected'), 8, 'Tamper protection is on (makes it harder for malware to switch Defender off)', 'Tamper protection is OFF',
          'Windows Security > Virus & threat protection > Manage settings > Tamper Protection', 'high')
-    defender_item(g('BehaviorMonitorEnabled'), 5, 'Defender behaviour monitoring is on', 'Defender behaviour monitoring is off', 'Hardening tab', 'high')
+    defender_item(g('BehaviorMonitorEnabled'), 5, 'Defender behaviour monitoring is on', 'Defender behaviour monitoring is off', 'Harden Windows page', 'high')
     defender_item(None if g('AntivirusSignatureAge') is None else g('AntivirusSignatureAge') <= 3, 5,
          'Defender virus definitions are up to date', f'Defender definitions are {g("AntivirusSignatureAge")} days old',
          'Windows Security > Virus & threat protection > Protection updates')
     defender_item(None if g('PUAProtection') is None else g('PUAProtection') == 1, 5, 'Blocking of unwanted/bundled apps (PUA) is on',
-         'Blocking of potentially unwanted apps (PUA) is off', 'Hardening tab, or Windows Security > App & browser control > Reputation-based protection')
+         'Blocking of potentially unwanted apps (PUA) is off', 'Harden Windows page, or Windows Security > App & browser control > Reputation-based protection')
     defender_item(None if g('MAPSReporting') is None else g('MAPSReporting') > 0, 6, 'Cloud-delivered protection is on',
          'Cloud-delivered protection is off (Defender misses brand-new malware)', 'Windows Security > Manage settings > Cloud-delivered protection', 'high')
     defender_item(None if g('CloudBlockLevel') is None else g('CloudBlockLevel') >= 2, 3, 'Cloud block level is High or stronger',
-         'Cloud block level is default (could be stricter)', 'Hardening tab', 'low')
+         'Cloud block level is default (could be stricter)', 'Harden Windows page', 'low')
     defender_item(None if g('EnableNetworkProtection') is None else g('EnableNetworkProtection') == 1, 5,
-         'Network protection is on (blocks known malicious sites in every app)', 'Network protection is off', 'Hardening tab')
+         'Network protection is on (blocks known malicious sites in every app)', 'Network protection is off', 'Harden Windows page')
     ids = g('AsrIds')                   # [null] when no rule was ever set, which is how Windows comes; missing when not known
     on = [ASR_NAMES.get(str(i).lower(), str(i)) for i, a in zip(ids or [], g('AsrActions') or []) if i and a in (1, 6)]
     defender_item(None if ids is None else len(on) >= 8, 10,
          'Attack-surface-reduction rules' if ids is None else f'{len(on)} attack-surface-reduction rules active',
-         f'Only {len(on)} of {len(ASR_NAMES)} attack-surface-reduction rules are active', 'Hardening tab', 'medium',
+         f'Only {len(on)} of {len(ASR_NAMES)} attack-surface-reduction rules are active', 'Harden Windows page', 'medium',
          '' if ids is None else 'Active: ' + ('; '.join(on) or 'none'))
     defender_item(None if g('EnableControlledFolderAccess') is None else g('EnableControlledFolderAccess') == 1, 3,
          'Ransomware protection (controlled folder access) is on', 'Ransomware protection (controlled folder access) is off',
@@ -2443,7 +2468,7 @@ def posture():
     item(hvci == 1, 5, 'Memory integrity (core isolation) is on', 'Memory integrity (core isolation) is off',
          'Windows Security > Device security > Core isolation (some RGB/anti-cheat drivers may block it)', 'low')
     vdb = reg_get(HKLM, r'System\CurrentControlSet\Control\CI\Config', 'VulnerableDriverBlocklistEnable', 1)
-    item(vdb != 0, 5, 'Microsoft vulnerable-driver blocklist is on', 'Vulnerable-driver blocklist is off', 'Hardening tab', 'medium')
+    item(vdb != 0, 5, 'Microsoft vulnerable-driver blocklist is on', 'Vulnerable-driver blocklist is off', 'Harden Windows page', 'medium')
     ppl = reg_get(HKLM, r'System\CurrentControlSet\Control\Lsa', 'RunAsPPL', 0)
     # 2 means "on, without a lock in the firmware", and only Windows 11 22H2 (build 22621) and newer act on it
     build = str(reg_get(HKLM, r'Software\Microsoft\Windows NT\CurrentVersion', 'CurrentBuildNumber', ''))
@@ -2458,14 +2483,14 @@ def posture():
     item(rdp == 1, 4, 'Remote Desktop is off', 'Remote Desktop is ON - your PC accepts remote logins',
          'Settings > System > Remote Desktop > Off (unless you use it)', 'medium')
     smb1 = reg_get(HKLM, r'System\CurrentControlSet\Services\mrxsmb10', 'Start', 4)
-    item(smb1 == 4, 3, 'Old SMBv1 file sharing is disabled', 'Old SMBv1 file sharing is enabled (WannaCry-era hole)', 'Hardening tab', 'medium')
+    item(smb1 == 4, 3, 'Old SMBv1 file sharing is disabled', 'Old SMBv1 file sharing is enabled (WannaCry-era hole)', 'Harden Windows page', 'medium')
     ar = reg_get(HKLM, r'Software\Microsoft\Windows\CurrentVersion\Policies\Explorer', 'NoDriveTypeAutoRun', 0x91)
-    item(ar == 0xFF, 2, 'AutoRun is disabled for all drives', 'AutoRun is not fully disabled', 'Hardening tab', 'low')
+    item(ar == 0xFF, 2, 'AutoRun is disabled for all drives', 'AutoRun is not fully disabled', 'Harden Windows page', 'low')
     wsh = reg_get(HKLM, r'Software\Microsoft\Windows Script Host\Settings', 'Enabled', 1)
     out.append(finding('Security settings', 'ok' if str(wsh) == '0' else 'info',
                        'Windows Script Host (.vbs/.js) is ' + ('disabled' if str(wsh) == '0' else 'enabled'),
                        'Most home users never need .vbs/.js scripts; disabling them stops the malware that needs them. Optional.',
-                       '', 'Hardening tab (optional item)'))
+                       '', 'Harden Windows page (optional item)'))
     lh = g('LastHotfix')
     if lh:
         import datetime
@@ -2496,6 +2521,9 @@ def posture():
     out.append(finding('Security settings', 'info', 'BitLocker drive encryption is ' + ('ON' if bl in (1, 3, 5) else 'off'),
                        'Protects your files if the PC is stolen. Your choice.', ''))
     score = int(round(100 * pts_got / max(pts_total, 1)))
+    for f in out:                                       # as points of the 100
+        if 'points' in f:
+            f['points'] = max(1, round(100 * f['points'] / pts_total))
     return score, out
 
 

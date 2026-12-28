@@ -7,6 +7,8 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **One button on Home: Check my PC.** It runs the threat scan and the system check one after the other. The first one of a day is your daily check, and you can repeat it as often as you like. The single checks are still there, under "More checks".
 - **Every result starts with what to do**, in one or two plain sentences, with the main button right below. The reasons, the score and the file's details come after it.
 - **Set-up has three steps instead of eight.** The other five (free keys, the daily check, stronger Windows settings and the tour) are one press away on its last page, and stay in the menu.
+- **The security score explains itself.** "What lowers it?" on Home lists what costs points in the last system check, how many, and what to do about it.
+- **A finding opens the right page.** Where the advice names a page of Windows Security, Windows Settings or Ellis's own Harden Windows, a button takes you there.
 
 ## 1.8.10
 

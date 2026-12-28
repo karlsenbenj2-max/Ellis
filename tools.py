@@ -48,6 +48,17 @@ SETTINGS_PAGES = {
     'startupapps': 'ms-settings:startupapps',
     'storagesense': 'ms-settings:storagesense',
     'recovery': 'ms-settings:recovery',
+    'remotedesktop': 'ms-settings:remotedesktop',
+    'proxy': 'ms-settings:network-proxy',
+    # pages of Windows Security; one that it does not know opens its first page
+    'threat': 'windowsdefender://threat',
+    'threatsettings': 'windowsdefender://threatsettings',
+    'exclusions': 'windowsdefender://exclusions',
+    'ransomware': 'windowsdefender://ransomwareprotection',
+    'smartscreen': 'windowsdefender://smartscreenpua',
+    'firewall': 'windowsdefender://network',
+    'coreisolation': 'windowsdefender://coreisolation',
+    'uac': os.path.join(os.environ.get('SystemRoot') or r'C:\Windows', 'System32', 'UserAccountControlSettings.exe'),
     'tpm': 'ms-settings:windowsdefender',       # Windows Security > Device security shows the TPM (tpm.msc needs admin)
 }
 

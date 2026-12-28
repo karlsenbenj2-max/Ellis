@@ -580,7 +580,6 @@ internal static class ScHelp
         return w;
     }
 
-    /// <summary>.d-sec with its h3 heading.</summary>
     /// <summary>What to do, in one or two plain sentences, before the reasons and the numbers.</summary>
     public static FrameworkElement Todo(string text)
     {
@@ -589,6 +588,7 @@ internal static class ScHelp
         return t;
     }
 
+    /// <summary>.d-sec with its h3 heading.</summary>
     public static StackPanel Section(string heading)
     {
         var s = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };

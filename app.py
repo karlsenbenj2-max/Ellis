@@ -1981,9 +1981,9 @@ ConvertTo-Json -Compress -InputObject $o
                         if isinstance(res, tuple):
                             sc, res = res
                             with self.lock:
-                                self.state['last_check'] = {'when': now_iso(), 'score': sc}
+                                self.state['last_check'] = {'when': now_iso(), 'score': sc, 'lowers': S.lowers(res)}
                             self._save_state()
-                            self.emit('score', score=sc)
+                            self.emit('score', score=sc, lowers=S.lowers(res))
                         fs += res
                     except Exception as e:
                         log_crash(f'check {key}')
@@ -1993,7 +1993,8 @@ ConvertTo-Json -Compress -InputObject $o
                 items = []
                 for f in sorted(fs, key=lambda f: LEVEL_ORDER.get(f.get('level'), 9)):
                     it = {'area': f.get('area', ''), 'level': f.get('level', 'info'), 'title': f.get('title', ''),
-                          'detail': f.get('detail', '') or '', 'path': f.get('path', '') or '', 'fix': f.get('fix', '') or ''}
+                          'detail': f.get('detail', '') or '', 'path': f.get('path', '') or '', 'fix': f.get('fix', '') or '',
+                          'page': S.page_for(f)}
                     it['id'] = self.register('finding', it, 'f')
                     items.append(it)
                 with self.lock:

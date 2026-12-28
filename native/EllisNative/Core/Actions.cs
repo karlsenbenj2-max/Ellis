@@ -87,6 +87,20 @@ public static class Actions
     }
     public static event Action? CheckWhichChanged;
 
+    /// <summary>The button to the page where a finding is put right ("page" from the engine), or null when it has none.</summary>
+    public static Button? PageButton(JsonObject finding, string style = "Btn")
+    {
+        var page = J.Str(finding, "page");
+        if (page == "") return null;
+        if (page == "harden") return Ui.Btn("Open Harden Windows", () => S.Go("harden"), style);
+        var text = page == "uac" ? "Open the UAC settings" : page is "windowsupdate" or "remotedesktop" or "proxy" ? "Open Windows Settings" : "Open Windows Security";
+        return Ui.Btn(text, async () =>
+        {
+            var r = await S.Call("open_settings", page);
+            if (J.IsErr(r)) S.Notice("medium", "Could not open the page: " + J.ErrText(r));
+        }, style);
+    }
+
     /// <summary>Home's main button: the threat scan and the system check, one after the other. Nothing is asked first: it changes
     /// nothing, except that what the quarantine rules cover goes to quarantine, as in every scan. While something runs, it shows that.</summary>
     public static async Task CheckMyPc()

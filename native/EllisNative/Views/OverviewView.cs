@@ -39,6 +39,9 @@ public sealed class OverviewView : ViewBase
     readonly TextBlock _last;
     readonly Button _actOn, _actPc, _actMore, _actScan, _actCheck, _actDaily, _actWeekly, _actRt;
     readonly WrapPanel _more;
+    readonly Button _why;
+    readonly StackPanel _whyRows, _whyBox;
+    bool _whyOpen;
     readonly StackPanel _ledger;
     readonly StackPanel _events;
     readonly Grid _layout;
@@ -77,6 +80,10 @@ public sealed class OverviewView : ViewBase
         _scoreWhen.HorizontalAlignment = HorizontalAlignment.Center;
         var score = new StackPanel { Margin = new Thickness(24, 0, 0, 0), MinWidth = 130 };
         score.Children.Add(dial); score.Children.Add(_scoreWord); score.Children.Add(_scoreWhen);
+        _why = Ui.Link("What lowers it?", () => { _whyOpen = !_whyOpen; RenderWhy(); });
+        _why.HorizontalAlignment = HorizontalAlignment.Center;
+        _why.Margin = new Thickness(0, 4, 0, 0);
+        score.Children.Add(_why);
 
         _actOn = Act("Turn on protection", () => _ = Actions.SetRealtime(true), "BtnPrimary");
         _actPc = Act(CheckPc, () => _ = Actions.CheckMyPc(), "BtnPrimary");
@@ -134,6 +141,11 @@ public sealed class OverviewView : ViewBase
 
         var main = new StackPanel();
         main.Children.Add(Ui.Card(hero, new Thickness(22, 22, 22, 22)));
+        _whyRows = new StackPanel();
+        _whyBox = new StackPanel { Visibility = Visibility.Collapsed };
+        _whyBox.Children.Add(Ui.HSec("What lowers your score", new Thickness(0, 24, 0, 10)));
+        _whyBox.Children.Add(Ui.Card(_whyRows, new Thickness(0)));
+        main.Children.Add(_whyBox);
         main.Children.Add(_streak);
         main.Children.Add(Ui.HSec("Needs attention", new Thickness(0, 24, 0, 10)));
         main.Children.Add(Ui.Card(_attn, new Thickness(0)));
@@ -219,6 +231,48 @@ public sealed class OverviewView : ViewBase
     }
 
     const string CheckPc = "Check my PC";
+    string _whyShown = "";
+
+    /// <summary>What the score lost points for in the last system check, each with the way to put it right.</summary>
+    void RenderWhy()
+    {
+        var lowers = J.Arr(J.Obj(S.State, "last_check"), "lowers").OfType<JsonObject>().ToList();
+        _why.Visibility = lowers.Count > 0 && J.Num(S.State, "score") != null ? Visibility.Visible : Visibility.Collapsed;
+        bool open = _whyOpen && _why.Visibility == Visibility.Visible;
+        _why.Content = open ? "Hide the reasons" : "What lowers it?";
+        _whyBox.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        var now = open ? J.Arr(J.Obj(S.State, "last_check"), "lowers").ToJsonString() : "";
+        if (now == _whyShown) return;                       // Home is drawn often, and a button that is made anew loses the focus
+        _whyShown = now;
+        _whyRows.Children.Clear();
+        if (!open) return;
+        foreach (var x in lowers)
+        {
+            var g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(88) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var pts = Ui.Even(Ui.T("−" + Fmt.Plural(J.Long(x, "points"), "point"), size: 13, wrap: false, weight: FontWeights.SemiBold));
+            pts.VerticalAlignment = VerticalAlignment.Top;
+            g.Children.Add(pts);
+            var text = new StackPanel();
+            text.Children.Add(Ui.T(J.Str(x, "title"), size: 13.5, weight: FontWeights.SemiBold));
+            if (J.Str(x, "fix") is { Length: > 0 } fix) text.Children.Add(Ui.T(fix, size: 13, brush: "Ink2"));
+            Grid.SetColumn(text, 1);
+            g.Children.Add(text);
+            if (Actions.PageButton(x, "BtnSmall") is { } b)
+            {
+                b.Margin = new Thickness(12, 0, 0, 0);
+                b.VerticalAlignment = VerticalAlignment.Center;
+                System.Windows.Automation.AutomationProperties.SetHelpText(b, J.Str(x, "title"));
+                Grid.SetColumn(b, 2);
+                g.Children.Add(b);
+            }
+            _whyRows.Children.Add(Ui.CardRow(g, _whyRows.Children.Count == 0));
+        }
+        var end = Ui.T("The score counts Windows' security settings, not the files on this PC. It is worked out anew by each system check, so check again after a change.", size: 13, brush: "Ink2");
+        _whyRows.Children.Add(Ui.CardRow(end, false));
+    }
 
     /// <summary>The single checks, for who wants just one of them.</summary>
     void ShowMore(bool on)
@@ -364,6 +418,8 @@ public sealed class OverviewView : ViewBase
         var lc = J.Obj(st, "last_check");
         var when = lc?["when"];
         _scoreWhen.Text = score == null ? "No system check yet" : when != null && !string.IsNullOrEmpty(J.Str(lc, "when")) ? "Checked " + Fmt.When(when) : "From the last system check";
+
+        RenderWhy();
 
         var mode = S.ShieldMode();
         string key = mode switch { "armed" => "Ok", "partial" => "High", "off" => "Critical", _ => "Info" };

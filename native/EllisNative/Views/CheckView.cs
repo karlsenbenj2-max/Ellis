@@ -265,6 +265,12 @@ public sealed class CheckView : ViewBase
         {
             var sec = ScHelp.Section("What to do");
             sec.Children.Add(ScHelp.Fix(fix));
+            if (Actions.PageButton(it, "BtnPrimary") is { } open)
+            {
+                var row = ScHelp.Btns(open);
+                row.Margin = new Thickness(0, 10, 0, 0);
+                sec.Children.Add(row);
+            }
             pane.Children.Add(sec);
         }
         else pane.Children.Add(ScHelp.Todo(Advice.ForFinding(it)));
