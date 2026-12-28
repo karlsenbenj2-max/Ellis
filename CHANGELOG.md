@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.8.8
 
 - **The window has a new look.** Calmer colours, one typeface, rounded cards, icons in the menu, and one clear state with the security score on Home. The strip along the top is gone, because the menu already says whether real-time protection is on. Every page, button and setting is still where it was. Setup looks the same way.
 - **Windows images in their smallest form (`.esd`, LZMS) are opened and checked.** Ellis only said that they were not checked.

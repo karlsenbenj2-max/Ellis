@@ -51,7 +51,7 @@ body:
     id: version
     attributes:
       label: Ellis version
-      placeholder: "1.8.7"
+      placeholder: "1.8.8"
   - type: checkboxes
     id: ack
     attributes:
