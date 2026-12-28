@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-28.41
+
+**Windows images packed with LZMS (`.esd`, `.wim`) are opened,** also those in which all files are packed together as one, which is how Microsoft sends out Windows itself. Windows' own unpacker does the work (`cabinet.dll`), so nothing changes on Linux and macOS: there Ellis says that such an image was not checked. Checked with images that Windows made of 148 MB of system files (also in its LZX and XPRESS forms), and with 64,820 damaged pieces. `.esd` and `.swm` files are now looked at in the scan of a folder.
+
 ## 2026-12-28.40
 
 **Cabinets (`.cab`, also inside installers) that Windows opens and `tar.exe` calls damaged are read** (`cabgaps.py`). Windows does not mind gaps between the files, files inside one another, a packed part that claims more blocks than it has, or a wrong number of the cabinet. Ellis said that it could not open such a cabinet and gave it 20 points, whatever was inside. Now the files are cut out and checked like those of a zip.

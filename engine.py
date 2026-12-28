@@ -89,7 +89,7 @@ SCRIPT_COMPILED = set('a3x pyc jsc'.split())
 LAUNCHER = set('msc rdp iqy slk application appref-ms jnlp theme diagcab xbap udl wcx osdx'.split())
 SHORTCUT = set('lnk url website'.split())
 ARCHIVE = set('zip gz tgz bz2 tbz tbz2 xz txz tar 7z rar cab iso img ima vfd vhd vhdx one onepkg eml msg ics asar '
-              'zst tzst lzma tlz cpio lzh lha pyz pyzw wim ppkg uue uu '
+              'zst tzst lzma tlz cpio lzh lha pyz pyzw wim esd swm ppkg uue uu '
               'vsix oxt themepack deskthemepack xar'.split())
 RAW_DISK_EXT = set('img ima vfd flp dd raw dsk bin'.split())       # names disk-copying tools give a bare disk
 WEB = set('html htm shtml xhtml xht svg mht mhtml'.split())
@@ -1351,7 +1351,7 @@ ZIP_EXT = set('zip jar docx docm dotx dotm xlsx xlsm xlsb xltx xltm pptx pptm pp
 
 
 ISO_MARKS = b'CD001', b'BEA01'                             # at 0x8001 in a disc image
-UNREADABLE_EXT = set('7z rar cab gz tgz bz2 xz txz tar iso vhd vhdx wim'.split())    # a name that promises an archive
+UNREADABLE_EXT = set('7z rar cab gz tgz bz2 xz txz tar iso vhd vhdx wim esd swm'.split())    # a name that promises an archive
 
 
 def zip_end_record(data, strict=False):
@@ -1766,7 +1766,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-28.40'          # bump whenever detection rules change
+RULES_REV = '2026-12-28.41'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2246,7 +2246,7 @@ def motw_checks(r, path):
         for u, w in ((host, 'downloaded from'), (ref, 'download started on')):
             if u and not u.startswith(('about:', 'blob:about')):
                 judge_url(r, u, w, exec_like, seen)
-        if r['kind'] in ('iso', 'disk', 'rawdisk', 'wim') or ext_of(path) in ('iso', 'img', 'vhd', 'vhdx', 'wim'):
+        if r['kind'] in ('iso', 'disk', 'rawdisk', 'wim') or ext_of(path) in ('iso', 'img', 'vhd', 'vhdx', 'wim', 'esd', 'swm'):
             add(r, 15, 'disk image from the internet - often used to dodge Windows "downloaded file" warnings')
 
 
@@ -9657,7 +9657,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     elif ext in UNREADABLE_EXT and kind not in ('pe', '7z', 'rar', 'cab', 'disk', 'rawdisk', 'asar', 'wim') and not (
             ext in ('vhd', 'vhdx') and diskimage.is_image(data)):       # (that one was opened just above)
         # Unpackers look for their mark past a few bytes in front, as in a self-extracting program.
-        subs, what = [], 'disk image' if ext in ('iso', 'vhd', 'vhdx', 'wim') else 'archive'
+        subs, what = [], 'disk image' if ext in ('iso', 'vhd', 'vhdx', 'wim', 'esd', 'swm') else 'archive'
         unread = kind not in ARCHIVE_KINDS and (ext != 'tar' or bytes(data[:1 * MB]).strip(b'\0'))    # (only zeros: an empty tar)
         for k, rx in ARCHIVE_STARTS if ext in ('7z', 'rar', 'cab') and not truncated else ():
             m = rx.search(bytes(data[:8 * MB]))
