@@ -7,12 +7,14 @@ import os
 import subprocess
 import tarfile
 import tempfile
+import time
 import unittest
 from unittest import mock
 
 from tests import _env  # noqa: F401
 import engine as E
 from tests.test_attached_files import rate, zipped
+from tests.test_electron_code import asar
 from tests.test_build_files import FINE, HARM, KINDS
 
 HAS_TAR = os.path.isfile(E.TAR_EXE or '')
@@ -80,6 +82,44 @@ class QuickLook(unittest.TestCase):
                         r = rate(where, pack({**fill, 'p/' + name: bad[name].encode()}))
                         self.assertGreaterEqual(worst(r), 90)
                         self.assertEqual(r['incomplete'], size > 60)        # what was left out is said
+
+    def image(self, files, **ctx):
+        r = E.new_result('a.iso')
+        E.image_files(r, [(n, (lambda size, d=d: d[:size]), len(d), False) for n, d in files], lambda e: e[1](64 << 20), {**E.new_ctx(), **ctx}, 0,
+                      peek=lambda e: e[1](20))
+        return E.finalize(r) or r
+
+    def test_behind_other_files_of_a_disk_image(self):
+        for ending in ('ps1', 'dll', 'bat'):
+            r = self.image([(f'a{i}.{ending}', b'x = 1\n' * 9) for i in range(450)] + [('zz.ps1', HARM.encode())])
+            self.assertEqual((worst(r), r['incomplete']), (100, False), ending)
+
+    def test_behind_other_files_of_an_electron_archive(self):
+        r = rate('a.asar', asar({**{f'a{i}.ps1': b'x = 1\n' * 15 for i in range(450)}, 'zz.ps1': HARM.encode() + b'\n' * 64}))
+        self.assertEqual((worst(r), r['incomplete']), (100, False))
+
+    def test_time_over_is_said(self):
+        files = [(f'a{i}.txt', b'hello world, hello') for i in range(9)]
+        self.assertFalse(self.image(files)['incomplete'])
+        self.assertTrue(self.image(files, deadline=time.time() - 1)['incomplete'])
+
+    @unittest.skipUnless(HAS_TAR, 'needs tar.exe')
+    def test_behind_other_files_of_a_7z(self):
+        for ending, bad, text in (('js', 'zz.ps1', HARM), ('json', 'package.json', KINDS['package.json'](HARM)), ('ps1', 'zz.ps1', HARM)):
+            with self.subTest(ending=ending), tempfile.TemporaryDirectory() as d:
+                for i in range(850):
+                    with open(os.path.join(d, f'a{i:04}.{ending}'), 'w', encoding='utf-8') as f:
+                        f.write('{"a": %d, "bb": "cc"}' % i)
+                names = sorted(os.listdir(d)) + [bad]
+                with open(os.path.join(d, bad), 'w', encoding='utf-8') as f:
+                    f.write(text)
+                with open(os.path.join(d, 'list'), 'w', encoding='utf-8') as f:
+                    f.write('\n'.join(names))
+                p = os.path.join(d, 'a.7z')
+                if subprocess.run([E.TAR_EXE, '--format', '7zip', '-cf', p, '-C', d, '-T', os.path.join(d, 'list')], stderr=subprocess.DEVNULL).returncode:
+                    self.skipTest('this tar.exe writes no 7z')
+                r = next(iter(E.scan_files([p], {'online': False, 'defender': False, 'use_cache': False}, total=1)))
+                self.assertEqual((worst(r), r['incomplete']), (100, False))
 
 
 if __name__ == '__main__':

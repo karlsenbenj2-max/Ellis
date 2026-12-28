@@ -350,8 +350,10 @@ class ManySmallFiles(unittest.TestCase):
 
     def test_small_harmless_files_do_not_use_up_the_limit(self):
         self.assertFalse(self.zipped([f'zones/{n}' for n in range(900)])['incomplete'])
-        self.assertTrue(self.zipped([f'zones/{n}' for n in range(2100)])['incomplete'])
-        self.assertTrue(self.zipped([f'a/{n}.bat' for n in range(450)])['incomplete'])
+        self.assertFalse(self.zipped([f'zones/{n}' for n in range(2100)])['incomplete'])
+        self.assertFalse(self.zipped([f'a/{n}.bat' for n in range(450)])['incomplete'])      # (more than 400 while they are small)
+        with mock.patch.object(E._Room, 'take', lambda room, size: False):
+            self.assertTrue(self.zipped([f'a/{n}.bat' for n in range(450)])['incomplete'])
 
 
 if __name__ == '__main__':

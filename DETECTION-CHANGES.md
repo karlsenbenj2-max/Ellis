@@ -4,6 +4,19 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.56
+
+- The same for Electron archives (`.asar`, 200 files before), `.7z`, `.rar`, `.cab` and the other archives that Windows' `tar.exe` unpacks: `package.json` behind 900 harmless
+  files, or a script behind 900 others, was not read. Hundreds of small harmless files no longer make such an archive "not fully
+  checked".
+
+## 2026-12-29.55
+
+- The same limit by amount for disk images (`.iso`, `.vhd`, `.vhdx`): only 100 files were opened, so a harmful script behind 100
+  others was not read.
+- When the time ran out while the files of a disk image were looked at, the image counted as fully checked. It is "not fully
+  checked" now.
+
 ## 2026-12-29.54
 
 - An archive with more than 400 scripts: a harmful one behind them was not read (5 points instead of 100). The limit goes by amount

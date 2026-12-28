@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-29.54'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.56'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -7106,11 +7106,12 @@ class _Room:
     """How many programs, scripts and documents of one archive go through all the rules: 400, and more while they are small. Scripts beyond
     that are read at least, and those that start something go through all the rules as well: otherwise a harmful one would only need
     enough harmless ones in front of it."""
-    def __init__(self):
+    def __init__(self, most=400):
         self.n = self.size = self.looked = self.looked_size = 0
+        self.most = most
 
     def take(self, size):
-        if self.n >= 4000 or self.n >= 400 and self.size + size > 8 * MB:
+        if self.n >= 4000 or self.n >= self.most and self.size + size > 8 * MB:
             return False
         self.n, self.size = self.n + 1, self.size + size
         return True
@@ -8424,7 +8425,8 @@ def analyze_libarchive(r, path, kind, ctx, depth, others=None):
     timer.daemon = True
     timer.start()
     enough = time.time() + left * 0.6   # from then on files are only listed: the names, and whether it needs a password, still count
-    members, dangerous_names, declared, n, analysed, stopped, err, skipped = [], [], 0, 0, 0, '', '', 0
+    members, dangerous_names, declared, n, stopped, err, skipped = [], [], 0, 0, '', '', 0
+    rooms, looked = (_Room(), _Room(800)), 0
     src = _Capped(p.stdout, cap)
     try:
         with tarfile.open(fileobj=io.BufferedReader(src, 1 * MB), mode='r|') as tf:
@@ -8458,16 +8460,24 @@ def analyze_libarchive(r, path, kind, ctx, depth, others=None):
                 dangerous_names += [one for one in same if ext_of(one) in DANGEROUS]
                 # The files come in the archive's own order, so programs and scripts have a limit of their own:
                 # any number of harmless files in front of one must not keep it from being opened.
-                limit = 800 if mext in DANGEROUS else 400
-                f, head = None, b''
-                if mext not in INTERESTING_EXT and (ti.size > 2 * MB or analysed >= limit):
-                    f = tf.extractfile(ti) if ti.size >= 64 else None
-                    head = f.read(20) if f else b''
-                    if not is_program_start(head):
-                        skipped += ti.size <= 2 * MB and ti.size > 0        # small files are read whole, up to the limit
+                f, head, room, small = None, b'', rooms[mext in DANGEROUS], False
+                if time.time() > enough:
+                    skipped += ti.size > 0
+                    continue
+                if mext not in INTERESTING_EXT:
+                    if ti.size < 12:
                         continue
-                    limit = 800
-                if analysed >= limit or time.time() > enough:
+                    f = tf.extractfile(ti)          # a harmless name: a small file gets a quick look, of a large one the start
+                    head = f.read(2 * MB if ti.size <= 2 * MB else 20) if f else b''
+                    room, small = rooms[1], ti.size <= 2 * MB and not is_program_start(head)
+                    if small and _nothing_to_check(mname, head):
+                        ctx['budget'] -= len(head)
+                        continue
+                    if not small and not is_program_start(head):
+                        continue
+                    looked += small
+                full = looked > 2000 if small else not room.take(ti.size)
+                if full and (small or not room.may_look(mname, ti.size)):
                     skipped += 1
                     continue
                 if ti.size > src.left:
@@ -8478,7 +8488,9 @@ def analyze_libarchive(r, path, kind, ctx, depth, others=None):
                     continue
                 data = head + f.read(min(ti.size, 64 * MB) - len(head))
                 ctx['budget'] -= len(data)
-                analysed += 1
+                if full and not room.starts_something(data):
+                    skipped += 1
+                    continue
                 subs, exts = [], {mext}
                 for one in same:                        # the same file under names that Ellis treats differently
                     if one is not mname:
@@ -8715,7 +8727,8 @@ def image_files(r, entries, read, ctx, depth, peek=None, also=()):
         rest = [e for e in entries if ext_of(e[0]) not in INTERESTING_EXT and e[2] >= 12 and e[0] not in also]
         for k, e in enumerate(rest[:PEEK_MAX]):
             if ctx_expired(ctx):
-                rest = rest[:k] + rest      # so the count below says how many were not looked at
+                incomplete(r, f'{len(rest) - k:,} files in the disk image were not looked at (time/size limit)')
+                rest = []
                 break
             whole = e[2] <= 256 * KB and k < 5000           # a small file gets the quick look of one in an archive
             try:
@@ -8732,27 +8745,33 @@ def image_files(r, entries, read, ctx, depth, peek=None, also=()):
         if len(rest) > PEEK_MAX:
             incomplete(r, f'{len(rest) - PEEK_MAX:,} files in the disk image were not looked at (limit of {PEEK_MAX:,})')
     todo.sort(key=lambda e: (e[0] not in also and ext_of(e[0]) not in DANGEROUS and ext_of(e[0]) in INTERESTING_EXT, ext_of(e[0]) in SCRIPT_MORE))
-    over = max(0, len(todo) - 100) + max(0, len(texts) - 200)
-    if over:
-        incomplete(r, f'{over:,} more files in the disk image were not opened (too many)')
-    todo = todo[:100] + texts[:200]
+    todo, room, over = todo + texts, _Room(), 0
     for k, e in enumerate(todo):
         if ctx_expired(ctx):
             incomplete(r, f'{len(todo) - k:,} files in the disk image were not opened (time/size limit)')
             break
         nm, esz = e[0], e[2]
+        full = nm not in also and not room.take(esz)
+        if full and not room.may_look(nm, esz):
+            over += 1
+            continue
         try:
             blob = read(e)
         except Exception:
             unopened.append(nm)
             continue
         ctx['budget'] -= len(blob)
+        if full and not room.starts_something(blob):
+            over += 1
+            continue
         sub = new_result(r['path'] + '!' + nm, esz)
         if len(blob) >= esz:
             listed_hash(sub, blob)
         analyze_blob(sub, nm, blob, ctx, depth + 1, size=esz)
         finalize(sub)
         members.append((e[1] if callable(e[1]) else k, sub))
+    if over:
+        incomplete(r, f'{over:,} more files in the disk image were not opened (too many)')
     if unopened:
         incomplete(r, f'could not open "{unopened[0][:60]}" in the disk image'
                       + (f' and {len(unopened) - 1:,} more' if len(unopened) > 1 else ''))
@@ -9601,7 +9620,7 @@ def asar_files(data):
 
 def analyze_asar(r, data, size, ctx, depth):
     """An Electron archive on its own: the signs in its code, and the programs and archives packed in it."""
-    code, members, skipped, files = AppCode(), [], 0, asar_files(data)
+    code, members, skipped, room, files = AppCode(), [], 0, _Room(), asar_files(data)
     if not feed_archive(code, data, ctx, files):
         incomplete(r, 'the time ran out before all of this app\'s code was read')
     if len(data) < size:
@@ -9616,10 +9635,14 @@ def analyze_asar(r, data, size, ctx, depth):
             if len(data) >= size:
                 incomplete(r, 'files in this Electron archive lie outside it')
             continue
-        if len(members) >= 200 or ctx_expired(ctx):
+        full = not room.take(n)
+        if ctx_expired(ctx) or full and not room.may_look(name, n):
             skipped += 1
             continue
         body = bytes(data[off:off + min(n, 64 * MB)])
+        if full and not room.starts_something(body):
+            skipped += 1
+            continue
         ctx['budget'] -= len(body)
         sub = new_result(r['path'] + '!' + name, n)
         if len(body) >= n:

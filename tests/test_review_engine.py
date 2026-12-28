@@ -75,7 +75,7 @@ class SevenZip(Folder):
     def test_a_script_after_400_harmless_files_is_opened(self):
         r = scan(self.pack('a.7z', [(f'n{i:03}.txt', b'note %d' % i) for i in range(430)] + [('zz.bat', BAD.encode())]))
         self.assertIn('zz.bat', names(r))
-        self.assertTrue(r.get('incomplete'))                    # the 30 notes past the limit are said to be unread
+        self.assertFalse(r.get('incomplete'))                   # (the notes got a quick look, all of them)
 
     def test_a_large_program_with_a_harmless_name_is_opened(self):
         r = scan(self.pack('b.7z', [('photo.dat', MZ.ljust(3 * MB, b'\0')), ('other.dat', b'\1' * 3 * MB)]))
