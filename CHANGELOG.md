@@ -21,6 +21,9 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - Large game mods and other archives with thousands of small files are checked completely, and no longer called "not fully checked".
 - System check: what an uninstalled program left in the start-up list is a small note now, and so are the signed drivers that CPU-Z and similar tools unpack; they cause no warning either.
 - System check: an untouched hosts file that begins with a byte-order mark is no longer called changed, blocking advertisements in it is no redirect, and well-known extensions that another program had the browser fetch from its store (Malwarebytes Browser Guard, Google Docs Offline) are no longer flagged.
+- **Fixed:** a harmful script or web page could hide behind tens of megabytes of harmless text. Ellis looks through all of it now.
+- Setups of large Electron apps are read up to the app itself, which lies at the end, and an unsigned one is no longer
+  "suspicious" for its size alone.
 - Setup packages of Chrome, Brave and others are no longer "suspicious": inside an archive, their signature was not accepted
   because of its older kind of time stamp.
 - Fewer false alarms for programs made with Electron, for Hugging Face's command line tool, for NVIDIA's CUDA tools and for the Firebase and Mono libraries in Unity games. What the browser engine in them can do (follow keys, copy the screen, change its own privileges) counts a fifth, so NZXT CAM, SteelSeries GG, Medal and CrosshairX are no longer Suspicious, and an unsigned app is no longer High for that alone. The app's own code is still checked and counts in full.

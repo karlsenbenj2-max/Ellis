@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Riza Karlsen
+"""A harmful script behind tens of megabytes of remarks. Windows runs a script of any size, but Ellis read only the first 32 MB of one (16 MB
+of a web page), so any script could be made Low that way. The rest is searched now, and what can start something is rated with all the
+rules. The limits are made small here, so that the files can be small too. Files made here, in memory only."""
+import unittest
+from unittest import mock
+
+from tests import _env  # noqa: F401
+import engine as E
+from tests.test_attached_files import rate
+from tests.test_build_files import HARM
+
+RUN = 'new Active' + 'XObject("WScr' + 'ipt.Shell").Run(' + repr(HARM) + ')'
+SMALL = 4096                                                    # what stands for a megabyte: 32 of them are 128 KB
+KINDS = {'a.js': ('// a note about nothing at all, really\n', RUN),
+         'a.ps1': ('# a note about nothing at all, really\n', HARM),
+         'a.bat': ('rem a note about nothing at all\n', HARM),
+         'a.py': ('# a note about nothing at all\n', 'import os\nos.sys' + 'tem(' + repr(HARM) + ')'),
+         'a.html': ('<p>a line about nothing at all</p>\n', '<script>' + RUN + '</script>')}
+
+
+def small():
+    return mock.patch.multiple(E, MB=SMALL, READ_CAPS={**E.READ_CAPS, 'script': 32 * SMALL, 'web': 16 * SMALL}, FAR_PIECE=1024, FAR_MAX=32 * 1024)
+
+
+class BehindFiller(unittest.TestCase):
+    def test_at_the_end_and_in_the_middle(self):
+        for name, (line, bad) in KINDS.items():
+            much = line * (600_000 // len(line))
+            alone = rate(name, bad.encode())['score']
+            self.assertGreaterEqual(alone, 80, name)
+            for where, text in (('end', much + bad), ('middle', much + bad + '\n' + much)):
+                with self.subTest(name=name, where=where), small():
+                    r = rate(name, text.encode())
+                    self.assertGreaterEqual(r['score'], 80)
+                    self.assertTrue(r['incomplete'])
+
+    def test_in_two_byte_letters(self):
+        line, bad = KINDS['a.ps1']
+        with small():
+            self.assertGreaterEqual(rate('a.ps1', b'\xff\xfe' + (line * 9000 + bad).encode('utf-16-le'))['score'], 80)
+
+    def test_harmless_ones_get_few_points(self):
+        for name, (line, _) in KINDS.items():
+            with self.subTest(name), small():
+                r = rate(name, (line * (600_000 // len(line))).encode())
+                self.assertEqual((r['level'], r['incomplete']), ('low', True))
+                self.assertLessEqual(r['score'], E.LARGE + 5)           # (5 is what any small .js file gets)
+
+    def test_what_is_picked(self):
+        fill = b'x = 1\n' * 200_000
+        d = fill + b'start /b a.exe\n' + fill
+        text, whole = E.far_text(d, 100_000)
+        self.assertTrue(whole)
+        self.assertIn(b'start /b', text)
+        self.assertTrue(text.endswith(d[-1000:]))
+        self.assertLess(len(text), 400_000)
+        text, whole = E.far_text(b'start /b a.exe\n' * 1_000_000, 100_000)      # more than there is room for: the start and the end of it
+        self.assertEqual((len(text) <= E.FAR_MAX, whole), (True, False))
+        self.assertEqual(E.far_text(d, 100_000, ctx={**E.new_ctx(), 'deadline': 0})[1], False)
+
+    def test_what_starts_something(self):
+        for t in ('eval (x)', 'exec(x)', 'x; new func' + 'tion("a")', 'pop' + 'en', 'cmd /c'):
+            self.assertTrue(E._starts_something(t.encode()), t)
+        for t in ('evaluate(x)', 'pattern.exec(x)', 'medieval(', 'a function', ''):
+            self.assertFalse(E._starts_something(t.encode()), t)
+
+
+if __name__ == '__main__':
+    unittest.main()

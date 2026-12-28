@@ -4,6 +4,19 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.58
+
+- A harmful script behind 40 MB of remarks was Low: only the first 32 MB of a script and 16 MB of a web page were read. What lies
+  behind that is searched now, and the places that name a shell or start something are rated with all the rules, and the end of
+  the file. A very large text of which all was looked at adds 4 points for its size instead of 8, like a very large program, and so
+  does the code of a large Electron app inside a setup.
+
+## 2026-12-29.57
+
+- `.7z`, `.rar`, `.cab` and setups that carry one: what Ellis only passes over (all but the first 64 MB of a file) no longer uses up
+  the 1 GB it reads in one scan. In setups of Electron apps the program itself lies at the end and was not reached, and an unsigned
+  one from the internet was Medium for that.
+
 ## 2026-12-29.56
 
 - The same for Electron archives (`.asar`, 200 files before), `.7z`, `.rar`, `.cab` and the other archives that Windows' `tar.exe` unpacks: `package.json` behind 900 harmless

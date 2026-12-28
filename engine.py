@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-29.56'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.58'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -7122,8 +7122,16 @@ def _nothing_to_check(name, data):
 
 
 _IN_HUNDREDS = {'js', 'mjs', 'py', 'pyw', 'jar'} | SCRIPT_MORE         # the scripts that harmless packages have hundreds of
-_STARTS_SOMETHING = re.compile(rb'child_process|os\.system|subprocess|popen|(?<![.\w])(?:eval|exec|execfile)\s?\(|new function\s?\(|fromcharcode|b64decode|\batob\(|wscript|activexobject|'
-                               rb'/dev/tcp|urlretrieve|os\.execute|api\.telegram|/webhooks/', re.I)
+# words that start something, in lower case (searched one by one: far quicker than one pattern of them all)
+_START_WORDS = tuple(x.encode() for x in ('child_process os.system subprocess popen fromcharcode b64decode wscript activexobject /dev/tcp urlretrieve '
+                                          'os.execute api.telegram /webhooks/').split())
+_START_CALLS = ((b'eval', re.compile(rb'(?<![.\w])eval\s?\(')), (b'exec', re.compile(rb'(?<![.\w])exec(?:file)?\s?\(')),
+                (b'new func', re.compile(rb'new function\s?\(')), (b'atob(', re.compile(rb'\batob\(')))
+
+
+def _starts_something(low):
+    """Does this text (bytes in lower case) name a shell, or a way to start something?"""
+    return any(w in low for w in _START_WORDS) or any(w in low and rx.search(low) for w, rx in _START_CALLS) or _names_a_shell(low)
 
 
 class _Room:
@@ -7144,7 +7152,7 @@ class _Room:
         return size <= 512 * KB and ext_of(name) in SCRIPT | SCRIPT_MORE and self.looked < 1000 and self.looked_size < 8 * MB
 
     def starts_something(self, data):
-        if not _names_a_shell(data) and not _STARTS_SOMETHING.search(data):
+        if not _starts_something(bytes(data).lower()):
             return False
         self.looked, self.looked_size = self.looked + 1, self.looked_size + len(data)
         return True
@@ -8424,7 +8432,9 @@ def analyze_libarchive(r, path, kind, ctx, depth, others=None):
         packed = max(os.path.getsize(path), 1)
     except OSError:
         packed = 1
-    cap = max(0, min(ctx['budget'], 1 * GB))
+    # What is only passed over (all but the first 64 MB of a file) does not use up the budget: the setup of an Electron app often
+    # unpacks to a gigabyte, and the app itself comes last. How long it may take is limited below.
+    cap = max(0, min(ctx['budget'], 1 * GB) + 3 * GB) if ctx['budget'] > 0 else 0
     try:
         # Read from its input ("@-"), not by name: tar.exe cannot open a name with letters outside the PC's own language.
         with open_shared(path) as src_file:
@@ -9648,7 +9658,7 @@ def analyze_asar(r, data, size, ctx, depth):
     if not feed_archive(code, data, ctx, files):
         incomplete(r, 'the time ran out before all of this app\'s code was read')
     if len(data) < size:
-        incomplete(r, f'only the first {human(len(data))} of this app\'s code was checked')
+        incomplete(r, f'only the first {human(len(data))} of this app\'s code was checked', LARGE)
     elif files is None:
         incomplete(r, 'the list of files in this Electron archive could not be read')
     for name, off, n in files or []:
@@ -9994,6 +10004,47 @@ READ_CAPS = {'script': SCRIPT_READ, 'urlfile': SCRIPT_READ, 'class': 4 * MB, 'ln
              'chm': 16 * MB, 'ole': 32 * MB, 'onenote': 64 * MB, 'access': 64 * MB, 'rtf': RTF_READ, 'eml': MAIL_READ}
 
 
+FAR_PIECE, FAR_MAX = 64 * KB, 8 * MB
+_FAR_WORDS = tuple(x.encode() for x in 'new-object invoke- frombase64 add-type'.split())
+_FAR_WEB = tuple(x.encode() for x in '<script createobjecturl mssave http-equiv javascript:'.split())
+_FAR_COMMANDS = tuple(x.encode() for x in 'del erase rd rmdir format taskkill attrib takeown icacls copy start iex'.split())
+_FAR_COMMAND = re.compile(rb'(?<![\w-])(?:' + b'|'.join(_FAR_COMMANDS) + rb')\s{1,9}["/%$(\\-]|\|\s{0,9}iex\b')
+
+
+def far_text(data, cap, web=False, ctx=None):
+    """(what is worth reading of a very large text behind its first `cap` bytes, was all of it looked at). Windows runs a script of any
+    size, so 40 MB of remarks in front of it would hide everything. The rest is searched in pieces of 64 KB: those that name a shell
+    or start something, with the pieces around them, and the end."""
+    first, last, keep, whole = max(0, cap // FAR_PIECE - 1), (len(data) - 1) // FAR_PIECE, set(), True
+    for i in range(first, last + 1):
+        if not i % 16 and out_of_time(ctx):
+            whole = False
+            break
+        low = bytes(data[max(0, i * FAR_PIECE - 512):(i + 1) * FAR_PIECE]).replace(b'\0', b'').lower()
+        if _starts_something(low) or any(w in low for w in (_FAR_WEB if web else _FAR_WORDS)) or not web and _FAR_COMMAND.search(low):
+            keep.update((i - 1, i, i + 1))
+    keep = sorted(i for i in keep | {last - 1, last} if first <= i <= last)
+    most = FAR_MAX // FAR_PIECE
+    if len(keep) > most:
+        keep, whole = keep[:most // 2] + keep[-most // 2:], False
+    return b''.join(bytes(data[i * FAR_PIECE:(i + 1) * FAR_PIECE]) for i in keep), whole
+
+
+def _read_far(r, name, data, cap, ctx, depth, kind):
+    """Rates what far_text finds. Returns whether all of the file was looked at."""
+    text, whole = far_text(data, cap, kind == 'web', ctx)
+    if not text or len(text) > cap or out_of_time(ctx):          # (more than the limit would come back here for ever)
+        return False
+    sub = new_result(r['path'], len(text))
+    sub['name'] = r['name']
+    analyze_blob(sub, name, text, ctx, depth, kind=kind)
+    said = {t for _, t, _ in r['reasons']}
+    for p, t, h in sub['reasons']:
+        if p > 0 and t not in said:
+            add(r, p, t, h)
+    return whole
+
+
 def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     size = len(data) if size is None else size
     kind = kind or sniff(data, name)
@@ -10205,7 +10256,9 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     # These kinds are read up to a fixed size. Anything beyond it was not checked, and the result says so.
     cap = READ_CAPS.get('script' if ext in DRESSED_EXT and ext not in WEB else kind)
     if cap and (size > cap or (truncated and kind != 'pe')):
-        incomplete(r, f'only the first {human(cap)} of this file was read')
+        looked = (kind in ('script', 'web', 'urlfile') or ext in DRESSED_EXT) and len(data) > cap and _read_far(r, name, data, cap, ctx, depth, kind)
+        # (all of a text was looked at, but not with every rule: that says as little about it as the size of a program)
+        incomplete(r, f'only the first {human(cap)} of this file was read' + (' completely' if looked else ''), LARGE if looked and not truncated else 8)
     elif kind == 'pe' and truncated:            # inside an archive: no look at the end of it, where a payload would be
         incomplete(r, f'only the first {human(len(data))} of this program was read', LARGE)
     # YARA named-rule detections (optional layer; hard points, so a valid signature
