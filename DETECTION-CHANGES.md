@@ -4,6 +4,16 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.48
+
+False alarms from a check of a whole PC:
+
+- Hugging Face's own command (`hf`) shows how it is installed, with options for the installer. This form of a maker's own install
+  command is recognised in Python and JavaScript too, only with an address that belongs to the maker.
+- NVIDIA's tools that make programs for graphics cards (`ptxas.exe` and others), unsigned in AI packages: known by what they contain and import.
+- Google's Firebase libraries for .NET in Unity games, which Google gives out unsigned.
+- `System.Security.dll` of Mono: the function to open what Windows has encrypted is what this library is for. It counts less if it is all the file can do.
+
 ## 2026-12-29.47
 
 **Commands in more kinds of files** are read and rated like those in build files, only where the file hands them to a shell of Windows:

@@ -1877,7 +1877,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-29.47'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.48'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2600,6 +2600,26 @@ def cuda_library(names, dlls):
         not {(x.decode('latin1') if isinstance(x, bytes) else x).lower() for x in dlls} & {'ws2_32.dll', 'wininet.dll', 'winhttp.dll', 'urlmon.dll'}
 
 
+def mono_security(reasons, comp, orig, name):
+    """Mono's System.Security.dll, in every game made with Unity, is the library of .NET that offers programs the function to open what
+    Windows has encrypted. That counts less there. With any other ability beside it, it counts in full."""
+    can = [x for x in reasons if x[0] > 0 and x[1].startswith('can ')]
+    if not (comp.startswith('Mono development') and orig.lower() == name.lower() == 'system.security.dll' and len(can) == 1 and 'DPAPI' in can[0][1]):
+        return reasons
+    return [(x[0] // 5, x[1] + ' (normal for this library of .NET, so it counts less)', x[2]) if x is can[0] else x for x in reasons]
+
+
+_CUDA_TOOLS = {'ptxas.exe', 'nvlink.exe', 'fatbinary.exe', 'cicc.exe', 'nvdisasm.exe', 'cuobjdump.exe', 'nvprune.exe'}
+
+
+def cuda_tool(m, name, orig, dlls):
+    """One of the tools that make programs for NVIDIA's graphics cards, unsigned in many AI packages for Python (JAX, Triton). It
+    has the name it was built with, knows the parts of such a program by name and takes nothing but Windows' own basics."""
+    return name.lower() == orig.lower() and name.lower() in _CUDA_TOOLS and \
+        {(x.decode('latin1') if isinstance(x, bytes) else x).lower() for x in dlls} <= {'kernel32.dll'} and \
+        sum(m.find(x) >= 0 for x in (b'.nv.info', b'.nv.constant', b'.nv.shared', b'.nv.global', b'.nv.callgraph', b'.nv.prototype', b'.nv.compat', b'EIATTR_')) >= 5
+
+
 def other_version(a, b):
     """Two names of the same library that differ in their version only: cudart64_12.dll, built as cudart64_128_57.dll."""
     if a.endswith('.dll') and b.endswith('.dll') and len(re.sub(r'\d', '', a)) >= 8 and re.sub(r'\d', '', a) == re.sub(r'\d', '', b):
@@ -2938,7 +2958,10 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
                 r['company'] = comp[:80]
         # What Visual Studio fills in as the company by itself on some PCs. Microsoft's own files say "Microsoft Corporation".
         r['filled_in'] = comp == 'Microsoft' and dotnet and is_dll and bool(prod) and not re.search(r'microsoft|windows|office|\.net|\bsystem', f'{prod} {desc} {orig}', re.I)
-        r['cuda'] = is_dll and (comp == 'NVIDIA Corporation' and (prod or '').startswith('NVIDIA CUDA ') and
+        if dotnet and is_dll:
+            r['reasons'] = mono_security(r['reasons'], comp or '', orig or '', r.get('name') or '')
+        r['cuda'] = not is_dll and comp == 'NVIDIA Corporation' and (prod or '').startswith('NVIDIA CUDA ') and cuda_tool(m, r.get('name') or '', orig or '', dlls) or \
+            is_dll and (comp == 'NVIDIA Corporation' and (prod or '').startswith('NVIDIA CUDA ') and
                                 cuda_library(export_names(m, dirs[0][0], rva2off, cstr), dlls) or
                                 (comp or '').startswith('Intel') and 'Open Image Denoise' in (prod or '') and
                                 denoise_library(export_names(m, dirs[0][0], rva2off, cstr), dlls))
@@ -4550,13 +4573,19 @@ def _without_makers_commands(data):
     """JavaScript or Python without the commands with which well-known tools are installed, word for word: pages about a tool show them. All else
     is rated as it stands."""
     global _MAKERS_COMMANDS
-    if b'|' not in data or b'://' not in data:
+    if b'://' not in data or b'|' not in data and b'lock]::' not in data:
         return data
     if not _MAKERS_COMMANDS:
         address = '["\']?' + _MAKERS_OWN.pattern + _STAYS_THERE + r'[^\s"\'`|;$\\]{0,200}["\']?\s{0,5}\|\s{0,5}'
+        plain = '["\']?' + _MAKERS_OWN.pattern + _STAYS_THERE + r'[^\s"\'`|;$\\()]{0,200}["\']?\s{0,3}'
         _MAKERS_COMMANDS = tuple(re.compile(x.encode(), re.I) for x in (
             _APP_MAKERS.pattern,
-            r'\bcurl\s{1,5}(?:-(?:[fsl]{1,6}|o-|-fail|-silent|-show-error|-location|-tlsv1\.2)\s{1,5}){0,6}' + address + r'(?:ba|z)?sh(?:\s{1,3}-s)?\b(?!\s{0,5}[\w./-])'))
+            r'\bcurl\s{1,5}(?:-(?:[fsl]{1,6}|o-|-fail|-silent|-show-error|-location|-tlsv1\.2)\s{1,5}){0,6}' + address + r'(?:ba|z)?sh(?:\s{1,3}-s(?:\s{1,3}--(?:\s{1,3}--[\w-]{1,30}){0,5})?)?(?!\w)(?!\s{0,5}[\w./-])',
+            # spoken of only: three dots are no address
+            r'\b(?:iwr|irm|curl|wget)\s{1,5}(?:-\w{1,20}\s{1,5}){0,4}(?:\.{3}|<[\w -]{1,20}>)\s{0,5}\|\s{0,5}(?:iex|(?:ba|z)?sh)\b',
+            # the same for PowerShell where the script gets options: & ([scriptblock]::Create((iwr -useb <address>))) -Option
+            r'&\s{0,5}\(\s{0,3}\[scriptblock\]::create\(\s{0,3}\(?\s{0,3}(?:iwr|irm|invoke-webrequest|invoke-restmethod)\s{1,5}(?:-(?:useb|usebasicparsing|uri)\s{1,5}){0,3}'
+            + plain + r'(?:\)(?:\.content)?\s{0,3})?\)\s{0,3}\)'))
     for x in _MAKERS_COMMANDS:
         data = x.sub(b' ', data)
     return data
@@ -10244,6 +10273,9 @@ def open_build(r):
             # attach.dll is how Java's own tools look into a running Java program.
             r['reasons'] = [x for x in r['reasons'] if x[1] not in _JAVA_NORMAL and not (r['name'].lower() == 'attach.dll' and x[1] == INJECTS)]
         return True
+    if comp == 'google inc.' and prod == 'firebase' and str(r['details'].get('program') or '').endswith('DLL (.NET)'):
+        # Google's Firebase for games made with Unity: only the part in .NET, a small library that looks like no malware at all
+        return (r.get('original_name') or '').lower() == (r.get('name') or '').lower() and r['name'].lower().startswith('firebase.') and r.get('looks', 1) < LOOKS_CLEAN
     if comp != 'google llc' or not prod.startswith(_TEST_BROWSER) or '!' in r['path']:
         return False
     try:
