@@ -22,6 +22,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - System check: what an uninstalled program left in the start-up list is a small note now, and so are the signed drivers that CPU-Z and similar tools unpack; they cause no warning either.
 - System check: an untouched hosts file that begins with a byte-order mark is no longer called changed, blocking advertisements in it is no redirect, and well-known extensions that another program had the browser fetch from its store (Malwarebytes Browser Guard, Google Docs Offline) are no longer flagged.
 - **Fixed:** a harmful script or web page could hide behind tens of megabytes of harmless text. Ellis looks through all of it now.
+- **Fixed:** PDFs over 16 MB, such as scanned books, are checked to the end and no longer say "not fully checked".
 - Setups of large Electron apps are read up to the app itself, which lies at the end, and an unsigned one is no longer
   "suspicious" for its size alone.
 - Setup packages of Chrome, Brave and others are no longer "suspicious": inside an archive, their signature was not accepted

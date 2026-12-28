@@ -4,6 +4,13 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.59
+
+- PDFs over 16 MB are read to the end. Before, only the first 16 MB were, so what starts a script or a program could stand behind a
+  large picture, and every scanned book was "not fully checked" (8 points). The contents of pictures, pages and fonts are left
+  out, unless they turn out to be an attached file or have another object inside. That goes for small PDFs too: in the packed bytes
+  of a picture the three characters that announce a script turn up by chance (a real 13 MB PDF "contained JavaScript" for that).
+
 ## 2026-12-29.58
 
 - A harmful script behind 40 MB of remarks was Low: only the first 32 MB of a script and 16 MB of a web page were read. What lies

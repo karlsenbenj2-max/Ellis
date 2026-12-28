@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-29.58'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.59'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -5379,10 +5379,77 @@ def pdf_files(r, b, text, ctx, depth):
         check_attached(r, todo, ctx or new_ctx(), depth)
 
 
+_PDF_BODY = re.compile(rb'stream\r?\n')
+_PDF_NUMBER = re.compile(rb'(\d{1,10})[\s\x00]{1,20}\d{1,5}[\s\x00]{1,20}obj')
+_PDF_OBJ_IN = re.compile(rb'obj[\s\x00<\[(%/\d]')
+
+
+def _pdf_short(data, cap, ctx=None):
+    """A PDF without the contents of its pictures, pages and fonts, which are nearly all of it and start nothing: (its pieces,
+    {object number: [(which piece, start, end) of what was left out]}, was all of it gone through). Kept are the parts that hold
+    objects or attached files, those whose header cannot be told, and any with another object inside: a reader goes by the list of
+    places at the end, which may point into the middle of a picture."""
+    out, left, have, at, look, k = [], {}, 0, 0, 0, 0       # at: as far as `out` goes. look: where to look on
+    while at < len(data) and have < cap:
+        k += 1
+        if not k % 200 and out_of_time(ctx):
+            break
+        m = _PDF_BODY.search(data, look)
+        if m and bytes(data[max(0, m.start() - 3):m.start()]) == b'end':
+            look = m.end()
+            continue
+        end = data.find(b'endstream', m.end()) if m else -1
+        stop, numbers = end if end >= 0 else len(data), ()
+        if end >= 0 and end - m.end() >= 4096 and m.start() - at < 64 * KB:
+            head = _pdf_name(bytes(data[at:m.start()]))
+            if b'ObjStm' not in head and b'EmbeddedFile' not in head and not any(
+                    data[x.start() - 1] in b'\0\t\n\x0c\r %' for x in _PDF_OBJ_IN.finditer(data, m.end(), end)):
+                # (every number in front of it: one of them may stand in a string, to look like the header)
+                numbers = {int(x[1]) for x in _PDF_NUMBER.finditer(head)}
+        if numbers:
+            stop = m.end()
+        out.append(bytes(data[at:min(stop, at + cap - have)]))
+        have += len(out[-1])
+        at += len(out[-1])
+        if at < stop:
+            break
+        if numbers:
+            for n in numbers:
+                left.setdefault(n, []).append((len(out), m.end(), end))
+            out.append(b'')
+            at = end
+        look = at + 9
+    return out, left, at >= len(data)
+
+
+def _pdf_wanted(data, out, left, text, most):
+    """Puts back what was left out of a PDF and turns out to be an attached file. Returns whether there was room for all."""
+    whole = True
+    for m in itertools.islice(_PDF_EF.finditer(text), 2000):
+        for x in _PDF_REF.finditer(m[1]):
+            for i, start, end in left.pop(int(x[1]), ()):
+                if out[i]:
+                    continue
+                if end - start > most:
+                    whole = False
+                    continue
+                most -= end - start
+                out[i] = bytes(data[start:end])
+    return whole
+
+
 def analyze_pdf(r, data, ctx=None, depth=0):
-    b = bytes(data[:16 * MB])
+    """Returns whether all of it was gone through."""
+    cap = 16 * MB
+    out, left, whole = _pdf_short(data, cap, ctx)       # (a small one too: in megabytes of packed bytes any short word turns up by chance)
+    if not whole and len(data) <= cap:
+        out, left, whole = [bytes(data)], {}, True
+    b = b''.join(out)
     packed = {}
-    more, unread = pdf_object_streams(b, 16 * MB, report=True, objects=packed, ctx=ctx)
+    more, unread = pdf_object_streams(b, cap, report=True, objects=packed, ctx=ctx)
+    if left and b'/EF' in (text := _pdf_name(b + more)):
+        whole = _pdf_wanted(data, out, left, text, 64 * MB) and whole
+        b = b''.join(out)
     encrypted = bool(re.search(rb'/Encrypt\s+\d+\s+\d+\s+R|/Encrypt\s*<<', b)) and b'/ObjStm' in b
     if encrypted:
         incomplete(r, 'password-protected PDF whose objects are stored encrypted, so what it does when opened could '
@@ -5411,6 +5478,7 @@ def analyze_pdf(r, data, ctx=None, depth=0):
     if link:
         add(r, 4, 'PDF opens a web link automatically')
     pdf_files(r, plain, b, ctx, depth)
+    return whole
 
 
 def _pdf_a85(d):
@@ -10052,7 +10120,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     if kind in ('zip', 'gz', 'bz2', 'xz', 'lzma', 'tar', 'iso', 'eml', 'asar') and depth > MAX_NEST:
         bomb(r, f'archives nested more than {MAX_NEST} levels deep')
         return
-    ext = ext_of(name)
+    ext, pdf_whole = ext_of(name), False
     if ext == 'pdf' and kind == 'other' and _PDF_OBJ_START.search(bytes(data[:16 * MB])):
         kind = r['kind'] = 'pdf'                # no mark where it belongs, but some readers open it all the same
     name_checks(r, name)
@@ -10115,7 +10183,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         if ext_of(name) in ('msi', 'msp', 'mst'):
             installer_payloads(r, data, kind, ctx, depth, truncated)
     elif kind == 'pdf':
-        analyze_pdf(r, data, ctx, depth)
+        pdf_whole = analyze_pdf(r, data, ctx, depth) and not truncated
     elif kind == 'onenote':
         analyze_onenote(r, data)
         onenote_files(r, data, ctx, depth)
@@ -10255,7 +10323,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
                 incomplete(r, f'only the first {human(min(len(data), MAIL_READ))} of this e-mail was read')
     # These kinds are read up to a fixed size. Anything beyond it was not checked, and the result says so.
     cap = READ_CAPS.get('script' if ext in DRESSED_EXT and ext not in WEB else kind)
-    if cap and (size > cap or (truncated and kind != 'pe')):
+    if cap and (size > cap or (truncated and kind != 'pe')) and not pdf_whole:
         looked = (kind in ('script', 'web', 'urlfile') or ext in DRESSED_EXT) and len(data) > cap and _read_far(r, name, data, cap, ctx, depth, kind)
         # (all of a text was looked at, but not with every rule: that says as little about it as the size of a program)
         incomplete(r, f'only the first {human(cap)} of this file was read' + (' completely' if looked else ''), LARGE if looked and not truncated else 8)
