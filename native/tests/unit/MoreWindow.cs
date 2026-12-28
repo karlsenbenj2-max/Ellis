@@ -65,6 +65,7 @@ static class MoreWindow
         Size(w);
         Finder(w, (SettingsView)View("settings"));
         Simple(w, (ScanView)View("scan"), (SettingsView)View("settings"), (RealtimeView)View("realtime"));
+        EverythingHasAName(w, k => (FrameworkElement)View(k));
         Clock();
         Crash((ScanView)View("scan"));
         SessionEnd(app);
@@ -501,6 +502,34 @@ static class MoreWindow
         f.Remove("fix");
         Method(check, "CheckDetail").Invoke(check, new object[] { new List<JsonObject> { f } });
         Check("... also one without advice of its own", Words(check).Contains(Advice.ForFinding(f)));
+    }
+
+    /// <summary>Everything that can be reached with the Tab key, on every page, says to a screen reader what it is.</summary>
+    static void EverythingHasAName(Ellis.MainWindow w, Func<string, FrameworkElement> view)
+    {
+        static IEnumerable<Control> Controls(DependencyObject d, HashSet<DependencyObject> seen)
+        {
+            if (!seen.Add(d)) yield break;
+            if (d is Control c && (c is ButtonBase or ComboBox or TextBox or PasswordBox or Expander or DataGrid or Slider) && c.TemplatedParent == null && c.Focusable) yield return c;
+            foreach (var k in LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>()) foreach (var x in Controls(k, seen)) yield return x;
+            if (d is Visual) for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++) foreach (var x in Controls(VisualTreeHelper.GetChild(d, i), seen)) yield return x;
+        }
+        var pages = new List<(string, FrameworkElement)>();
+        foreach (var k in ViewKeys.All) { w.Go(k); Pump(250); pages.Add((k, view(k))); }
+        pages.Add(("set-up", new WelcomeView(() => { })));
+        pages.Add(("terms", new AgreeView(() => { })));
+        pages.Add(("window", (FrameworkElement)w.Content));
+        int n = 0;
+        foreach (var (k, page) in pages)
+        {
+            var all = Controls(page, new()).ToList();
+            n += all.Count;
+            var mute = all.Where(c => PeerName(c).Trim() == "").Select(c => c.GetType().Name + " " + (c.Tag as string ?? c.ToolTip as string ?? c.Name)).ToList();
+            Check("every control has a name: " + k, all.Count > 0 && mute.Count == 0, all.Count + " controls, without a name: " + string.Join(", ", mute));
+            var signs = all.Where(c => PeerName(c).Trim() is { Length: > 0 } s && !s.Any(char.IsLetterOrDigit)).Select(c => PeerName(c)).ToList();
+            Check("... not only a sign: " + k, signs.Count == 0, string.Join(" ", signs));
+        }
+        Check("... and there are many", n > 100, n);
     }
 
     static void Size(Ellis.MainWindow w)

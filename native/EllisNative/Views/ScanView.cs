@@ -96,6 +96,7 @@ public sealed class ScanView : ViewBase
         // ---- toolbar
         _tally = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, MinWidth = 140 };
         _filter = new TextBox { Tag = "Filter by name or folder", Width = 220, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Filter results" };
+        System.Windows.Automation.AutomationProperties.SetName(_filter, "Filter results by name or folder");
         _filter.TextChanged += (_, _) => { _filterT.Stop(); _filterT.Start(); };
         _filterT.Tick += (_, _) => { _filterT.Stop(); _filterText = _filter.Text.Trim(); _grid!.Refilter(); S.Mark("scan"); };
         _clean = new CheckBox { Content = "Show low-risk files", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
