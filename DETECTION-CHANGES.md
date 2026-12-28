@@ -4,6 +4,14 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.44
+
+- **Archives in archives are opened seven levels deep** (four until now), and only what goes deeper is called a "ZIP BOMB". A setup that
+  brings another setup needs five: a repair program signed by TikTok was Critical (80), because Microsoft's own `vc_redist` in it
+  has archives of three more levels. A script or program hidden five to seven levels deep is now found instead of only counted.
+- **A zip in an archive of which only the first 64 MB were read** is no longer said to hide files from its own list: the list stands at
+  the end. The files in the part that was read are checked as before, and Ellis says that it did not see everything.
+
 ## 2026-12-29.43
 
 - **Programs made with Electron:** what the browser engine in them can do (write into its own helper processes, follow keys, copy

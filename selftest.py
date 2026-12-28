@@ -37,9 +37,9 @@ def make_samples():
         cd += struct.pack('<IHHHHHHIIIHHHHHII', 0x02014b50, 20, 20, 0, 8, 0, 0, crc, len(comp), len(raw), len(nm), 0, 0, 0, 0, 0, 0) + nm
     w('bomb_overlap.zip', local + cd + struct.pack('<IHHHHIIH', 0x06054b50, 0, 0, 50, 50, len(cd), len(local), 0))
     exp['bomb_overlap.zip'] = 'high'
-    # 3 archives nested 6 deep
+    # 3 archives nested 10 deep (more than Ellis opens)
     blob = b'hello'
-    for i in range(6):
+    for i in range(10):
         bio = io.BytesIO()
         with zipfile.ZipFile(bio, 'w', zipfile.ZIP_DEFLATED) as z:
             z.writestr(f'layer{i}.zip' if i else 'x.txt', blob)

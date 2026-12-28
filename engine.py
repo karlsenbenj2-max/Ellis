@@ -1839,7 +1839,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-29.43'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.44'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -6347,16 +6347,17 @@ def zip_read(zf, zi, most, other):
         return fh.read(most)
 
 
-def analyze_zip(r, src, name, ctx, depth):
+def analyze_zip(r, src, name, ctx, depth, cut=0):
+    """cut: how much of the zip was read, when that was not all of it."""
     others = []
     try:
-        _analyze_zip(r, src, name, ctx, depth, others)
+        _analyze_zip(r, src, name, ctx, depth, others, cut)
     finally:
         for other in others:
             other.close()                                           # whatever happened in between, no copy stays
 
 
-def unlisted_files(r, src, infos, spans, end, name, ctx, depth):
+def unlisted_files(r, src, infos, spans, end, name, ctx, depth, cut=0):
     """Files in the zip that its own list does not mention (see zipgaps.py), checked as a zip of their own: [result] or []."""
     import zipgaps
     try:
@@ -6370,11 +6371,12 @@ def unlisted_files(r, src, infos, spans, end, name, ctx, depth):
     listed = {zi.orig_filename for zi in infos}
     names = [x[4].decode('utf-8' if x[0] & 0x800 else 'cp437', 'replace') for x in found]
     risky = [x for x in names if ext_of(x) in DANGEROUS and x not in listed]
-    if risky:
+    if risky and not cut:                   # (the list stands at the end of a zip, so it is missing when the end is)
         add(r, 25, f'hides {len(risky)} program/script file(s) from its own list of files, e.g. "{risky[0][-60:]}": some programs '
                    f'unpack them, others do not show them')
-    sub = new_result(r['path'] + '!(not in its list)')
-    sub['name'] = '(not in its list)'
+    what = '(the part that was read)' if cut else '(not in its list)'
+    sub = new_result(f'{r["path"]}!{what}')
+    sub['name'] = what
     try:
         analyze_blob(sub, 'unlisted.' + (ext_of(name) or 'zip'), zipgaps.rebuild(found), ctx, depth + 1, kind='zip')
     except Exception as e:
@@ -6383,7 +6385,7 @@ def unlisted_files(r, src, infos, spans, end, name, ctx, depth):
     return [finalize(sub) or sub]
 
 
-def _analyze_zip(r, src, name, ctx, depth, copies):
+def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
     if zip_fake_end(src):
         add(r, 45, 'zip hides a second, fake "end of archive" marker so some scanners see it as empty', True)
     n, cd = zip_entry_count(src)
@@ -6395,10 +6397,13 @@ def _analyze_zip(r, src, name, ctx, depth, copies):
         zf = zipfile.ZipFile(src)
         infos = zf.infolist()
     except Exception as e:
-        add(r, 10, f'damaged or unusual archive ({e.__class__.__name__}) - antivirus may not see inside')
-        _incomplete(r, 'the archive could not be opened, so its contents were not checked')
+        if cut:
+            incomplete(r, f'only the first {human(cut)} of this archive was read')
+        else:
+            add(r, 10, f'damaged or unusual archive ({e.__class__.__name__}) - antivirus may not see inside')
+            _incomplete(r, 'the archive could not be opened, so its contents were not checked')
         src.seek(0, 2)
-        merge_members(r, unlisted_files(r, src, [], [], src.tell(), name, ctx, depth))
+        merge_members(r, unlisted_files(r, src, [], [], src.tell(), name, ctx, depth, cut))
         return
     ext = ext_of(name)
     n = len(infos)
@@ -9155,7 +9160,8 @@ def onenote_files(r, data, ctx, depth):
 
 
 # ----------------------------------------------------------------------------- dispatcher
-MAX_NEST = 4                    # archives inside archives: zip, gz/bz2/xz, tar and ISO alike
+MAX_NEST = 7                    # archives inside archives: zip, gz/bz2/xz, tar and ISO alike. (4 until 2026-12-29: a setup in a
+                                # setup needs 5, see WSUSSCAN.cab in Microsoft's own vc_redist. Time and size have their own limits)
 
 
 SCRIPT_READ = 32 * MB      # scripts are read in 4 MB windows up to this size
@@ -9715,7 +9721,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     elif kind == 'zip':
         src = open_shared(path) if path else io.BytesIO(bytes(data))
         with src:
-            analyze_zip(r, src, name, ctx, depth)
+            analyze_zip(r, src, name, ctx, depth, len(data) if truncated and not path else 0)
     elif kind in ('gz', 'bz2', 'xz', 'lzma'):
         analyze_stream(r, data, kind, name, ctx, depth, path)
     elif kind == 'tar':
