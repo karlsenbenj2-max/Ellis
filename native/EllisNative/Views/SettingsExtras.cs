@@ -73,7 +73,7 @@ public sealed partial class SettingsView
         if (J.Str(r, "error") is { Length: > 0 } err) parts.Add("It has a problem: " + err);
         if (held > 0) parts.Add(held == 1 ? "One program is paused and waiting for your answer." : held + " programs are paused and waiting for your answer.");
         if (locked > 0) parts.Add(locked == 1 ? "One program is blocked." : locked + " programs are blocked.");
-        Ui.Say(_gateState, string.Join(" ", parts));
+        Ui.Say(_gateState, Ease.Plain(string.Join(" ", parts)));
     }
 
     // ================================================================= Rewind (trial)
@@ -148,7 +148,7 @@ public sealed partial class SettingsView
         }
         if (J.Long(r, "full") > 0) parts.Add("Full: " + Fmt.Num(J.Long(r, "full")) + " new or changed files were not saved.");
         if (exists && !on) parts.Add("Rewind is off; what was saved is kept until you delete it.");
-        Ui.Say(_rwState, string.Join(" ", parts));
+        Ui.Say(_rwState, Ease.Plain(string.Join(" ", parts)));
         var vis = exists ? Visibility.Visible : Visibility.Collapsed;
         _rwLook.Visibility = vis;
         _rwSpan.Visibility = vis;
@@ -236,7 +236,7 @@ public sealed partial class SettingsView
     async void RewindClear()
     {
         var r = await S.Call("rewind_clear");
-        if (J.IsOk(r)) S.Notice("info", "All saved versions were deleted and Rewind is off.");
+        if (J.IsOk(r)) S.Notice("info", Ease.Plain("All saved versions were deleted and Rewind is off."));
         else if (J.Str(r, "error") != "cancelled") S.Notice("medium", J.ErrText(r));
         if (J.IsOk(r) || J.Str(r, "error") != "cancelled")
         {

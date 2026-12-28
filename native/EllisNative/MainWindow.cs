@@ -331,6 +331,12 @@ public sealed class MainWindow : Window
         }
         if (Environment.GetCommandLineArgs().Contains("--snap-fill"))
         {
+            if (J.Obj(S.State, "last_check") is { } last)
+            {
+                last["lowers"] ??= JsonNode.Parse("""[{"level":"high","title":"The firewall is off for public networks","points":15,"fix":"Turn it on in Windows Security.","page":"firewall"},{"level":"medium","title":"SmartScreen is off for apps and files","points":8,"fix":"Turn it on in Windows Security.","page":"smartscreen"}]""");
+                Go("overview"); ((OverviewView)ViewFor("overview")).OpenWhy(); await Task.Delay(900);
+                Save(System.IO.Path.Combine(dir, "why.png"));
+            }
             Go("settings"); ((SettingsView)ViewFor("settings")).ShowAppearance(); await Task.Delay(900);
             Save(System.IO.Path.Combine(dir, "appearance.png"));
             // the question sheet, and the two older looks

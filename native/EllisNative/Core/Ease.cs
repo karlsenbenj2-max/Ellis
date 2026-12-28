@@ -10,6 +10,15 @@ public static class Ease
     public static bool Simple { get; private set; }
     public static event Action? Changed;
 
+    /// <summary>A sentence about one of Ellis's own parts: the simple view says what the part does, not what it is called.</summary>
+    public static string Plain(string text)
+    {
+        if (!Simple) return text;
+        foreach (var (name, plain) in new[] { ("Gatekeeper", "he pause on risky programs"), ("Rewind", "he saving of earlier versions") })
+            text = System.Text.RegularExpressions.Regex.Replace(text, "(^|[.:] )?" + name, m => m.Groups[1].Success ? m.Groups[1].Value + "T" + plain : "t" + plain);
+        return text;
+    }
+
     /// <summary>Follows the saved setting.</summary>
     public static void Look()
     {

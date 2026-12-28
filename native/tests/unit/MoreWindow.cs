@@ -626,6 +626,23 @@ static class MoreWindow
         var layers = Words((DependencyObject)Field(rt, "_layers"));
         Check("the protection layers go by what they do", layers.Contains("Behaviour monitoring") && !layers.Contains("Sentinel"), layers);
 
+        Check("a sentence says what a part does", Ease.Plain("Gatekeeper is off. X, so Gatekeeper is not running; Rewind is off.")
+            == "The pause on risky programs is off. X, so the pause on risky programs is not running; the saving of earlier versions is off.",
+            Ease.Plain("Gatekeeper is off. X, so Gatekeeper is not running; Rewind is off."));
+        w.Go("blocked");
+        var blocked = (BlockedView)((Dictionary<string, FrameworkElement>)Field(w, "_views"))["blocked"];
+        int Cautions(string held)
+        {
+            Answer("gate_status", "{\"ok\":true,\"mode\":\"block\",\"realtime_on\":true,\"programs_watch\":true,\"held\":[" + held + "],\"locked\":[],\"allowed\":[]}");
+            _ = S.RefreshGate();
+            Pump(300);
+            blocked.Render(new HashSet<string> { "blocked" });
+            return ((Panel)Field(blocked, "_body")).Children.OfType<Border>().Count(b => b.Child is TextBlock t && Words(b).Contains("completely wrong"));
+        }
+        Check("the caution comes with a paused program, not with an empty list", Cautions("") == 0 && Cautions("{\"pid\":1,\"name\":\"x.exe\"}") == 1, Cautions(""));
+        Cautions("");
+        w.Go("settings");
+
         int n = Calls("set_setting");
         ((Button)Field(w, "_ease")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         Pump(400);

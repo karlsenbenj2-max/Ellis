@@ -233,6 +233,11 @@ public sealed class OverviewView : ViewBase
     const string CheckPc = "Check my PC";
     string _whyShown = "";
 
+#if DEBUG
+    /// <summary>For the pictures.</summary>
+    public void OpenWhy() { _whyOpen = true; RenderWhy(); }
+#endif
+
     /// <summary>What the score lost points for in the last system check, each with the way to put it right.</summary>
     void RenderWhy()
     {

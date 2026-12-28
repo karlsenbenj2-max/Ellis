@@ -47,13 +47,13 @@ public sealed class BlockedView : ViewBase
             : !J.Bool(r, "programs_watch") ? "The watch on programs that start is off, so Gatekeeper is not running."
             : mode == "block" ? "Gatekeeper is on. A program that starts from a folder outside Windows and Program Files is paused for a moment while it is scanned. If it is rated High or Critical, or can't be checked, it stays paused and Ellis asks you: Allow or Block."
             : "Gatekeeper is in Watch only: it pauses nothing and writes in the log what it would have done. Choose \"Pause and ask\" in Settings to turn it on.";
-        _body.Children.Add(Ui.P(state));
-        if (J.Str(r, "error") is { Length: > 0 } err) _body.Children.Add(Ui.P("Gatekeeper has a problem: " + err, "High"));
+        _body.Children.Add(Ui.P(Ease.Plain(state)));
+        if (J.Str(r, "error") is { Length: > 0 } err) _body.Children.Add(Ui.P(Ease.Plain("Gatekeeper has a problem: ") + err, "High"));
 
         var caution = Ui.P("Ellis could be completely wrong about any of these programs. It judges by patterns that malware often has; it does not know the program, and safe programs sometimes look the same. If you know where a program came from and trust it, allow or unblock it.", "Ink");
         caution.Margin = new Thickness(0);
         caution.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
-        _body.Children.Add(new Border { Style = Ui.S("Callout"), Margin = new Thickness(0, 6, 0, 0), Child = caution });
+        if (held.Count + locked.Count > 0) _body.Children.Add(new Border { Style = Ui.S("Callout"), Margin = new Thickness(0, 6, 0, 0), Child = caution });
 
         _body.Children.Add(Ui.HSec("Paused, waiting for your answer"));
         if (held.Count == 0) _body.Children.Add(Ui.P("Nothing is paused."));
