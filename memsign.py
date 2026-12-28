@@ -5,8 +5,8 @@ Ellis unpacks nothing to the disk. So the fingerprint of the program is worked o
 (crypt32) check the rest from memory: the signature over that fingerprint, its time stamp, and the certificates up to a root
 that Windows trusts. No address on the internet is asked, as in wintrust.py.
 
-Stricter than Windows in every doubt: fingerprints of the kinds MD5 and SHA-1 and time stamps of the old form do not make a
-signature valid here, and neither does anything that lies behind the signature.
+Stricter than Windows in every doubt: fingerprints of the kinds MD5 and SHA-1 do not make a signature valid here, and neither does
+anything that lies behind the signature. A time stamp of the old form proves nothing here: its certificate has to be valid today.
 
 verify(data) -> (status, signer, type, flags) as in wintrust.py, or None when it cannot be said. Only 'Valid' and 'HashMismatch'
 (the program was changed after it was signed) are ever answered.
@@ -23,7 +23,7 @@ _ALGS = {bytes.fromhex('2b0e03021a'): 'sha1', bytes.fromhex('2a864886f70d0205'):
          bytes.fromhex('608648016503040202'): 'sha384', bytes.fromhex('608648016503040203'): 'sha512'}
 _STRONG = {'sha256', 'sha384', 'sha512'}
 _ONLY_WHILE_VALID = bytes.fromhex('060a2b0601040182370a030d')              # szOID_KP_LIFETIME_SIGNING
-_NESTED = b'1.3.6.1.4.1.311.2.4.1'
+_NESTED, _OLD_STAMP = b'1.3.6.1.4.1.311.2.4.1', b'1.2.840.113549.1.9.6'
 _TIME_STAMP, _CODE_SIGNING, _TIME_STAMPING = b'1.3.6.1.4.1.311.3.3.1', b'1.3.6.1.5.5.7.3.3', b'1.3.6.1.5.5.7.3.8'
 
 
@@ -195,16 +195,17 @@ def _chain(c, cert, store, usage, when):
 
 
 def _stamped(c, msg, store):
-    """When the signature was made, said by a time stamp that Windows trusts; None without one. A time stamp that is broken or of
-    the old form refuses the whole signature (ValueError), as Windows refuses a broken one."""
+    """When the signature was made, said by a time stamp that Windows trusts; None without one. A broken time stamp refuses the
+    whole signature (ValueError), as Windows does. One of the old form (Chrome and Brave have it) counts as none: anybody could
+    take it off without breaking the signature, so to refuse it would keep nobody out."""
     attrs, _ = _param(c, msg, 10)
     if not attrs:
         return None
     digest, n = _param(c, msg, 27)
     a, found = _ATTRS.from_buffer(attrs), []
     for x in a.a[:min(a.n, 50)]:
-        if x.oid == _NESTED:
-            continue                                                        # (a second signature beside this one, looked at by _trusted)
+        if x.oid in (_NESTED, _OLD_STAMP):
+            continue                                                        # (_NESTED: a second signature beside this one)
         if x.oid != _TIME_STAMP or x.n != 1 or not digest or found:
             raise ValueError
         ctx, cert, more = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()

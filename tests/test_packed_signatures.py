@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Riza Karlsen
 """Signatures of programs that lie in an archive or a setup (memsign.py). The signed program in these tests is one that is on every
 PC with Python; it is only read. Changed copies of it stay in memory, or lie in a folder of the test for a question to Windows."""
+import ctypes
 import glob
 import hashlib
 import io
@@ -136,6 +137,27 @@ class Windows(unittest.TestCase):
         f, = struct.unpack_from('<I', b, 60)
         struct.pack_into('<II', b, f + 24 + (112 if b[f + 24:f + 26] == b'\x0b\x02' else 96) + 32, len(b), size)
         self.assertEqual(M.verify(bytes(b) + d[at:at + size])[0], 'HashMismatch')
+
+
+class Attached(unittest.TestCase):
+    """What may be attached to a signature. A time stamp of the old form (Chrome and Brave have one) counts as none: anybody can take it
+    off, and the certificate is then checked as of today. Everything unknown still refuses the signature."""
+    def stamped(self, *oids):
+        value = M._BLOB(0, None)
+        attrs = (M._ATTR * len(oids))(*[M._ATTR(x, 1, ctypes.pointer(value)) for x in oids])
+        found = M._ATTRS(len(oids), attrs)
+        with mock.patch.object(M, '_param', lambda c, msg, what, kind=None: (ctypes.create_string_buffer(ctypes.string_at(ctypes.byref(found), ctypes.sizeof(found)),
+                                                                                                         ctypes.sizeof(found)) if what == 10 else b'd', 1)):
+            return M._stamped(mock.Mock(CryptVerifyTimeStampSignature=lambda *a: 0), None, None)
+
+    def test_an_old_time_stamp_is_none(self):
+        self.assertIsNone(self.stamped(b'1.2.840.113549.1.9.6'))
+        self.assertIsNone(self.stamped(b'1.3.6.1.4.1.311.2.4.1', b'1.2.840.113549.1.9.6'))
+
+    def test_what_refuses_the_signature(self):
+        for oids in ((b'1.2.3.4',), (b'1.3.6.1.4.1.311.3.3.1',), (b'1.2.840.113549.1.9.6', b'1.3.6.1.4.1.311.3.3.1')):     # (unknown; a stamp that is broken)
+            with self.subTest(oids), self.assertRaises(ValueError):
+                self.stamped(*oids)
 
 
 class InArchives(unittest.TestCase):
