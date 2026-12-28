@@ -98,7 +98,8 @@ OFFICE = set('doc docm docx dot dotm dotx xls xlsm xlsx xlsb xlt xltm xltx xlam 
              'odt ods odp odg odb ott ots otp otg fodt fods fodp fodg odm oth sxw sxc sxi sxd stw stc sti std '
              'mdb mde mda accdb accde accda accdr adp ade'.split())
 DANGEROUS = EXEC | SCRIPT | SHORTCUT
-INTERESTING_EXT = DANGEROUS | ARCHIVE | WEB | OFFICE | LAUNCHER | SCRIPT_MORE | {'pdf', 'a3x'}
+LOADED = set('pkl pickle joblib dill blend'.split())        # saved Python objects and Blender scenes (see analyze_loaded)
+INTERESTING_EXT = DANGEROUS | ARCHIVE | WEB | OFFICE | LAUNCHER | SCRIPT_MORE | LOADED | {'pdf', 'a3x'}
 LOOKS_HARMLESS = set('pdf doc docx xls xlsx ppt pptx txt rtf jpg jpeg png gif bmp webp mp3 mp4 mov avi mkv wav csv'.split())
 PE_OK_EXT = set('exe dll sys scr com cpl ocx drv efi xll node pyd mui bin dat tmp ax tlb winmd api asi pak '
                 'acm tsp ime flt mun rll'.split())
@@ -1396,7 +1397,7 @@ PDF_START = 1024 + 5                    # PDF readers accept the mark "%PDF-" an
 _PDF_OBJ_START = re.compile(rb'[0-9][\x00\t\n\x0c\r ]{1,20}[0-9]{1,5}[\x00\t\n\x0c\r ]{1,20}obj')
 
 
-PACKED_EXT = set('zst tzst lzma tlz cpio lzh lha'.split())
+PACKED_EXT = set('zst tzst lzma tlz cpio lzh lha blend'.split())       # (Blender packs a scene with zstd)
 PACKED_START = re.compile(rb'(?P<zst>\x28\xb5\x2f\xfd|[\x50-\x5f]\x2a\x4d\x18)|(?P<cpio>07070[127])|(?P<lha>..-lh[\w]-)|'
                           rb'(?P<lzma>\x5d\0\0.{2}(?:\xff{8}|.{5}\0{3}))', re.S)
 
@@ -1839,7 +1840,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-29.45'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.46'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4418,6 +4419,72 @@ def handed_commands(r, data, name, ctx=None):
     code = C.code_in(name, text)
     for pts, why in (C.csharp_signs(code) or C.table_signs(code, C.CS_RULES)) if code else ():
         add(r, pts, why)
+
+
+_LOADED_POINTS = {'runs': (55, 'starts a program or command as soon as it is loaded'),
+                  'code': (50, 'runs Python code of its own as soon as it is loaded'),
+                  'fetches': (30, 'reaches the internet as soon as it is loaded'),
+                  'changes': (25, 'opens, changes or deletes files as soon as it is loaded')}
+
+
+def analyze_pickle(r, data, start, name, ctx, depth):
+    """Saved Python objects, and with them most AI models: loading one runs what it says (see pickled.py)."""
+    import pickled
+    walk = pickled.Walk(data, start, lambda: ctx_expired(ctx))
+    calls = walk.calls if walk.whole else walk.calls + pickled.later(data, walk.at)
+    if not walk.whole and not calls:
+        if walk.steps < pickled.STEPS_MAX and not ctx_expired(ctx):
+            return                      # no pickle after all, or one with the bytes of arrays between its steps (joblib)
+        incomplete(r, 'not every step of this saved Python object was followed (limit)')
+        return
+    if not calls:
+        used = sorted({x.split('.')[0] for x in walk.names} - {'?'})
+        if used:
+            r['details']['saved Python object'] = f'uses {", ".join(used[:6])}{" and more" if len(used) > 6 else ""}'
+        return
+    worst = {}
+    for f, kind, texts in calls:
+        worst.setdefault(kind, []).append(f)
+    # What a pickle calls first is its strongest sign. The others say more about the same thing.
+    for i, kind in enumerate(sorted(worst, key=lambda k: -_LOADED_POINTS[k][0])):
+        pts, text = _LOADED_POINTS[kind]
+        add(r, pts if not i else 10, f'saved Python object (such as an AI model) that {text}: {", ".join(dict.fromkeys(worst[kind]))[:100]}', True)
+    # What it runs is text in it: rated like a script. The commands and the code each count once more by what they do.
+    for kind, ext in (('runs', 'cmd'), ('code', 'py')):
+        text = '\n'.join(x if isinstance(x, str) else x.decode('utf-8', 'replace') for _, k, got in calls if k == kind for x in got
+                         if not isinstance(x, pickled.Name))
+        if text.strip():
+            code = text.encode('utf-8', 'replace')[:4 * MB]
+            carried_files(r, code, f'{name}.{ext}', analyze_script(r, code, f'{name}.{ext}', ctx), ctx, depth)
+
+
+def analyze_scene(r, data, name, ctx, depth):
+    """The scripts in a Blender scene (see blendfile.py)."""
+    import blendfile
+    found, whole = blendfile.scripts(data, lambda: ctx_expired(ctx))
+    if not whole:
+        incomplete(r, 'not all of this Blender scene could be read (damaged, or too large)')
+    if found:
+        r['details']['scripts in the scene'] = str(len(found))
+    code = b'\n'.join(found)[:32 * MB]
+    # Formulas move things by numbers. One that brings in such a module is there to run something.
+    odd = [x for x in blendfile.formulas(data) if x not in code]
+    if any(re.search(rb'__import__\s?\(\s?["\'](?:os|subprocess|ctypes|socket|urllib|builtins|importlib|base64|shutil)\b', x) for x in odd):
+        add(r, 45, 'a formula in this Blender scene runs Python code that reaches outside Blender', True)
+        code += b'\n' + b'\n'.join(odd)
+    if code.strip():
+        carried_files(r, code, name + '.py', analyze_script(r, code, name + '.py', ctx), ctx, depth)
+
+
+def analyze_loaded(r, data, name, ctx, depth):
+    import blendfile
+    import pickled
+    if blendfile.is_scene(bytes(data[:32])):
+        analyze_scene(r, data, name, ctx, depth)
+        return
+    start, what = pickled.start(data, ext_of(name))
+    if start is not None:
+        analyze_pickle(r, what, start, name, ctx, depth)
 
 
 def python_inside(data, ext):
@@ -9809,6 +9876,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     if ext in ('pth', 'ipynb') and kind == 'other' and size < 32 * MB and not truncated and (code := python_inside(data, ext)):
         code = code.encode('utf-8', 'replace')
         carried_files(r, code, name + '.py', analyze_script(r, code, name + '.py', ctx), ctx, depth)
+    if kind == 'other':
+        analyze_loaded(r, data, name, ctx, depth)
     if ext == 'ics' and kind == 'other':
         analyze_ics(r, data, ctx, depth)
     if ext in LAUNCHER and kind not in ('pe', 'zip'):

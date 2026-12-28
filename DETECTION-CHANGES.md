@@ -4,6 +4,20 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.46
+
+**Files that run something when a program loads them.** Until now Ellis said nothing about these:
+
+- **Saved Python objects, and with them most AI models** (`.pkl`, `.joblib`, `.pt`, `.ckpt`, arrays of objects in `.npy`, also inside
+  archives and under any other name). Such a file is a list of steps that Python carries out when it is loaded, and a step can start any
+  command. Ellis follows the steps without carrying out one (`pickled.py`). A step that starts a program or runs code is High, one that reaches
+  the internet or opens files is Medium. The command or code is rated like a script as well. A file that is broken behind such a step counts too,
+  because Python gets as far as that.
+- **Blender scenes** (`.blend`, also packed). The scripts in a scene are read and rated like other Python files (`blendfile.py`). A scene with an ordinary
+  script, such as the controls of a character, gets no points. A formula that brings in a module for commands is High.
+- Checked with 131 real models, arrays and scenes: none was flagged.
+- Some files packed with zstd, which Windows' own unpacker gave up on, are now unpacked completely in a second way.
+
 ## 2026-12-29.45
 
 - **NVIDIA's CUDA libraries with functions in a C++ namespace** (`cublasLt64_12.dll`, 660 MB, part of PyTorch) are known as such. It

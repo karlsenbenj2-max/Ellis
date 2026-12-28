@@ -10,11 +10,15 @@ A .zst file is a row of parts ("frames"), each a row of blocks that say how long
 without unpacking it. tar.exe wants to know how large each part gets. Most files say it. Where one does not, a first run
 with a size that is too large makes tar.exe name the right one. Every loop has a limit, because the files are expected to
 be hostile.
+
+The part of tar.exe that reads zips gives up on a few files that are in order. Then the parts are put behind each other, with
+the header of a tar as a part of its own in front: another part of tar.exe reads that.
 """
 import os
 import re
 import struct
 import subprocess
+import tarfile
 import threading
 
 MB = 1024 * 1024
@@ -78,6 +82,24 @@ def _wrap(data, rows, sizes, out):
     out.flush()
 
 
+def _bare(b):
+    """These few bytes as a part of their own, not packed."""
+    return MARK + struct.pack('<BI', 0xA0, len(b)) + struct.pack('<I', len(b) << 3 | 1)[:3] + b
+
+
+def _wrap_tar(data, rows, sizes, out):
+    """Writes the parts to `out` as one packed tar with a single file."""
+    total = sum(sizes)
+    head = tarfile.TarInfo('0')
+    head.size = total
+    out.write(_bare(head.tobuf(tarfile.GNU_FORMAT)))
+    for start, end, _, _ in rows:
+        for i in range(start, end, 4 * MB):
+            out.write(data[i:min(end, i + 4 * MB)])
+    out.write(_bare(bytes(-total % 512 + 1024)))
+    out.flush()
+
+
 def unpack(data, tar_exe, folder, left):
     """What a .zst file holds, in pieces of at most 1 MB. folder: for the temporary file, which the caller removes. left(): how
     many seconds there still are. Raises Broken at the end if that was not all."""
@@ -126,17 +148,25 @@ def unpack(data, tar_exe, folder, left):
         for m in _SAID.finditer(said[0] if said else b''):
             if int(m[1]) < len(sizes) and not rows[int(m[1])][3]:
                 sizes[int(m[1])] = int(m[2])
-    with open(path, 'wb') as f:
-        _wrap(data, rows, sizes, f)
-    p, timer, reader, said = run(subprocess.PIPE)
-    try:
-        while True:
-            piece = p.stdout.read(1 * MB)
-            if not piece:
-                break
-            yield piece
-        good = p.wait(10) == 0
-    finally:
-        end(p, timer, reader)
+    given, good = 0, False
+    for wrap in (_wrap, _wrap_tar):
+        with open(path, 'wb') as f:
+            wrap(data, rows, sizes, f)
+        p, timer, reader, said = run(subprocess.PIPE)
+        come = 0
+        try:
+            while True:
+                piece = p.stdout.read(1 * MB)
+                if not piece:
+                    break
+                come += len(piece)
+                if come > given:                                    # (else the first way had it already)
+                    yield piece[-(come - given):] if come - given < len(piece) else piece
+                    given = come
+            good = p.wait(10) == 0
+        finally:
+            end(p, timer, reader)
+        if good or late.is_set() or given >= sum(sizes):
+            break
     if late.is_set() or not good or not whole:
         raise Broken('no time left' if late.is_set() else 'it has errors or ends early' if not good else 'it is too large or has other data behind it')

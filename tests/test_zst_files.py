@@ -152,8 +152,20 @@ class Opened(unittest.TestCase):
 
     def test_data_of_programs_is_only_noted(self):
         with mock.patch.object(E, 'analyze_zst', side_effect=AssertionError):
-            r = rate('scene.blend', frame(TEXT))
+            r = rate('level.dat', frame(TEXT))
         self.assertEqual((r['score'], r['incomplete']), (0, False))
+
+    def test_the_second_way(self):
+        """tar.exe gave up on the last 135 KB of a scene that comes with Blender, when its parts were in the frame of a zip."""
+        data = [os.urandom(300_000), b'x' * 70_000, os.urandom(1000)]
+        packed, d = b''.join(map(frame, data)), _env.work_dir('second')
+        self.assertEqual(b''.join(Z.unpack(packed, E.TAR_EXE, d, lambda: 60)), b''.join(data))
+        real = Z._wrap
+
+        def half(what, rows, sizes, out):                       # the first way stops within the second part
+            real(what, [rows[0], (rows[1][0], rows[1][1] - 30_000, *rows[1][2:]), rows[2]], sizes, out)
+        with mock.patch.object(Z, '_wrap', half):
+            self.assertEqual(b''.join(Z.unpack(packed, E.TAR_EXE, d, lambda: 60)), b''.join(data))
 
     def test_nothing_is_left_behind(self):
         for b in (frame(TEXT, False), frame(TEXT)[:-9], b'\x28\xb5\x2f\xfd' + b'\xff' * 60):
