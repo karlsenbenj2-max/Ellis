@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-29.64'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.65'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -5149,7 +5149,7 @@ def analyze_web(r, data, name, ctx=None, depth=0):
     if longest_b64_run(own) >= 50000 and re.search(r'(createobjecturl|mssaveoropenblob|\.download\s*=|\bdownload\s*=)', t):
         add(r, 35, 'HTML smuggling: builds a file from hidden data and makes the browser save it')
     import webcode
-    webcode.analyze(r, get_text(data, 16 * MB, True), name, ctx, depth)
+    webcode.analyze(r, get_text(data, PAGE_FILES, True), name, ctx, depth)
     webcode.only_shown(r, own)
     m = re.search(r'(?:href|src|url|location(?:\.href)?|window\.open)\s{0,5}[=(]\s{0,5}["\']?\s{0,5}'
                   r'(ms-msdt|search-ms|ms-officecmd|ms-search|ms-appinstaller)\s{0,3}:', t)
@@ -9028,8 +9028,10 @@ def analyze_wim(r, data, ctx, depth, truncated=False):
 
 
 RTF_READ = 128 * MB
+PAGE_FILES = 64 * MB       # how far a web page is searched for a file it carries (for all else 16 MB)
 OLE_READ = 128 * MB        # old Office documents and Outlook mails. Of an .msi 32 MB: nearly all of one is cabinets, which are opened by themselves
 ICS_READ = 128 * MB
+BOOK_READ = 128 * MB       # notebooks (.ipynb)
 ONE_READ = 128 * MB
 _RTF_TOKEN = re.compile(rb'([0-9a-fA-F]+)|\\bin(-?\d+) ?|\\[a-zA-Z]+(?:-?\d+)? ?|\\\'[0-9a-fA-F]{2}|\\.|[{}]|\\|[^0-9a-fA-F\\{}]+', re.S)
 
@@ -10310,7 +10312,9 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
             analyze_uue(r, data, ctx, depth)
     if ext in ('csv', 'tsv') and kind == 'other':
         dde_check(r, _DDE_CELL.findall(get_text(data, 8 * MB)), ctx)
-    if ext in ('pth', 'ipynb') and kind == 'other' and size < 32 * MB and not truncated and (code := python_inside(data, ext)):
+    if ext == 'ipynb' and kind == 'other' and (truncated or size > BOOK_READ):
+        incomplete(r, 'this notebook is too large to be checked', LARGE)
+    elif ext in ('pth', 'ipynb') and kind == 'other' and not truncated and (code := python_inside(data, ext)):
         code = code.encode('utf-8', 'replace')
         carried_files(r, code, name + '.py', analyze_script(r, code, name + '.py', ctx), ctx, depth)
     if kind == 'other':

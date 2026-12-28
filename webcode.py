@@ -25,7 +25,7 @@ _DECODES = ('atob', 'base64', 'unescape', 'decodeuri', 'charcode', 'codepoint', 
 _CODE = re.compile(r'<script\b[^<>]{0,2000}>([\s\S]*?)(?:</script|\Z)|\son[a-z]{3,20}\s{0,5}=\s{0,5}(?:"([^"]{1,50000})"|\'([^\']{1,50000})\')|'
                    r'["\']\s{0,5}javascript:([^"\']{1,50000})', re.I)
 # Data that the page keeps in an element or an attribute for its code, and the address of a file inside the page
-_VALUE = re.compile(r'(?:["\'>`]|;base64,)\s{0,20}([A-Za-z0-9+/_-]{24,2000000}={0,2})(?=\s{0,20}["\'<`])')
+_VALUE = re.compile(r'(?:["\'>`]|;base64,)\s{0,20}([A-Za-z0-9+/_-]{24,}+={0,2})(?=\s{0,20}["\'<`])')
 _DATA_TEXT = re.compile(r'["\']data:[\w/+.;=-]{0,80},([^"\'<>\s]{16,200000})["\']', re.I)
 _NAME = re.compile(r'(?:\bdownload["\'`]?\s{0,5}[=,]\s{0,5}|new\s{1,5}file\s{0,5}\([^;\n]{1,300}?,\s{0,5}|\b(?:saveas|mssave(?:oropen)?blob)\s{0,5}\([^;\n]{1,300}?,\s{0,5})'
                    r'["\'`]([^"\'`<>\n]{0,200}\.(\w{1,8}))["\'`]', re.I)
@@ -40,6 +40,8 @@ _STARTS = ((b'MZ', 'exe'), (b'L\0\0\0\x01\x14\x02\0', 'lnk'), (b'MSCF', 'cab'), 
 _KEYS = E._WIN_R + '|' + E._WIN_X + '|' + E._CTRL_V
 _CHECK = (E.Near(_KEYS, (800, 'any'), E._HUMAN), E.Near(E._HUMAN, (800, 'any'), _KEYS))
 _PASTE_KEYS = _KEYS + r'|\bstrg\s{0,5}\+\s{0,5}v\b'
+# A file of a megabyte and more, written out in the code. (Only from its first letter on: tried at each one, a shorter run takes minutes.)
+_LONG = re.compile(r'(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{1000000,}+')
 _LAST = 1 << 21                                                         # letters of code, values and files looked at
 _ESCAPED = {'as character codes', 'percent signs', 'cut into pieces'}   # how an ordinary tool writes the text of a page
 HIDDEN = 'the page puts a hidden command on your clipboard for you to paste'
@@ -151,7 +153,8 @@ def analyze(r, text, name, ctx=None, depth=0):
     ctx = ctx or E.new_ctx()
     until = ctx['deadline']
     parts = [m[1] or html.unescape(m[2] or m[3] or m[4] or '') for m in _CODE.finditer(text)]
-    code = '\n'.join(x for x in parts if x.strip())[:_LAST]
+    # (a large file is looked for in `values`. In the code it would push what comes after it past the limit)
+    code = '\n'.join(_LONG.sub(lambda m: m[0][:20], x) for x in parts if x.strip())[:_LAST]
     values = [m[1] for m in itertools.islice(_VALUE.finditer(text), 3000)]
     hidden = U.layers(code, 'js', until)
     if decodes or saves:

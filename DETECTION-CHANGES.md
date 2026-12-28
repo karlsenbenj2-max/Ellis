@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.65
+
+- A file that a web page carries and has the browser save is taken out and rated at any size up to 64 MB of page. It was 1.5 MB, and
+  disk images hidden this way often have 5 to 10 MB; the page was High for what it does, but what it carries was not looked at.
+- Notebooks (`.ipynb`) are read up to 128 MB instead of 32 MB. A larger one was called fully checked.
+
 ## 2026-12-29.64
 
 - In an archive or disk image the small files of each kind are opened first. Before, some hundred megabytes of harmless scripts in front of
