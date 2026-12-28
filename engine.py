@@ -1840,7 +1840,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-29.46'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.47'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4387,6 +4387,7 @@ def rate_given(r, kind, code, ctx=None):
             r['reasons'].clear()
 
 
+_RUNS_TEXT = re.compile(rb'\biex\b|invoke-expression', re.I)
 _SHELL_NAMED = re.compile(rb'powershell|pwsh|mshta|rundll32|regsvr32|certutil|bitsadmin|schtasks|wmic|msiexec|vssadmin|wbadmin|bcdedit|netsh|'
                           rb'\b(?:cmd|reg|net|sc)(?:\.exe)?["\'`]?[ \t),]', re.I)
 
@@ -4394,7 +4395,8 @@ _SHELL_NAMED = re.compile(rb'powershell|pwsh|mshta|rundll32|regsvr32|certutil|bi
 def hands_a_shell(data, name):
     """Whether this is a build file, a hook of Git or program code that names a shell of Windows (few do: a look that costs next to nothing)."""
     import coderules as C
-    return bool(C.build_kind(name) or name.lower().endswith('config') and not ext_of(name)) and _SHELL_NAMED.search(data[:4 * MB]) is not None
+    kind = C.build_kind(name) or name.lower().endswith('config') and not ext_of(name)
+    return bool(kind) and (_SHELL_NAMED.search(data[:4 * MB]) or kind == 'told' and _RUNS_TEXT.search(data[:4 * MB])) is not None
 
 
 _RUNS_SOMETHING = re.compile(r'\beval\b|\bexec|\bspawn|child_process|\bsystem\b|popen|passthru|shell_exec|proc_open|new Function|create_function|\bassert\s?\(|\$\w{1,40}\s?\(\s?["\']|\bqx\b|%x\W', re.I)
@@ -4407,7 +4409,10 @@ def handed_commands(r, data, name, ctx=None):
     text = get_text(data, 8 * MB, True)
     found = C.handed(name, text)
     if found:
+        before = len(r['reasons'])
         rate_code(r, '\n'.join(found), ctx=ctx)
+        if C.build_kind(name) == 'told' and len(r['reasons']) > before:
+            r['details']['what it is'] = 'instructions for an AI assistant, which may run these commands without asking'
         for x in found:
             handed_signs(r, x[:8000])
         for x in [hidden for x in found for hidden in hidden_commands(x, False)[:5]][:50]:

@@ -4,6 +4,16 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.47
+
+**Commands in more kinds of files** are read and rated like those in build files, only where the file hands them to a shell of Windows:
+
+- Instructions for AI assistants: `SKILL.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules` and the like. An assistant may run what stands there
+  without asking. Blocks of code and lines that begin with a shell are read, not what the text talks about.
+- Scripts of Godot, Adobe programs, 3ds Max, Maya and AutoCAD; C# and Visual Basic source; `.mof`, `.rdp`, NSIS and Inno Setup scripts.
+- `.yml`, `.yaml`, `.toml`, Dockerfiles and `.npmrc`. Sigma rules, which only describe attacks, are left out.
+- Checked with 33,498 different real files of these kinds. One was flagged: a skill that tells the assistant to fetch a script and run it.
+
 ## 2026-12-29.46
 
 **Files that run something when a program loads them.** Until now Ellis said nothing about these:

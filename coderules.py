@@ -662,8 +662,15 @@ _SETUP = re.compile(r'<parm\b(?=[^<>]{0,300}?\bname\s{0,5}=\s{0,5}["\'][^"\'<>]{
 MARKUP = {'xml', 'provxml', 'csproj', 'vbproj', 'fsproj', 'vcxproj', 'proj', 'targets', 'props', 'xsl', 'xslt', 'ps1xml', 'msc', 'cdxml', 'xaml'}
 # Build files, hooks of Git and settings, which hand whole lines to a shell; and program code that names the shell and its words in quotes
 LINES = {'makefile', 'gnumakefile', 'justfile', '.justfile', 'cmakelists.txt', 'taskfile.yml', 'taskfile.yaml', '.gitconfig', '.gitmodules', 'post-checkout', 'post-commit', 'post-merge', 'post-rewrite',
-         'pre-commit', 'pre-push', 'pre-rebase', 'commit-msg', 'prepare-commit-msg', 'mk', 'mak', 'cmake', 'just'}
-QUOTES = {'rs', 'go', 'java', 'kt', 'kts', 'scala', 'nim', 'nims', 'fsx', 'csx', 'linq', 'r', 'jl', 'tcl', 'vim', 'el', 'bzl', 'bazel', 'sublime-build', 'swift', 'dart'}
+         'pre-commit', 'pre-push', 'pre-rebase', 'commit-msg', 'prepare-commit-msg', 'mk', 'mak', 'cmake', 'just',
+         'yml', 'yaml', 'dockerfile', 'toml', '.npmrc', 'npmrc', 'nsi', 'nsh', 'iss', 'rdp'}
+QUOTES = {'rs', 'go', 'java', 'kt', 'kts', 'scala', 'nim', 'nims', 'fsx', 'csx', 'linq', 'r', 'jl', 'tcl', 'vim', 'el', 'bzl', 'bazel', 'sublime-build', 'swift', 'dart',
+          'cs', 'vb', 'mof', 'gd', 'jsx', 'jsxinc', 'ms', 'mcr', 'mel', 'lsp', 'mnl'}      # (also Godot, Adobe programs, 3ds Max, Maya and AutoCAD)
+# What an assistant (an AI that may use the PC) reads as its instructions: the blocks of code in it, and lines that begin with a shell
+TOLD = {'skill.md', 'agents.md', 'claude.md', 'gemini.md', 'copilot-instructions.md', '.cursorrules', '.windsurfrules', '.clinerules', 'mdc'}
+_BLOCK = re.compile(r'^[ \t]{0,12}(`{3,8}|~{3,8})[ \t]{0,4}([\w+-]{0,20})[^\n]{0,200}\n([\s\S]{0,40000}?)^[ \t]{0,12}\1', re.M)
+_SIGMA = re.compile(r'^logsource:[ \t]*\r?\n[\s\S]*?^detection:[ \t]*\r?$', re.M)
+_WINDOWS_BLOCK = {'', 'powershell', 'ps1', 'pwsh', 'ps', 'cmd', 'bat', 'batch', 'console', 'shell', 'sh', 'bash', 'text', 'txt'}
 LIKE = {'sconstruct': 'py', 'sconscript': 'py', 'wscript': 'py', 'gemspec': 'rb', 'gemfile': 'rb', 'rakefile': 'rb', 'rake': 'rb', 'vagrantfile': 'rb'}
 _SHELLS = r'(?:powershell|pwsh|cmd|mshta|rundll32|regsvr32|certutil|bitsadmin|schtasks|reg|wmic|msiexec|vssadmin|wbadmin|bcdedit|netsh|net|sc)(?:\.exe)?'
 _FROM_SHELL = re.compile(r'(?:^|(?<=[\s"\'`=!@(;&|]))(?:[^\s"\'`]{0,80}[\\/])?' + _SHELLS + r'[ \t][^\n]{4,20000}', re.I | re.M)
@@ -678,8 +685,10 @@ _XML_WORDS = re.compile(r'\b(?:line|value|arguments)\s{0,3}=\s{0,3}(?:"([^"<]{1,
 
 
 def build_kind(name):
-    """How handed() reads a file that builds a project or belongs to its tools: 'lines', 'quotes', the ending of a language, or ''."""
+    """How handed() reads a file that builds a project or belongs to its tools: 'lines', 'quotes', 'told', the ending of a language, or ''."""
     base, ext = name.replace('\\', '/').rpartition('/')[2].lower(), E.ext_of(name)
+    if base in TOLD or ext in TOLD:
+        return 'told'
     key = next((x for x in (base, ext) if x in LINES or x in QUOTES or x in LIKE), '')
     return LIKE.get(key) or ('lines' if key in LINES else 'quotes' if key else '')
 
@@ -890,8 +899,13 @@ def handed(name, text, most=200):
     kind = build_kind(name) or 'lines' * (ext == '' and name.lower().endswith('config') and '[core]' in text)     # (.git/config)
     if kind in LANGUAGES:
         ext = kind
-    if kind in ('lines', 'quotes'):
-        out = _shell_lines(text, kind == 'quotes')
+    if ext in ('yml', 'yaml') and _SIGMA.search(text):                      # (a rule that describes an attack: nothing runs that)
+        return []
+    if kind == 'told':
+        out = [m[3].strip() for m in itertools.islice(_BLOCK.finditer(text), 300) if m[2].lower() in _WINDOWS_BLOCK]
+        out += [m[0].strip(' `') for m in itertools.islice(_FROM_SHELL.finditer(_BLOCK.sub('', text)), 300)]
+    elif kind in ('lines', 'quotes'):
+        out = _shell_lines(text.replace(':s:', ': ') if ext == 'rdp' else text, kind == 'quotes')
     elif ext in LANGUAGES:
         names = set()
         if ext in ('py', 'pyw') and 'getattr(' in text:                 # getattr(os, "sys" + "tem")("...")
