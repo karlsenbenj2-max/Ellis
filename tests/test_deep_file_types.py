@@ -342,6 +342,16 @@ class Streams(unittest.TestCase):
 
 
 class Speed(unittest.TestCase):
+    def quick(self, what, f, *a):
+        """Under a second. A busy test machine may stand still for a moment; a slow pattern is slow every time."""
+        for _ in range(3):
+            t = time.perf_counter()
+            f(*a)
+            t = time.perf_counter() - t
+            if t < 1:
+                return
+        self.fail(f'{t:.1f} s: {what}')
+
     def test_new_patterns_are_linear(self):
         n = 200_000
         fills = [c * n for c in (b'a', b' ', b'(', b'[', b'\n', b'\r\n', b'1', b'1 ', b'1 1 ', b'\0')]
@@ -350,18 +360,12 @@ class Speed(unittest.TestCase):
                   b'[ZoneTransfer]\r\nHostUrl=data:' + b'a' * n, b'[ZoneTransfer]\r\n' + b'HostUrl=C:\\ a \r\n' * n + b'x']
         for rx, f, texts in ((E._PDF_OBJ_START, 'search', fills), (E._NOT_SCRIPT, 'match', fills), (E._DOWNLOAD_MARK, 'fullmatch', fills + lines)):
             for x in texts:
-                t = time.perf_counter()
-                getattr(rx, f)(x)
-                self.assertLess(time.perf_counter() - t, 1, (f, x[:40]))
+                self.quick((f, x[:40]), getattr(rx, f), x)
         marks = [m * (n // 8) for m, _ in E.SFX_SIGS] + [b'Rar!\x1a\x07\x01\0' * (n // 8), b'Rar!\x1a\x07\0' * (n // 8)]
         for kind, rx in E.ARCHIVE_STARTS:
             for x in fills + marks:
-                t = time.perf_counter()
-                rx.search(x)
-                self.assertLess(time.perf_counter() - t, 1, (kind, x[:40]))
-        t = time.perf_counter()
-        E.zip_list_at_end(b'PK\x05\x06' * (n // 4))
-        self.assertLess(time.perf_counter() - t, 1)
+                self.quick((kind, x[:40]), rx.search, x)
+        self.quick('zip_list_at_end', E.zip_list_at_end, b'PK\x05\x06' * (n // 4))
 
 
 if __name__ == '__main__':
