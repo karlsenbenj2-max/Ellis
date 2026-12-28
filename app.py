@@ -1293,7 +1293,7 @@ ConvertTo-Json -Compress -InputObject $o
             t0 = time.time()
             counts = {'critical': 0, 'high': 0, 'medium': 0, 'low': 0}
             files = []
-            prog = {'scanned': 0, 'errors': 0, 'failed': False, 'unread': [], 'not_asked': 0, 'online_only': 0}
+            prog = {'scanned': 0, 'errors': 0, 'failed': False, 'unread': [], 'not_asked': 0, 'online_only': 0, 'gone': 0}
 
             def place(p):
                 return os.path.normcase(os.path.normpath(E.plain(p)))
@@ -1303,6 +1303,9 @@ ConvertTo-Json -Compress -InputObject $o
                 return counts.get('medium', 0) + counts.get('high', 0) + counts.get('critical', 0)
 
             def handle(r):
+                if r.get('gone') and place(r['path']) not in asked:   # deleted since it was listed: there is nothing left to check
+                    prog['gone'] += 1
+                    return
                 if r['kind'] == 'cloud' and not r.get('allowed'):     # only online (OneDrive): never opened
                     prog['online_only'] += 1
                     prog['errors'] += 1
@@ -1389,7 +1392,7 @@ ConvertTo-Json -Compress -InputObject $o
                 prog['failed'] = True
                 self.notice('high', f'The scan stopped because of an error: {e.__class__.__name__}: {e}')
             finally:
-                listed, reached = len(files) - prog['online_only'], prog['scanned'] - prog['online_only']
+                listed, reached = (n - prog['online_only'] - prog['gone'] for n in (len(files), prog['scanned']))
                 closed = len({place(d) for d in prog['unread']})    # two targets can both meet the same closed folder
                 with self.lock:
                     was_paused = not self.scan_run.is_set()

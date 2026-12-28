@@ -1945,6 +1945,12 @@ def _incomplete_again(r, st, gen):
     return [now, 2 if isinstance(was, list) and was[:1] == [now] else 1]
 
 
+def _is_gone(path, e):
+    """Was this file deleted since it was listed, as setups, builds and browsers do with their temporary files all the time? Not
+    when its drive or network folder is what is missing: then nobody knows about the file."""
+    return getattr(e, 'winerror', None) in (2, 3) and os.path.exists(os.path.join(os.path.splitdrive(path)[0], os.sep))
+
+
 def remember_clean(r, st, gen, key=None, stopped=False):
     if st is None or r.get('allowed') or r['error'] or r.get('incomplete') and (stopped or r.get('crashed') or 'scan stopped' in r['details']) or r.get('not_asked') or r['level'] != 'low' or r['score'] >= 20 or r['known_malware'] \
             or r['bomb'] or r['kind'] in ('cloud', '?') or r.get('app_keys', 0) is None or r.get('alone'):
@@ -10258,6 +10264,7 @@ def analyze_file(path, ctx=None):
         st = os.stat(path)
     except OSError as e:
         r['error'] = f'cannot open ({e.strerror})'
+        r['gone'] = _is_gone(path, e)
         return r
     r['size'] = size = st.st_size
     attrs = getattr(st, 'st_file_attributes', 0)

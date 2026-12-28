@@ -6,6 +6,7 @@ import contextlib
 import io
 import os
 import re
+import tempfile
 import time
 import unittest
 from unittest import mock
@@ -153,6 +154,31 @@ class ListingErrors(Base):
         self.breaks(bad, 0)
         done, said = self.app_scan(self.d)
         self.assertEqual((done['files'], done['scanned'], done['failed'], done['folders_unread'], said), (1, 1, False, 1, []))
+
+    def test_files_deleted_since_they_were_listed_do_not_count(self):
+        """Setups, builds and browsers do that all the time: a check of this PC once ended with 490 files that "could not be scanned"."""
+        kept, lost = put(self.d, 'kept.bat'), [put(self.d, f'temp{i}.bat') for i in range(3)]
+        real = E.scan_files
+
+        def later(files, *a, **k):
+            for p in lost:
+                os.remove(p)
+            return real(files, *a, **k)
+        with mock.patch.object(E, 'scan_files', later):
+            last, notices = self.app_scan(os.path.dirname(kept))
+        self.assertEqual(notices, [])
+        self.assertEqual((last['files'], last['scanned'], last['errors'], sum(last['counts'].values())), (1, 1, 0, 1))
+
+    @unittest.skipUnless(os.name == 'nt', 'the app is for Windows')
+    def test_what_counts_as_deleted(self):
+        with tempfile.TemporaryDirectory() as d:
+            for p in (os.path.join(d, 'a.exe'), os.path.join(d, 'folder', 'a.exe')):
+                self.assertTrue(E.analyze_file(p).get('gone'), p)
+        free = next((x for x in 'QXYZBWV' if not os.path.exists(x + ':\\')), None)
+        if free:                            # a stick that was pulled out: those files are not checked
+            r = E.analyze_file(free + ':\\a.exe')
+            self.assertFalse(r.get('gone'))
+            self.assertTrue(r['error'])
 
     def test_the_picked_folder_itself_is_named_as_partly_checked(self):
         put(self.d, '1.bat')
