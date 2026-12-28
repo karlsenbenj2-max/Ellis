@@ -413,7 +413,7 @@ public sealed class ToolsView : ViewBase
         if (reasons.Count > 0) { var rl = Actions.ReasonList(reasons); rl.Margin = new Thickness(0, 8, 0, 0); _linkOut.Children.Add(rl); }
         if (!bad && !mid) { var m = Ui.T("That does not prove it is safe: new scam sites appear every day. Be wary of any message that rushes you.", size: 13, brush: "Ink2"); m.Margin = new Thickness(0, 8, 0, 0); _linkOut.Children.Add(m); }
         var lists = J.Obj(r, "lists");
-        if (!J.Bool(lists, "urls")) { var m = Ui.T("Tip: add your free abuse.ch key in Settings to also check links against the URLhaus list of malware sites.", size: 13, brush: "Ink2"); m.Margin = new Thickness(0, 8, 0, 0); _linkOut.Children.Add(m); }
+        if (!J.Bool(lists, "urls")) { var m = Ui.T("Tip: add your free abuse.ch key in Settings to also check links against the URLhaus list of malware sites.", size: 13, brush: "Ink2"); m.Margin = new Thickness(0, 8, 0, 0); _linkOut.Children.Add(m); _linkOut.Children.Add(Ui.Link("Open the setting", () => Actions.OpenSetting?.Invoke("abuse.ch Auth-Key"))); }
     }
 
     // ================================================================ recommended add-ons

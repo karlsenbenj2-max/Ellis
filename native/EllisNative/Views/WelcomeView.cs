@@ -78,7 +78,7 @@ public sealed class WelcomeView : UserControl
         // ---- 1: welcome and the three basics
         _rt = Choice("Turn on real-time protection", "Recommended. You can switch it off any time.", true);
         _sww = Choice("Start with Windows", "Keeps the watch running after a restart. Starts in the notification area.", true);
-        _full = Choice("Show everything", "For people who know computers well: points, fingerprints, keys and two more pages. You can switch at any time, below the menu.", false);
+        _full = Choice("Show everything", "For people who know computers well: points, fingerprints, more settings and two more pages. You can switch at any time, below the menu.", false);
         _trip = Choice("Ransomware tripwire", "Places hidden bait files in Documents, Desktop and Pictures, and alerts you if anything changes them.", false);
         AddPage("Welcome to Ellis",
             "A file scanner, system check and real-time protection for this PC. This short setup picks the recommended settings with you. Nothing is saved until you press Finish on the last page, or Skip setup, which saves only what is ticked under The basics on this page.",
@@ -110,7 +110,7 @@ public sealed class WelcomeView : UserControl
         AddPage("Which folders should Ellis watch?",
             "Real-time protection watches these folders for new and changed files and warns you about anything risky. Ellis reads files to check them and never uploads them. Only files it rates critical and that a threat list, Microsoft Defender, an online look-up or a documented malware family identifies as malware are moved to quarantine on their own, and you can restore them.",
             Fieldset("Recommended: all four", true, _folders.Select(f => (UIElement)f.cb).ToArray()),
-            Note("Start-up folders are always watched. Change this later in Settings › Scanning."));
+            Note("Start-up folders are always watched. Change this later in Settings › Checks."));
 
         // ---- 3: keys
         _mb = new KeyField("abuse.ch Auth-Key", J.Bool(s, "has_mb_key") ? "Already added. Type a new key to replace it." : "");
@@ -125,7 +125,7 @@ public sealed class WelcomeView : UserControl
             _vt, "virustotal"));
         keys.Children.Add(_online);
         AddPage("Add your free keys (optional)",
-            "Two free services make Ellis better at spotting known malware. Each person needs their own key. Paste it here, or leave it empty and add it later in Settings › Threat lists and keys.",
+            "Two free services make Ellis better at spotting known malware. Each person needs their own key. Paste it here, or leave it empty and add it later in Settings › Updates.",
             keys, Note("Keys are kept only on this PC, encrypted by Windows for your user account."));
         _mb.Changed += DailyNote;
 

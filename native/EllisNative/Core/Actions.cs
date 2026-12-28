@@ -406,6 +406,8 @@ public static class Actions
     public static Action<string>? OpenRoutine;
     /// <summary>Home's "Choose" for the time zone: opens Settings at the time-zone row. Set by the main window.</summary>
     public static Action? OpenTimeZone;
+    /// <summary>Opens Settings at the row with this label.</summary>
+    public static Action<string>? OpenSetting;
 
     /// <summary>"today at 14:05", "yesterday (Fri 4 Dec)", "Mon 30 Nov, 5 days ago" (lastDate in app.js).</summary>
     public static string LastDate(string? iso)

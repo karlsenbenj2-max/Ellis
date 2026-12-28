@@ -342,7 +342,7 @@ public sealed class OverviewView : ViewBase
                 var err = J.Str(intel, "error");
                 o.Add(new("medium", "Threat lists are out of date",
                     (d != null ? "Last updated " + Fmt.When(upd) + "." : "Not downloaded yet.") + (string.IsNullOrEmpty(err) ? "" : " Last try: " + err),
-                    "Settings", () => S.Go("settings")));
+                    "Settings", () => Actions.OpenSetting?.Invoke("Threat lists")));
             }
         }
         var threats = S.Results.Values.Where(r => !J.Bool(r, "quarantined") && Fmt.Rank(J.Str(r, "level")) >= 3)

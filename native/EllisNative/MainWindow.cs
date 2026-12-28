@@ -254,6 +254,7 @@ public sealed class MainWindow : Window
                 + (how.Contains(ScanLost) ? " This ended the scan that was running. Please start it again." : ""), true);
         else if (!_tray && !J.Bool(S.State, "started_hidden")) PlayIntro();
         foreach (var v in ViewKeys.All) ViewFor(v);
+        Actions.OpenSetting = label => ((SettingsView)ViewFor("settings")).Show(label);
         Actions.OpenTimeZone = () => { Go("settings"); ((SettingsView)ViewFor("settings")).FocusTimeZone(); };
         Pending.Changed += () =>
         {
@@ -692,7 +693,7 @@ public sealed class MainWindow : Window
     void ShowMenu()
     {
         _ease.Content = Ease.Simple ? "Show everything" : "Simple view";
-        _ease.ToolTip = Ease.Simple ? "Adds points, fingerprints, keys and two pages of the menu" : "Leaves out what needs some knowledge";
+        _ease.ToolTip = Ease.Simple ? "Adds points, fingerprints, more settings and two pages of the menu" : "Leaves out what needs some knowledge";
         _nav["harden"].Visibility = Ease.Simple && S.View != "harden" ? Visibility.Collapsed : Visibility.Visible;
         _nav["blocked"].Visibility = Ease.Simple && S.View != "blocked" && S.GateHeld + S.GateLocked == 0 ? Visibility.Collapsed : Visibility.Visible;
     }

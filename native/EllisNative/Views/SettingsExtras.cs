@@ -653,7 +653,7 @@ public sealed partial class SettingsView
         AutomationProperties.SetName(colours, "Colour");
         Row(f, "What Ellis shows", new[]
         {
-            "The simple view leaves out what needs some knowledge: points, fingerprints, keys and two pages of the menu. It never hides a risk, and Ellis protects in the same way.",
+            "The simple view leaves out what needs some knowledge: points, fingerprints, two pages of the menu and some settings, as long as they are unchanged. It never hides a risk, and Ellis protects in the same way.",
         }, Sel("ui_view", "What Ellis shows", ("simple", "Simple view"), ("full", "Everything")));
         _accentRow = Row(f, "Colour", new[]
         {

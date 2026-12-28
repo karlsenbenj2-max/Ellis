@@ -2,6 +2,11 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **The simple view never leaves out a setting that is in use.** Online look-ups that are on, a protection that is off, a saved key or a trusted launcher stay visible in Settings. The free abuse.ch key, which Ellis recommends, is always there.
+- "Threat lists are out of date" on Home and the tip under Check a link open the right setting.
+
 ## 1.8.11
 
 - **One button on Home: Check my PC.** It runs the threat scan and the system check one after the other. The first one of a day is your daily check, and you can repeat it as often as you like. The single checks are still there, under "More checks".

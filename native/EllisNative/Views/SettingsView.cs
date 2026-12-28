@@ -73,6 +73,7 @@ public sealed partial class SettingsView : ViewBase
         S.EventArrived += OnEvent;
         S.StateRefreshed += ScheduleLockTick;
         Pending.Changed += OnPendingChanged;
+        Pending.Changed += Sift;
         Pending.Reset += () => { if (S.State != null && Visible) RenderSettings(); };
         Actions.OpenRoutine = OpenRoutine;
         Ease.Changed += Sift;
@@ -89,6 +90,7 @@ public sealed partial class SettingsView : ViewBase
         if (dirty.Contains("blocked") && Visible) DrawGate();
         if (dirty.Contains("settings"))
         {
+            Sift();
             if (Visible) RenderSettings();
             else { RenderDaily(); RenderWeekly(); }
         }

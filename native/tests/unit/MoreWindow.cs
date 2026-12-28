@@ -579,6 +579,7 @@ static class MoreWindow
 
     static void Simple(Ellis.MainWindow w, ScanView scan, SettingsView set, RealtimeView rt)
     {
+        foreach (var k in new[] { "aegis", "prevalence" }) S.State["settings"][k] = true;      // as Ellis comes
         void Choose(string v) { S.State["settings"]["ui_view"] = v; Ease.Look(); Pump(300); }
         var nav = (Dictionary<string, RadioButton>)Field(w, "_nav");
         string Menu() => string.Join(",", nav.Where(x => x.Value.Visibility == Visibility.Visible).Select(x => x.Key));
@@ -618,6 +619,25 @@ static class MoreWindow
         var tabs = (Dictionary<string, RadioButton>)Field(set, "_tabs");
         tabs["checks"].IsChecked = true;
         Check("the simple view leaves settings out and says so", !Seen(set).Contains("Aegis learned check") && ((FrameworkElement)Field(set, "_hidden")).Visibility == Visibility.Visible);
+        void Set(string k, JsonNode v) { S.State["settings"][k] = v; Ease.Look(); S.Mark("settings"); Pump(250); }
+        foreach (var (label, key, off, on) in new (string, string, JsonNode, JsonNode)[] { ("Online reputation look-ups", "online", false, true), ("Aegis learned check", "aegis", true, false),
+            ("Spectre: new and rare programs", "prevalence", true, false), ("Disk space Rewind may use", "rewind", false, true), ("VirusTotal API key", "has_vt_key", false, true),
+            ("Trusted command launchers", "trusted_launchers", "", "Example, Inc.") })
+        {
+            tabs[label.StartsWith("Disk") || label.StartsWith("Trusted") ? "protection" : label.StartsWith("Virus") ? "updates" : "checks"].IsChecked = true;
+            Set(key, off.DeepClone());
+            bool before = Seen(set).Contains(label);
+            Set(key, on.DeepClone());
+            Check("a setting in use is never left out: " + label, !before && Seen(set).Contains(label), before + " " + string.Join(" | ", Seen(set)));
+            Set(key, off.DeepClone());
+        }
+        tabs["updates"].IsChecked = true;
+        Check("the key that Ellis recommends is there", Seen(set).Contains("abuse.ch Auth-Key"), string.Join(" | ", Seen(set)));
+        tabs["general"].IsChecked = true;
+        Actions.OpenSetting("VirusTotal API key");
+        Pump(300);
+        Check("a button leads to a setting that is left out", tabs["updates"].IsChecked == true && Seen(set).Contains("VirusTotal API key"), string.Join(" | ", Seen(set)));
+        tabs["checks"].IsChecked = true;
         ((TextBox)Field(set, "_find")).Text = "aegis learned";
         Check("... which the search finds", Seen(set).Contains("Aegis learned check"), string.Join(" | ", Seen(set)));
         ((TextBox)Field(set, "_find")).Text = "";

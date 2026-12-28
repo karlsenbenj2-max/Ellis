@@ -25,11 +25,11 @@ public sealed partial class SettingsView
     static readonly (string key, string name)[] Tabs =
         { ("general", "General"), ("checks", "Checks"), ("protection", "Protection"), ("updates", "Updates"), ("about", "Data and about") };
 
-    /// <summary>Settings that only the full view shows. They keep working as they are set.</summary>
+    /// <summary>Settings that the simple view leaves out, as long as they are as Ellis came (<see cref="InUse"/>).</summary>
     public static readonly HashSet<string> FullOnly = new()
     {
         "Online reputation look-ups", "Aegis learned check", "Spectre: new and rare programs", "Disk space Rewind may use",
-        "abuse.ch Auth-Key", "VirusTotal API key", "Trusted command launchers", "Data folder", "Settings file",
+        "VirusTotal API key", "Trusted command launchers", "Data folder", "Settings file",
     };
 
     /// <summary>What the headings with a name of their own are called in the simple view.</summary>
@@ -48,6 +48,22 @@ public sealed partial class SettingsView
         ["Keep earlier versions of my documents and pictures"] = "rewind backup ransomware restore",
     };
 
+    /// <summary>What somebody turned on or off, or filled in, is never left out: nothing works or sends anything unseen.</summary>
+    bool InUse(string label)
+    {
+        bool Either(string k, bool usual) => Pending.CurBool(k) != usual || Pending.Saved(k)?.ToString() is { } s && s != "" && s != (usual ? "true" : "false");
+        return S.State != null && label switch
+        {
+            "Online reputation look-ups" => Either("online", false),
+            "Aegis learned check" => Either("aegis", true),
+            "Spectre: new and rare programs" => Either("prevalence", true),
+            "Disk space Rewind may use" => Either("rewind", false),
+            "VirusTotal API key" => J.Bool(J.Obj(S.State, "settings"), "has_vt_key") || Pending.Items.ContainsKey("vt_key"),
+            "Trusted command launchers" => Pending.CurStr("trusted_launchers") != "" || Pending.Saved("trusted_launchers")?.ToString() is { Length: > 0 },
+            _ => false,
+        };
+    }
+
     readonly List<Part> _parts = new();
     readonly Dictionary<string, RadioButton> _tabs = new();
     readonly StackPanel _tabRow = new() { Orientation = Orientation.Horizontal };
@@ -57,13 +73,15 @@ public sealed partial class SettingsView
     /// <summary>The tab that the next sections belong to.</summary>
     string _buildTab = "general";
     string _tab = "general";
+    /// <summary>A setting that a button led to: it shows until another tab is opened.</summary>
+    string _ledTo = "";
 
     FrameworkElement FinderBar()
     {
         foreach (var (key, name) in Tabs)
         {
             var rb = new RadioButton { Content = name, Style = Ui.S("Tab"), GroupName = "settings-tab", IsChecked = key == _tab, Tag = key };
-            rb.Checked += (_, _) => { _tab = key; _find.Text = ""; Sift(); _scroll.ScrollToTop(); };
+            rb.Checked += (_, _) => { _tab = key; _ledTo = ""; _find.Text = ""; Sift(); _scroll.ScrollToTop(); };
             // a press on the tab that is already chosen also ends a search
             rb.Click += (_, _) => { if (_find.Text != "") _find.Text = ""; };
             _tabs[key] = rb;
@@ -117,7 +135,7 @@ public sealed partial class SettingsView
             bool here = search || p.Tab == _tab, shown = false;
             foreach (var (label, host) in p.Rows)
             {
-                bool hide = simple && !search && FullOnly.Contains(label);
+                bool hide = simple && !search && FullOnly.Contains(label) && label != _ledTo && !InUse(label);
                 bool on = here && !hide && (!search || Fits(words, p, label, host));
                 if (here && hide) left = true;
                 host.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
@@ -151,6 +169,17 @@ public sealed partial class SettingsView
             else if (c is string s) sb.Append(s).Append(' ');
             else if (c is DependencyObject o) { Words(o, sb); if (c is not Inline) sb.Append(' '); }
         }
+    }
+
+    /// <summary>Opens the page at a setting, by its label (Home's and Tools' buttons).</summary>
+    public void Show(string label)
+    {
+        S.Go("settings");
+        if (_parts.SelectMany(p => p.Rows).FirstOrDefault(r => r.label == label).host is not { } host) return;
+        OpenTabOf(host);
+        _ledTo = label;
+        Sift();
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() => ScrollToCenter(host)));
     }
 
     /// <summary>Opens the tab that something is on, for whoever jumps to it from another page.</summary>
