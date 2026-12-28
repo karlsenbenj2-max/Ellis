@@ -452,7 +452,7 @@ public static class Pending
         if (node is JsonValue nb && nb.TryGetValue(out bool b)) same = b == (saved is JsonValue svb && (svb.TryGetValue(out bool sb) ? sb : svb.TryGetValue(out string? ss) && ss != "" && ss != "0"));
         else same = JsonNode.DeepEquals(node, saved ?? JsonValue.Create("")) || (node?.ToString() ?? "") == (saved?.ToString() ?? "");
         if (same) Items.Remove(k); else Items[k] = node;
-        if (k == "ui_theme") Theme.Apply(CurStr("ui_theme"));          // the look previews at once; Apply keeps it
+        if (k is "ui_theme" or "ui_accent") Theme.Apply(CurStr("ui_theme"), CurStr("ui_accent"));          // the look previews at once; Apply keeps it
         Changed?.Invoke();
     }
 
@@ -490,7 +490,8 @@ public static class Pending
         if (v is JsonValue bv && bv.TryGetValue(out bool b)) return (b ? "Turn on" : "Turn off", name);
         var s = v is JsonValue sv && sv.TryGetValue(out string? str) ? str ?? "" : v?.ToJsonString() ?? "";
         if (SecretKeys.Contains(k)) return (s != "" ? (HasKey(k) ? "Change" : "Add") : "Remove", name);
-        if (k == "ui_theme") return ("Change", "appearance to " + (s == "legacy" ? "Legacy" : "Modern"));
+        if (k == "ui_theme") return ("Change", "appearance to " + (s == "legacy" ? "Legacy" : s == "glass" ? "Glass" : "Modern"));
+        if (k == "ui_accent") return ("Change", "colour to " + (Theme.Accents.FirstOrDefault(a => a.key == s).name ?? s));
         if (k == "daily_tasks") return ("Change", name + ": " + string.Join(", ", s.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(t => DailyNames.TryGetValue(t, out var dn) ? dn : t)));
         if (k == "time_zone") return ("Change", name + " to " + TzName(s));
         if (k == "watch_folders")
@@ -545,7 +546,7 @@ public static class Pending
         {
             if (await Save(k, v)) Items.Remove(k); else failed++;
         }
-        if (!Items.ContainsKey("ui_theme")) Theme.Apply(J.Str(J.Obj(S.State, "settings"), "ui_theme"));
+        Theme.Apply(CurStr("ui_theme"), CurStr("ui_accent"));
         if (failed == 0) S.Notice("low", items.Count == 1 ? "Change applied." : "All " + items.Count + " changes applied.");
         await S.RefreshState();
         Changed?.Invoke();
@@ -556,7 +557,7 @@ public static class Pending
     public static void Discard()
     {
         Items.Clear();
-        Theme.Apply(J.Str(J.Obj(S.State, "settings"), "ui_theme"));
+        Theme.Apply(J.Obj(S.State, "settings"));
         Changed?.Invoke();
         Reset?.Invoke();
         S.Mark("settings", "realtime");
@@ -566,7 +567,7 @@ public static class Pending
     public static FrameworkElement ApplyBar()
     {
         var bar = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(24, 10, 24, 10), Visibility = Visibility.Collapsed };
-        bar.SetResourceReference(Border.BackgroundProperty, "Raised");
+        bar.SetResourceReference(Border.BackgroundProperty, "Float");
         bar.SetResourceReference(Border.BorderBrushProperty, "Line3");
         var dp = new DockPanel();
         var apply = Ui.Btn("Apply changes", () => _ = Apply(), "BtnPrimary");

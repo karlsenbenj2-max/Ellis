@@ -148,6 +148,73 @@ static class MoreWindow
         Check("discarding it brings the saved one back", Theme.Current == "modern", Theme.Current);
         Wait(S.RefreshState());
         Check("... which stays too", Theme.Current == "modern", Theme.Current);
+        Pending.Stage("ui_accent", "ocean");
+        Pending.Stage("ui_theme", "glass");
+        Wait(S.RefreshState());
+        Check("a look and its colour go together", Theme.Current == "glass" && Theme.Accent == "ocean", Theme.Current + " " + Theme.Accent);
+        Check("... and are named in the question", string.Join("; ", Pending.Items.Select(x => string.Join(" ", Pending.Describe(x.Key, x.Value)))) is var said
+            && said.Contains("appearance to Glass") && said.Contains("colour to Ocean"), said);
+        Pending.Discard();
+        Check("... and go back together", Theme.Current == "modern" && Theme.Accent == "ember", Theme.Current + " " + Theme.Accent);
+        Theme.Apply("neon", "beige");
+        Check("a look from another version is the usual one here", Theme.Current == "modern" && Theme.Accent == "ember", Theme.Current + " " + Theme.Accent);
+        Readable();
+        Theme.Apply("modern");
+    }
+
+    /// <summary>Every text colour on the lightest thing it can lie on: at least 4.5 to 1 (WCAG AA), in each look and colour.</summary>
+    static void Readable()
+    {
+        static double Lum(Color c)
+        {
+            static double L(byte b) { var v = b / 255.0; return v <= 0.04045 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4); }
+            return 0.2126 * L(c.R) + 0.7152 * L(c.G) + 0.0722 * L(c.B);
+        }
+        static double Ratio(Color a, Color b) { double x = Lum(a), y = Lum(b); return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05); }
+        static Color Over(Color low, Color top)
+        {
+            byte M(byte l, byte t) => (byte)Math.Round(l + (t - l) * (top.A / 255.0));
+            return Color.FromRgb(M(low.R, top.R), M(low.G, top.G), M(low.B, top.B));
+        }
+        // the lightest this brush can look on that colour (or the darkest)
+        static Color On(Color low, string key, bool darkest = false)
+        {
+            var all = new List<Color>();
+            switch (Theme.Brush(key))
+            {
+                case SolidColorBrush s: all.Add(s.Color); break;
+                case GradientBrush g: all.AddRange(g.GradientStops.Select(x => x.Color)); break;
+                case ImageBrush { ImageSource: System.Windows.Media.Imaging.BitmapSource p }:
+                    var px = new byte[p.PixelWidth * p.PixelHeight * 4];
+                    p.CopyPixels(px, p.PixelWidth * 4, 0);
+                    for (int i = 0; i < px.Length; i += 4) all.Add(Color.FromRgb(px[i + 2], px[i + 1], px[i]));
+                    break;
+            }
+            var by = all.Select(c => Over(low, c)).OrderBy(Lum).ToList();
+            return darkest ? by[0] : by[^1];
+        }
+        foreach (var look in new[] { "modern", "glass" })
+            foreach (var a in Theme.Accents)
+            {
+                Theme.Apply(look, a.key);
+                var ground = On(Colors.Black, "Ground");
+                var card = On(ground, "Surface");
+                var bad = new List<string>();
+                void Need(string text, Color on, string where)
+                {
+                    var r = Ratio(((SolidColorBrush)Theme.Brush(text)).Color, on);
+                    if (r < 4.5) bad.Add($"{text} on {where} {r:0.00}");
+                }
+                foreach (var t in new[] { "Ink", "Ink2", "Ink3", "Rust", "Critical", "High", "Medium", "Ok", "Info" })
+                {
+                    Need(t, ground, "the ground"); Need(t, card, "a card"); Need(t, On(ground, "Side"), "the menu");
+                    foreach (var f in new[] { "Float", "Sheet" }) if (t != "Ink3" || f != "Float") Need(t, On(ground, f), f);
+                }
+                foreach (var f in new[] { "Raised", "Raised2", "Face", "Sel" }) { Need("Ink", On(card, f), f); Need("Ink2", On(card, f), f); }
+                foreach (var t in new[] { "Rust", "Critical", "High", "Medium", "Ok" }) Need(t, On(card, t + "Soft"), "its own badge");
+                Need("OnRust", On(card, "Main"), "the main button"); Need("OnRust", On(card, "Main", true), "the main button's foot"); Need("OnRust", Theme.Color("RustHover"), "the main button under the mouse");
+                Check($"{look} in {a.name} can be read", bad.Count == 0, string.Join(", ", bad));
+            }
     }
 
     static void Tray(Ellis.MainWindow w)

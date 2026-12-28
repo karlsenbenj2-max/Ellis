@@ -120,7 +120,7 @@ public sealed class ScanView : ViewBase
             if (DockPanel.GetDock(tools) != (narrow ? Dock.Left : Dock.Right)) DockPanel.SetDock(tools, narrow ? Dock.Left : Dock.Right);
             _tally.Margin = narrow ? new Thickness(0, 0, 0, 6) : new Thickness(0);
         };
-        toolbar.SetResourceReference(Panel.BackgroundProperty, "Paper");
+        toolbar.SetResourceReference(Panel.BackgroundProperty, "Bare");
 
         // ---- results grid
         _grid = new ScGrid("Scan results", "result",
@@ -631,7 +631,7 @@ internal static class ScHelp
         bd.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
         bd.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
         bd.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
-        bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
+        bd.SetResourceReference(Border.CornerRadiusProperty, "RCard");
         var cp = new FrameworkElementFactory(typeof(ContentPresenter));
         cp.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
         cp.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Top);
@@ -643,7 +643,7 @@ internal static class ScHelp
             Margin = new Thickness(0, 0, 12, 12), HorizontalContentAlignment = HorizontalAlignment.Stretch, Cursor = Cursors.Hand,
             FocusVisualStyle = null,
         };
-        string idleLine = rec ? "Rust" : "Line";
+        string idleLine = rec ? "Rust" : "Rim";
         b.SetResourceReference(Control.BackgroundProperty, rec ? "RustSoft" : "Surface");
         b.SetResourceReference(Control.BorderBrushProperty, idleLine);
         void Look()

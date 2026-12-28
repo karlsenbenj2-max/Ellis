@@ -33,7 +33,7 @@ public sealed class AgreeView : UserControl
     public AgreeView(Action done)
     {
         _done = done;
-        SetResourceReference(BackgroundProperty, "Paper");
+        SetResourceReference(BackgroundProperty, "Ground");
         Focusable = false;
 
         // top: the mark and "Before you start"

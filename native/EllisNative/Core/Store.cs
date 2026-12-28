@@ -134,7 +134,7 @@ public sealed class Store
         if (st["streak"] is JsonObject sk) Streak = sk;
         LastStateAt = DateTime.UtcNow;
         if (st["settings"] is JsonObject s && s["show_clean"] is JsonValue sc && sc.TryGetValue(out bool b)) ShowClean = b;
-        if (!Pending.Items.ContainsKey("ui_theme")) Theme.Apply(J.Str(st["settings"], "ui_theme"));    // a look that waits for Apply stays on show
+        Theme.Apply(Pending.CurStr("ui_theme"), Pending.CurStr("ui_accent"));    // a look that waits for Apply stays on show
         Mark("overview", "side", "realtime", "settings", "harden", "navn");
         // Ellis can quarantine by itself while the list is open. Compared with the last count from the engine, not with
         // the list: that one can stay different (a list that cannot be read), and would then be asked for every time.

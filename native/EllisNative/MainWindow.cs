@@ -52,7 +52,7 @@ public sealed class MainWindow : Window
         Icon = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Resources/ellis.ico"));
         FontFamily = (FontFamily)Application.Current.Resources["FText"];
         FontSize = 13.5;
-        SetResourceReference(BackgroundProperty, "Paper");
+        SetResourceReference(BackgroundProperty, "Ground");
         SetResourceReference(ForegroundProperty, "Ink");
         UseLayoutRounding = true;
         SmoothScroll.Attach(this);
@@ -77,7 +77,7 @@ public sealed class MainWindow : Window
     UIElement Build()
     {
         var root = new Grid();
-        root.SetResourceReference(Panel.BackgroundProperty, "Paper");
+        root.SetResourceReference(Panel.BackgroundProperty, "Ground");
         root.SetResourceReference(TextElement.ForegroundProperty, "Ink");
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(226) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -90,7 +90,7 @@ public sealed class MainWindow : Window
         root.Children.Add(main);
         Grid.SetColumnSpan(_overlay, 2);
         Panel.SetZIndex(_overlay, 50);
-        _overlay.SetResourceReference(Panel.BackgroundProperty, "Paper");
+        _overlay.SetResourceReference(Panel.BackgroundProperty, "Ground");
         root.Children.Add(_overlay);
         return root;
     }
@@ -311,6 +311,8 @@ public sealed class MainWindow : Window
         }
         if (Environment.GetCommandLineArgs().Contains("--snap-fill"))
         {
+            Go("settings"); ((SettingsView)ViewFor("settings")).ShowAppearance(); await Task.Delay(900);
+            Save(System.IO.Path.Combine(dir, "appearance.png"));
             // the question sheet, and the two older looks
             _ = Dispatcher.BeginInvoke(async () =>
             {
@@ -329,7 +331,7 @@ public sealed class MainWindow : Window
                     Save(System.IO.Path.Combine(dir, "legacy-" + (dark ? "dark-" : "light-") + v + ".png"));
                 }
             }
-            Theme.Apply("modern");
+            Theme.Apply(J.Obj(S.State, "settings"));
         }
         ShowOverlay(new AgreeView(HideOverlay)); await Task.Delay(1500); Save(System.IO.Path.Combine(dir, "agree.png"));
         ShowOverlay(new WelcomeView(HideOverlay)); await Task.Delay(2500); Save(System.IO.Path.Combine(dir, "welcome.png"));
@@ -578,7 +580,7 @@ public sealed class MainWindow : Window
     {
         if (Buddy.ReducedMotion) return;
         var intro = new Grid { IsHitTestVisible = false };
-        intro.SetResourceReference(Panel.BackgroundProperty, "Paper");
+        intro.SetResourceReference(Panel.BackgroundProperty, "Ground");
         var sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         sp.Children.Add(new Image { Source = Akari.Still, Width = 220, Height = 220 });
         var nm = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 10, 0, 0) };
@@ -697,7 +699,7 @@ public sealed class MainWindow : Window
     {
         var l = (level ?? "info").ToLowerInvariant();
         var card = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 10, 10, 10), Margin = new Thickness(0, 0, 0, 8) };
-        card.SetResourceReference(Border.BackgroundProperty, "Raised");
+        card.SetResourceReference(Border.BackgroundProperty, "Float");
         var key = l switch { "critical" or "error" => "Critical", "high" or "warning" => "High", "medium" => "Medium", "ok" or "low" => "Ok", _ => "Info" };
         card.SetResourceReference(Border.BorderBrushProperty, "Line3");
         card.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 14, ShadowDepth = 3, Opacity = 0.35 };

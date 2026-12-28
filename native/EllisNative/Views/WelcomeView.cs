@@ -52,7 +52,7 @@ public sealed class WelcomeView : UserControl
     public WelcomeView(Action done)
     {
         _done = done;
-        SetResourceReference(BackgroundProperty, "Paper");
+        SetResourceReference(BackgroundProperty, "Ground");
         var st = S.State ?? new JsonObject();
         var s = J.Obj(st, "settings");
 
@@ -268,7 +268,7 @@ public sealed class WelcomeView : UserControl
         g.Children.Add(scroll);
         var navWrap = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Margin = new Thickness(72, 0, 48, 0), MaxWidth = 1060, HorizontalAlignment = HorizontalAlignment.Stretch, Child = nav };
         navWrap.SetResourceReference(Border.BorderBrushProperty, "Line");
-        navWrap.SetResourceReference(Border.BackgroundProperty, "Paper");
+        navWrap.SetResourceReference(Border.BackgroundProperty, "Bare");
         Grid.SetRow(navWrap, 1);
         g.Children.Add(navWrap);
         // the nav lines up with the page column, which is at most 1060 wide

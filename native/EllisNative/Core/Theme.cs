@@ -7,12 +7,17 @@ using Microsoft.Win32;
 namespace Ellis.Core;
 
 /// <summary>
-/// The two looks from style.css as brush resources: Modern (dark, compact; the default) and Legacy (the paper look,
-/// light or dark following Windows). XAML uses {DynamicResource Ink} etc., so switching repaints everything.
+/// The looks as brush resources: Modern (dark, compact; the default), Glass (see-through cards over a soft light) and Legacy (the
+/// paper look, light or dark following Windows). Modern and Glass come in the colours of Accents; Legacy keeps its own. XAML uses
+/// {DynamicResource Ink} etc., so switching repaints everything.
+/// What lies under what: Ground (windows and whole pages), Side and Surface on it, Raised on those. Float and Sheet are for what
+/// covers other text (lists that drop down, notices, questions): never see-through. Bare is for what only needs a colour of its own
+/// where the ground has none.
 /// </summary>
 public static class Theme
 {
     public static string Current { get; private set; } = "";
+    public static string Accent { get; private set; } = "";
     public static bool IsModern => Current != "legacy";
     public static event Action? Changed;
 
@@ -26,6 +31,26 @@ public static class Theme
         ["Ok"] = "#4cd295", ["Critical"] = "#ff6b63", ["High"] = "#ffa24a", ["Medium"] = "#f2c94c", ["Low"] = "#4cd295", ["Info"] = "#93a0ab",
         ["Logo"] = "#d9532c",
     };
+    static readonly Dictionary<string, string> Glass = new()
+    {
+        ["Side"] = "#40000000", ["Paper"] = "#38000000", ["Surface"] = "#80222731", ["Raised"] = "#14ffffff", ["Raised2"] = "#24ffffff",
+        ["Ink"] = "#f6f8fb", ["Ink2"] = "#ccd3dc", ["Ink3"] = "#b1bac5",
+        ["Line"] = "#24ffffff", ["Line2"] = "#17ffffff", ["Line3"] = "#4dffffff",
+        ["Hover"] = "#12ffffff", ["Backdrop"] = "#99050608",
+        ["Ok"] = "#5fe0a6", ["Critical"] = "#ff8f89", ["High"] = "#ffb066", ["Medium"] = "#f7d368", ["Low"] = "#5fe0a6", ["Info"] = "#b1bcc8",
+        ["Logo"] = "#d9532c", ["Float"] = "#23272f", ["Sheet"] = "#1d2027", ["Bare"] = "#00000000", ["Caption"] = "#0f1015",
+    };
+
+    /// <summary>The colour of the main button, the open page and links. Red, orange, yellow and green otherwise only mean risk, so
+    /// besides Ellis's own orange there is none of these. light: the second colour of the light behind Glass.</summary>
+    public static readonly (string key, string name, string rust, string hover, string on, string light)[] Accents =
+    {
+        ("ember", "Ember", "#ff7a2f", "#ff9152", "#160d06", "#8b3fd9"),
+        ("ocean", "Ocean", "#4ea6ff", "#7cbdff", "#04101f", "#1fb5c9"),
+        ("violet", "Violet", "#ac91ff", "#c2aeff", "#120a26", "#3f6bff"),
+        ("sakura", "Sakura", "#ff8cc6", "#ffa9d4", "#240a18", "#7a5cff"),
+    };
+
     static readonly Dictionary<string, string> LegacyLight = new()
     {
         ["Side"] = "#efece5", ["Paper"] = "#f6f4ef", ["Surface"] = "#fbfaf7", ["Raised"] = "#efece5", ["Raised2"] = "#e2dcd1",
@@ -47,23 +72,40 @@ public static class Theme
         ["Logo"] = "#d9532c",
     };
 
-    /// <summary>Applies "modern" or "legacy"; anything else means Modern, as in applyTheme().</summary>
+    /// <summary>The look in these settings (a look or colour that this version does not know means the usual one).</summary>
+    public static void Apply(System.Text.Json.Nodes.JsonObject? settings) => Apply(J.Str(settings, "ui_theme"), J.Str(settings, "ui_accent"));
+
 #if DEBUG
     public static bool? DarkForPictures;
+    /// <summary>--snap-look glass-ocean: the pictures show this look, whatever the settings say (the Legacy ones stay Legacy).</summary>
+    static readonly string[]? LookForPictures = Environment.GetCommandLineArgs().SkipWhile(x => x != "--snap-look").Skip(1).FirstOrDefault()?.Split('-');
 #endif
-    public static void Apply(string? t)
+    public static void Apply(string? t, string? accent = null)
     {
-        var v = t == "legacy" ? "legacy" : "modern";
+#if DEBUG
+        if (LookForPictures is { Length: 2 } l && t != "legacy") (t, accent) = (l[0], l[1]);
+#endif
+        var v = t is "legacy" or "glass" ? t : "modern";
+        var a = Accents.FirstOrDefault(x => x.key == accent);
+        if (a.key == null) a = Accents[0];
 #if DEBUG
         bool dark = DarkForPictures ?? WindowsDark();
 #else
         bool dark = WindowsDark();
 #endif
-        var key = v + (v == "legacy" && dark ? "-dark" : "");
+        var key = v + (v != "legacy" ? "-" + a.key : dark ? "-dark" : "");
         if (key == _appliedKey) return;
         _appliedKey = key;
-        Current = v;
-        var pal = v == "modern" ? Modern : dark ? LegacyDark : LegacyLight;
+        Current = v; Accent = a.key;
+        var pal = new Dictionary<string, string>(v == "modern" ? Modern : v == "glass" ? Glass : dark ? LegacyDark : LegacyLight);
+        if (v == "glass" || v == "modern" && a.key != Accents[0].key)
+        {
+            (pal["Rust"], pal["RustHover"], pal["OnRust"]) = (a.rust, a.hover, a.on);
+            pal["Sel"] = v == "glass" ? "#2a" + a.rust[1..] : Mix(pal["Paper"], a.rust, 0.14);
+            pal["SelLine"] = v == "glass" ? "#70" + a.rust[1..] : Mix(pal["Paper"], a.rust, 0.32);
+        }
+        foreach (var (k, same) in new[] { ("Float", "Raised"), ("Sheet", "Surface"), ("Bare", "Paper"), ("Caption", "Side"), ("Rim", "Line"), ("Face", "Raised"), ("Main", "Rust"), ("MainRim", "Rust"), ("Ground", "Paper") })
+            pal.TryAdd(k, pal[same]);
         var res = Application.Current.Resources;
         foreach (var (k, hex) in pal)
         {
@@ -72,12 +114,72 @@ public static class Theme
             res[k] = b;
             res[k + "Color"] = c;
         }
+        if (v == "glass")
+        {
+            // the light falls from the top left: a bright upper edge, and a face that is a little lighter above. The glass is smoked:
+            // it calms the light behind it, so that text can be read on its brightest spot too (Readable in MoreWindow.cs)
+            res["Ground"] = Light(a.rust, a.light);
+            res["Surface"] = Fall("#80222731", "#8c14171d");
+            res["Rim"] = Fall("#59ffffff", "#17ffffff", true);
+            res["Face"] = Fall("#26ffffff", "#0fffffff");
+            res["Main"] = Fall(Mix(a.rust, "#ffffff", 0.22), a.rust);
+            res["MainRim"] = Fall(Mix(a.rust, "#ffffff", 0.65), a.rust);
+        }
+        foreach (var (k, usual, round) in new[] { ("RCard", 10, 18), ("RBtn", 6, 16), ("RNav", 7, 14), ("RField", 6, 11), ("RSheet", 12, 22) })
+            res[k] = new CornerRadius(v == "glass" ? round : usual);
         // tints used for hovers and badges
-        Tint(res, "RustSoft", pal["Rust"], 0x22);
-        foreach (var k in new[] { "Critical", "High", "Medium", "Ok", "Info" }) Tint(res, k + "Soft", pal[k], 0x22);
+        byte soft = (byte)(v == "glass" ? 0x1c : 0x22);
+        Tint(res, "RustSoft", pal["Rust"], (byte)(v == "glass" ? 0x15 : soft));
+        foreach (var k in new[] { "Critical", "High", "Medium", "Ok", "Info" }) Tint(res, k + "Soft", pal[k], soft);
         Changed?.Invoke();
     }
     static string _appliedKey = "";
+
+    /// <summary>The first colour with that much of the second in it.</summary>
+    static string Mix(string one, string two, double part)
+    {
+        Color a = (Color)ColorConverter.ConvertFromString(one), b = (Color)ColorConverter.ConvertFromString(two);
+        byte M(byte x, byte y) => (byte)Math.Round(x + (y - x) * part);
+        return $"#{M(a.R, b.R):x2}{M(a.G, b.G):x2}{M(a.B, b.B):x2}";
+    }
+
+    static Brush Fall(string above, string below, bool slanted = false)
+    {
+        var b = new LinearGradientBrush((Color)ColorConverter.ConvertFromString(above), (Color)ColorConverter.ConvertFromString(below), new Point(0, 0), new Point(slanted ? 0.6 : 0, 1));
+        b.Freeze();
+        return b;
+    }
+
+    /// <summary>The light behind the glass: nearly black, with a glow of the colour at the top left and of its companion at the lower
+    /// right. A small picture that is stretched, drawn once: it costs nothing while the window is open. The fine grain keeps a dark
+    /// slope from showing steps.</summary>
+    static Brush Light(string one, string two)
+    {
+        const int w = 480, h = 300;
+        Color a = (Color)ColorConverter.ConvertFromString(one), b = (Color)ColorConverter.ConvertFromString(two);
+        var glows = new[] { (0.10, -0.05, 0.62, 0.26, a), (0.98, 0.95, 0.75, 0.28, b), (0.72, 0.02, 0.45, 0.12, b), (0.30, 1.10, 0.50, 0.12, a) };
+        var px = new byte[w * h * 4];
+        var grain = new Random(7);
+        for (int y = 0, i = 0; y < h; y++)
+            for (var x = 0; x < w; x++, i += 4)
+            {
+                double red = 13, green = 14, blue = 19;
+                foreach (var (cx, cy, size, strength, c) in glows)
+                {
+                    double dx = (x / (double)w - cx) * 1.25, dy = y / (double)h - cy, d = Math.Sqrt(dx * dx + dy * dy) / size;
+                    if (d >= 1) continue;
+                    var k = strength * Math.Pow(1 - d * d, 2);
+                    red += (c.R - red) * k; green += (c.G - green) * k; blue += (c.B - blue) * k;
+                }
+                var g = grain.NextDouble() - 0.5;
+                (px[i], px[i + 1], px[i + 2], px[i + 3]) = ((byte)Math.Round(blue + g), (byte)Math.Round(green + g), (byte)Math.Round(red + g), 255);
+            }
+        var pic = System.Windows.Media.Imaging.BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgr32, null, px, w * 4);
+        pic.Freeze();
+        var brush = new ImageBrush(pic) { Stretch = Stretch.Fill };
+        brush.Freeze();
+        return brush;
+    }
 
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
@@ -93,7 +195,7 @@ public static class Theme
             var h = new System.Windows.Interop.WindowInteropHelper(w).Handle;
             if (h == IntPtr.Zero) return;
             var res = Application.Current.Resources;
-            if (res["SideColor"] is not Color paper || res["InkColor"] is not Color ink || res["Line2Color"] is not Color line) return;
+            if (res["CaptionColor"] is not Color paper || res["InkColor"] is not Color ink || res["Line2Color"] is not Color line) return;
             int Ref(Color c) => c.R | (c.G << 8) | (c.B << 16);                    // COLORREF is 0x00BBGGRR
             int dark = (paper.R + paper.G + paper.B) / 3 < 128 ? 1 : 0;
             DwmSetWindowAttribute(h, 20, ref dark, sizeof(int));                   // DWMWA_USE_IMMERSIVE_DARK_MODE
@@ -126,5 +228,5 @@ public static class Theme
     }
 
     /// <summary>Call when Windows switches light/dark (Legacy follows it).</summary>
-    public static void Reapply() { var c = Current; _appliedKey = ""; Apply(c); }
+    public static void Reapply() { _appliedKey = ""; Apply(Current, Accent); }
 }

@@ -113,9 +113,10 @@ public sealed class OverviewView : ViewBase
         var stRow = new DockPanel();
         DockPanel.SetDock(_flame, Dock.Left);
         stRow.Children.Add(_flame); stRow.Children.Add(stText);
-        _streak = new Border { Child = stRow, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Padding = new Thickness(18, 12, 18, 12), Margin = new Thickness(0, 16, 0, 0), Visibility = Visibility.Collapsed };
+        _streak = new Border { Child = stRow, BorderThickness = new Thickness(1), Padding = new Thickness(18, 12, 18, 12), Margin = new Thickness(0, 16, 0, 0), Visibility = Visibility.Collapsed };
         _streak.SetResourceReference(Border.BackgroundProperty, "Surface");
-        _streak.SetResourceReference(Border.BorderBrushProperty, "Line");
+        _streak.SetResourceReference(Border.CornerRadiusProperty, "RCard");
+        _streak.SetResourceReference(Border.BorderBrushProperty, "Rim");
 
         // ================================================================ attention, last scan
         _attn = new StackPanel();
@@ -503,7 +504,7 @@ public sealed class OverviewView : ViewBase
         if (glow == "")
         {
             _streak.Effect = null;
-            _streak.SetResourceReference(Border.BorderBrushProperty, "Line");
+            _streak.SetResourceReference(Border.BorderBrushProperty, "Rim");
             return;
         }
         var gc = C(glow);

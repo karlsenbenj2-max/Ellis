@@ -291,8 +291,9 @@ public sealed class SheetWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         // never taller than the screen: on a small or strongly scaled one the text scrolls, and the buttons stay in sight
         var outer = new Grid { Margin = new Thickness(8), MaxHeight = Math.Max(120, SystemParameters.WorkArea.Height - 16) };
-        var card = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(24, 20, 24, 18) };
-        card.SetResourceReference(Border.BackgroundProperty, "Surface");
+        var card = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(24, 20, 24, 18) };
+        card.SetResourceReference(Border.BackgroundProperty, "Sheet");
+        card.SetResourceReference(Border.CornerRadiusProperty, "RSheet");
         card.SetResourceReference(Border.BorderBrushProperty, "Line3");
         card.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 24, ShadowDepth = 6, Opacity = 0.45 };
         outer.Children.Add(card);

@@ -624,28 +624,58 @@ public sealed partial class SettingsView
 
     // ================================================================= Appearance
 
-    RadioButton _themeModern = null!, _themeLegacy = null!;
+    readonly List<RadioButton> _looks = new(), _accents = new();
+    FrameworkElement _accentRow = null!;
 
     void BuildAppearance()
     {
         var f = Section("Appearance");
-        _themeModern = ThemeRadio("modern", "Modern");
-        _themeLegacy = ThemeRadio("legacy", "Legacy");
-        var pick = new StackPanel { Orientation = Orientation.Horizontal };
-        _themeModern.Margin = new Thickness(0, 0, 16, 0);
-        pick.Children.Add(_themeModern);
-        pick.Children.Add(_themeLegacy);
-        AutomationProperties.SetName(pick, "Look");
-        Row(f, "Look", new[]
+        var pick = new WrapPanel();
+        foreach (var (key, name) in new[] { ("modern", "Modern"), ("glass", "Glass"), ("legacy", "Legacy") })
         {
-            "Modern is dark and compact. Legacy is the original paper look, which follows Windows light or dark mode. This one changes straight away.",
+            var rb = ThemeRadio(key, name);
+            rb.Margin = new Thickness(0, 0, 16, 8);
+            _looks.Add(rb);
+            pick.Children.Add(rb);
+        }
+        AutomationProperties.SetName(pick, "Look");
+        WideRow(f, "Look", new[]
+        {
+            "Modern is dark and compact. Glass lays see-through cards over a soft light. Legacy is the original paper look, which follows Windows light or dark mode. You see it straight away; **Apply changes** keeps it.",
         }, pick);
+        var colours = new WrapPanel { MaxWidth = 280, HorizontalAlignment = HorizontalAlignment.Left };
+        foreach (var a in Theme.Accents)
+        {
+            var rb = AccentRadio(a.key, a.name, a.rust);
+            _accents.Add(rb);
+            colours.Children.Add(rb);
+        }
+        AutomationProperties.SetName(colours, "Colour");
+        _accentRow = Row(f, "Colour", new[]
+        {
+            "For Modern and Glass: the main button, the open page and links. Red, orange, yellow and green beside a result always mean its risk.",
+        }, colours);
+    }
+
+    /// <summary>Scrolls to the looks.</summary>
+    public void ShowAppearance() => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() => ScrollToCenter(_accentRow)));
+
+    RadioButton AccentRadio(string value, string name, string hex)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        var dot = new System.Windows.Shapes.Ellipse { Width = 14, Height = 14, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center, Fill = (Brush)new BrushConverter().ConvertFromString(hex)! };
+        row.Children.Add(dot);
+        row.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center });
+        var rb = new RadioButton { Content = row, GroupName = "settings-ui-accent", Tag = value, Width = 120, Margin = new Thickness(0, 0, 18, 6) };
+        AutomationProperties.SetName(rb, name);
+        rb.Checked += (_, _) => { if (!_sync) Pending.Stage("ui_accent", value); };
+        return rb;
     }
 
     RadioButton ThemeRadio(string value, string name)
     {
         var sp = new StackPanel();
-        sp.Children.Add(ThemePreview(value == "modern"));
+        sp.Children.Add(ThemePreview(value));
         var t = Ui.T(name, null, 13, "Ink2");
         t.Margin = new Thickness(1, 6, 0, 0);
         sp.Children.Add(t);
@@ -661,8 +691,9 @@ public sealed partial class SettingsView
     }
 
     /// <summary>The little drawings of each look (.tp-modern / .tp-legacy). Fixed colours: they show the other look too.</summary>
-    static FrameworkElement ThemePreview(bool modern)
+    static FrameworkElement ThemePreview(string look)
     {
+        bool modern = look == "modern";
         static SolidColorBrush B(string hex) => (SolidColorBrush)new BrushConverter().ConvertFromString(hex)!;
         var c = new Canvas { Width = 126, Height = 70, ClipToBounds = true };
         void R(double l, double t, double w, double h, string fill, double round = 0)
@@ -678,6 +709,14 @@ public sealed partial class SettingsView
             R(41, 14, 10, 10, "#23483a", 5); R(56, 15, 30, 4, "#eceff2", 2); R(56, 22, 20, 2, "#aab3bc"); R(41, 30, 26, 6, "#ff7a2f", 2);
             R(35, 46, 84, 17, "#1a1d21", 4); R(41, 53, 40, 2, "#424a53");
         }
+        else if (look == "glass")
+        {
+            c.Background = new LinearGradientBrush((Color)ColorConverter.ConvertFromString("#5a3420"), (Color)ColorConverter.ConvertFromString("#33214d"), 35);
+            R(0, 0, 28, 70, "#40000000"); R(4, 12, 20, 7, "#40ffffff", 3.5); R(7, 24, 14, 2, "#70ffffff"); R(7, 31, 14, 2, "#70ffffff"); R(7, 38, 14, 2, "#70ffffff");
+            R(35, 8, 84, 32, "#26ffffff", 7); R(38, 8, 78, 1, "#80ffffff");
+            R(41, 14, 10, 10, "#605fe0a6", 5); R(56, 15, 30, 4, "#f4f6f9", 2); R(56, 22, 20, 2, "#c0c8d2"); R(41, 30, 26, 6, "#ff9d62", 3);
+            R(35, 46, 84, 17, "#26ffffff", 7); R(38, 46, 78, 1, "#80ffffff"); R(41, 53, 40, 2, "#90ffffff");
+        }
         else
         {
             c.Background = B("#f6f4ef");
@@ -688,16 +727,17 @@ public sealed partial class SettingsView
             R(34, 40, 82, 1, "#dcd8cf"); R(34, 48, 82, 1, "#dcd8cf");
             R(34, 58, 50, 2, "#b4471f");
         }
-        return new Border { BorderThickness = new Thickness(1), BorderBrush = B(modern ? "#2b3036" : "#dcd8cf"), Child = c, ClipToBounds = true };
+        return new Border { BorderThickness = new Thickness(1), BorderBrush = B(modern ? "#2b3036" : look == "glass" ? "#6a5a70" : "#dcd8cf"), Child = c, ClipToBounds = true };
     }
 
     void RenderThemePick()
     {
-        var shown = Pending.Items.ContainsKey("ui_theme") ? Pending.CurStr("ui_theme") : (Theme.IsModern ? "modern" : "legacy");
+        // (Theme says what is on show: a look that waits for Apply changes, or the usual one when the saved one is not known)
         bool was = _sync;
         _sync = true;
-        _themeModern.IsChecked = shown != "legacy";
-        _themeLegacy.IsChecked = shown == "legacy";
+        foreach (var x in _looks) x.IsChecked = (string)x.Tag == Theme.Current;
+        foreach (var x in _accents) x.IsChecked = (string)x.Tag == Theme.Accent;
+        _accentRow.Visibility = Theme.IsModern ? Visibility.Visible : Visibility.Collapsed;
         _sync = was;
     }
 
