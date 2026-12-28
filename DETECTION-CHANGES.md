@@ -4,6 +4,14 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.53
+
+- In `.tar.gz`, `.tgz`, `.7z`, `.rar`, `.cab`, `.iso`, `.vhd` and others only files with a known ending were opened, so build files,
+  `package.json`, C# source and instructions for AI assistants in them were not read (in a `.zip` they were). Small files of every
+  name get a quick look now: what is something else than its name says, names a shell or tool of Windows, or can hide code (PHP,
+  TypeScript, notebooks, templates) goes through all the rules.
+- In these archives 400 programs, scripts and documents are opened (200 before), as in a `.zip`.
+
 ## 2026-12-29.52
 
 - `package.json`, `tasks.json`, `launch.json`, `composer.json` and other lists of commands with a fixed name are read in a folder of an

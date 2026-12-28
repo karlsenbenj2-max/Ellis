@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-29.52'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.53'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -6738,7 +6738,7 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
             if k >= 2000 and not large:
                 # A game mod brings 20,000 small pictures and lists. Of these only what is something else than its name says,
                 # or names a shell or tool of Windows, goes through all the rules.
-                if len(data) == zi.file_size and sniff(data, mname) == 'other' and not _names_a_shell(data) and id(zi) not in others:
+                if len(data) == zi.file_size and _nothing_to_check(mname, data) and id(zi) not in others:
                     ctx['budget'] -= len(data)
                     continue
                 looked += 1
@@ -7080,8 +7080,20 @@ def tar_file(ti):
     return ti.isfile() or ti.type not in tarfile.SUPPORTED_TYPES
 
 
+_CAN_HIDE_CODE = {'php', 'rb', 'pl', 'ts', 'mts', 'cts', 'pth', 'ipynb'} | _TEMPLATE_EXT
+
+
+def _nothing_to_check(name, data):
+    """The quick look at a small file in an archive whose name says nothing special: is it what it seems to be, without a word of a
+    shell or tool of Windows, and no code that can hide one? Then none of the rules would find anything in it."""
+    if ext_of(name) in INTERESTING_EXT | _CAN_HIDE_CODE or sniff(data, name) != 'other' or _names_a_shell(data):
+        return False
+    import modelcode
+    return name.replace('\\', '/').rpartition('/')[2].lower() not in modelcode.TEMPLATE_FILES
+
+
 def analyze_tar(r, fobj, ctx, depth, partial=False, packed=1):
-    members, declared, n, skipped, more = [], 0, 0, 0, 0
+    members, declared, n, skipped, more, heavy, looked = [], 0, 0, 0, 0, 0, 0
     if partial:
         incomplete(r, 'only the start of this tar archive was checked')
     try:
@@ -7099,17 +7111,29 @@ def analyze_tar(r, fobj, ctx, depth, partial=False, packed=1):
                     if ti.linkname.startswith('/') or '..' in ti.linkname:
                         add(r, 15, 'contains links pointing outside the extraction folder')
                 f, head, named = None, b'', ext_of(ti.name) in INTERESTING_EXT
-                if tar_file(ti) and not named and ti.size >= 64:
-                    f = tf.extractfile(ti)              # a harmless name: opened only if it starts like a program
-                    head = f.read(20) if f else b''
+                small = False
+                if tar_file(ti) and not named and ti.size >= 12:
+                    f = tf.extractfile(ti)              # a harmless name: a small file gets a quick look, of a large one the start
+                    head = f.read(2 * MB if ti.size <= 2 * MB else 20) if f else b''
                     named = is_program_start(head)
-                if tar_file(ti) and named:
+                    if not named and 0 < len(head) == ti.size:
+                        ctx['budget'] -= ti.size
+                        small = named = not _nothing_to_check(ti.name, head)
+                if tar_file(ti) and small and looked < 2000:
+                    looked += 1
+                    sub = new_result(r['path'] + '!' + ti.name, ti.size)
+                    listed_hash(sub, head)
+                    analyze_blob(sub, ti.name, head, ctx, depth + 1, size=ti.size)
+                    finalize(sub)
+                    members.append(sub)
+                elif tar_file(ti) and named:
                     # (a game mod's hundreds of Lua files have a limit of their own: they must not use up the other one)
                     extra = ext_of(ti.name) in SCRIPT_MORE and not is_program_start(head)
-                    if (more if extra else len(members) - more) >= 200:
+                    if small or (more if extra else heavy) >= 400:
                         skipped += 1
                         continue
                     more += extra
+                    heavy += not extra
                     f = f or tf.extractfile(ti)
                     if f:
                         data = head + f.read(64 * MB - len(head))
@@ -7132,7 +7156,7 @@ def analyze_tar(r, fobj, ctx, depth, partial=False, packed=1):
             add(r, 6, f'tar archive is damaged ({e.__class__.__name__})')
             _incomplete(r, 'the tar archive is damaged, so not all of it was checked')
     if skipped:
-        incomplete(r, f'{skipped:,} more programs or scripts inside were not opened (limit of 200)')
+        incomplete(r, f'{skipped:,} more programs or scripts inside were not opened (too many)')
     if declared > 20 * GB and declared > 200 * packed:       # packed: the size of the file it came in
         bomb(r, f'tar archive declares {human(declared)} of contents')
     r['details']['entries'] = f'{n:,}'
@@ -8650,26 +8674,33 @@ def image_files(r, entries, read, ctx, depth, peek=None, also=()):
     for e in entries:
         if ext_of(e[0]) in SCRIPT_COMPILED and '__pycache__/' not in e[0].replace('\\', '/'):
             unread_code(r, e[0])
-    todo = [e for e in entries if ext_of(e[0]) in INTERESTING_EXT or e[0] in also]
+    todo, texts = [e for e in entries if ext_of(e[0]) in INTERESTING_EXT or e[0] in also], []
     if peek:
-        rest = [e for e in entries if ext_of(e[0]) not in INTERESTING_EXT and e[2] >= 64 and e[0] not in also]
+        rest = [e for e in entries if ext_of(e[0]) not in INTERESTING_EXT and e[2] >= 12 and e[0] not in also]
         for k, e in enumerate(rest[:PEEK_MAX]):
             if ctx_expired(ctx):
                 rest = rest[:k] + rest      # so the count below says how many were not looked at
                 break
+            whole = e[2] <= 256 * KB and k < 5000           # a small file gets the quick look of one in an archive
             try:
-                head = peek(e)
+                head = read(e) if whole else peek(e)
             except Exception:
                 unopened.append(e[0])
                 continue
+            if whole:
+                ctx['budget'] -= len(head)
             if is_program_start(head):
                 todo.append(e)
+            elif whole and not _nothing_to_check(e[0], head):
+                texts.append(e)
         if len(rest) > PEEK_MAX:
             incomplete(r, f'{len(rest) - PEEK_MAX:,} files in the disk image were not looked at (limit of {PEEK_MAX:,})')
     todo.sort(key=lambda e: (e[0] not in also and ext_of(e[0]) not in DANGEROUS and ext_of(e[0]) in INTERESTING_EXT, ext_of(e[0]) in SCRIPT_MORE))
-    if len(todo) > 100:
-        incomplete(r, f'{len(todo) - 100:,} more files in the disk image were not opened (limit of 100)')
-    for k, e in enumerate(todo[:100]):
+    over = max(0, len(todo) - 100) + max(0, len(texts) - 200)
+    if over:
+        incomplete(r, f'{over:,} more files in the disk image were not opened (too many)')
+    todo = todo[:100] + texts[:200]
+    for k, e in enumerate(todo):
         if ctx_expired(ctx):
             incomplete(r, f'{len(todo) - k:,} files in the disk image were not opened (time/size limit)')
             break

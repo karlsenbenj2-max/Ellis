@@ -446,7 +446,7 @@ class BigArchives(Folder):
     def test_a_zip_with_many_small_files_is_not_a_bomb(self):
         r = self.rate('source.zip', zip_bytes([(f'src/{i % 50}/{i}.dat', b'x' * 40) for i in range(20_500)]))
         self.assertFalse(r['bomb'], why(r))
-        self.assertTrue(r['incomplete'])                                # 400 of them were opened
+        self.assertFalse(r['incomplete'])                               # (each of them got at least a quick look)
         with mock.patch.object(E, 'zip_entry_count', lambda src: (100_001, 9 * MB)):
             self.assertTrue(self.rate('huge.zip', zip_bytes([('a.txt', b'x')]))['bomb'])
 

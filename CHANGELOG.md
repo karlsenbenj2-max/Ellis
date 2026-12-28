@@ -12,7 +12,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - Folders with several Python programs are scanned in about 40% less time: exact copies of a file that had nothing in it are taken apart once per scan.
 - **New: Ellis looks inside AI models and Blender scenes.** A model (`.pkl`, `.pt`, `.ckpt`, `.joblib`, `.keras`, `.h5`, `.gguf`) or a scene (`.blend`) from the internet can run a command as soon as a program loads it. Ellis finds such commands without loading the file.
 - Ellis reads the commands in instructions for AI assistants (`SKILL.md`, `AGENTS.md`, `.cursorrules`), and in scripts of Godot, Adobe programs, 3ds Max, Maya and AutoCAD, C# source, `.yml`, `.toml`, `.mof`, `.rdp` and Dockerfiles.
-- **Fixed:** harmful commands in `package.json`, `tasks.json` and similar files were missed when the file lay in a folder of an archive, as in every zip from GitHub.
+- **Fixed:** harmful commands in `package.json`, `tasks.json` and similar files were missed when the file lay in a folder of an archive, as in every zip from GitHub, or in a `.tgz`, `.tar.gz`, `.7z`, `.rar`, `.cab` or `.iso`, as in every npm package.
 - Ellis also checks playlists that load a file from a stranger's share (Windows can send your sign-in there), Excel's database queries (`.oqy`, `.rqy`, `.odc`) and changes to installers (`.mst`).
 - Ellis uses much less memory on a PC with many files: what it remembers of 30,000 checked files took 79 MB, now 21 MB, and nothing while there is nothing to check.
 - Large game mods and other archives with thousands of small files are checked completely, and no longer called "not fully checked".
