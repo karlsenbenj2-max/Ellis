@@ -756,7 +756,7 @@ def vectorize(raw):
 # ---------------------------------------------------------------------------------------------------- scorer
 def _flat(o):
     """For json.loads: the numbers of a tree go into flat arrays as soon as it has been read. As lists of Python numbers the
-    model took 45 MB for as long as Ellis runs; like this it takes 11, and a score is worked out faster."""
+    model took 45 MB for as long as Ellis runs."""
     if 'lv' in o and 'iv' in o:
         try:
             for k, kind in (('f', 'i'), ('t', 'd'), ('m', 'B'), ('l', 'i'), ('r', 'i'), ('iv', 'd'), ('lv', 'd')):
@@ -775,35 +775,53 @@ class Model:
         if d.get('format') != 1 or d.get('n_features') != N_FEATURES or d.get('feature_names_sha256') != \
                 hashlib.sha256('\n'.join(FEATURE_NAMES).encode()).hexdigest():
             raise ValueError('Aegis model does not match this version of Ellis')
-        self.trees = [(t['f'], t['t'], t['m'], t['l'], t['r'], t['iv'], t['lv']) for t in map(_flat, d['trees'])]
-        self.zeros = any(m >> 1 == 1 for t in self.trees for m in t[2])
+        self.trees, self.cols = array('i'), tuple(map(array, 'HdBiidd'))
+        for t in map(_flat, d['trees']):
+            self._add(t)
+        m, thr = self.cols[2], self.cols[1]
+        self.zeros = any(x >> 1 == 1 for x in m)
         if not self.zeros:              # then a flag only has to say where a missing value goes (in the others it counts as 0)
-            for f, t, mt, *_ in self.trees:
-                mt[:] = array('B', [m & 1 if m >> 1 == 2 else int(0.0 <= v) for m, v in zip(mt, t)])
+            m[:] = array('B', [x & 1 if x >> 1 == 2 else int(0.0 <= v) for x, v in zip(m, thr)])
         self.meta = {k: d[k] for k in d if k != 'trees'}
         self.thresholds = d.get('thresholds', {})
         self.ordinals = d.get('ordinals', {})
 
+    def _add(self, t):
+        """Puts a tree behind the others. All of them are in the same few arrays: as arrays of their own, 3,300 trees took three times
+        the memory. trees: the node each one starts with. A child counts from the first node, or leaf, of all."""
+        f, thr, m, left, right, iv, lv = self.cols
+        nodes, leaves, n, k = len(f), len(lv), len(t['f']), len(t['lv'])
+        if not k or any(len(t[x]) != n for x in 'tmlr') or n and len(t['iv']) < n or any(c >= n or ~c >= k for x in 'lr' for c in t[x]):
+            raise ValueError('a tree of the model points outside itself')
+        for col, x in ((f, 'f'), (thr, 't'), (m, 'm'), (lv, 'lv')):
+            col.extend(array(col.typecode, t[x]))
+        iv.extend(array('d', t['iv'][:n]))
+        for col, x in ((left, 'l'), (right, 'r')):
+            col.extend([c + nodes if c >= 0 else c - leaves for c in t[x]])
+        self.trees.append(nodes if n else ~leaves)      # (a tree can be a single leaf)
+
     def raw_score(self, x, explain=False):
         total = 0.0
         contrib = collections.defaultdict(float) if explain else None
-        if not self.zeros:
-            for f, t, left_if_missing, left, right, iv, lv in self.trees:
-                node = 0 if f else -1                       # (a tree can be a single leaf)
+        f, t, mt, left, right, iv, lv = self.cols
+        if not self.zeros:                              # (mt: does a missing value go left?)
+            if not explain:
+                for node in self.trees:
+                    while node >= 0:
+                        val = x[f[node]]
+                        node = left[node] if val <= t[node] or val != val and mt[node] else right[node]
+                    total += lv[~node]
+                return total, None
+            for node in self.trees:
                 while node >= 0:
                     val = x[f[node]]
-                    nxt = left[node] if val <= t[node] or val != val and left_if_missing[node] else right[node]
-                    if explain:
-                        contrib[f[node]] += (lv[~nxt] if nxt < 0 else iv[nxt]) - iv[node]
+                    nxt = left[node] if val <= t[node] or val != val and mt[node] else right[node]
+                    contrib[f[node]] += (lv[~nxt] if nxt < 0 else iv[nxt]) - iv[node]
                     node = nxt
                 total += lv[~node]
             return total, contrib
         isnan = math.isnan
-        for f, t, mt, left, right, iv, lv in self.trees:
-            if not f:                                   # a single-leaf tree
-                total += lv[0]
-                continue
-            node = 0
+        for node in self.trees:
             while node >= 0:
                 val = x[f[node]]
                 flags = mt[node]
@@ -815,8 +833,7 @@ class Model:
                 else:
                     nxt = left[node] if val <= t[node] else right[node]
                 if explain:
-                    after = lv[~nxt] if nxt < 0 else iv[nxt]
-                    contrib[f[node]] += after - iv[node]
+                    contrib[f[node]] += (lv[~nxt] if nxt < 0 else iv[nxt]) - iv[node]
                 node = nxt
             total += lv[~node]
         return total, contrib

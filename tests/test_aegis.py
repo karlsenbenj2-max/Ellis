@@ -231,7 +231,17 @@ class Scorer(unittest.TestCase):
         finally:
             tracemalloc.stop()
         self.assertEqual(len(m.trees), len(self.model.trees))
-        self.assertLess(held, 14 * 1024 * 1024)
+        self.assertLess(held, 9 * 1024 * 1024)
+
+    def test_a_tree_that_points_outside_itself_is_refused(self):
+        ok = {'f': [0], 't': [1.0], 'm': [0], 'l': [-1], 'r': [-2], 'iv': [0.0], 'lv': [1.0, 2.0]}
+        d = {'format': 1, 'n_features': A.N_FEATURES,
+             'feature_names_sha256': hashlib.sha256('\n'.join(A.FEATURE_NAMES).encode()).hexdigest()}
+        leaf = {'f': [], 't': [], 'm': [], 'l': [], 'r': [], 'iv': [], 'lv': [0.5]}
+        self.assertEqual(A.Model({**d, 'trees': [ok, leaf, ok]}).raw_score([5.0] * A.N_FEATURES), (4.5, None))
+        for bad in ({'l': [1]}, {'r': [-3]}, {'m': []}, {'lv': []}, {'iv': []}):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                A.Model({**d, 'trees': [ok, {**ok, **bad}]})
 
     def test_a_model_with_impossible_numbers_is_refused(self):
         d = os.path.join(_env.work_dir('aegis-big'), 'aegis_model.json')
