@@ -17,6 +17,7 @@ import time
 import zlib
 from urllib.parse import unquote
 
+import locked
 import ownloop
 import shuffled
 
@@ -504,6 +505,9 @@ def _step(text, ext):
             elif max(nums) < 0x10000:
                 t = ''.join(map(chr, nums))
                 out += [('as numbers', t)] if _is_text(t) else []
+    for b in locked.opened(text, [s for s, _ in strings]):
+        how = 'encrypted, with its key beside it'                       # (first: there is room for so many layers only)
+        out[:0] = _from_bytes(b, how, keys) + [(how + ', ' + x, t) for x, t in _decoded(b[:LAYER].decode('latin1').strip(), keys)]
     if small:
         had = {x for _, x in out}
         said = [s for s, _ in strings]

@@ -4,6 +4,13 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-30.71
+
+- Scripts that carry a command or a program encrypted, with the key in the same script, are read (`locked.py`): AES in its usual ways, 3DES
+  (on Windows), RC4, Fernet, CryptoJS and OpenSSL, and PowerShell's SecureString, also when the key is made from a word. The key is only
+  looked for among the strings and numbers of the script, and what comes out has to be a text or a file. Nothing of the script is run. What
+  comes out is rated with the same rules as before; encrypting alone is no sign of anything.
+
 ## 2026-12-30.70
 
 - Scripts that move the letters of a command to other places and put them back when they run are read (`shuffled.py`): in columns, in blocks,

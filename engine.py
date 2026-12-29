@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-30.70'          # bump whenever detection rules change
+RULES_REV = '2026-12-30.71'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4429,6 +4429,9 @@ def carried_files(r, data, name, texts, ctx, depth, plain=False):
     import coderules as C
     texts = (texts or []) if plain else [get_text(data, 24 * MB, True)] + (texts or [])
     found = carried.files(texts, ctx['deadline'])
+    for x in texts[:20] if not plain else ():
+        if not ctx_expired(ctx):
+            found += [f for f in carried.encrypted(x, name.rsplit('.', 1)[-1].lower()) if f[2] not in [y[2] for y in found]]
     members, how = [], ''
     for way, kind, b in found if depth < MAX_NEST else ():
         if ctx_expired(ctx):
@@ -4442,9 +4445,9 @@ def carried_files(r, data, name, texts, ctx, depth, plain=False):
         finalize(sub)
         members.append(sub)
         if kind in ('exe', 'lnk'):                      # (documents and archives are carried as templates every day)
-            how = max(how, way, key=lambda x: (bool(re.search('scrambled|backwards|swapped', x)), len(x)))
+            how = max(how, way, key=lambda x: (bool(re.search('scrambled|backwards|swapped|encrypted', x)), len(x)))
     if how:
-        hidden = re.search('scrambled|backwards|swapped', how)
+        hidden = re.search('scrambled|backwards|swapped|encrypted', how)
         if plain:
             add(r, 35 if hidden else 20, f'{IS_TEXT_OF} ({how})')
         else:

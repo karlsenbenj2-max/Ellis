@@ -17,6 +17,7 @@ import struct
 import time
 import zlib
 
+import locked
 import undisguise as U
 
 MOST, ROOM, SIZE = 20, 64 << 20, 32 << 20           # files of one script, bytes of all of them, and of one
@@ -316,6 +317,12 @@ def files(texts, until=None):
                 if b:
                     found(_file(b, 'hex' if hexed else 'numbers') or _file(b[::-1], 'backwards, ' + ('hex' if hexed else 'numbers')))
     return out
+
+
+def encrypted(text, ext):
+    """The same for files that the script carries encrypted, with the key in the script (locked.py)."""
+    how = 'encrypted, with its key beside it'
+    return [f for f in (_file(b, how) for b in locked.opened(text, [s for s, _ in U.strings(text, ext)])) if f]
 
 
 def _numbers(s):

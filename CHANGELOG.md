@@ -5,6 +5,8 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 ## Unreleased
 
 - **New:** finds commands whose letters a script moved to other places and puts back when it runs (`shuffled.py`).
+- **New:** opens commands and programs that a script carries encrypted when the key is in the same script: AES, 3DES, RC4, Fernet, CryptoJS,
+  OpenSSL and PowerShell's SecureString (`locked.py`).
 
 ## 1.8.13
 
