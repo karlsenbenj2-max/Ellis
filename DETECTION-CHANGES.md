@@ -4,6 +4,13 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.66
+
+- In an archive, a disk image or an Electron app each kind of script has a limit of its own. Before, some thousand harmless `.js` files in
+  front of one harmful `.ps1` in a `.tar.gz` used up the limit for all, and the `.ps1` was not rated.
+- Beyond that limit only scripts with certain words were rated (names of ways to start something). 45% of the harmful samples of the
+  tests have none. PowerShell, batch files, VBScript, AutoIt and AutoHotkey are now rated without that question.
+
 ## 2026-12-29.65
 
 - A file that a web page carries and has the browser save is taken out and rated at any size up to 64 MB of page. It was 1.5 MB, and

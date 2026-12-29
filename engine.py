@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-29.65'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.66'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -6834,14 +6834,14 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
         # Small files with a harmless name take next to no time, and some programs bring hundreds (the time zones of
         # Tcl, which comes with Python's own window toolkit), so they have a limit of their own.
         large = zi.file_size > 256 * KB or zi.filename in really or ext_of(zi.filename) in INTERESTING_EXT
-        full = large and not room.take(zi.file_size)
+        full = large and not room.take(zi.file_size, zi.filename)
         if full and not room.may_look(zi.filename, zi.file_size) or looked >= 2000:
             over += 1
             continue
         mname = zi.filename.rstrip('/')
         try:
             data = zip_read(zf, zi, min(zi.file_size, read_most(zi.filename, zi.file_size, depth, ctx)) + 1, other)
-            if full and not room.starts_something(data):
+            if full and not room.starts_something(zi.filename, data):
                 ctx['budget'] -= len(data)
                 over += 1
                 continue
@@ -7280,32 +7280,43 @@ def _starts_something(low):
     return any(w in low for w in _START_WORDS) or any(w in low and rx.search(low) for w, rx in _START_CALLS) or _names_a_shell(low)
 
 
-class _Room:
-    """How many programs, scripts and documents of one archive go through all the rules: 400, and more while they are small. Scripts beyond
-    that are read at least, and those that start something go through all the rules as well: otherwise a harmful one would only need
-    enough harmless ones in front of it."""
-    def __init__(self, most=400):
-        self.n = self.size = self.looked = self.looked_size = 0
-        self.most = most
+# Files that are counted together, see _Room. The scripts that harmless packages have thousands of each have a place of their own
+_ROOM_OF = {**{x: 'program' for x in EXEC}, **{x: 'script' for x in SCRIPT}, 'js': 'js', 'mjs': 'js', 'cjs': 'js', 'py': 'py', 'pyw': 'py',
+            'lua': 'lua', 'jar': 'jar', 'au3': 'auto', 'ahk': 'auto'}
 
-    def take(self, size):
-        if self.n >= 4000 or self.n >= self.most and self.size + size > 8 * MB:
+
+class _Room:
+    """How many programs, scripts and documents of one archive go through all the rules: 400 of each kind, and more while they are small.
+    (Of each kind: thousands of harmless .js in front must not use up the room of the one .ps1.) Scripts beyond that are read at least.
+    Those of Windows' own kinds and of AutoIt and AutoHotkey, which are rare in archives, go through all the rules as well, and so do
+    those in JavaScript, Python and Lua that start something. (Asked of the others too, that question missed almost half of the harmful.)"""
+    def __init__(self, most=400):
+        self.most, self.kinds = most, {}
+
+    def _of(self, name):
+        return self.kinds.setdefault(_ROOM_OF.get(ext_of(name), ''), [0, 0, 0, 0])       # opened, their size, looked at, their size
+
+    def take(self, size, name=''):
+        k = self._of(name)
+        if k[0] >= 4000 or k[0] >= self.most and k[1] + size > 8 * MB:
             return False
-        self.n, self.size = self.n + 1, self.size + size
+        k[0], k[1] = k[0] + 1, k[1] + size
         return True
 
     def may_look(self, name, size):
-        return size <= 512 * KB and ext_of(name) in SCRIPT | SCRIPT_MORE and self.looked < 1000 and self.looked_size < 8 * MB
+        k = self._of(name)
+        return size <= 512 * KB and ext_of(name) in SCRIPT | SCRIPT_MORE and k[2] < 1000 and k[3] < 8 * MB
 
-    def starts_something(self, data):
-        if not _starts_something(bytes(data).lower()):
+    def starts_something(self, name, data):
+        k = self._of(name)
+        if _ROOM_OF.get(ext_of(name)) not in ('script', 'auto') and not _starts_something(bytes(data).lower()):
             return False
-        self.looked, self.looked_size = self.looked + 1, self.looked_size + len(data)
+        k[2], k[3] = k[2] + 1, k[3] + len(data)
         return True
 
 
 def analyze_tar(r, fobj, ctx, depth, partial=False, packed=1):
-    members, declared, n, skipped, looked, room, more = [], 0, 0, 0, 0, _Room(), _Room()
+    members, declared, n, skipped, looked, room = [], 0, 0, 0, 0, _Room()
     if partial:
         incomplete(r, 'only the start of this tar archive was checked')
     try:
@@ -7339,18 +7350,15 @@ def analyze_tar(r, fobj, ctx, depth, partial=False, packed=1):
                     finalize(sub)
                     members.append(sub)
                 elif tar_file(ti) and named:
-                    # (a game mod's hundreds of Lua files have a limit of their own: they must not use up the other one)
-                    extra = ext_of(ti.name) in SCRIPT_MORE and not is_program_start(head)
-                    part = more if extra else room
-                    full = small or not part.take(ti.size)
-                    if full and (small or not part.may_look(ti.name, ti.size)):
+                    full = small or not room.take(ti.size, ti.name)
+                    if full and (small or not room.may_look(ti.name, ti.size)):
                         skipped += 1
                         continue
                     f = f or tf.extractfile(ti)
                     if f:
                         data = head + f.read(read_most(ti.name, ti.size, depth, ctx) - len(head))
                         ctx['budget'] -= len(data)
-                        if full and not part.starts_something(data):
+                        if full and not room.starts_something(ti.name, data):
                             skipped += 1
                             continue
                         sub = new_result(r['path'] + '!' + ti.name, ti.size)
@@ -8656,7 +8664,7 @@ def analyze_libarchive(r, path, kind, ctx, depth, others=None):
                     if not small and not is_program_start(head):
                         continue
                     looked += small
-                full = looked > 2000 if small else not room.take(ti.size)
+                full = looked > 2000 if small else not room.take(ti.size, mname)
                 if full and (small or not room.may_look(mname, ti.size)):
                     skipped += 1
                     continue
@@ -8668,7 +8676,7 @@ def analyze_libarchive(r, path, kind, ctx, depth, others=None):
                     continue
                 data = head + f.read(min(ti.size, read_most(mname, ti.size, depth, ctx)) - len(head))
                 ctx['budget'] -= len(data)
-                if full and not room.starts_something(data):
+                if full and not room.starts_something(mname, data):
                     skipped += 1
                     continue
                 subs, exts = [], {mext}
@@ -8931,7 +8939,7 @@ def image_files(r, entries, read, ctx, depth, peek=None, also=()):
             incomplete(r, f'{len(todo) - k:,} files in the disk image were not opened (time/size limit)')
             break
         nm, esz = e[0], e[2]
-        full = nm not in also and not room.take(esz)
+        full = nm not in also and not room.take(esz, nm)
         if full and not room.may_look(nm, esz):
             over += 1
             continue
@@ -8941,7 +8949,7 @@ def image_files(r, entries, read, ctx, depth, peek=None, also=()):
             unopened.append(nm)
             continue
         ctx['budget'] -= len(blob)
-        if full and not room.starts_something(blob):
+        if full and not room.starts_something(nm, blob):
             over += 1
             continue
         sub = new_result(r['path'] + '!' + nm, esz)
@@ -9822,12 +9830,12 @@ def analyze_asar(r, data, size, ctx, depth):
             if len(data) >= size:
                 incomplete(r, 'files in this Electron archive lie outside it')
             continue
-        full = not room.take(n)
+        full = not room.take(n, name)
         if ctx_expired(ctx) or full and not room.may_look(name, n):
             skipped += 1
             continue
         body = bytes(data[off:off + min(n, 64 * MB)])
-        if full and not room.starts_something(body):
+        if full and not room.starts_something(name, body):
             skipped += 1
             continue
         ctx['budget'] -= len(body)
