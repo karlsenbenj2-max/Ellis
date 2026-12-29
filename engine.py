@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-29.66'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.67'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -6616,10 +6616,10 @@ def read_most(name, size, depth=1, ctx=None):
     """How much of a file in an archive is read. A script or web page may be longer than that and still run, and packs to next to
     nothing when it is mostly filler, so more of it is read (all but its first part is only searched, see far_text). Of an archive
     in an archive too: a zip has its list at the end. (Only of one that is not inside a third, or they would all be in memory.)
-    And of a program: its signature and what a setup carries are behind it. (Not when that would leave too little for the rest, or
-    is still not all of it.)"""
+    And of a program: its signature and what a setup carries are behind it. (Not when that would leave too little for the rest.
+    Of a larger one this much: what it says is searched that far.)"""
     ext = ext_of(name)
-    whole = ext in DRESSED_EXT or not depth and (ext in ARCHIVE or ext in EXEC and size <= 256 * MB and ctx is not None
+    whole = ext in DRESSED_EXT or not depth and (ext in ARCHIVE or ext in EXEC and ctx is not None
                                                  and ctx['budget'] > 512 * MB and ctx['deadline'] - time.time() > 55)
     return 256 * MB if whole else 64 * MB
 

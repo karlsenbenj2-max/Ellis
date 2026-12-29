@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.67
+
+- Of a program over 256 MB in an archive the first 256 MB are read (before: 64 MB), so commands further in are found.
+
 ## 2026-12-29.66
 
 - In an archive, a disk image or an Electron app each kind of script has a limit of its own. Before, some thousand harmless `.js` files in

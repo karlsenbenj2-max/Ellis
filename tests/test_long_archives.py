@@ -62,7 +62,7 @@ class LongArchives(unittest.TestCase):
     def test_a_program_is_read_whole_or_as_before(self):
         def most(size, depth=0, **left):
             return E.read_most('a.exe', size * E.MB, depth, {**E.new_ctx(), **left}) // E.MB
-        self.assertEqual((most(100), most(256), most(257), most(100, 1)), (256, 256, 64, 64))
+        self.assertEqual((most(100), most(256), most(900), most(100, 1)), (256, 256, 256, 64))
         # when much was read before, or little time is left, the rest of the archive matters more
         self.assertEqual((most(100, budget=500 * E.MB), most(100, deadline=time.time() + 30)), (64, 64))
 
@@ -74,6 +74,18 @@ class LongArchives(unittest.TestCase):
             self.assertTrue(rate('a.zip', zipped({'in.zip': zipped({'a.exe': d})}))['incomplete'])          # too deep for that
             r = rate('a.zip', zipped({'a.exe': d}))
         self.assertFalse(r['incomplete'], r['details'])
+
+    def test_far_into_a_program_too_large_to_read_whole(self):
+        with open(sys.executable, 'rb') as f:
+            d = f.read()
+        kb = len(d) // 40                                                       # the program itself is 40 "MB"
+        noise = random.Random(5).randbytes(kb)
+        for more, least, most in ((b'', 0, 19), (b'\n' + HARM.encode() + b'\n', 20, 100)):
+            with mock.patch.object(E, 'MB', kb):
+                r = rate('a.zip', zipped({'a.exe': d + noise * 100 + more + noise * 160}))
+            got = [m['score'] for m in r['members']]
+            self.assertTrue(least <= max(got) <= most, (got, r['reasons']))
+            self.assertTrue(r['incomplete'])                                    # the rest was not read, and that is said
 
     def test_large_scripts_do_not_use_up_the_time_of_a_small_one(self):
         filler = b'// a note about nothing at all, really\n' * 3000

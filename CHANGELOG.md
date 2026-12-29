@@ -5,6 +5,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 ## Unreleased
 
 - **Fixed:** a harmful script could hide behind thousands of harmless ones of another kind in a `.tar.gz` or an installer.
+- **Changed:** of a program over 256 MB in an archive, the first 256 MB are checked instead of 64 MB.
 
 ## 1.8.12
 
