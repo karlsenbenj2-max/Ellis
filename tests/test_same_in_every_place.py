@@ -78,7 +78,8 @@ class QuickLook(unittest.TestCase):
                 fill = {f'p/{i:04}.{ending}': b'# %d\n' % i + b'x' * size if ending == 'py' else b'// %d\n' % i + b'x' * size for i in range(many)}
                 name = 'zz.' + ending if size > 60 else 'zz.ps1'
                 for where, pack in (('a.tgz', tgz), ('a.zip', zipped)):
-                    with self.subTest(many=many, ending=ending, where=where), mock.patch.object(E, 'MB', 65536):
+                    with self.subTest(many=many, ending=ending, where=where), mock.patch.object(E, 'MB', 65536), \
+                            mock.patch.object(E, 'ROOM_TIME', 1000):        # (as if there were no time for more)
                         r = rate(where, pack({**fill, 'p/' + name: bad[name].encode()}))
                         self.assertGreaterEqual(worst(r), 90)
                         self.assertEqual(r['incomplete'], size > 60)        # what was left out is said
