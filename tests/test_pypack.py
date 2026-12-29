@@ -352,8 +352,10 @@ class ManySmallFiles(unittest.TestCase):
         self.assertFalse(self.zipped([f'zones/{n}' for n in range(900)])['incomplete'])
         self.assertFalse(self.zipped([f'zones/{n}' for n in range(2100)])['incomplete'])
         self.assertFalse(self.zipped([f'a/{n}.bat' for n in range(450)])['incomplete'])      # (more than 400 while they are small)
-        with mock.patch.object(E._Room, 'take', lambda room, size: False):
-            self.assertTrue(self.zipped([f'a/{n}.bat' for n in range(450)])['incomplete'])
+        with mock.patch.object(E._Room, 'take', lambda room, size, name='': False):
+            self.assertFalse(self.zipped([f'a/{n}.bat' for n in range(450)])['incomplete'])  # (1,000 of Windows' own kinds beyond that)
+            self.assertTrue(self.zipped([f'a/{n}.bat' for n in range(1010)])['incomplete'])
+            self.assertTrue(self.zipped([f'a/{n}.js' for n in range(450)])['incomplete'])    # of the others, those that start something
 
 
 if __name__ == '__main__':
