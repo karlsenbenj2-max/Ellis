@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.8.12
 
 - **The simple view never leaves out a setting that is in use.** Online look-ups that are on, a protection that is off, a saved key or a trusted launcher stay visible in Settings. The free abuse.ch key, which Ellis recommends, is always there.
 - "Threat lists are out of date" on Home and the tip under Check a link open the right setting.
