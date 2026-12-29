@@ -227,11 +227,12 @@ class Scorer(unittest.TestCase):
         tracemalloc.start()
         try:
             m = A.load_model(os.path.join(os.path.dirname(A.MODEL_FILE), '.', 'aegis_model.json'), expect_sha256=sha)
-            held = tracemalloc.get_traced_memory()[0]
+            held, most = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
         self.assertEqual(len(m.trees), len(self.model.trees))
         self.assertLess(held, 9 * 1024 * 1024)
+        self.assertLess(most, 45 * 1024 * 1024)                 # (the file, its text, and what stays: no tree waits for the others)
 
     def test_a_tree_that_points_outside_itself_is_refused(self):
         ok = {'f': [0], 't': [1.0], 'm': [0], 'l': [-1], 'r': [-2], 'iv': [0.0], 'lv': [1.0, 2.0]}
@@ -242,6 +243,10 @@ class Scorer(unittest.TestCase):
         for bad in ({'l': [1]}, {'r': [-3]}, {'m': []}, {'lv': []}, {'iv': []}):
             with self.assertRaises(ValueError, msg=str(bad)):
                 A.Model({**d, 'trees': [ok, {**ok, **bad}]})
+        text = json.dumps({**d, 'trees': [ok, leaf]}).encode()
+        self.assertEqual(A.Model(text).raw_score([5.0] * A.N_FEATURES), (2.5, None))
+        with self.assertRaises(ValueError):
+            A.Model(json.dumps({**d, 'trees': [ok, {'f': 1}]}).encode())
 
     def test_a_model_with_impossible_numbers_is_refused(self):
         d = os.path.join(_env.work_dir('aegis-big'), 'aegis_model.json')

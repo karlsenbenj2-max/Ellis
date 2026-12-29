@@ -754,30 +754,24 @@ def vectorize(raw):
 
 
 # ---------------------------------------------------------------------------------------------------- scorer
-def _flat(o):
-    """For json.loads: the numbers of a tree go into flat arrays as soon as it has been read. As lists of Python numbers the
-    model took 45 MB for as long as Ellis runs."""
-    if 'lv' in o and 'iv' in o:
-        try:
-            for k, kind in (('f', 'i'), ('t', 'd'), ('m', 'B'), ('l', 'i'), ('r', 'i'), ('iv', 'd'), ('lv', 'd')):
-                o[k] = array(kind, o[k])
-        except OverflowError as e:
-            raise ValueError(f'a number in the model is too large: {e}')
-    return o
-
-
 class Model:
     """Gradient-boosted trees exported from LightGBM to flat arrays. Each tree: split feature, threshold, flags
     (bit 0: missing goes left; bits 1-2: missing type 0 none / 1 zero / 2 NaN), left, right (a negative child c
     is leaf ~c), node values (for explanations) and leaf values."""
 
     def __init__(self, d):
+        """d: the text of the model file (bytes), or what is in it. From the text each tree goes behind the others as soon as it has
+        been read: with all of them read first, the memory they took stayed with Ellis, in pieces too small to be given back."""
+        self.trees, self.cols = array('i'), tuple(map(array, 'HdBiidd'))
+        if isinstance(d, bytes):
+            d = json.loads(d, object_hook=lambda o: self._add(o) if 'lv' in o and 'iv' in o else o)
+        else:
+            d = {**d, 'trees': [self._add(t) for t in d['trees']]}
         if d.get('format') != 1 or d.get('n_features') != N_FEATURES or d.get('feature_names_sha256') != \
                 hashlib.sha256('\n'.join(FEATURE_NAMES).encode()).hexdigest():
             raise ValueError('Aegis model does not match this version of Ellis')
-        self.trees, self.cols = array('i'), tuple(map(array, 'HdBiidd'))
-        for t in map(_flat, d['trees']):
-            self._add(t)
+        if d['trees'] != [None] * len(self.trees):
+            raise ValueError('the model holds something else than trees')
         m, thr = self.cols[2], self.cols[1]
         self.zeros = any(x >> 1 == 1 for x in m)
         if not self.zeros:              # then a flag only has to say where a missing value goes (in the others it counts as 0)
@@ -789,13 +783,17 @@ class Model:
     def _add(self, t):
         """Puts a tree behind the others. All of them are in the same few arrays: as arrays of their own, 3,300 trees took three times
         the memory. trees: the node each one starts with. A child counts from the first node, or leaf, of all."""
+        try:
+            t = {**t, **{x: array(kind, t[x]) for x, kind in (('f', 'H'), ('t', 'd'), ('m', 'B'), ('l', 'i'), ('r', 'i'), ('iv', 'd'), ('lv', 'd'))}}
+        except OverflowError as e:
+            raise ValueError(f'a number in the model is too large: {e}')
         f, thr, m, left, right, iv, lv = self.cols
         nodes, leaves, n, k = len(f), len(lv), len(t['f']), len(t['lv'])
         if not k or any(len(t[x]) != n for x in 'tmlr') or n and len(t['iv']) < n or any(c >= n or ~c >= k for x in 'lr' for c in t[x]):
             raise ValueError('a tree of the model points outside itself')
         for col, x in ((f, 'f'), (thr, 't'), (m, 'm'), (lv, 'lv')):
-            col.extend(array(col.typecode, t[x]))
-        iv.extend(array('d', t['iv'][:n]))
+            col.extend(t[x])
+        iv.extend(t['iv'][:n])
         for col, x in ((left, 'l'), (right, 'r')):
             col.extend([c + nodes if c >= 0 else c - leaves for c in t[x]])
         self.trees.append(nodes if n else ~leaves)      # (a tree can be a single leaf)
@@ -859,7 +857,7 @@ def load_model(path=MODEL_FILE, expect_sha256=None):
             blob = f.read()
         if expect and hashlib.sha256(blob).hexdigest() != expect:
             raise ValueError('Aegis model file has been changed')
-        mdl = Model(json.loads(blob, object_hook=_flat))
+        mdl = Model(blob)
         mdl.meta['_sha256'] = hashlib.sha256(blob).hexdigest()
     except (OSError, ValueError, KeyError, TypeError) as e:
         _model_error = str(e)
@@ -893,7 +891,7 @@ def install_model(blob, sha, models_dir):
     """Saves a downloaded model (already checked against its published SHA-256) for use from now on. Returns None,
     or why it was not used: it must load as a model for this version of Ellis and be newer than the one in use."""
     try:
-        mdl = Model(json.loads(blob, object_hook=_flat))
+        mdl = Model(blob)
     except (ValueError, KeyError, TypeError) as e:
         return f'the new model does not fit this version of Ellis ({str(e)[:80]})'
     cur = active_model()
