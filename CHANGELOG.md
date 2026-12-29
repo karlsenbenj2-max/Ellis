@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.8.13
 
 - **New:** opens `.zst` files that ask for more than 128 MB of memory (packed with `--long`). Windows itself refuses them.
 - **New:** finds commands and programs that a script puts right in a loop of its own (`ownloop.py`). Ellis works out the key by itself.
