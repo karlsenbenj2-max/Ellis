@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-29.67'          # bump whenever detection rules change
+RULES_REV = '2026-12-29.68'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -6823,7 +6823,7 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
     todo.sort(key=lambda zi: (ext_of(zi.filename) not in DANGEROUS and zi.filename not in really, ext_of(zi.filename) in _IN_HUNDREDS,
                               ext_of(zi.filename) not in INTERESTING_EXT - SCRIPT_MORE, zi.file_size))
     over = looked = 0
-    room = _Room()
+    room = _Room(ctx=ctx)
     other = OtherPacking(src, todo[:2000], ctx)
     copies.append(other)
     for k, zi in enumerate(todo):
@@ -7285,13 +7285,18 @@ _ROOM_OF = {**{x: 'program' for x in EXEC}, **{x: 'script' for x in SCRIPT}, 'js
             'lua': 'lua', 'jar': 'jar', 'au3': 'auto', 'ahk': 'auto'}
 
 
+ROOM_TIME = 48                          # of the 90 seconds of new_ctx
+
+
 class _Room:
     """How many programs, scripts and documents of one archive go through all the rules: 400 of each kind, and more while they are small.
     (Of each kind: thousands of harmless .js in front must not use up the room of the one .ps1.) Scripts beyond that are read at least.
     Those of Windows' own kinds and of AutoIt and AutoHotkey, which are rare in archives, go through all the rules as well, and so do
-    those in JavaScript, Python and Lua that start something. (Asked of the others too, that question missed almost half of the harmful.)"""
-    def __init__(self, most=400):
-        self.most, self.kinds = most, {}
+    those in JavaScript, Python and Lua that start something. (Asked of the others too, that question missed almost half of the harmful.)
+    While more than half of the time for the whole scan is left, five times as much of a kind goes through all the rules. Not later:
+    in a tar the files come in its own order, and filler of two kinds must not use up the time of what follows."""
+    def __init__(self, most=400, ctx=None):
+        self.most, self.kinds, self.ctx = most, {}, ctx
 
     def _of(self, name):
         return self.kinds.setdefault(_ROOM_OF.get(ext_of(name), ''), [0, 0, 0, 0])       # opened, their size, looked at, their size
@@ -7299,7 +7304,8 @@ class _Room:
     def take(self, size, name=''):
         k = self._of(name)
         if k[0] >= 4000 or k[0] >= self.most and k[1] + size > 8 * MB:
-            return False
+            if not self.ctx or self.ctx['deadline'] - time.time() < ROOM_TIME or k[0] >= 20000 or k[1] + size > 40 * MB:
+                return False
         k[0], k[1] = k[0] + 1, k[1] + size
         return True
 
@@ -7316,7 +7322,7 @@ class _Room:
 
 
 def analyze_tar(r, fobj, ctx, depth, partial=False, packed=1):
-    members, declared, n, skipped, looked, room = [], 0, 0, 0, 0, _Room()
+    members, declared, n, skipped, looked, room = [], 0, 0, 0, 0, _Room(ctx=ctx)
     if partial:
         incomplete(r, 'only the start of this tar archive was checked')
     try:
@@ -8614,7 +8620,7 @@ def analyze_libarchive(r, path, kind, ctx, depth, others=None):
     timer.start()
     enough = time.time() + left * 0.6   # from then on files are only listed: the names, and whether it needs a password, still count
     members, dangerous_names, declared, n, stopped, err, skipped = [], [], 0, 0, '', '', 0
-    rooms, looked = (_Room(), _Room(800)), 0
+    rooms, looked = (_Room(ctx=ctx), _Room(800, ctx)), 0
     src = _Capped(p.stdout, cap)
     try:
         with tarfile.open(fileobj=io.BufferedReader(src, 1 * MB), mode='r|') as tf:
@@ -8933,7 +8939,7 @@ def image_files(r, entries, read, ctx, depth, peek=None, also=()):
         if len(rest) > PEEK_MAX:
             incomplete(r, f'{len(rest) - PEEK_MAX:,} files in the disk image were not looked at (limit of {PEEK_MAX:,})')
     todo.sort(key=lambda e: (e[0] not in also and ext_of(e[0]) not in DANGEROUS and ext_of(e[0]) in INTERESTING_EXT, ext_of(e[0]) in SCRIPT_MORE, e[2]))
-    todo, room, over = todo + texts, _Room(), 0
+    todo, room, over = todo + texts, _Room(ctx=ctx), 0
     for k, e in enumerate(todo):
         if ctx_expired(ctx):
             incomplete(r, f'{len(todo) - k:,} files in the disk image were not opened (time/size limit)')
@@ -9815,7 +9821,7 @@ def asar_files(data):
 
 def analyze_asar(r, data, size, ctx, depth):
     """An Electron archive on its own: the signs in its code, and the programs and archives packed in it."""
-    code, members, skipped, room, files = AppCode(), [], 0, _Room(), asar_files(data)
+    code, members, skipped, room, files = AppCode(), [], 0, _Room(ctx=ctx), asar_files(data)
     if not feed_archive(code, data, ctx, files):
         incomplete(r, 'the time ran out before all of this app\'s code was read')
     if len(data) < size:

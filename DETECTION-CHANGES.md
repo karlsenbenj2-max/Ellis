@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.68
+
+- Of each kind of file in an archive up to 40 MB (or 20,000 files) go through all rules instead of 8 MB (or 4,000), as long as more than half
+  of the time for the scan is left. What is still left out is said, as before.
+
 ## 2026-12-29.67
 
 - Of a program over 256 MB in an archive the first 256 MB are read (before: 64 MB), so commands further in are found.

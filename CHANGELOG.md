@@ -6,6 +6,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 
 - **New:** opens `.zst` files that ask for more than 128 MB of memory (packed with `--long`). Windows itself refuses them.
 - **Fixed:** a harmful script could hide behind thousands of harmless ones of another kind in a `.tar.gz` or an installer.
+- **Changed:** more files of an archive with thousands of scripts are checked in full, as long as there is time.
 - **Changed:** the learned check takes less memory and is about a quarter faster. Its scores are the same.
 - **Changed:** of a program over 256 MB in an archive, the first 256 MB are checked instead of 64 MB.
 

@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Riza Karlsen
 """A harmful script behind thousands of harmless ones of another kind, in every kind of archive: each kind has a limit of its own. And a
 script of Windows' own kinds needs none of the words that start something to be rated. Files made here, in memory only."""
+import time
 import unittest
 from unittest import mock
 
@@ -15,8 +16,10 @@ NODE = b'const fs = req' + b'uire("child_pro' + b'cess"); // reads a list\n'    
 
 
 class EachKind(unittest.TestCase):
+    room_time = 1000                                                            # as if there never were time for more
+
     def full(self, make, name, files):
-        with mock.patch.object(E, 'MB', 64 * 1024):                             # (8 "MB" are 512 KB here)
+        with mock.patch.object(E, 'MB', 64 * 1024), mock.patch.object(E, 'ROOM_TIME', self.room_time):       # (8 "MB" are 512 KB here)
             return rate(name, make(files))
 
     def test_javascript_in_front_of_powershell(self):
@@ -26,6 +29,17 @@ class EachKind(unittest.TestCase):
             self.assertGreaterEqual(r['score'], 60, (name, r['reasons']))
             self.assertTrue(r['incomplete'], name)                              # what was left out is still said
             self.assertLess(self.full(make, name, files)['score'], 20, name)
+
+    def test_more_of_them_while_there_is_time(self):
+        self.room_time = E.ROOM_TIME
+        files = {f'p/{i:04}.js': NODE * 40 for i in range(900)}
+        for make, name in ((tgz, 'a.tgz'), (zipped, 'a.zip')):
+            self.assertFalse(self.full(make, name, files)['incomplete'], name)
+        for left, want in ((85, 40), (E.ROOM_TIME - 5, 8), (-1, 8)):
+            room = E._Room(1, {'deadline': time.time() + left})
+            self.assertEqual(sum(room.take(E.MB, 'a.js') for _ in range(60)), want, left)
+        room = E._Room(ctx=E.new_ctx())
+        self.assertEqual(sum(room.take(1, 'a.js') for _ in range(20100)), 20000)
 
     def test_a_kind_has_its_own_limit(self):
         room = E._Room()
