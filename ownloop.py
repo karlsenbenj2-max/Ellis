@@ -49,7 +49,7 @@ _FORMS = {f(w) for w in _WORDS for f in (str.lower, str.upper, str.title)}
 _AWAY = lambda b: bytes([(y - x) & 255 for x, y in zip(b, b[1:])])
 _X = re.compile(b'|'.join(re.escape(x) for x in sorted({_apart_x(w.encode()).translate(_NO_CASE) for w in _WORDS}, key=len, reverse=True)))
 _S = re.compile(b'|'.join(re.escape(x) for x in sorted({_AWAY(w.encode()) for w in _FORMS}, key=len, reverse=True)))
-_SEEN = re.compile('|'.join(map(re.escape, _WORDS)), re.I)
+_SEEN = re.compile('|'.join((r'(?<![a-z])' if w[0].isalpha() else '') + re.escape(w) for w in _WORDS), re.I)      # (not by chance in the middle of letters)
 _GOOD = frozenset(b'\t\r\n' + bytes(range(32, 127)))
 _TURNED = [bytes((n >> k | n << 8 - k) & 255 for n in range(256)) for k in range(1, 8)]
 
