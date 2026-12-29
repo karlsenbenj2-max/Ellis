@@ -13,6 +13,10 @@ be hostile.
 
 The part of tar.exe that reads zips gives up on a few files that are in order. Then the parts are put behind each other, with
 the header of a tar as a part of its own in front: another part of tar.exe reads that.
+
+A part names how far back it may point into what is already unpacked (its window). tar.exe refuses one of over 128 MB, whether that is
+used or not. Such a part gets another start here, which says 128 MB. Does it point further back all the same, then tar.exe stops with an
+error, or its checksum is wrong; one that is large and has none is never taken for whole.
 """
 import os
 import re
@@ -26,6 +30,7 @@ MARK = b'\x28\xb5\x2f\xfd'
 MOST_PARTS = 20000
 MOST_BLOCKS = 2_000_000
 MOST_PACKED = 256 * MB
+WINDOW = 128 * MB                       # tar.exe takes no larger one
 BLOCK = 128 * 1024                      # no block holds more than this
 _SAID = re.compile(rb'^(\d{1,5}): [^\r\n(]{0,80}\(read (\d{1,12}), expected', re.M)
 
@@ -68,15 +73,36 @@ def parts(data, most=MOST_PACKED):
     return out, i == n
 
 
+def _start(data, at):
+    """(how long the header of this part is, the bytes to put there, whether they are others than before)"""
+    how = data[at + 4]
+    k, i = (how >> 5 & 1, 2, 4, 8)[how >> 6], at + 5
+    n = 5 + (not how & 32) + (0, 1, 2, 4)[how & 3] + k
+    if how & 32:                                                    # all of it is the window
+        window = int.from_bytes(data[at + n - k:at + n], 'little')
+    else:
+        window, i = (8 + (data[i] & 7)) << 7 + (data[i] >> 3), i + 1
+    if window <= WINDOW:
+        return n, data[at:at + n], False
+    return n, MARK + bytes([how & ~32, 17 << 3]) + data[i:at + n], True
+
+
+def _unsure(data, row):
+    """Could this part have pointed further back than tar.exe allows, with nothing that would show it?"""
+    return row[2] > WINDOW and not data[row[0] + 4] & 4 and _start(data, row[0])[2]
+
+
 def _wrap(data, rows, sizes, out):
     """Writes the parts to `out` as a zip whose files are named by their number."""
     table = b''
     for k, (start, end, _, _) in enumerate(rows):
         name, at, size = b'%d' % k, out.tell(), min(sizes[k], 0xFFFFFFFE)
-        out.write(struct.pack('<4sHHHHHIIIHH', b'PK\x03\x04', 63, 0, 93, 0, 33, 0, end - start, size, len(name), 0) + name)
-        for i in range(start, end, 4 * MB):
+        old, head, _ = _start(data, start)
+        length = len(head) + max(end - start - old, 0)
+        out.write(struct.pack('<4sHHHHHIIIHH', b'PK\x03\x04', 63, 0, 93, 0, 33, 0, length, size, len(name), 0) + name + head)
+        for i in range(start + old, end, 4 * MB):
             out.write(data[i:min(end, i + 4 * MB)])
-        table += struct.pack('<4sHHHHHHIIIHHHHHII', b'PK\x01\x02', 63, 63, 0, 93, 0, 33, 0, end - start, size, len(name), 0, 0, 0, 0, 0, at) + name
+        table += struct.pack('<4sHHHHHHIIIHHHHHII', b'PK\x01\x02', 63, 63, 0, 93, 0, 33, 0, length, size, len(name), 0, 0, 0, 0, 0, at) + name
     at = out.tell()
     out.write(table + struct.pack('<4sHHHHIIH', b'PK\x05\x06', 0, 0, len(rows), len(rows), len(table), at, 0))
     out.flush()
@@ -94,7 +120,9 @@ def _wrap_tar(data, rows, sizes, out):
     head.size = total
     out.write(_bare(head.tobuf(tarfile.GNU_FORMAT)))
     for start, end, _, _ in rows:
-        for i in range(start, end, 4 * MB):
+        old, head, _ = _start(data, start)
+        out.write(head)
+        for i in range(start + old, end, 4 * MB):
             out.write(data[i:min(end, i + 4 * MB)])
     out.write(_bare(bytes(-total % 512 + 1024)))
     out.flush()
@@ -168,5 +196,7 @@ def unpack(data, tar_exe, folder, left):
             end(p, timer, reader)
         if good or late.is_set() or given >= sum(sizes):
             break
+    if good and whole and any(_unsure(data, x) for x in rows):
+        raise Broken('it may point further back than can be read here')
     if late.is_set() or not good or not whole:
         raise Broken('no time left' if late.is_set() else 'it has errors or ends early' if not good else 'it is too large or has other data behind it')

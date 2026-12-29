@@ -41,6 +41,54 @@ def reasons(r):
     return ' | '.join(x[1] for x in r['reasons'])
 
 
+def with_window(b, log):
+    """The same packed part, which now asks for a window of 2 ** log bytes."""
+    how, at = b[4], 5 if b[4] & 32 else 6
+    return b[:4] + bytes([how & ~32, log - 10 << 3]) + b[at:]
+
+
+class LargeWindow(unittest.TestCase):
+    def test_a_part_that_asks_for_much(self):
+        for what, b in {'says its size': frame(TEXT), 'does not': frame(TEXT, False), 'with others': None}.items():
+            b = frame(b'first ') + with_window(frame(TEXT), 28) if b is None else with_window(b, 31)
+            want = b'first ' + TEXT if what == 'with others' else TEXT
+            with self.subTest(what):
+                self.assertEqual(b''.join(Z.unpack(b, E.TAR_EXE, _env.work_dir('window'), lambda: 60)), want)
+
+    def test_really_packed_and_as_a_tar(self):
+        d = _env.work_dir('window2')
+        with open(os.path.join(d, 'run.ps1'), 'wb') as f:
+            f.write(SCRIPT + b'\n# ' + b'and so on ' * 20000)
+        for log in (27, 28, 31):
+            p = os.path.join(d, f'{log}.tar.zst')
+            if subprocess.run([E.TAR_EXE, '--zstd', '--options', f'zstd:long={log}', '-cf', p, '-C', d, 'run.ps1'], capture_output=True).returncode:
+                self.skipTest('this tar.exe cannot make one')
+            with open(p, 'rb') as f:
+                r = rate('a.tar.zst', f.read())
+            self.assertGreaterEqual(r['score'], 60, log)
+            self.assertFalse(r['incomplete'], (log, reasons(r)))
+
+    def test_a_script(self):
+        r = rate('run.ps1.zst', with_window(frame(SCRIPT), 30))
+        self.assertEqual((r['level'], r['incomplete']), ('critical', False))
+
+    def test_the_start(self):
+        small, large = frame(TEXT), with_window(frame(TEXT), 29)
+        self.assertEqual(Z._start(small, 0), (9, small[:9], False))
+        self.assertEqual(Z._start(large, 0), (10, large[:5] + bytes([17 << 3]) + large[6:10], True))
+        one = Z.MARK + bytes([0xA0]) + struct.pack('<I', 200 << 20)         # the window is as large as what is in it
+        self.assertEqual(Z._start(one, 0), (9, Z.MARK + bytes([0x80, 17 << 3]) + one[5:], True))
+
+    def test_what_nothing_would_show_is_not_taken_for_whole(self):
+        with mock.patch.object(Z, 'WINDOW', 100_000):
+            b = with_window(frame(TEXT), 18)
+            self.assertTrue(Z._unsure(b, Z.parts(b)[0][0]))
+            self.assertFalse(Z._unsure(with_window(frame(TEXT, check=True), 18), (0, 0, len(TEXT), True)))      # a checksum shows it
+            self.assertFalse(Z._unsure(b, (0, 0, 90_000, True)))                                                 # too short to do it
+            with self.assertRaises(Z.Broken):
+                list(Z.unpack(b, E.TAR_EXE, _env.work_dir('window3'), lambda: 60))
+
+
 class Parts(unittest.TestCase):
     def test_where_they_are(self):
         a, b, c = frame(TEXT), frame(b'abc', False), frame(b'')
