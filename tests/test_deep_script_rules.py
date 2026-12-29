@@ -334,11 +334,16 @@ class MoreScriptTypes(unittest.TestCase):
                 ti.size = len(data)
                 t.addfile(ti, io.BytesIO(data))
         seen, was = [], E.analyze_blob
+
+        def take(room, size, name=''):                      # as if there were room for 200 of a kind
+            k = room._of(name)
+            k[0] += 1
+            return k[0] <= 200
         with mock.patch.object(E, 'analyze_blob', lambda r, name, *a, **k: (seen.append(name), was(r, name, *a, **k))[1]):
             self.assertFalse(self.file('mod.tar', b.getvalue())['incomplete'])          # (small ones are all read)
             self.assertIn('m/run.bat', seen)
             seen.clear()
-            with mock.patch.object(E._Room, 'take', lambda room, size: (setattr(room, 'n', room.n + 1), room.n <= 200)[1]):
+            with mock.patch.object(E._Room, 'take', take):
                 r = self.file('mod.tar', b.getvalue())
         self.assertIn('m/run.bat', seen)
         self.assertTrue(r['incomplete'])                # and the files left out are not kept quiet
