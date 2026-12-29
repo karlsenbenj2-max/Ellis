@@ -2,6 +2,10 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **New:** finds commands whose letters a script moved to other places and puts back when it runs (`shuffled.py`).
+
 ## 1.8.13
 
 - **New:** opens `.zst` files that ask for more than 128 MB of memory (packed with `--long`). Windows itself refuses them.

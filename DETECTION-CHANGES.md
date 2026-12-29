@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-30.70
+
+- Scripts that move the letters of a command to other places and put them back when they run are read (`shuffled.py`): in columns, in blocks,
+  from both ends, in steps, turned round, spread over several texts, with other letters in between, or by a list of places in the script. The
+  same with a key on top and for shuffled base64. Nothing of the script is run. What comes out is rated with the same rules as before.
+
 ## 2026-12-29.69
 
 - Scripts that put a hidden command right in a loop of their own are read whatever the loop looks like: a key in a variable, a key that grows or

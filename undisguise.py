@@ -18,6 +18,7 @@ import zlib
 from urllib.parse import unquote
 
 import ownloop
+import shuffled
 
 LAYER = 1_000_000               # letters of one layer
 ROOM = 3_000_000                # letters of all layers of one file
@@ -505,7 +506,9 @@ def _step(text, ext):
                 out += [('as numbers', t)] if _is_text(t) else []
     if small:
         had = {x for _, x in out}
-        out += [('put right letter by letter', x) for x in ownloop.commands(text, [s for s, _ in strings]) if x not in had]
+        said = [s for s, _ in strings]
+        out += [('put right letter by letter', x) for x in ownloop.commands(text, said) if x not in had]
+        out += [('letters put back in order', x) for x in shuffled.commands(text, said) if x not in had]
     return out
 
 
