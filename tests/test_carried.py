@@ -82,6 +82,33 @@ HIDDEN = {
 }
 
 
+def changed(f):
+    """The program with each byte changed by f(byte, place, what came out before, what went in before)."""
+    out, was = [], 0
+    for i, c in enumerate(P):
+        out.append(f(c, i, out[-1] if out else 77, was if i else 77))
+        was = c
+    return out
+
+
+def grown(a, c, k=77):
+    out = []
+    for x in P:
+        out.append(x ^ k)
+        k = (k * a + c) % 256
+    return out
+
+
+LOOPED = {
+    'less a number': lambda: changed(lambda c, i, o, w: c + 9 & 255), 'a number added, not cut off': lambda: changed(lambda c, i, o, w: c + 90),
+    'crossed with the place': lambda: changed(lambda c, i, o, w: c ^ (i & 255)), 'with place and number': lambda: changed(lambda c, i, o, w: c ^ (i * 3 + 23 & 255)),
+    'with the place added': lambda: changed(lambda c, i, o, w: c + i * 7 + 5 & 255), 'with the place taken off': lambda: changed(lambda c, i, o, w: c - i & 255),
+    'a key that grows': lambda: grown(5, 3), 'another one': lambda: grown(77, 129, 200), 'the byte before, as it came out': lambda: changed(lambda c, i, o, w: c ^ o),
+    'the byte before, as it was': lambda: changed(lambda c, i, o, w: c ^ w), 'added to the one before': lambda: changed(lambda c, i, o, w: c + o & 255),
+    'less the one before': lambda: changed(lambda c, i, o, w: c - w & 255),
+}
+
+
 def frame(x, what='CERTIFICATE'):
     return f'-----BEGIN {what}-----\r\n' + '\r\n'.join(cut(b64(x), 64)) + f'\r\n-----END {what}-----\r\n'
 
@@ -129,6 +156,21 @@ class Programs(unittest.TestCase):
                 r = rate('a.ps1', f(P))
                 self.assertTrue(any(t.startswith(E.CARRIES_HIDDEN) for t in texts(r)), why(r))
                 self.assertIn(r['level'], ('high', 'critical'), why(r))
+
+    def test_a_loop_of_its_own(self):
+        for how, f in LOOPED.items():
+            n = f()
+            for form, text in (('numbers', 'h=[' + ','.join(map(str, n)) + ']'), ('base64', max(n) < 256 and 'h="' + b64(bytes(n)) + '"'), ('hex', max(n) < 256 and 'h="' + bytes(n).hex() + '"')):
+                if text:
+                    with self.subTest(how=how, form=form):
+                        self.assertEqual([(k, x) for _, k, x in K.files([text])], [('exe', P)])
+
+    def test_a_loop_of_its_own_and_other_data(self):
+        some = random.Random(4)
+        for k in range(300):
+            step = some.randrange(256)
+            for b in (some.randbytes(400), bytes((i * step + k) & 255 for i in range(400)), bytes(400), b'MZ' + bytes(398), bytes([k & 255]) * 400):
+                self.assertEqual(K._loop(b), b'')
 
     def test_in_a_second_layer(self):
         inner = ps(b64(P))

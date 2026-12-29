@@ -11,6 +11,7 @@ import binascii
 import bz2
 import itertools
 import lzma
+import operator
 import re
 import struct
 import time
@@ -28,11 +29,11 @@ _ZLIB = (b'\x78\x01', b'\x78\x5e', b'\x78\x9c', b'\x78\xda')
 _RUN = re.compile(r'(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40,}+={0,2}')
 _TAIL = re.compile(r'[A-Za-z0-9+/]{1,39}+={0,2}(?![A-Za-z0-9+/=])')
 _GAP = 120                                          # letters between two pieces: quotes, a plus, a name, "echo"
-_NUMBER = r'(?:0x[0-9a-f]{1,2}|&h[0-9a-f]{1,2}|-?\d{1,3})'
+_NUMBER = r'(?:0x[0-9a-f]{1,3}|&h[0-9a-f]{1,3}|-?\d{1,4})'
 # (any length from 8 on, or a crafted text of short lists would be read again from every number in them)
 _LIST = re.compile(r'(?<![\w.-])(?:' + _NUMBER + r'(?:[ \t]{0,3}[,;:|_][ \t]{0,3}(?:_?\r?\n[ \t]{0,40})?|[ \t]{1,3}|-)){8,}+(?:' + _NUMBER + ')?', re.I)
 _PAIRS = re.compile(r'(?:(?:\\x|0x|%)?[0-9a-f]{2}[ \t,:-]{1,3}(?:\\?\r?\n[ \t]{0,40})?|\\x[0-9a-f]{2}){8,}+(?:(?:\\x|0x|%)?[0-9a-f]{2})?', re.I)
-_VALUES = re.compile(r'0x[0-9a-f]{1,2}|&h[0-9a-f]{1,2}|-?\d{1,3}', re.I)
+_VALUES = re.compile(r'0x[0-9a-f]{1,3}|&h[0-9a-f]{1,3}|-?\d{1,4}', re.I)
 
 # A row of a hex dump: where it is, its bytes, and often the same bytes as letters
 _ROW = re.compile(r'^[ \t]{0,8}([0-9a-f]{4,16})[h:]?[ \t]{1,4}((?:[0-9a-f]{2}[ \t-]{0,3}){1,32})', re.I | re.M)
@@ -95,6 +96,60 @@ def _xor(b, key):
     return (int.from_bytes(b, 'big') ^ int.from_bytes(long, 'big')).to_bytes(n, 'big')
 
 
+def _less(b, key):
+    """The bytes with a repeated key taken off instead of crossed out."""
+    out = bytearray(b)
+    for i, k in enumerate(key):
+        out[i::len(key)] = b[i::len(key)].translate(bytes((x - k) & 255 for x in range(256)))
+    return bytes(out)
+
+
+def _turning(b):
+    """(the key for 256 bytes, is it to be taken off) when it grows from byte to byte, or None. In the row of zeros it stands in the open
+    too: k + 3 for the next one, or k * 5 + 3, in steps of a byte. Then it comes again after 256 bytes at the latest."""
+    row = b[0x1c:0x3c]
+    if len(b) < 200 or len(set(row)) == 1 and not row[0]:
+        return None
+    for a in (1, *range(3, 256, 2)) if len(set(row)) > 1 else (1,):
+        c = row[1] - a * row[0] & 255
+        if all((a * x + c) & 255 == y for x, y in zip(row, row[1:])):
+            key, back = [row[0]], pow(a, -1, 256)
+            for _ in range(0x1c):
+                key.append((key[-1] - c) * back & 255)
+            key.reverse()
+            while len(key) < 256:
+                key.append((a * key[-1] + c) & 255)
+            for less in (False, True):
+                if [(x - k) & 255 if less else x ^ k for x, k in zip(b[:2], key)] == [0x4d, 0x5a]:
+                    return bytes(key), less
+    return None
+
+
+# each byte was changed by the one before it, or by what that one was before
+_LINKED = (lambda b: b[:1] + bytes(map(operator.xor, b[1:], b)), lambda b: b[:1] + bytes([(x - y) & 255 for x, y in zip(b[1:], b)]),
+           lambda b: bytes(itertools.accumulate(b, operator.xor)), lambda b: bytes(itertools.accumulate(b, lambda x, y: x + y & 255)))
+
+
+def _loop(b, whole=True):
+    """The program that comes out of these bytes when a loop with a changing key is undone, or b''. whole: False when these are only the first."""
+    if len(b) < 200 or b[:2] == b'MZ':
+        return b''
+    way = _turning(b)
+    if way:
+        x = (_less if way[1] else _xor)(b, way[0])
+        return x if not whole or _is_program(x) else b''
+    for f in _LINKED:
+        x = f(b[:0x40])
+        if x[1] ^ x[0x20] == 0x5a and len(set(x[0x1c:0x3c])) == 1 or (x[1] - x[0x20]) & 255 == 0x5a and len(set(x[0x1c:0x3c])) == 1:
+            x = f(b)
+            k = bytes([x[0x20]])
+            for y in (_xor(x, k), _less(x, k)):
+                y = b'M' + y[1:]                                        # (the first one was changed by a number of the script)
+                if y[1] == 0x5a and (not whole or _is_program(y)):
+                    return y
+    return b''
+
+
 def _file(b, how):
     """(how it was hidden, kind, bytes) of the file that these bytes are, or None."""
     if kind := kind_of(b):
@@ -108,7 +163,8 @@ def _file(b, how):
         x = x if kind_of(x) else _unpacked(x, SIZE)
         if kind := kind_of(x):
             return how + ', scrambled with a key', kind, x
-    return None
+    x = _loop(b[:SIZE])
+    return (how + ', scrambled with a key', 'exe', x) if x else None
 
 
 def _from_letters(s, how):
@@ -128,7 +184,7 @@ def _from_letters(s, how):
 
 
 def _worth(head):
-    return bool(kind_of(head, False) or head.startswith(_PACKED + _ZLIB) or _key(head) or kind_of(_unpacked(head, 64), False))
+    return bool(kind_of(head, False) or head.startswith(_PACKED + _ZLIB) or _key(head) or kind_of(_unpacked(head, 64), False) or _loop(head, False))
 
 
 _BEGINS = ('TVqQ', 'TVpQ', 'TVoA', 'TVpB', 'TVro', 'TVrf', 'H4sI', 'UEsDB', 'TAAAAAEU', '0M8R4KGx', '4d5a90', '4D5A90', 'N3q8rycc', 'UmFyIRoH', 'TVNDRgAAAA')
@@ -265,10 +321,10 @@ def files(texts, until=None):
 def _numbers(s):
     def values(part):
         return [int(x[2:], 16) if x[:2].lower() in ('0x', '&h') else int(x) for x in _VALUES.findall(part.replace('-', ' ') if '-' in part and not re.search(r'[,;]\s*-', part) else part)]
-    if any(not -128 <= x <= 255 for x in values(s[:1200])[:-1]):
+    if any(not -512 <= x <= 1023 for x in values(s[:1200])[:-1]):      # (with a number added a byte is more than 255)
         return b''
     nums = values(s)
-    return bytes(x & 255 for x in nums) if all(-128 <= x <= 255 for x in nums) else b''
+    return bytes(x & 255 for x in nums) if all(-512 <= x <= 1023 for x in nums) else b''
 
 
 def _pairs(s):

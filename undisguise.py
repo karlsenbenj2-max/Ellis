@@ -17,6 +17,8 @@ import time
 import zlib
 from urllib.parse import unquote
 
+import ownloop
+
 LAYER = 1_000_000               # letters of one layer
 ROOM = 3_000_000                # letters of all layers of one file
 LAYERS, DEPTH = 300, 5
@@ -501,6 +503,9 @@ def _step(text, ext):
             elif max(nums) < 0x10000:
                 t = ''.join(map(chr, nums))
                 out += [('as numbers', t)] if _is_text(t) else []
+    if small:
+        had = {x for _, x in out}
+        out += [('put right letter by letter', x) for x in ownloop.commands(text, [s for s, _ in strings]) if x not in had]
     return out
 
 

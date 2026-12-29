@@ -5,6 +5,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 ## Unreleased
 
 - **New:** opens `.zst` files that ask for more than 128 MB of memory (packed with `--long`). Windows itself refuses them.
+- **New:** finds commands and programs that a script puts right in a loop of its own (`ownloop.py`). Ellis works out the key by itself.
 - **Fixed:** a harmful script could hide behind thousands of harmless ones of another kind in a `.tar.gz` or an installer.
 - **Changed:** more files of an archive with thousands of scripts are checked in full, as long as there is time.
 - **Changed:** the learned check takes less memory and is about a quarter faster. Its scores are the same.

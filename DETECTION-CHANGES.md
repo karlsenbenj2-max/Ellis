@@ -4,6 +4,13 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-29.69
+
+- Scripts that put a hidden command right in a loop of their own are read whatever the loop looks like: a key in a variable, a key that grows or
+  changes with the place, a list of keys, two steps, multiplied numbers, an alphabet in another order (`ownloop.py`). The key is worked out
+  from the distances between the letters. Nothing of the script is run. What comes out is rated with the same rules as before.
+- The same for a program that a script carries: a key that grows, bytes changed by the ones before them, and numbers that were added.
+
 ## 2026-12-29.68
 
 - Of each kind of file in an archive up to 40 MB (or 20,000 files) go through all rules instead of 8 MB (or 4,000), as long as more than half
