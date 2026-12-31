@@ -11,6 +11,8 @@ import time
 import fetchrun as F
 
 COOKIES = 'sends the cookies of all pages, with which others can use your accounts, to an address on the internet'
+COOKIE = 'sends the cookies of the page you are on, with which others can use your account, to an address on the internet'
+TOKEN = 'sends what keeps you signed in on a page to somebody\'s chat'
 KEYS = 'sends the keys you type on a page to an address on the internet'
 PASSWORDS = 'sends the passwords you type on any page to an address on the internet'
 FORMS = 'sends every form you fill in to an address on the internet'
@@ -18,9 +20,14 @@ SWAPS = 'puts another wallet address in the place of the one you copied'
 PROXY = 'leads all pages through a computer at a bare address'
 
 NEAR = 2500
-_WORDS = ('cookies', 'key', 'password', 'FormData', 'setData(', 'writeText(', '.write', '.proxy.')
+_WORDS = ('cookies', 'cookie', 'localStorage', 'key', 'password', 'FormData', 'setData(', 'writeText(', '.write', '.proxy.')
 _SEND = re.compile(r'(?<![\w$])(?:fetch|GM_xmlhttpRequest|GM\.xmlHttpRequest|sendBeacon|(?:axios|\$|jQuery)\.(?:post|get|ajax)|axios|new\s{1,3}WebSocket|\w{1,30}\.send)\s{0,3}\(')
 _COOKIES = re.compile(r'\b(?:chrome|browser)\.cookies\.getAll\s{0,3}\(\s{0,3}(?!\{\s{0,3}(?:url|name|domain)\s{0,3}:\s{0,3}(?!["\']))')
+_USERSCRIPT = re.compile(r'==UserScript==[\s\S]{0,20000}?==/UserScript==')
+_COOKIE = re.compile(r'\bdocument\.coo' r'kie\b(?!\s{0,3}=(?!=))')
+_NAMED = re.compile(r'(?<![\w$.])([A-Za-z_$][\w$]{0,60})\s{0,3}=\s{0,3}$')
+_TOKEN = re.compile(r'\blocalStorage(?:\.to' r'ken\b|\.getItem\(\s{0,3}["\'][^"\'\n]{0,40}(?:to' r'ken|session|auth)[^"\'\n]{0,40}["\']\s{0,3}\))', re.I)
+_CHAT = re.compile(r'\bhttps?://(?:api\.tele' r'gram\.org/bot|(?:\w{1,10}\.)?disc' r'ord(?:app)?\.com/api/(?:v\d{1,2}/)?web' r'hooks/)', re.I)
 _KEY_EVENT = re.compile(r'addEventListener\(\s{0,3}["\']key(?:down|up|press)["\']|\bonkey(?:down|up|press)\s{0,3}=')
 _KEPT = re.compile(r'(?<![\w$])([A-Za-z_$][\w$.]{0,60})\s{0,3}(?:\+=[^;\n]{0,80}?\.key\b|\.push\([^;\n]{0,80}?\.key\b)')
 _PASSWORDS = re.compile(r'querySelectorAll\(\s{0,3}(["\'`])[^\n]{0,120}?\btype\s{0,3}=\s{0,3}\\?["\']?password\\?["\']?[^\n]{0,60}?\1\s{0,3}\)')
@@ -28,7 +35,7 @@ _VALUE = re.compile(r'(?<![\w$.])([A-Za-z_$][\w$]{0,60})\s{0,3}(?:\[[^\]\n]{0,60
 _SUBMIT = re.compile(r'(?:document|window)\.addEventListener\(\s{0,3}["\']submit["\']')
 _EXTENSION = re.compile(r'==UserScript==|\b(?:chrome|browser)\.(?:runtime|storage|tabs|scripting|cookies|webRequest|identity)\b')
 _ADDRESS = r'(?:0x[0-9a-fA-F]{40}|bc1[0-9a-z]{25,60}|[13][1-9A-HJ-NP-Za-km-z]{25,34}|T[1-9A-HJ-NP-Za-km-z]{33})'
-_PUTS = re.compile(r'(?:\.setData\(\s{0,3}["\'][^"\'\n]{1,30}["\']\s{0,3},|\.writeText\(|\b\w{1,30}\.write(?:Sync)?\()\s{0,3}(?:["\']' + _ADDRESS + r'["\']|([A-Za-z_$][\w$]{0,60})\s{0,3}\))')
+_PUTS = re.compile(r'(?:\.setData\(\s{0,3}["\'][^"\'\n]{1,30}["\']\s{0,3},|\.writeText\(|\b\w{1,30}\.write(?:Sync)?\()\s{0,3}(?:["\']' + _ADDRESS + r'["\']|[^;\n]{0,120}?\.replace(?:All)?\([^;\n]{0,200}?,\s{0,3}["\']' + _ADDRESS + r'["\']|([A-Za-z_$][\w$]{0,60})\s{0,3}\))')
 _LOOKS = re.compile(r'\{(?:40|25,\s?3[3-9]|2[5-9],\s?[3-6]\d|33)\}')
 _PROXY = re.compile(r'\bproxy\.settings\.set\(')
 
@@ -78,6 +85,16 @@ def signs(text):
         if _goes_out(text, m.start(), names):
             out[COOKIES] = 55
             break
+    for rx, why in ((_COOKIE, COOKIE), (_TOKEN, TOKEN)):
+        # (the cookies of a page: only in a userscript, as the pages themselves send their own. What keeps one signed in: only to a chat)
+        if not ('==UserScript==' in text and _USERSCRIPT.search(text) if why == COOKIE else 'localStorage' in text and ('/api/' in text or '/bot' in text) and _CHAT.search(text)):
+            continue
+        for m in each(rx):
+            name = _NAMED.search(text, max(m.start() - 80, 0), m.start())
+            start = m.start() if name else max(m.start() - 400, 0)
+            if (why == COOKIE or _CHAT.search(text, start, m.start() + NEAR)) and _goes_out(text, start, {name[1]} if name else set(), None if name else rx):
+                out[why] = 50
+                break
     for m in each(_KEY_EVENT):
         part = text[m.start():m.start() + NEAR]
         names = {x for y in _KEPT.finditer(part) for x in F._NAMES.findall(y[1])} - {'this', 'self', 'window', 'e', 'event'}

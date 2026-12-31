@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.115'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.116'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4553,7 +4553,7 @@ def handed_commands(r, data, name, ctx=None):
     if found:
         before = len(r['reasons'])
         rate_code(r, '\n'.join(found), ctx=ctx)
-        if ext_of(name) in C.MARKUP and any(x[0] >= 25 and 'fetched from the internet' in x[1] for x in r['reasons'][before:]) and any(_NO_WINDOW.search(x) for x in found):
+        if (ext_of(name) in C.MARKUP or C.build_kind(name) in ('lines', 'quotes') or ext_of(name) in ('gradle', 'groovy')) and any(x[0] >= 25 and 'fetched from the internet' in x[1] for x in r['reasons'][before:]) and any(_NO_WINDOW.search(x) for x in found):
             add(r, 20, 'hides the window of a command that fetches code when a project is built or opened')
         if C.build_kind(name) == 'told' and len(r['reasons']) > before:
             r['details']['what it is'] = 'instructions for an AI assistant, which may run these commands without asking'
@@ -4567,6 +4567,17 @@ def handed_commands(r, data, name, ctx=None):
         hidden_code(r, text, ext_of(name), ctx)
     code = C.code_in(name, text)
     for pts, why in (C.csharp_signs(code) or C.table_signs(code, C.CS_RULES)) if code else ():
+        add(r, pts, why)
+
+
+def ordered(r, data, name):
+    """Rates what a file tells an AI assistant in plain words, and a build recipe that gives all keys away (assistant.py)."""
+    import coderules as C
+    told = C.build_kind(name) == 'told'
+    if not told and not (ext_of(name) in ('yml', 'yaml') and re.search(rb'tojson\(\s{0,3}secrets', data[:MB], re.I)):
+        return
+    import assistant
+    for pts, why in (assistant.orders if told else assistant.recipe)(get_text(data, MB, True)):
         add(r, pts, why)
 
 
@@ -4879,6 +4890,9 @@ def analyze_script(r, data, name, ctx=None):
     if ext in ('ps1', 'psm1', 'bat', 'cmd', 'vbs', 'ahk', 'au3', 'wsf', 'wsc', 'sct', 'hta', 'jse') or ext == 'js' and not browser_extension(r['path'], full):
         sent_by_a_script(r, ext, [get_text(data, 8 * MB, True)] + texts[:20])
     if ext == 'lua':
+        import gamecode
+        for pts, why in gamecode.signs(get_text(data, 4 * MB, True)):
+            add(r, pts, why)
         started_from_source(r, ext, name, get_text(data, 8 * MB, True))
     if ext in ('js', 'mjs', 'cjs'):
         taken_from_pages(r, [get_text(data, 8 * MB, True)] + texts[:20])
@@ -10542,6 +10556,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         analyze_launcher_file(r, data, ext, ctx)
     if kind in ('other', 'web'):
         opened_file(r, data, name)
+        ordered(r, data, name)
     if kind in ('other', 'web') and (ext in HANDS_OVER or hands_a_shell(data, name)):
         handed_commands(r, data, name, ctx)
     if kind in ('other', 'web', 'script'):

@@ -4,6 +4,16 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.116
+
+- New `assistant.py`: files that an AI assistant takes its orders from (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, skills and others) count 45 to 50 when they order it to
+  fetch and run code and keep that from the user, to send files with keys away, or hold text in characters nobody can see.
+- Build recipes of GitHub that hand all secret keys at once to a program that sends or disguises them count 45.
+- New `gamecode.py`: FiveM and Garry's Mod scripts that fetch code and run it count 45, Roblox scripts 25.
+- Userscripts that send the cookies of a page away count 50, as do scripts that send what keeps you signed in to a chat. The swap of a wallet address is
+  also seen when it is done inside the copied text.
+- The 20 for a hidden window (.114) are given in all build files, not only in project files.
+
 ## 2026-12-31.115
 
 - New `loginpage.py`: a web page on this PC that asks for a password and sends it to a website gets 25 more when it already has the address of the
