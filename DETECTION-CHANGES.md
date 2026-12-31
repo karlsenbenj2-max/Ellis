@@ -4,6 +4,13 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.78
+
+- Programs that fetch code from the internet and run it in their own language, without a shell or a file (`fetchrun.py`; JavaScript and
+  TypeScript for Node.js, Python, notebooks, PHP, Ruby, Perl): what was fetched is followed by its names to the call that runs it. 60 points for a
+  hidden or a bare address, 50 for another open one, 20 when the address cannot be told, none for well-known places of code and for this PC.
+- Programs that send keys of a programmer (npm, SSH, AWS, GitHub, Docker, Kubernetes) or all their environment settings to an address: 50 and 45.
+
 ## 2026-12-31.77
 
 - Settings of more tools for programmers are read for the commands in them: run configurations and other project files of JetBrains editors,

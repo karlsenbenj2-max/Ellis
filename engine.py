@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.77'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.78'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4521,6 +4521,17 @@ def handed_commands(r, data, name, ctx=None):
         add(r, pts, why)
 
 
+def fetched_and_run(r, ext, texts):
+    """Rates a program that fetches code and runs it in its own language, or sends the keys of a programmer away (fetchrun.py)."""
+    import fetchrun
+    out = {}
+    for x in texts:
+        for pts, why in fetchrun.signs(ext, x):
+            out[why] = max(pts, out.get(why, 0))
+    for why, pts in out.items():
+        add(r, pts, why)
+
+
 def started_by_itself(r, data, name, ctx=None):
     """Rates the commands that a project folder starts unasked: opened in an editor, used by an AI assistant, by Git (openers.py)."""
     import openers
@@ -4770,6 +4781,8 @@ def analyze_script(r, data, name, ctx=None):
         handed_commands(r, data, name, ctx)
     if ext in _SHELL_RUNS | {'py', 'pyw', 'mjs', 'cjs', 'lua', 'au3', 'ahk'} and not (ext.endswith('js') and browser_extension(r['path'], full)):
         texts = hidden_code(r, get_text(data, 8 * MB, True), ext, ctx)
+    if ext in ('py', 'pyw', 'js', 'mjs', 'cjs') and not (ext.endswith('js') and browser_extension(r['path'], full)):
+        fetched_and_run(r, ext, [get_text(data, 8 * MB, True)] + texts[:20])
     pup_checks(r, t.encode('utf-8', 'replace'))
     # The script host runs all of a script, so a payload after megabytes of comments must be read too. The rules are
     # linear, so the rest is checked in overlapping 4 MB windows.
@@ -10396,6 +10409,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         started_by_itself(r, data, path or name, ctx)
         import coderules
         import unixcode
+        if ext in ('ts', 'mts', 'cts', 'php', 'rb', 'pl'):                   # (the others: analyze_script)
+            fetched_and_run(r, ext, [get_text(data, 8 * MB, True)])
         texts = ext in coderules.MARKUP and unixcode.names_a_fetch(data[:4 * MB])
         base = name.replace('\\', '/').rpartition('/')[2].lower()
         if texts or ext in coderules.LANGUAGES or base in coderules.HAND_SHELLS or coderules.build_kind(name) not in ('', 'told'):
