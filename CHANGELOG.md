@@ -21,6 +21,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **New:** finds AutoHotkey and AutoIt scripts that record what you type and send it away.
 - **New:** finds PowerShell, VBScript, AutoHotkey and AutoIt scripts that send your saved passwords away by mail, FTP or in a roundabout way.
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
+- **New:** finds zip files that are packed to fool you, for example a shortcut next to hidden programs or a note that says to turn off your antivirus.
 - **New:** finds files that secretly order an AI assistant to work against you, userscripts that steal cookies, and back doors in scripts for FiveM and Garry's Mod.
 - **New:** finds fake login pages and pictures that come with mails, for example one in the name of Microsoft that sends your password elsewhere.
 - **New:** warns about folders, calendar entries and Windows Sandbox files that fetch from a stranger's computer or open your whole drive.

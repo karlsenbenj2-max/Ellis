@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.116'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.117'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2033,11 +2033,20 @@ def get_text(data, cap=4 * MB, as_is=False):
 
 
 # ----------------------------------------------------------------------------- name / location / download checks
+_LIKE_A_DOT = str.maketrans(dict.fromkeys('\u2024\uff0e\ufe52\ua4f8\u0701\u0702\u3002\uff61', '.'))
+_TO_STARTUP = re.compile(r'(?:^|/)start menu/(?:programs/)?startup/[^/]', re.I)
+
+
 def name_checks(r, name, prefix=''):
-    base = name.replace('\\', '/').rsplit('/', 1)[-1]
+    path = name.replace('\\', '/')
+    base = path.rsplit('/', 1)[-1].translate(_LIKE_A_DOT)
+    if prefix and ('..' in path.split('/') or path[:1] == '/' or path[1:2] == ':') and _TO_STARTUP.search(path):
+        add(r, 45, 'puts a file into the startup folder of Windows when it is unpacked', True)
+    if re.fullmatch(r'www\.[\w-]{2,60}(?:\.[\w-]{2,60}){0,3}\.com', base, re.I):
+        add(r, 25, prefix + 'program that has the name of a website: a file that ends in .com is started, not opened in the browser')
     if '\u202e' in base or '\u202d' in base:
         add(r, 40, prefix + 'name hides its real extension with an invisible right-to-left character', True)
-    if re.search(r'\.(pdf|docx?|xlsx?|pptx?|txt|rtf|jpe?g|png|gif|mp[34]|mov|avi|zip|rar|html?)[\s_.\-]*\.'
+    if re.search(r'\.(pdf|docx?|xlsx?|pptx?|txt|rtf|jpe?g|png|gif|mp[34]|mov|avi|zip|rar|html?)[\s_.\-]*(?:\.(?:exe|scr|com|pif|bat|cmd)){0,2}\.'
                  r'(exe|scr|com|pif|bat|cmd|js|jse|vbs|vbe|wsf|hta|lnk|msi|ps1|cpl)$', base, re.I) and not (
             # (Iterator.zip.js: code is named after the function it holds. Nobody opens a file in there by a double click)
             base.endswith('.js') and re.search(r'[/!]node_modules/[^/]+/', '!' + (name if re.search(r'[/\\]', name) else r['path']).replace('\\', '/'))):
@@ -7084,6 +7093,18 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
         add(r, 5, f'contains {len(dangerous_names)} program/script file(s), e.g. {dangerous_names[0][:60]}')
     if len(dangerous_names) == 1 and len(infos) <= 3 and ext == 'zip':
         add(r, 6, 'zip holding just one program - the typical way fake downloads are delivered')
+    import wrapping
+    files = [(zi.filename, bool(zi.external_attr & 2) and zi.create_system in (0, 10, 11)) for zi in infos[:2000] if not zi.is_dir()]
+    if ext in ('zip', '') and len(files) < 2000:
+        def note(x):
+            zi = next(z for z in infos if z.filename == x)
+            try:
+                return get_text(zf.read(zi), 64 * KB, True) if zi.file_size <= 64 * KB and not zi.flag_bits & 1 else ''
+            except Exception:
+                return ''
+        r['chain'] = wrapping.depth(files, members)
+        for pts, why in wrapping.signs(name, files, note, members, enc) + wrapping.chain(r['chain']):
+            add(r, pts, why)
     merge_members(r, members)
 
 

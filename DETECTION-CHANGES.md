@@ -4,6 +4,13 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.117
+
+- New `wrapping.py`, for how a zip file is put together: nothing but a script with the name of a document (25), a shortcut next to hidden programs (45),
+  four or more archives in one another around a single program (25), a note that says to turn off the protection (20), a locked archive with a program next to its password (20 more).
+- Archives that put a file into the startup folder count 45 more. A program named like a website (`www.….com`) counts 25.
+- Letters that look like a dot are read as one in file names.
+
 ## 2027-01-01.116
 
 - New `assistant.py`: files that an AI assistant takes its orders from (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, skills and others) count 45 to 50 when they order it to
