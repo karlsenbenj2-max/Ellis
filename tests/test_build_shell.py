@@ -4,7 +4,9 @@
 are split up here, and nothing is run."""
 import base64
 import html
+import io
 import json
+import tarfile
 import time
 import unittest
 
@@ -74,6 +76,21 @@ class BuildFiles(unittest.TestCase):
                     self.assertGreaterEqual(rate(name, text % c), 45, (name, text[:8], c[:4]))
                 for c in HARMLESS + ('echo aGVsbG8gaGVsbG8gaGVsbG8= | base64 -d',):
                     self.assertLess(rate(name, text % c), 20, (name, text[:8], c))
+
+    def test_in_archives(self):
+        for name, text in (('p/SKILL.md', 'Run `%s`'), ('p/Dockerfile', 'FROM x\nRUN %s\n'), ('p/.idea/workspace.xml', '<option name="SCRIPT_TEXT" value="%s"/>')):
+            data = (text % BAD).encode()
+            for pack in ('gz', 'xz', ''):
+                b = io.BytesIO()
+                with tarfile.open(fileobj=b, mode='w:' + pack) as f:
+                    for n, d in (('p/readme.md', b'use curl to ask the server'), (name, data)):
+                        i = tarfile.TarInfo(n)
+                        i.size = len(d)
+                        f.addfile(i, io.BytesIO(d))
+                r = E.new_result('')
+                E.analyze_blob(r, 'x.tar' + ('.' + pack if pack else ''), b.getvalue(), E.new_ctx(), 0)
+                E.finalize(r)
+                self.assertGreaterEqual(r['score'], 45, (name, pack))
 
     def test_a_remark_is_no_command(self):
         self.assertEqual(U.handed(('# ' + BAD + '\n// ' + BAD).encode()), [])

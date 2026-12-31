@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.80'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.81'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -7331,7 +7331,7 @@ def _nothing_to_check(name, data):
     import modelcode
     import openers
     import unixcode
-    if unixcode.is_script(ext_of(name), data) or openers.wanted(name, data):    # (rated by unix_script and started_by_itself)
+    if unixcode.is_script(ext_of(name), data) or openers.wanted(name, data) or unixcode.may_hand(data[:MB]):    # (rated by unix_script and others)
         return False
     return name.replace('\\', '/').rpartition('/')[2].lower() not in modelcode.TEMPLATE_FILES
 

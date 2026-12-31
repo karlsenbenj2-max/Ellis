@@ -836,6 +836,11 @@ def names_a_fetch(data):
     return _HANDED_FAST.search(data) is not None
 
 
+def may_hand(data):
+    """Is there such a command in this small file? For the quick look at what an archive holds."""
+    return names_a_fetch(data) and _HANDED.search(bytes(data).decode('utf-8', 'replace')) is not None
+
+
 def handed(data, abused=(), most=50, prose=False):
     """[(points, reason)] for the commands for Linux or macOS in a build file or in program code. Only what is serious by itself counts.
     prose: a text for a reader, in which a line that begins like a remark is a heading or a point of a list."""
