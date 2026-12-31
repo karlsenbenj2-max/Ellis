@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.92
+
+- The rules of `listeners.py` also for the scripts of Electron programs and for code on a command line (45 and more).
+
 ## 2026-12-31.91
 
 - Python and Node.js programs (`listeners.py`) that hand the text of a chat message (Discord, Telegram, Slack) to a shell: 45, or 30 when they check

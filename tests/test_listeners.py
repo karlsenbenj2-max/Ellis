@@ -62,6 +62,16 @@ class Listens(unittest.TestCase):
                           ('js', "const h=require('uio~~hook-napi');h.on('keydown',e=>{if(e.keycode===1)stop()});require('axios').post(%s,version);" % U)):
             self.assertEqual(L.signs(ext, P(text)), [], text[:60])
 
+    def test_in_an_app_and_on_a_command_line(self):
+        code = E.AppCode()
+        code.script(P(T['js chat'][1]).encode())
+        self.assertEqual(code.does, {L.CHAT: 45})
+        for k, ext in (('js chat', 'js'), ('py telegram', 'py')):
+            r = E.new_result('')
+            E.rate_code(r, P(T[k][1]), ext)
+            self.assertIn(L.CHAT, [x[1] for x in r['reasons']], k)
+        self.assertFalse(L.may(b'require("child")'))
+
     def test_hostile_files_do_not_take_long(self):
         for ext, x in (('py', "import disc~~ord\n~~@bot.event\ndef on_message(m):\n    subpro~~cess.run(a)\n"), ('js', "require('disc~~ord.js');require('child_pro~~cess');c.on('message',m=>{a=m.text;"),
                        ('js', "require('io~~hook');h.on('keydown',e=>{b+=e;axios.post(b,"), ('py', "import disc~~ord;os.popen(" + '(' * 50)):

@@ -97,6 +97,14 @@ def _keys(text, until):
     return 0
 
 
+def may(data):
+    """Can a script of an app with these bytes get a point here at all?"""
+    return bool(_MAY.search(data))
+
+
+_MAY = re.compile(_JS_CHAT.pattern.encode() + b'|' + _JS_KEYS.pattern.encode())
+
+
 def signs(ext, text):
     """[(points, reason)] for a program in Python or for Node.js."""
     js = ext in F.NODE

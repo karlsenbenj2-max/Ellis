@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.91'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.92'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4312,8 +4312,9 @@ def rate_code(r, text, ext='', ctx=None):
     own['reasons'] += [x for x in general['reasons'] if x[1] in C.SINGLE]
     if ext in ('py', 'pyw', 'js', 'mjs', 'cjs'):
         import fetchrun
+        import listeners
         own['reasons'] += [(pts, why, False) for pts, why in C.table_signs(low, C.JS_RULES if ext.endswith('js') else C.PY_RULES)]
-        own['reasons'] += [(pts, why, False) for pts, why in fetchrun.signs(ext, text, line=len(text) < 32768) if pts >= 45]
+        own['reasons'] += [(pts, why, False) for pts, why in fetchrun.signs(ext, text, line=len(text) < 32768) + listeners.signs(ext, text) if pts >= 45]
     else:
         import shellthief
         own['reasons'] += [(pts, why, False) for pts, why in shellthief.signs(ext if ext in shellthief.KINDS else 'ps1', text) if pts >= 45]
@@ -9814,10 +9815,12 @@ class AppCode:
         """One script of the app, by the rules for programs that fetch code or obey a stranger (fetchrun.py). Only what is serious counts:
         an app of this kind asks its own server for much."""
         import fetchrun
-        if self.time_left <= 0 or len(body) > 8 * MB or not fetchrun.may(body):
+        import listeners
+        if self.time_left <= 0 or len(body) > 8 * MB or not (fetchrun.may(body) or listeners.may(body)):
             return
         start = time.perf_counter()
-        for pts, why in fetchrun.signs('js', body.decode('utf-8', 'replace')):
+        text = body.decode('utf-8', 'replace')
+        for pts, why in fetchrun.signs('js', text) + listeners.signs('js', text):
             if pts >= 45:
                 self.does[why] = max(pts, self.does.get(why, 0))
         self.time_left -= time.perf_counter() - start
