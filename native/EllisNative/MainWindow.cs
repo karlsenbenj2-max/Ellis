@@ -340,6 +340,8 @@ public sealed class MainWindow : Window
             }
             Go("settings"); ((SettingsView)ViewFor("settings")).ShowAppearance(); await Task.Delay(900);
             Save(System.IO.Path.Combine(dir, "appearance.png"));
+            ((SettingsView)ViewFor("settings")).Show("Save camera RAW photos too"); await Task.Delay(900);
+            Save(System.IO.Path.Combine(dir, "rewind.png"));
             // the question sheet, and the two older looks
             _ = Dispatcher.BeginInvoke(async () =>
             {
