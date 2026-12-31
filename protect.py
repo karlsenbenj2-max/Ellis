@@ -34,6 +34,7 @@ DEFAULTS = {'defender': True, 'online': False, 'aegis': True, 'vt_key': '', 'mb_
             'rewind': False,                            # Rewind (trial): keep earlier versions of personal files on this PC
             'gatekeeper': 'block',                      # Gatekeeper: 'off', 'watch' (log what it would stop) or 'block' (pause
                                                         # and ask; the default since 1.7.3) (GK.MODES)
+            'rewind_raw': False,                        # Rewind saves camera RAW photos too (at most half of its space)
             'rewind_cap': '2',                          # GB of disk Rewind may use (REWIND_CAPS)
             'update_check': 'off',                      # Ellis updates: 'off', 'notify' (daily check, tell me) or 'auto' (daily check, install when idle)
             'trusted_launchers': ''}                    # signer names whose medium "suspicious command" alerts show as info (DETECTIONS.md)
@@ -1260,6 +1261,7 @@ def rewind_vault(settings):
         if _rewind['vault'] is None or _rewind['vault'].root != REWIND_DIR:
             _rewind['vault'] = rewind.Vault(REWIND_DIR, cap)
         _rewind['vault'].cap = cap
+        _rewind['vault'].raw = settings.get('rewind_raw') is True
         return _rewind['vault']
 
 

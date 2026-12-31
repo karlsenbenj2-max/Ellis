@@ -203,7 +203,8 @@ class MoreKinds(Watch):
     def test_both_windows_say_what_is_left_out(self):
         for name in ('ui/index.html', 'native/EllisNative/Views/SettingsExtras.cs'):
             with open(os.path.join(_env.ROOT, name), encoding='utf-8') as f:
-                self.assertIn('not every kind. Camera RAW photos, files kept only in the cloud and files over 256 MB are left out.', f.read())
+                self.assertIn('not every kind. Camera RAW photos (unless you turn them on below), files kept only in the cloud and files over 256 MB are left out.', text := f.read())
+                self.assertIn('Save camera RAW photos too', text)
 
 
 class WholeOrNot(unittest.TestCase):

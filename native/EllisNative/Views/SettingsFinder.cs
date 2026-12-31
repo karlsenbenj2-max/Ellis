@@ -28,7 +28,7 @@ public sealed partial class SettingsView
     /// <summary>Settings that the simple view leaves out, as long as they are as Ellis came (<see cref="InUse"/>).</summary>
     public static readonly HashSet<string> FullOnly = new()
     {
-        "Online reputation look-ups", "Aegis learned check", "Spectre: new and rare programs", "Disk space Rewind may use",
+        "Online reputation look-ups", "Aegis learned check", "Spectre: new and rare programs", "Disk space Rewind may use", "Save camera RAW photos too",
         "VirusTotal API key", "Trusted command launchers", "Data folder", "Settings file",
     };
 
@@ -46,6 +46,7 @@ public sealed partial class SettingsView
         ["Remind me to do my checks"] = "notifications reminders", ["Check automatically"] = "auto update version", ["Ellis version"] = "update upgrade",
         ["Settings file"] = "backup export import", ["Data folder"] = "log", ["Pause risky programs and ask me"] = "gatekeeper block",
         ["Keep earlier versions of my documents and pictures"] = "rewind backup ransomware restore",
+        ["Save camera RAW photos too"] = "rewind photographs pictures dng cr2 nef arw",
     };
 
     /// <summary>What somebody turned on or off, or filled in, is never left out: nothing works or sends anything unseen.</summary>
@@ -58,6 +59,7 @@ public sealed partial class SettingsView
             "Aegis learned check" => Either("aegis", true),
             "Spectre: new and rare programs" => Either("prevalence", true),
             "Disk space Rewind may use" => Either("rewind", false),
+            "Save camera RAW photos too" => Either("rewind", false) || Either("rewind_raw", false),
             "VirusTotal API key" => J.Bool(J.Obj(S.State, "settings"), "has_vt_key") || Pending.Items.ContainsKey("vt_key"),
             "Trusted command launchers" => Pending.CurStr("trusted_launchers") != "" || Pending.Saved("trusted_launchers")?.ToString() is { Length: > 0 },
             _ => false,

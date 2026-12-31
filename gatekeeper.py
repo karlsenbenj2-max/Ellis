@@ -10,6 +10,7 @@ Only for programs in folders the user can write to, and everything can be undone
      Allow - after a second "are you sure", it continues, and that program (by its SHA-256) is not paused again.
      Block - it is closed, with every other running copy of it, and its file goes on the blocked list (part 2).
      Later - it stays paused; the same two choices are in the app.
+     Block still counts when the program was let go while the question was open: it is closed and blocked all the same.
    It is noticed by looking at the process list every POLL seconds, so it has already run for up to that long:
    this is a pause shortly after the start, not a block before it.
 2. The blocked list. A blocked program file gets one extra permission entry, "Everyone: deny execute" (gatelock.py).
@@ -21,17 +22,19 @@ Modes (the 'gatekeeper' setting): 'off'; 'watch' pauses nothing and writes what 
 'block' pauses and asks.
 
 What it never does: touch a program in Windows or Program Files; keep one with a valid signature paused once the
-signature is checked; touch one on the allow list, Ellis itself or a program Ellis started; end or block a program by itself; keep anything
+signature is checked; ask about a game from the Microsoft Store whose file nobody may read (storeapp.py); touch one on
+the allow list, Ellis itself or a program Ellis started; end or block a program by itself; keep anything
 paused once real-time protection stops (everything is released). A scan that is not finished in time lets the
 program go.
 """
-import os, json, time, threading, ctypes
+import os, json, time, threading, ctypes, hashlib
 from ctypes import wintypes as W
 
 import engine as E
 import syscheck as S
 import gatelock as GL
 import seal
+import storeapp
 
 MODES = ('off', 'watch', 'block')
 STATE_FILE = os.path.join(E.APP_DIR, 'gatekeeper.json')
@@ -429,10 +432,12 @@ class Gate(threading.Thread):
                          like. info: {pid, name, path, verdict, level, score, reasons, sha256}
     """
 
-    def __init__(self, mode, scan, say, log, claim=lambda path: True, win=None, own_pid=None, ask=None, signed=None):
+    def __init__(self, mode, scan, say, log, claim=lambda path: True, win=None, own_pid=None, ask=None, signed=None,
+                 store=None):
         super().__init__(daemon=True, name='gatekeeper')
         self.mode, self.scan, self.say, self.log, self.claim, self.ask = mode, scan, say, log, claim, ask
         self.signed = signed or signed_valid
+        self.store = store or storeapp.closed_store_program
         self.cleared = set()             # programs (by _pkey) scanned Low or Medium, or allowed: not paused again
         self.allowed_now = set()         # allowed by the user, but not on the saved list (no SHA-256, or not saved)
         self.round = 0                   # counts forget_checked(), so that a scan begun before it clears nothing after it
@@ -442,6 +447,7 @@ class Gate(threading.Thread):
         self.lock = threading.Lock()
         self.known = None                # PIDs seen so far; None until the first look (programs already running are left alone)
         self.held = {}                   # pid -> {'h', 'pid', 'path', 'name', 'at', 'state': 'checking'|'held', ...}
+        self.let_go = {}                 # pid -> one that was asked about and is no longer paused, for a Block that comes late
         self.told = {}                   # (program key, why) -> when it was said that it could not be paused
         self.error = ''
         self.unsaved = None              # when to try again to write down what is paused
@@ -595,14 +601,17 @@ class Gate(threading.Thread):
         return True
 
     def judge(self, it):
-        box, sig = [], []
+        box, sig, store = [], [], []
 
         def scan():
             try:
                 r = self.shared('scan', it, lambda: self.scan(it['path'], f'Program started (PID {it["pid"]})'))
-                r = self.read_again(it, r)
+                if unread(r) and self.store(it['pid'], it['path']):
+                    store.append(True)                      # nobody may read it, so asking at each start would say nothing
+                else:
+                    r = self.read_again(it, r)
                 why, sha = (r.get('error') or 'scanner error', r.get('sha256')) if r and r.get('crashed') else ('', '')
-                closed_file = unread(r) and not file_gone(it['path'])      # (a file that is gone cannot start again)
+                closed_file = unread(r) and not store and not file_gone(it['path'])   # (a file that is gone cannot start again)
                 if closed_file:
                     why, sha = r['error'], r.get('sha256')
             except Exception as e:
@@ -662,14 +671,16 @@ class Gate(threading.Thread):
         okayed = risky and allow_has(E.allow_id(r))
         if not risky or okayed:
             unchecked = bool(r) and bool(r.get('error')) and not okayed and not r.get('allowed')
-            if r and not unchecked:
+            if r and (not unchecked or store):
                 self.clear(it)
             if late_scan:
                 return
             if paused:
                 self.release(it['pid'], quiet=True, since=it['at'])
             if unchecked:
-                self.log('info', f'Gatekeeper: {it["name"]} could not be checked ({r["error"]}) and '
+                self.log('info', f'Gatekeeper: {it["name"]} '
+                                 + ('is a program from the Microsoft Store whose file Windows lets nobody read, so it was not checked, and it '
+                                    if store else f'could not be checked ({r["error"]}) and ')
                                  + ('was let continue.' if paused else 'was not paused.'))
                 return
             self.log('info', f'Gatekeeper{"" if it["mode"] == "block" else " (watch only)"}: {it["name"]} '
@@ -716,26 +727,54 @@ class Gate(threading.Thread):
                 self.allow(it['pid'], it['at'])
             elif choice == 'block':
                 ok, why = self.block(it['pid'], it['at'])
-                if why == NOT_PAUSED:
-                    self.too_late(it)
-                elif not ok and why != NO_FILE:
+                if ok is None:
+                    self.not_blocked(it, why)
+                elif not ok and why not in (NO_FILE, NOT_PAUSED):     # (closed as another copy of one that was blocked)
                     self.say('high', f'Gatekeeper could not fully block {it["name"]}', why[0].upper() + why[1:] + '.', it['path'])
 
-    def too_late(self, it):
-        """The user chose Block in a question that was still open although the program is no longer paused. If it was let
-        continue meanwhile, it still runs: that must be said, or the user believes it was closed."""
-        h = self.win.open(it['pid'], it['path'])
-        running = bool(h) and not self.win.gone(h)
+    def same_file(self, it):
+        """Is it still the file the user was asked about? Blocking it (in the app, meanwhile) changes its permissions and so its
+        key, but not what is in it."""
+        if _pkey(it['path']) == it['key']:
+            return True
+        try:
+            with E.open_shared(it['path']) as f:
+                return bool(it.get('sha256')) and hashlib.file_digest(f, 'sha256').hexdigest() == it['sha256'].lower()
+        except (OSError, ValueError):
+            return False
+
+    def block_late(self, it):
+        """The user chose Block, but the program was let go while the question was open: protection was switched meanwhile, or it
+        was allowed in the app. The last word counts, and it is what the button says, so it is closed and blocked all the same.
+        Like block(), but (None, why) when nothing was done and it keeps running."""
+        if not file_gone(it['path']) and not self.same_file(it):
+            return None, 'its file was changed since Ellis checked it, so Ellis left it alone'
+        h = self.win.open(it['pid'], it['path'])     # (only if this PID still is this program)
+        ran = bool(h) and not self.win.gone(h)
+        left = not h and _key(self.win.path(it['pid']) or '') == _key(it['path'])
         if h:
+            left = ran and not self.win.end(h) and not self.win.gone(h)
             self.win.close(h)
-        if not running:
-            self.log('info', f'Gatekeeper: {it["name"]} was not paused any more when you chose Block, and it is not running '
-                             f'any more [{it["path"]}]')
-            return
+        if left:
+            return None, 'Windows would not close it'
+        self.log('action', f'Gatekeeper: {it["name"]} was not paused any more when you chose Block. '
+                           + ('It was closed now' if ran else 'It had ended already') + f' [{it["path"]}]')
+        with self.lock:
+            self.let_go.pop(it['pid'], None)
+            self.cleared.discard(it['key'])
+            self.allowed_now.discard(it['key'])
+        try:
+            allow_remove(it.get('allow_id') or it.get('sha256'))
+        except OSError as e:
+            self.log('error', f'Gatekeeper: could not take {it["name"]} off the list of allowed programs ({e.strerror or e})')
+        return self._lock(it)
+
+    def not_blocked(self, it, why):
+        """It was let go and could not be closed any more: that must be said, or the user believes it was."""
         self.say('high', f'Gatekeeper did not block {it["name"]}, so it keeps running',
                  'It was let continue before you chose Block, because real-time protection or Gatekeeper was switched, or '
-                 'because you allowed it in the app. It is still running'
-                 + ('.' if is_locked(it['path']) else ', and its file is not blocked.')
+                 f'because you allowed it in the app, and {why}.'
+                 + ('' if is_locked(it['path']) else ' Its file is not blocked.')
                  + ' If you do not know this program, close it, then scan its file from the Scan page.', it['path'])
 
     # --- what is paused
@@ -744,9 +783,19 @@ class Gate(threading.Thread):
         with self.lock:
             gone = [pid for pid, it in self.held.items() if self.win.gone(it['h'])]
             for pid in gone:
-                self.win.close(self.held.pop(pid)['h'])
+                it = self.held.pop(pid)
+                self.win.close(it['h'])
+                self._was_held(it)
         if gone:
             self._remember()
+
+    def _was_held(self, it):
+        """Remembers one that the user was asked about (block_late). Called with the lock held."""
+        if it['state'] == 'held':
+            self.let_go.pop(it['pid'], None)
+            self.let_go[it['pid']] = it
+            while len(self.let_go) > 4 * MAX_HELD:
+                self.let_go.pop(next(iter(self.let_go)))
 
     def _entry(self, pid, since=None):
         """The paused program with this PID, or None. since: when it was paused, to be sure it is the program the user was
@@ -757,6 +806,8 @@ class Gate(threading.Thread):
     def release(self, pid, quiet=False, since=None):
         with self.lock:
             it = self._entry(pid, since) and self.held.pop(pid)
+            if it:
+                self._was_held(it)
         if not it:
             return False
         ok = self.win.resume(it['h'])
@@ -851,14 +902,22 @@ class Gate(threading.Thread):
 
     def block(self, pid, since=None):
         """The user's Block: the program is closed, with every other running copy of it, and its file goes on the blocked
-        list. (ok, why): ok only if all of that was done."""
+        list. (ok, why): ok only if all of that was done. since: also one that was let go while the user was still being asked
+        (block_late); ok is then None if it keeps running."""
         with self.lock:
             it = self._entry(pid, since)
+            late = None if it or since is None else self.let_go.get(pid)
+        if late and late['at'] == since:
+            return self.block_late(late)
         if not it or it['state'] != 'held':
             return False, NOT_PAUSED
         ended = self.end(pid, it['at'])
         if not ended:
             return False, NOT_PAUSED if ended is None else NOT_CLOSED
+        return self._lock(it)
+
+    def _lock(self, it):
+        """The second half of Block, once the program is closed: its file goes on the list and other copies are closed."""
         ok, why = lock_file(it['path'], {'name': it['name'], 'sha256': it.get('sha256', ''), 'level': it.get('level', ''),
                                          'verdict': it.get('verdict', ''), 'score': it.get('score', 0),
                                          'reasons': it.get('reasons', [])})

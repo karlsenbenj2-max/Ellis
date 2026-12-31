@@ -370,6 +370,10 @@ class OldRatings(Gated):
 class TheSameNumber(Gated):
     """Windows gives the number of a program that has ended to another program."""
 
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(GK.unlock_file, self.prog)
+
     def swap(self, g):
         self.win.dead.add(90)
         del self.win.procs[90], self.win.paths[90]
@@ -393,7 +397,8 @@ class TheSameNumber(Gated):
                 self.assertTrue(wait_for(lambda: used.called))
                 wait_for(lambda: self.win.resumed or self.win.ended, 0.2)
             self.assertEqual((self.win.resumed, self.win.ended, len(g.status())), ([], [], 1), answer)
-            self.assertEqual((GK.allowed_list(), GK.locked_files()), ([], []))
+            # Block still holds for the file the user was asked about, and only for that one
+            self.assertEqual((GK.allowed_list(), [x['path'] for x in GK.locked_files()]), ([], [self.prog] if answer == 'block' else []))
             self.assertEqual(len(self.said), 2)     # the two pauses, no alarm about a Block
 
     def test_nor_an_answer_in_the_app(self):
@@ -404,7 +409,8 @@ class TheSameNumber(Gated):
             c = A.Core.__new__(A.Core)
             c.monitor, c.realtime_on = mock.Mock(gate=g), lambda: True
             c.confirm = lambda title, text: (self.swap(g), True)[1]
-            self.assertEqual(getattr(c, call)(90), {'ok': False, 'error': 'That program is no longer paused.'})
+            self.assertEqual(getattr(c, call)(90), {'ok': True} if call == 'gate_end' else {'ok': False, 'error': 'That program is no longer paused.'})
+            self.assertEqual([x['path'] for x in GK.locked_files()], [self.prog] if call == 'gate_end' else [])
             self.assertEqual((self.win.resumed, self.win.ended, len(g.status())), ([], [], 1))
 
     def test_nor_an_old_low_rating(self):

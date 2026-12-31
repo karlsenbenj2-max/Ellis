@@ -43,8 +43,10 @@ HOLD = 7 * 86400                 # a replaced version is kept at least this long
 GONE_HOLD = 30 * 86400           # the copies of a deleted file too: they are the only ones left of it
 SKIP_DIRS = {'node_modules', '.git', '$recycle.bin', 'appdata'}
 NOT_ON_DISK = 0x400 | ransom.OFFLINE                 # a link, offline, or fetched from the cloud when opened
-# Camera RAW photos are left out: 50 of them would fill the store, and then no document would be saved any more.
+# Camera RAW photos are left out unless the user wants them (Vault.raw), and then they get half of the store at most: 50 of them would
+# fill it, and then no document would be saved any more.
 KINDS = ransom.PERSONAL_EXTS - ransom.CAMERA_RAW
+RAW_SHARE = 0.5
 
 
 def sha256(b):
@@ -135,9 +137,12 @@ def _zone(path):
 class Vault:
     def __init__(self, root, cap_bytes, clock=time.time, hold=HOLD, gone_hold=GONE_HOLD):
         self.root, self.cap, self.clock, self.hold, self.gone_hold = root, int(cap_bytes), clock, hold, gone_hold
+        self.raw = False                   # save camera RAW photos too (rewind_raw)
         self.full = 0                      # versions not kept in the last snapshot because the store was full
         self._stuck = 0                    # the room that could not be made in this run (_version)
         self._sizes = None                 # (size, mtime_ns) of all saved versions, made when a run needs it (_may_be_here)
+        self._raws = None                  # {sha: room} of the saved RAW photos, made when a run needs it (_raw_room)
+        self._raw_stuck = False            # there was no room for them in this run
         self._walked = False               # a whole walk was done since the start, so moved files are known (_prune)
         self.objects = os.path.join(root, 'objects')
         self.index_path = os.path.join(root, 'index.json')
@@ -243,6 +248,8 @@ class Vault:
             n = os.path.getsize(p)
             os.remove(p)
             self._used -= n
+            if self._raws:
+                self._raws.pop(sha, None)
         except OSError:
             pass
 
@@ -295,7 +302,8 @@ class Vault:
             if self.closed or self.frozen():
                 return 0
             self.full = self._stuck = 0
-            self._sizes = None
+            self._sizes = self._raws = None
+            self._raw_stuck = False
             seen = set()
             try:
                 for top in folders:
@@ -323,7 +331,7 @@ class Vault:
         with self.lock:
             if self.closed or self.frozen():
                 return 0
-            self._stuck, self._sizes = 0, None
+            self._stuck, self._sizes, self._raws, self._raw_stuck = 0, None, None, False
             try:
                 for p in paths:
                     if stop() or self.frozen() or self.restoring.is_set():
@@ -364,7 +372,8 @@ class Vault:
         return None
 
     def _version(self, path):
-        if ransom.ext_of(path) not in KINDS:
+        raw = ransom.ext_of(path) in ransom.CAMERA_RAW
+        if not (raw and self.raw or ransom.ext_of(path) in KINDS):
             return 0
         full = long_form(path)
         try:
@@ -395,6 +404,11 @@ class Vault:
                 if not self._may_be_here(vs, st):
                     self.full += 1
                     return 0
+        if raw and not no_room and not self._raw_room(st.st_size):
+            no_room = True
+            if not self._may_be_here(vs, st):
+                self.full += 1
+                return 0
         data = ransom.read_head(full, st.st_size + 1)
         if data is None or len(data) != st.st_size:
             return 0                               # changed or unreadable while reading: next time
@@ -402,6 +416,8 @@ class Vault:
             self.full += 1
             return 0
         sha = self._put(data)
+        if raw:
+            self._raw_count()[sha] = self._size_of(sha)
         if vs and vs[-1]['sha'] == sha:
             with self.ilock:
                 vs[-1].update(size=st.st_size, mtime_ns=st.st_mtime_ns)
@@ -426,15 +442,41 @@ class Vault:
             self._sizes = {(v['size'], v['mtime_ns']) for e in self.index.values() for v in e['versions']}
         return (st.st_size, st.st_mtime_ns) in self._sizes or any(v['size'] == st.st_size for v in vs)
 
+    def _size_of(self, sha):
+        try:
+            return os.path.getsize(self._obj(sha))
+        except OSError:
+            return 0
+
+    def _raw_count(self):
+        if self._raws is None:
+            self._raws = {v['sha']: self._size_of(v['sha']) for e in self.index.values() if ransom.ext_of(e['path']) in ransom.CAMERA_RAW
+                          for v in e['versions']}
+        return self._raws
+
+    def _raw_room(self, size):
+        """Is there room for a RAW photo of this size in their share of the store? Old versions of RAW photos make room for new
+        ones by the usual rules, never versions of anything else."""
+        most = self.cap * RAW_SHARE
+        if sum(self._raw_count().values()) + size <= most:
+            return True
+        if not self._raw_stuck:
+            self._raw_stuck = True                 # tried once in a run
+            self._prune(max(0, most - size), raw=True)
+        return sum(self._raw_count().values()) + size <= most
+
     def _live(self):
         return {v['sha'] for e in self.index.values() for v in e['versions']}
 
-    def _prune(self, room=None):
+    def _prune(self, room=None, raw=False):
         """Removes saved copies nothing refers to, then, while the store holds more than `room` (its cap), the oldest
         versions that may go: replaced at least `hold` seconds ago, or beyond KEEP_VERSIONS and past the hold. When that
         is not enough, the copies of files deleted long ago. Never the newest version of a file that is still there, and
-        that is not what a restore replaced: the version from before it is the good one until the next is saved."""
+        that is not what a restore replaced: the version from before it is the good one until the next is saved.
+        raw: the same for the RAW photos and their share alone."""
         room = self.cap if room is None else room
+        used = (lambda: sum(self._raw_count().values())) if raw else (lambda: self._used)
+        mine = (lambda k: ransom.ext_of(k) in ransom.CAMERA_RAW) if raw else (lambda k: True)
         if not self._orphans_kept():
             live = self._live()
             for d, ds, fs in os.walk(self.objects):
@@ -443,14 +485,14 @@ class Vault:
                         self._drop(f[:-2])
         refs = collections.Counter(v['sha'] for e in self.index.values() for v in e['versions'])
         now = self.clock()
-        may_go = sorted(((v.get('until', v['taken']), k, v) for k, e in self.index.items()
+        may_go = sorted(((v.get('until', v['taken']), k, v) for k, e in self.index.items() if mine(k)
                          for keep in (_newest(e['versions']),) for v in e['versions']
                          if v is not keep and now - v.get('until', v['taken']) >= self.hold),
                         key=lambda x: x[:2])
         for until, k, old in may_go:
             vs = self.index[k]['versions']
             extra = len(vs) > KEEP_VERSIONS
-            if self._used <= room and not extra:
+            if used() <= room and not extra:
                 continue
             with self.ilock:                       # this one entry: another with the same contents has its own hold
                 vs[:] = [v for v in vs if v is not old]
@@ -458,10 +500,10 @@ class Vault:
             if not refs[old['sha']]:
                 self._drop(old['sha'])
         # an attack deletes files too, and before the first whole walk a file may be under a new name nobody noted yet
-        if self._used <= room or self.frozen() or not self._walked:
+        if used() <= room or self.frozen() or not self._walked:
             return
-        for gone, k in sorted((e['gone'], k) for k, e in self.index.items() if now - e.get('gone', now) >= self.gone_hold):
-            if self._used <= room:
+        for gone, k in sorted((e['gone'], k) for k, e in self.index.items() if mine(k) and now - e.get('gone', now) >= self.gone_hold):
+            if used() <= room:
                 break
             if not self._deleted(self.index[k]['path']):
                 continue                            # back, or its folder cannot be looked into: the next walk will tell

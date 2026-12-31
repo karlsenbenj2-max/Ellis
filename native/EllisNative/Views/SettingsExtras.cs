@@ -90,8 +90,12 @@ public sealed partial class SettingsView
         var f = Section("Rewind (trial)");
         Row(f, "Keep earlier versions of my documents and pictures", new[]
         {
-            "While real-time protection is on, Ellis copies changed files from Documents, Desktop and Pictures into its own folder on this PC about every half hour, so they can be put back after ransomware. Nothing is sent anywhere. The copies are not encrypted and count toward the size below. It saves the usual kinds of documents, pictures, text, music and video files, not every kind. Camera RAW photos, files kept only in the cloud and files over 256 MB are left out. Saving stops by itself when the ransomware watch raises an alarm. This is new: keep your backups or OneDrive version history as well.",
+            "While real-time protection is on, Ellis copies changed files from Documents, Desktop and Pictures into its own folder on this PC about every half hour, so they can be put back after ransomware. Nothing is sent anywhere. The copies are not encrypted and count toward the size below. It saves the usual kinds of documents, pictures, text, music and video files, not every kind. Camera RAW photos (unless you turn them on below), files kept only in the cloud and files over 256 MB are left out. Saving stops by itself when the ransomware watch raises an alarm. This is new: keep your backups or OneDrive version history as well.",
         }, Chk("rewind", "Keep earlier versions of my documents and pictures"));
+        Row(f, "Save camera RAW photos too", new[]
+        {
+            "RAW photos (DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2) are often 20 to 60 MB each, so choose a larger size below first. They get at most half of it, so that they cannot push out your documents. Those that no longer fit are not saved. Turning this off keeps the copies saved so far.",
+        }, Chk("rewind_raw", "Save camera RAW photos too"));
         Row(f, "Disk space Rewind may use", new[]
         {
             "When it is full, versions replaced more than 7 days ago go first, then the copies of files that were deleted or moved away more than 30 days ago. The newest saved version of a file you still have is never removed to make room. The last fifth is kept for files that already have a saved version.",

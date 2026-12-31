@@ -2,6 +2,13 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **Changed:** "Block it" closes and blocks a program also when it was let go while the question was still open. Until now Ellis only said
+  that it was too late.
+- **New:** Rewind can save camera RAW photos too (Settings, off at first). They get at most half of its space.
+- **Changed:** Gatekeeper no longer asks about Microsoft Store games whose program file Windows lets nobody read (`storeapp.py`).
+
 ## 1.8.14
 
 - **New:** finds commands whose letters a script moved to other places and puts back when it runs (`shuffled.py`).

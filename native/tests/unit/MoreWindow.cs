@@ -658,10 +658,11 @@ static class MoreWindow
         Check("the simple view leaves settings out and says so", !Seen(set).Contains("Aegis learned check") && ((FrameworkElement)Field(set, "_hidden")).Visibility == Visibility.Visible);
         void Set(string k, JsonNode v) { S.State["settings"][k] = v; Ease.Look(); S.Mark("settings"); Pump(250); }
         foreach (var (label, key, off, on) in new (string, string, JsonNode, JsonNode)[] { ("Online reputation look-ups", "online", false, true), ("Aegis learned check", "aegis", true, false),
-            ("Spectre: new and rare programs", "prevalence", true, false), ("Disk space Rewind may use", "rewind", false, true), ("VirusTotal API key", "has_vt_key", false, true),
+            ("Spectre: new and rare programs", "prevalence", true, false), ("Disk space Rewind may use", "rewind", false, true),
+            ("Save camera RAW photos too", "rewind_raw", false, true), ("VirusTotal API key", "has_vt_key", false, true),
             ("Trusted command launchers", "trusted_launchers", "", "Example, Inc.") })
         {
-            tabs[label.StartsWith("Disk") || label.StartsWith("Trusted") ? "protection" : label.StartsWith("Virus") ? "updates" : "checks"].IsChecked = true;
+            tabs[label.StartsWith("Disk") || label.StartsWith("Save") || label.StartsWith("Trusted") ? "protection" : label.StartsWith("Virus") ? "updates" : "checks"].IsChecked = true;
             Set(key, off.DeepClone());
             bool before = Seen(set).Contains(label);
             Set(key, on.DeepClone());
