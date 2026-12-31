@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.88'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.89'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4473,6 +4473,11 @@ def rate_given(r, kind, code, ctx=None):
             rate_code(r, x, kind if x is code else '', ctx)
             if x is not code:
                 handed_signs(r, x[:8000])
+    else:
+        import shellthief
+        for pts, why in shellthief.signs(kind, code):
+            if pts >= 45 and why not in [x[1] for x in r['reasons']]:
+                add(r, pts, why)
     hidden_code(r, code, kind, ctx)
     if {x[1] for x in r['reasons']} == {C.UNPACKED}:                # nothing but that it was encoded: no reason when all of it could be read
         import undisguise as U

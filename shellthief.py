@@ -22,7 +22,7 @@ _PUBLIC = re.compile(r'id_\w{2,10}\.pub\b', re.I)
 _SENDER = _p(r'(?<![\w.-])(?:invoke-(?:rest~~method|web~~request)|i~~rm|i~~wr|cu~~rl(?:\.exe)?|wg~~et(?:\.exe)?)(?![\w-])|\.upload(?:string|file|data|values)(?:async|taskasync)?\s{0,3}\(|\.(?:post|put)async\s{0,3}\(', re.I)
 _WITH = re.compile(r'\s-(?:body|infile|form|method\s{1,3}["\']?(?:post|put))\b|\s(?:-F|-T|-d|--form|--data(?:-\w{3,10})?|--upload-file|--post-(?:file|data)|-X\s{0,3}(?:POST|PUT))\b|\.upload|\.(?:post|put)async', re.I)
 _VARIABLE = {'ps': re.compile(r'\$(?:(?:script|global|env):)?(\w{1,60})', re.I), 'bat': re.compile(r'[%!](\w{1,60})[%!]')}
-_GIVEN = {'ps': re.compile(r'^[\s{(]{0,8}(?:\[[\w.\[\]]{1,40}\]\s{0,3})?\$(?:(?:script|global|env):)?(\w{1,60})\s{0,3}\+?=(?!=)', re.I),
+_GIVEN = {'ps': re.compile(r'^(?:[^$\n]{0,300}?\s?-c(?:o\w{0,6})?\s{1,3})?[\s{(&]{0,8}(?:\[[\w.\[\]]{1,40}\]\s{0,3})?\$(?:(?:script|global|env):)?(\w{1,60})\s{0,3}\+?=(?!=)', re.I),
           'bat': re.compile(r'^\s{0,8}@?set\s{1,3}"?(\w{1,60})=', re.I)}
 _COPY = re.compile(r'\b(?:copy(?:-item)?|cp|move(?:-item)?|xcopy|robocopy|compress-archive|tar|7z|out-file|set-content|add-content|export-\w{3,12}|readallbytes|writeall\w{4,6}|copyfile)\b|>', re.I)
 _EVERYDAY = {'', '.', '..', 'default', 'temp', 'null', 'true', 'false', 'force', 'recurse', 'env', 'c', 'http', 'https', 'https:', 'http:', 'post', 'put', '-', 'appdata', 'localappdata',
@@ -58,7 +58,7 @@ def _lines(kind, text):
     for line in text.split('\n')[:LINES]:
         if remark.match(line):
             continue
-        yield from (x for x in (re.split(r';(?=(?:[^"\n]{0,2000}"[^"\n]{0,2000}")*[^"\n]{0,2000}$)', line) if kind == 'ps' and len(line) < 4000 else [line]) if x.strip())
+        yield from (x for x in (re.split(r';(?=(?:[^"\n]{0,2000}"[^"\n]{0,2000}")*[^"\n]{0,2000}$)', line) if kind == 'ps' and len(line) < 4000 else re.split(r'\s&&?\s', line) if kind == 'bat' and len(line) < 4000 else [line]) if x.strip())
 
 
 def _target(line):

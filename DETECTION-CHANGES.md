@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.89
+
+- The rules of `shellthief.py` also for what running programs, services and start-up entries hand to PowerShell or cmd (45 and more).
+
 ## 2026-12-31.88
 
 - PowerShell, batch, VBScript, AutoHotkey and AutoIt scripts (`shellthief.py`), and PowerShell on the command line: keys of a programmer, files of a
