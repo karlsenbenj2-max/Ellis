@@ -179,15 +179,15 @@ def rules(texts):
     outs = [(f, used, sum(x[3] < at for x in steps)) for f, used, at in outs if used & (moving | {'\0'}) and len(used) < 6][:8]
     known = moving | set(first)
     unknown = sorted({x for _, _, used, _ in steps for x in used} | {x for _, used, _ in outs for x in used})
-    unknown = [x for x in unknown if x != '\0' and (x not in known or x in steady)][:4]
-    return steps, outs, first, unknown, sorted(moving)[:8]
+    unknown = [x for x in unknown if x != '\0' and (x not in known or x in steady)]
+    return (steps, outs, first, unknown, sorted(moving)) if len(unknown) < 5 else None
 
 
 def text(n, found, numbers, good, budget):
     """The text that these numbers are by the rules found, or ''. good(bytes, word) says whether it is one; budget: [steps left]."""
     steps, outs, first, unknown, moving = found
     ways = [(f, before) for f, _, before in outs]                       # (first as the script has it, then the usual ways before and after the steps)
-    ways += [(f, k) for x in moving for f in (lambda s, x=x: s['\0'] ^ s[x], lambda s, x=x: s['\0'] - s[x], lambda s, x=x: s[x]) for k in (0, len(steps))]
+    ways += [(f, k) for x in moving[:8] for f in (lambda s, x=x: s['\0'] ^ s[x], lambda s, x=x: s['\0'] - s[x], lambda s, x=x: s[x]) for k in (0, len(steps))]
     without = [x for x in moving if x not in first]
     starts = [dict(first, **dict.fromkeys(without, k)) for k in ([0, *numbers[:10]] if without else [0])]
     letters = frozenset(b'\t\r\n' + bytes(range(32, 127)))
@@ -217,7 +217,7 @@ def text(n, found, numbers, good, budget):
                 if bad > at * 0.03:
                     out = b''
                     break
-        budget[0] -= (at + 3) * (len(steps) + len(roles) + 2)
+        budget[0] -= at * (len(steps) + len(roles) + 2)
         return bytes(out)
 
     for some in (ways[:len(outs)], ways[len(outs):]):
@@ -227,6 +227,7 @@ def text(n, found, numbers, good, budget):
                 for way, before in some:
                     if budget[0] < 0:
                         return ''
+                    budget[0] -= 3 * (len(steps) + len(roles) + 2)
                     try:
                         if all(good(goes(way, before, start, roles, k), True) for k in (FIRST, 10 * FIRST)):
                             t = good(goes(way, before, start, roles, LONGEST), True)

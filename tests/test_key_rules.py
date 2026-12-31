@@ -95,6 +95,14 @@ class KeyRules(unittest.TestCase):
             if found:
                 self.assertEqual(keyrule.text(list(range(200, 230)), found, [3, 5], ownloop._good, [500]), '')
 
+    def test_every_try_counts(self):
+        more = ''.join(f'n{i} = n{i} * 3 + 1; ' for i in range(20))
+        found = keyrule.rules([more + plain('k = (k * q + w) % e; s += ch~~r(d[i] ^ k); ')])
+        left = [9_000]
+        self.assertEqual(keyrule.text([200] * 50, found, [3, 5], ownloop._good, left), '')
+        self.assertLess(left[0], 0)
+        self.assertIsNone(keyrule.rules([plain('k = (k * q + w) % e + r + t; s += ch~~r(d[i] ^ k); ')]))
+
     def test_made_to_be_slow(self):
         start = plain('d = [' + ', '.join(str(i * 7919 % 251) for i in range(5000)) + ']\n')
         for t in (plain('k = 7\ns += ch~~r(d[i] ^ k); ') + 'k = (k * a + b * c + e) % 65537; ' * 200,
