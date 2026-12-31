@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.105
+
+- Python that takes a library inline (`__import__('requests').get(...)`, `importlib.import_module`) and runs what it fetched counts like the usual form
+  (50, `fetchrun.py`), also in a `.pth` file, which Python runs at every start.
+- `node -e "..."` and `python -c "..."` in the commands that a package or a project starts unasked are read as programs (50, `openers.py`).
+
 ## 2026-12-31.104
 
 - JScript for the script host, the scripts inside HTA, WSF and SCT files, and macros of Office and LibreOffice documents get the rules that VBScript

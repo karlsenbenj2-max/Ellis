@@ -84,11 +84,19 @@ _TAKEN = re.compile(r'^[ \t]*from[ \t]+(requests|httpx|cloudscraper)[ \t]+import
 _BY_INDEX = re.compile(r'(?<=[\w$)\]])\[\s{0,3}(["\'])([A-Za-z_$][\w$]{1,40})\1\s{0,3}\]')
 
 
+_INLINE = re.compile(r'(?<![\w.])__import__\(\s{0,3}["\']([A-Za-z_]\w{0,60})(?:\.\w{1,60}){0,5}["\']\s{0,3}\)|(?<![\w.])importlib\.import_module\(\s{0,3}["\']([A-Za-z_][\w.]{0,120})["\']\s{0,3}\)')
+_INLINE_AS = re.compile(r'(?<![\w.])(\w{1,40})\s{0,3}=\s{0,3}(requests|httpx|cloudscraper|urllib\.request|urllib)\s{0,3}(?=[;\n]|$)')
+
+
 def _plain_names(ext, text):
     """The text with the usual names: import requests as r -> requests, axios["get"] -> axios.get"""
     if ext in NODE:
         return _BY_INDEX.sub(r'.\2', text) if '["' in text or "['" in text else text
-    for name, own in sorted({(m[1], m[2]) for m in _ALIAS.finditer(text)})[:20]:
+    more = set()
+    if '__import__' in text or 'import_module' in text:            # __import__('requests').get(u), r = __import__('requests')
+        text = _INLINE.sub(lambda m: m[1] or m[2], text)
+        more = {(m[2], m[1]) for m in _INLINE_AS.finditer(text)}
+    for name, own in sorted(more | {(m[1], m[2]) for m in _ALIAS.finditer(text)})[:20]:
         text = re.sub(r'(?<![\w.])' + own + r'\.(?=\w)', name + '.', text)
     for name, call, own in sorted({(m[1], m[2], m[3] or m[2]) for m in _TAKEN.finditer(text)})[:5]:
         text = re.sub(r'(?<![\w.])' + own + r'(?=\s{0,3}\()', name + '.' + call, text)

@@ -207,6 +207,19 @@ def _starts_kept(low):
     return False
 
 
+_INLINE = re.compile(r'(?<![\w.-])(node(?:js)?|bun|py(?:thon[\d.]{0,5})?)(?:\.exe)?\s{1,5}(?:-\w{1,3}\s{1,5}){0,3}?(?:-e|--eval|-pe?|-c)\s{1,5}("(?:[^"\\]|\\.){1,8000}"|\'[^\']{1,8000}\')', re.I)
+
+
+def _fetches_code(command):
+    """node -e "..." and python -c "...": the program itself stands in the command."""
+    import fetchrun
+    for _, m in zip(range(10), _INLINE.finditer(command[:100_000])):
+        code = re.sub(r'\\(["\\$`])', r'\1', m[2][1:-1])
+        if any(pts >= 45 and (why == fetchrun.OBEYS or why.startswith('fetches code')) for pts, why in fetchrun.signs('py' if m[1][:2].lower() == 'py' else 'js', code, line=True)):
+            return True
+    return False
+
+
 def signs(when, commands):
     """[(points, reason)] for what no project needs to do unasked."""
     out = {}
@@ -214,6 +227,8 @@ def signs(when, commands):
         low = x.lower()
         if any(r.search(low) for r in _RUNS) or _starts_kept(low):
             out['fetches code from the internet and runs it ' + when] = 50 if when in SOON else 30
+        if _fetches_code(x):
+            out['fetches code from the internet and runs it ' + when] = 50
         if _ODD.search(low):
             out['runs a file that calls itself a picture, a font or the like as a program ' + when] = 50
         if _GAP.search(x):
