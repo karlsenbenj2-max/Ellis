@@ -4,6 +4,13 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.114
+
+- `desktop.ini` that takes the picture of a folder from a computer on the internet counts 25, as `.scf` and `.url` files do. A server in the own network does not.
+- Calendar entries (`.ics`) that open a file on a computer on the internet count 25.
+- Windows Sandbox files (`.wsb`): the command is read, and a whole drive or user folder that it may change counts 25.
+- A command in a project file (`.csproj` and others) that fetches code and hides its window gets 20 more, which makes it High.
+
 ## 2026-12-31.113
 
 - New `stash.py`: a script that runs code out of a picture, a font or a sound, out of the registry, or out of characters that cannot be seen counts 45

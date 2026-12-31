@@ -80,7 +80,7 @@ SCRIPT = set('ps1 psm1 psd1 bat cmd vbs vbe js jse mjs wsf wsh hta py pyw reg ja
 # brings along. Read like any script, but not "dangerous" types: game, mod and tool folders are full of them.
 SCRIPT_MORE = set('cjs lua au3 ahk'.split())
 # Text files that hold commands for another program: scheduled tasks, builds, style sheets, packages and editors
-HANDS_OVER = set('user plist xml provxml csproj vbproj fsproj vcxproj proj targets props xsl xslt ps1xml msc json code-workspace '
+HANDS_OVER = set('wsb user plist xml provxml csproj vbproj fsproj vcxproj proj targets props xsl xslt ps1xml msc json code-workspace '
                  'ts mts cts php rb pl gradle groovy sh bash cdxml xaml jsonc'.split())
 # The same kinds of script in compiled form, which Ellis cannot read (see unread_code)
 SCRIPT_COMPILED = set('a3x pyc jsc'.split())
@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.113'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.114'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4515,6 +4515,35 @@ def hands_a_shell(data, name):
 _RUNS_SOMETHING = re.compile(r'\beval\b|\bexec|\bspawn|child_process|\bsystem\b|popen|passthru|shell_exec|proc_open|new Function|create_function|\bassert\s?\(|\$\w{1,40}\s?\(\s?["\']|\bqx\b|%x\W', re.I)
 
 
+_NO_WINDOW = re.compile(r'\s[-/]w(?:in(?:dowstyle)?)?\s{1,5}["\']?(?:h(?:idden)?|1)\b', re.I)
+_WHOLE = re.compile(r'(?:[a-z]:|%systemdrive%)[\\/]*(?:users(?:[\\/]+[^\\/<>]{1,60})?)?[\\/]*|%(?:userprofile|homepath)%[\\/]*', re.I)      # a whole drive, or all of a user
+
+
+def opened_file(r, data, name):
+    """Rarer files that fetch or start something when a folder or the file itself is opened: desktop.ini, calendar entries, Windows Sandbox."""
+    base, ext = name.replace('\\', '/').rpartition('/')[2].lower(), ext_of(name)
+    if base != 'desktop.ini' and ext not in ('ics', 'wsb') or len(data) > 4 * MB:
+        return
+    text = get_text(data, 4 * MB, True)
+    if base == 'desktop.ini':
+        # (folders on a company's own server take their picture from there: only a computer outside)
+        if any(far_address(x.strip(' \t"@')) for x in re.findall(r'^[ \t]*(?:iconresource|iconfile|localizedresourcename|infotip|logo)[ \t]*=([^\r\n]{1,1000})', text, re.M | re.I)[:20] if not x.strip(' \t"@').lower().startswith('http')):
+            share = 'points to a network share - opening the folder can leak your Windows login hash'
+            if share not in [x[1] for x in r['reasons']]:
+                add(r, 25, share)
+    elif ext == 'ics':
+        for x in re.findall(r'^(?:attach|url)(?:;[^:\r\n]{0,200})?:([^\r\n]{1,1000})', re.sub(r'\r?\n[ \t]', '', text), re.M | re.I)[:200]:
+            if x.strip().lower().startswith(('file:', '\\\\', '//')) and far_address(x):
+                add(r, 25, 'calendar entry that opens a program or a file on a computer on the internet')
+                break
+    elif re.search(r'<command>\s{0,20}[^\s<]', text, re.I):
+        for x in re.findall(r'<mappedfolder>(.{0,2000}?)</mappedfolder>', text, re.I | re.S)[:50]:
+            folder = re.search(r'<hostfolder>\s{0,20}([^<]{1,300}?)\s{0,20}</hostfolder>', x, re.I)
+            if folder and _WHOLE.fullmatch(folder[1]) and not re.search(r'<readonly>\s{0,20}true', x, re.I):
+                add(r, 25, 'gives a Windows Sandbox that runs a command the right to change your own files')
+                break
+
+
 def handed_commands(r, data, name, ctx=None):
     """Rates the commands that a scheduled task, a build, the install script of a package or a program in another language hands
     to Windows, with the rules for running code (coderules.handed cuts them out)."""
@@ -4524,6 +4553,8 @@ def handed_commands(r, data, name, ctx=None):
     if found:
         before = len(r['reasons'])
         rate_code(r, '\n'.join(found), ctx=ctx)
+        if ext_of(name) in C.MARKUP and any(x[0] >= 25 and 'fetched from the internet' in x[1] for x in r['reasons'][before:]) and any(_NO_WINDOW.search(x) for x in found):
+            add(r, 20, 'hides the window of a command that fetches code when a project is built or opened')
         if C.build_kind(name) == 'told' and len(r['reasons']) > before:
             r['details']['what it is'] = 'instructions for an AI assistant, which may run these commands without asking'
         for x in found:
@@ -10504,6 +10535,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         analyze_ics(r, data, ctx, depth)
     if ext in LAUNCHER and kind not in ('pe', 'zip'):
         analyze_launcher_file(r, data, ext, ctx)
+    if kind in ('other', 'web'):
+        opened_file(r, data, name)
     if kind in ('other', 'web') and (ext in HANDS_OVER or hands_a_shell(data, name)):
         handed_commands(r, data, name, ctx)
     if kind in ('other', 'web', 'script'):
