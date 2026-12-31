@@ -439,7 +439,7 @@ class _Shell:
         if len(self.files) > 3000:
             raise _Enough
         if p.endswith(_p('ld.so.pre~~load')) and text.strip() and not _GOOD_PRELOAD.search(text):
-            self.add(45, 'loads a library of its own into every program')
+            self.add(50, 'loads a library of its own into every program')
         elif _STAYS.search(p):
             self.staying(text)
 
@@ -466,7 +466,7 @@ class _Shell:
             elif any(x in host for x in self.abused):
                 self.add(50, RUNS_ODD)
             elif path and _HIDEOUT.search(self.path(path)):
-                self.add(45, HIDES_FILE)
+                self.add(50, HIDES_FILE)
             elif re.match(r'http://', url, re.I):
                 self.add(15, RUNS_OPEN)
         text = _MARK.sub(' ', text).replace(SECRET, '')

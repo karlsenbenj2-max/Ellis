@@ -5,10 +5,13 @@ addresses are the ones reserved for examples. Nothing is run."""
 import base64
 import codecs
 import gzip
+import io
 import os
+import tarfile
 import tempfile
 import time
 import unittest
+import zipfile
 
 from tests import _env  # noqa: F401  (scratch data folder)
 import engine as E
@@ -25,7 +28,7 @@ def b64(t):
 
 def rate(text, name='x.sh'):
     r = E.new_result(name)
-    E.analyze_blob(r, name, text.encode('utf-8', 'surrogateescape'), E.new_ctx(seconds=20), 0)
+    E.analyze_blob(r, name, text if isinstance(text, bytes) else text.encode('utf-8', 'surrogateescape'), E.new_ctx(seconds=20), 0)
     E.finalize(r)
     return r['level'], r['score'], [x[1] for x in r['reasons']]
 
@@ -151,6 +154,21 @@ class UnixScripts(unittest.TestCase):
         busy = 'a=xxxxxxxxxx\n' + 'a=$a$a$a$a\n' * 9 + 'b=$a$a\n' * 400
         for t in (busy + FETCHED + '\n', busy + FETCHED + '\n' + 'echo ok\n' * 20_000, 'echo ok\n' * 60_000 + FETCHED):
             self.assertIn(rate('#!/bin/bash\n' + t)[0], ('high', 'critical'))
+
+    def test_in_archives(self):
+        for name in ('run.sh', 'a/install', 'x.command'):
+            for kind in ('a.zip', 'a.tar.gz'):
+                for t, wanted in ((FETCHED, ('high', 'critical')), (BACK, ('high', 'critical')), ('echo "all done"', ('low',))):
+                    data, b = ('#!/bin/bash\n' + t + '\n').encode(), io.BytesIO()
+                    if kind == 'a.zip':
+                        with zipfile.ZipFile(b, 'w') as z:
+                            z.writestr(name, data)
+                    else:
+                        with tarfile.open(fileobj=b, mode='w:gz') as z:
+                            i = tarfile.TarInfo(name)
+                            i.size = len(data)
+                            z.addfile(i, io.BytesIO(data))
+                    self.assertIn(rate(b.getvalue(), kind)[0], wanted, (name, kind))
 
     def test_files_on_the_disk_come_here(self):
         seen, real = [], unixcode.signs

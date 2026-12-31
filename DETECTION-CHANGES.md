@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.74
+
+- Shell scripts in a tar archive (`.tar.gz` and the like) and in a disk image are rated, too. Only those in a zip were.
+
 ## 2026-12-31.73
 
 - A command hidden with a key that changes from letter to letter is read whatever the rule is (`keyrule.py`): the arithmetic of the loop is
