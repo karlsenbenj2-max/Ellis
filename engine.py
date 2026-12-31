@@ -80,7 +80,7 @@ SCRIPT = set('ps1 psm1 psd1 bat cmd vbs vbe js jse mjs wsf wsh hta py pyw reg ja
 # brings along. Read like any script, but not "dangerous" types: game, mod and tool folders are full of them.
 SCRIPT_MORE = set('cjs lua au3 ahk'.split())
 # Text files that hold commands for another program: scheduled tasks, builds, style sheets, packages and editors
-HANDS_OVER = set('xml provxml csproj vbproj fsproj vcxproj proj targets props xsl xslt ps1xml msc json code-workspace '
+HANDS_OVER = set('user plist xml provxml csproj vbproj fsproj vcxproj proj targets props xsl xslt ps1xml msc json code-workspace '
                  'ts mts cts php rb pl gradle groovy sh bash cdxml xaml jsonc'.split())
 # The same kinds of script in compiled form, which Ellis cannot read (see unread_code)
 SCRIPT_COMPILED = set('a3x pyc jsc'.split())
@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.76'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.77'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -10396,9 +10396,12 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         started_by_itself(r, data, path or name, ctx)
         import coderules
         import unixcode
-        if ext in coderules.LANGUAGES or coderules.build_kind(name) not in ('', 'told'):
+        texts = ext in coderules.MARKUP and unixcode.names_a_fetch(data[:4 * MB])
+        base = name.replace('\\', '/').rpartition('/')[2].lower()
+        if texts or ext in coderules.LANGUAGES or base in coderules.HAND_SHELLS or coderules.build_kind(name) not in ('', 'told'):
             have = {y[1] for y in r['reasons']}
-            for pts, why in unixcode.handed(data[:4 * MB], ABUSED_HOSTS):
+            body = coderules.markup_texts(get_text(data, 4 * MB, True)).encode('utf-8', 'replace') if texts else data[:4 * MB]
+            for pts, why in unixcode.handed(body, ABUSED_HOSTS):
                 if why not in have:
                     add(r, pts, why)
     if kind in ('other', 'web'):

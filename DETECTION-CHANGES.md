@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.77
+
+- Settings of more tools for programmers are read for the commands in them: run configurations and other project files of JetBrains editors,
+  `launchSettings.json` and `.vcxproj.user` of Visual Studio, Nx, nodemon, Turborepo, dev containers, terminal profiles of VS Code,
+  `binding.gyp`, `.plist`, AppleScript and `go:generate`. A harmful command there was Low (18) or not seen at all.
+
 ## 2026-12-31.76
 
 - Commands for Linux and macOS in build files and program code (`Dockerfile`, YAML, `Makefile`, `build.rs`, Python and others) are rated when

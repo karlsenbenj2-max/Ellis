@@ -830,15 +830,20 @@ _HANDED_FAST = re.compile(_p(r'\b(?:cu~~rl|wg~~et)\b|/dev/t~~cp/').encode())
 _TEXT_ENDS = re.compile(r'(?<!\\)["`]|(?<!\\)\'(?=\s{0,5}(?:[,)\]}]|$))')
 
 
+def names_a_fetch(data):
+    """Can there be anything for handed() in this? A look that costs next to nothing."""
+    return _HANDED_FAST.search(data) is not None
+
+
 def handed(data, abused=(), most=50):
     """[(points, reason)] for the commands for Linux or macOS in a build file or in program code. Only what is serious by itself counts."""
-    if not _HANDED_FAST.search(data):
+    if not names_a_fetch(data):
         return []
     out, seen, until = {}, set(), time.monotonic() + SECONDS
     for line in bytes(data).decode('utf-8', 'replace').split('\n'):
         if time.monotonic() > until:
             break
-        if len(line) > 20_000 or line.lstrip()[:2] in ('//', '# ', '* ', '--') or not (m := _HANDED.search(line)):
+        if len(line) > 20_000 or line.lstrip()[:2] in ('//', '# ', '* ', '--') and not line.startswith('//go:generate ') or not (m := _HANDED.search(line)):
             continue
         x = line[m.start():]
         end = _TEXT_ENDS.search(line, m.end())

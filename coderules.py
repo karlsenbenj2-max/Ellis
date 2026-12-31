@@ -659,13 +659,13 @@ _SHELL_LINE = re.compile(r'^[^\n#]{0,200}?\b(?:powershell|pwsh|cmd|mshta|rundll3
 _SETUP = re.compile(r'<parm\b(?=[^<>]{0,300}?\bname\s{0,5}=\s{0,5}["\'][^"\'<>]{0,200}commandline)[^<>]{0,300}?\bvalue\s{0,5}=\s{0,5}(?:"([^"<]{1,20000})"|\'([^\'<]{1,20000})\')|'
                     r'<commandline>\s{0,200}([^<]{1,20000})</commandline>|'
                     r'<runsynchronouscommand\b(?:(?!</runsynchronouscommand)[\s\S]){0,3000}?<path>\s{0,200}([^<]{1,20000})</path>', re.I)
-MARKUP = {'xml', 'provxml', 'csproj', 'vbproj', 'fsproj', 'vcxproj', 'proj', 'targets', 'props', 'xsl', 'xslt', 'ps1xml', 'msc', 'cdxml', 'xaml'}
+MARKUP = {'user', 'plist', 'xml', 'provxml', 'csproj', 'vbproj', 'fsproj', 'vcxproj', 'proj', 'targets', 'props', 'xsl', 'xslt', 'ps1xml', 'msc', 'cdxml', 'xaml'}
 # Build files, hooks of Git and settings, which hand whole lines to a shell; and program code that names the shell and its words in quotes
 LINES = {'makefile', 'gnumakefile', 'justfile', '.justfile', 'cmakelists.txt', 'taskfile.yml', 'taskfile.yaml', '.gitconfig', '.gitmodules', 'post-checkout', 'post-commit', 'post-merge', 'post-rewrite',
          'pre-commit', 'pre-push', 'pre-rebase', 'commit-msg', 'prepare-commit-msg', 'mk', 'mak', 'cmake', 'just',
          'setup.cfg', 'tox.ini', 'pipfile', 'procfile', 'tf', 'service', 'desktop', 'yml', 'yaml', 'dockerfile', 'toml', '.npmrc', 'npmrc', 'nsi', 'nsh', 'iss', 'rdp', 'pssc', 'psrc'}
 QUOTES = {'rs', 'go', 'java', 'kt', 'kts', 'scala', 'nim', 'nims', 'fsx', 'csx', 'linq', 'r', 'jl', 'tcl', 'vim', 'el', 'bzl', 'bazel', 'sublime-build', 'swift', 'dart',
-          'cs', 'vb', 'mof', 'gd', 'jsx', 'jsxinc', 'ms', 'mcr', 'mel', 'lsp', 'mnl'}      # (also Godot, Adobe programs, 3ds Max, Maya and AutoCAD)
+          'cs', 'vb', 'mof', 'gd', 'applescript', 'gyp', 'jsx', 'jsxinc', 'ms', 'mcr', 'mel', 'lsp', 'mnl'}      # (also Godot, Adobe programs, 3ds Max, Maya and AutoCAD)
 # What an assistant (an AI that may use the PC) reads as its instructions: the blocks of code in it, and lines that begin with a shell
 TOLD = {'skill.md', 'agents.md', 'claude.md', 'gemini.md', 'copilot-instructions.md', '.cursorrules', '.windsurfrules', '.clinerules', 'mdc'}
 _BLOCK = re.compile(r'^[ \t]{0,12}(`{3,8}|~{3,8})[ \t]{0,4}([\w+-]{0,20})[^\n]{0,200}\n([\s\S]{0,40000}?)^[ \t]{0,12}\1', re.M)
@@ -693,6 +693,18 @@ def build_kind(name):
     return LIKE.get(key) or ('lines' if key in LINES else 'quotes' if key else '')
 
 
+# Settings of tools for programmers that start what stands in them: Visual Studio, Nx, nodemon, Turborepo, dev containers, editors
+SETTINGS = {'launchsettings.json', 'project.json', 'nodemon.json', 'turbo.json', 'devcontainer.json', '.devcontainer.json', 'settings.json',
+            'claude_desktop_config.json', 'mcp_config.json', 'gemini-extension.json'}
+HAND_SHELLS = SETTINGS | set(_JSON_FILES) | {'composer.json', 'deno.json', 'deno.jsonc'}       # (their commands for Linux and macOS: unixcode.handed)
+_PIECE = re.compile(r'"([^"<>]{8,20000})"|>([^<>]{8,20000})<')
+
+
+def markup_texts(text):
+    """The values and texts of an XML file, one on each line, as the program that reads it gets them."""
+    return '\n'.join(html.unescape(m[1] or m[2]).strip() for m in itertools.islice(_PIECE.finditer(text), 20000))
+
+
 def _plain_line(x):
     """A line of a build file as the shell gets it: without what only the build file needs."""
     x = x.replace('$$', '$').replace('\\$', '$').replace('`$', '$')
@@ -702,6 +714,8 @@ def _plain_line(x):
 def _shell_lines(text, quoted):
     """What a build file, a hook or program code gives to a shell of Windows."""
     out = []
+    if quoted and '//go:generate' in text:                              # (a remark that is run)
+        out += [_plain_line(x[0]) for m in itertools.islice(re.finditer(r'^//go:generate[ \t]([^\n]{8,8000})', text, re.M), 100) for x in _FROM_SHELL.finditer(m[1])]
     if not quoted:
         out += [_plain_line(m[0]) for m in itertools.islice(_FROM_SHELL.finditer(re.sub(r'^[ \t]*#(?!!)[^\n]*', '', text, flags=re.M)), 500)]
     if quoted or '"' in text:
@@ -941,7 +955,10 @@ def handed(name, text, most=200):
         out = [m[0].strip() for m in itertools.islice(_SHELL_LINE.finditer(text), 1000)]
     elif ext in MARKUP:
         plain = _CDATA.sub('', text)
-        found = [' '.join(x or '' for x in m.groups()) for m in _TASK.finditer(plain)]
+        path = '/' + name.replace('\\', '/').lower()
+        own = ext in ('user', 'plist') or base.endswith('.run.xml') or '/.idea/' in path      # (Visual Studio, macOS, JetBrains)
+        found = [_plain_line(m[0]) for m in itertools.islice(_FROM_SHELL.finditer(markup_texts(plain)), 300)] if own else []
+        found += [' '.join(x or '' for x in m.groups()) for m in _TASK.finditer(plain)]
         found += [m[1] or m[2] or m[3] for m in _BUILD.finditer(plain)]
         found += [m[2] for m in _PS_XML.finditer(plain)] if ext in ('ps1xml', 'cdxml') else []
         found += setup_commands(plain) if ext in ('xml', 'provxml') else []
@@ -957,6 +974,8 @@ def handed(name, text, most=200):
             out += [_unquoted('"' + x + '"') for x in re.findall(r':\s{0,20}' + _JSON_TEXT, m[1])]
         for m in _JSON_COMMAND.finditer(text):
             out.append(' '.join(_unquoted('"' + x + '"') for x in [m[1]] + re.findall(_JSON_TEXT, m[2] or '')))
+    if base in SETTINGS:
+        out += _shell_lines(text, True)
     return [x for x in dict.fromkeys(out) if len(x) > 8][:most]
 
 
