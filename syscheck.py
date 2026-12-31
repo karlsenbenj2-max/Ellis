@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Riza Karlsen
 """Ellis system checks: what is running, what is talking to the internet, what starts automatically,
 browser extensions, drivers, ClickFix traces and Windows security settings. Read-only."""
-import os, re, json, glob, time, array, ctypes, fnmatch, functools, hashlib, socket, struct, subprocess, winreg
+import os, re, json, glob, time, array, ctypes, fnmatch, functools, hashlib, socket, struct, subprocess, winreg, zipfile, zlib
 from ctypes import wintypes
 from itertools import islice
 import engine as E
@@ -2079,7 +2079,57 @@ def unread_extension(browser, eid, s, problem, d=''):
                    d, 'Remove it on the extensions page of the browser if you do not recognise it.')
 
 
+def extension_scripts(man):
+    """The scripts that an extension runs by itself, as its manifest names them: in the background and in pages."""
+    out = []
+    try:
+        back = man.get('background') or {}
+        out += [back.get('service_worker')] + list(back.get('scripts') or [])
+        for x in man.get('content_scripts') or []:
+            out += list(x.get('js') or [])
+    except (AttributeError, TypeError):
+        pass
+    return list(dict.fromkeys(x.lstrip('/').replace('\\', '/') for x in out if isinstance(x, str) and '..' not in x and ':' not in x))[:40]
+
+
+def extension_code(where, man=None, until=None):
+    """[(points, reason)] for what the scripts of an installed extension do. `where`: its folder, or its .xpi file (Firefox). Only reads."""
+    import fetchrun
+    import pagethief
+    found, box, until = {}, None, until or time.monotonic() + 3
+    try:
+        if os.path.isfile(where):
+            box = zipfile.ZipFile(where)
+            if box.getinfo('manifest.json').file_size > 1 << 20:
+                return []
+            man = json.loads(box.read('manifest.json').decode('utf-8-sig'))
+        elif not os.path.isfile(os.path.join(where, 'manifest.json')):      # the folder above those of the versions
+            where = max(glob.glob(os.path.join(glob.escape(where), '*', 'manifest.json')), key=os.path.getmtime, default='')[:-len('manifest.json')]
+        for name in extension_scripts(man or {}):
+            if time.monotonic() > until:
+                break
+            try:
+                if box:
+                    data = box.read(name) if box.getinfo(name).file_size <= 4 << 20 else b''
+                else:
+                    with open(os.path.join(where, *name.split('/')), 'rb') as f:
+                        data = f.read(4 << 20)
+            except (OSError, KeyError, RuntimeError, ValueError, NotImplementedError, zipfile.BadZipFile, zlib.error):
+                continue
+            text = data.decode('utf-8', 'replace')
+            for pts, why in pagethief.signs(text) + fetchrun.signs('js', text):
+                if pts >= 35:
+                    found[why] = max(pts, found.get(why, 0))
+    except (OSError, KeyError, RuntimeError, ValueError, AttributeError, NotImplementedError, zipfile.BadZipFile, zlib.error):
+        pass
+    finally:
+        if box:
+            box.close()
+    return sorted(((p, w) for w, p in found.items()), reverse=True)
+
+
 def audit_extensions():
+    code_until = time.monotonic() + 20            # (reading the scripts of all extensions together)
     out = []
     for br, rel in BROWSERS:
         root = os.path.normpath(os.path.join(LOCAL, rel))
@@ -2177,6 +2227,10 @@ def audit_extensions():
                             pts += 25
                             why.insert(0, f'uses the ID of a well-known extension ({GOOD_EXT[eid]}) but did not come '
                                           'from the store - a way to pass as the real one')
+                    if not (eid in GOOD_EXT and pts <= 10):
+                        for more, reason in extension_code(d, man, min(time.monotonic() + 3, code_until)):
+                            pts += more
+                            why.insert(0, reason)
                     if s.get('state') == 0 and not s.get('disable_reasons'):
                         pass
                     disabled = bool(s.get('disable_reasons')) or s.get('state') == 0
@@ -2212,10 +2266,13 @@ def audit_extensions():
                     pts += 30
                 if a.get('location') != 'app-profile':
                     pts += 10
+                code = extension_code(a.get('path') or '', None, min(time.monotonic() + 3, code_until))
+                pts += sum(x[0] for x in code)
                 lvl = 'high' if pts >= 45 else 'medium' if pts >= 25 else 'low'
                 out.append(finding('Browser extensions', lvl, f'Firefox: {nm}',
                                    f'ID: {a.get("id")}\nLocation: {a.get("location")}\nSigned: {a.get("signedState")}\n'
-                                   f'Permissions: {", ".join(perms)}\nSites: {", ".join(origins[:10])}', a.get('path', '')))
+                                   f'Permissions: {", ".join(perms)}\nSites: {", ".join(origins[:10])}'
+                                   + (f'\n\nWhy it is flagged: {"; ".join(x[1] for x in code)}' if code else ''), a.get('path', '')))
             except Exception:
                 continue
     return out

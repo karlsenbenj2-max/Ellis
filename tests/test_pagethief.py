@@ -4,14 +4,18 @@
 telling words are split up here, and nothing is run."""
 import io
 import json
+import os
 import time
 import unittest
 import zipfile
+from unittest import mock
 
-from tests import _env  # noqa: F401  (own data folder)
+from tests import _env
 import engine as E
 import fetchrun as F
 import pagethief as T
+import syscheck as S
+from tests.test_deep_system_check import write
 
 
 def P(s):
@@ -73,6 +77,43 @@ class Extensions(unittest.TestCase):
     def test_ordinary_ones_get_nothing(self):
         for name, js in OK.items():
             self.assertEqual((T.signs(P(js)), F.signs('js', P(js))), ([], []), name)
+
+    def installed(self, js, stored):
+        """What the System check says about an extension with this script (`stored`: the browser keeps a copy of its manifest)."""
+        local, eid = _env.work_dir('thief'), 'abcdefghijklmnopabcdefghijklmnop'
+        prof = os.path.join(local, r'Google\Chrome\User Data\Default')
+        man = {'name': 'Fixture', 'version': '1.0', 'permissions': ['storage'], 'background': {'service_worker': 'js/bg.js'}}
+        write(os.path.join(prof, 'Extensions', eid, '1.0_0', 'manifest.json'), json.dumps(man))
+        write(os.path.join(prof, 'Extensions', eid, '1.0_0', 'js', 'bg.js'), js)
+        write(os.path.join(prof, 'Secure Preferences'), json.dumps({'extensions': {'settings': {eid: {'location': 1, **({'manifest': man} if stored else {})}}}}))
+        write(os.path.join(prof, 'Preferences'), '{}')
+        with mock.patch.object(S, 'LOCAL', local), mock.patch.object(S, 'APPDATA', os.path.join(local, 'none')):
+            (f,) = S.audit_extensions()
+        return f
+
+    def test_the_system_check_reads_what_is_installed(self):
+        with mock.patch.object(T, 'signs', lambda text: [(55, T.COOKIES)] if 'MARK' in text else []):      # (no sample on the disk)
+            for stored in (True, False):
+                f = self.installed('// MARK', stored)
+                self.assertEqual(f['level'], 'high', f['detail'])
+                self.assertIn(T.COOKIES, f['detail'])
+                self.assertEqual(self.installed('console.log(1)', stored)['level'], 'low')
+
+    def test_a_firefox_one_is_read_from_its_file(self):
+        path = os.path.join(_env.work_dir('thief'), 'a.xpi')
+        with open(path, 'wb') as f:
+            f.write(packed('// MARK'))
+        with mock.patch.object(T, 'signs', lambda text: [(55, T.COOKIES)] if 'MARK' in text else []):
+            self.assertEqual(S.extension_code(path), [(55, T.COOKIES)])
+        with open(path, 'wb') as f:
+            f.write(b'no zip')
+        self.assertEqual(S.extension_code(path), [])
+        self.assertEqual(S.extension_code(path + 'x'), [])
+
+    def test_only_scripts_inside_the_folder(self):
+        self.assertEqual(S.extension_scripts({'background': {'scripts': ['../a.js', 'c:/b.js', '/ok.js', 5]}, 'content_scripts': [{'js': ['b/c.js']}]}), ['ok.js', 'b/c.js'])
+        for x in ({}, {'background': 'x'}, {'background': {'scripts': 5}}, {'content_scripts': [5]}):
+            self.assertEqual(S.extension_scripts(x), [])
 
     def test_hostile_files_do_not_take_long(self):
         for x in ("chrome.coo~~kies.getAll({},c=>fetch(u,{body:d}));", "addEventListener('key~~down',e=>{b+=e.key;fetch(", "querySelectorAll('input[type=pass~~word]')", "x.setData('a',b);{40}",
