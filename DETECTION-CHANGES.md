@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.112
+
+- Cookies read through the debugging port of your own browser profile count 45 in PowerShell and Node.js as well, not only in Python.
+- A browser started with an extension out of a folder that any program can write to counts 25, and so does a `chisel` tunnel into the PC.
+- Python: code written into Discord counts 25; a window that asks for a password and sends it to a chat, or calls itself Windows, counts 45.
+
 ## 2026-12-31.111
 
 - Ordinary programs for remote support that a script sets up without asking (AnyDesk and RustDesk with a password of its own, ScreenConnect, Atera, MeshCentral,

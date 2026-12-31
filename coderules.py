@@ -258,7 +258,9 @@ RULES = [
         r'network\\cook~~ies|\\config\\login~~users\.vdf|tele~~gram desktop\\tda~~ta|cook~~ies\.sqlite', ALL, SEND + '|' + WEBHOOK)),
     (25, 'copies browser cookies or game logins', (
         N(COPIES + r'|robocopy|\bfile\]::open', L, r'network\\cook~~ies|\\config\\login~~users\.vdf|tele~~gram desktop\\tda~~ta|cook~~ies\.sqlite', first=1),)),
+    (45, 'copies browser cookies or game logins', near(900, r'--remote-debug~~ging-p(?:ort|ipe)', r'[\\/]user da~~ta\b', r'getall~~cookies|storage\.getcook~~ies')),
     (25, 'opens your own browser profile to other programs (debugging port)', near(300, r'--remote-debugging-~~p(?:ort|ipe)\b', r'\\user data\b')),
+    (25, 'loads an extension into the browser out of a folder that any program can write to', R(r'--load-exten~~sion[=\s]{1,3}["\']?(?:' + E._LOOSE + r')')),
     (45, 'puts an extension into the shortcuts of the browser', N(r'\.arg~~uments\s*=', LINE, r'--load-exten~~sion\b')),
     (25, 'reads crypto wallets', (R(WALLET),)),
     (45, 'collects keys and sends them away', near(600, CLOUD_KEYS, OTHER_KEYS, SEND + '|' + WEBHOOK)),
@@ -408,6 +410,7 @@ RULES = [
         N(r'\bsc(?:\.exe)?\s+cre~~ate\s', LINE, E._LOOSE + r'\.sys\b', LINE, r'type\s?=\s{0,3}["\']?(?:ker~~nel|filesys)\b', first=1),
         N(r'\bsc(?:\.exe)?\s+cre~~ate\s', LINE, r'type\s?=\s{0,3}["\']?(?:ker~~nel|filesys)\b', LINE, E._LOOSE + r'\.sys\b', first=2))),
     (45, 'mails itself to your contacts', Every(r'\bout~~look\.application\b', r'\.address~~(?:lists|entries)\b|\.getdefaultfolder\(\s?10\s?\)', r'\.attach~~ments\.add\b[\s(]{1,3}[^\n]{0,60}(?:' + ITSELF + ')')),
+    (25, 'opens a tunnel into this PC for a computer on the internet', R(r'\bchis~~el(?:\.exe)?["\']?\s{1,3}client\s[^\n]{0,200}?\sr:')),
     (25, 'opens Remote Desktop to the internet', N(r'\b(?:ngr~~ok|cloud~~flared|frpc|chis~~el|playit|pinggy|serveo|localtonet)\b', ALL, r'\b33~~89\b', first=1)),
     # (companies set up their PCs like this too, and the makers show how: medium. The number to connect to, sent away as well, makes it high)
     (25, 'sets up remote control of this PC without asking', (
@@ -452,6 +455,10 @@ PY_RULES = [
                                                             r'\bwhile\s{1,3}(?:true|1)\b')),
     (25, 'collects your documents and sends them away', near(700, r'["\']\*?\.(?:docx?|xlsx?|kd~~bx)["\']', HOME, r'\bzip~~file\.zip~~file\(|make_arch~~ive\(', PY_SEND)),
     (45, 'copies browser cookies or game logins', near(900, r'--remote-debug~~ging-p(?:ort|ipe)', r'[\\/]user da~~ta\b', r'getall~~cookies|storage\.getcook~~ies')),
+    (25, 'puts code into Discord', near(700, r'discord_desk~~top_core', r'\.write(?:_text|_bytes)?\(|shutil\.(?:copy|move)')),
+    # (a program may have its own sign-in window, but it does not send what is typed to a chat, and does not call itself Windows)
+    (45, 'asks for a password and sends it away', (*near(1500, r'\bshow\s{0,3}=\s{0,3}["\'][*\u2022\u25cf]["\']', WEBHOOK),
+                                                   *near(1500, r'\bshow\s{0,3}=\s{0,3}["\'][*\u2022\u25cf]["\']', r'["\']windows (?:security|sign-in|logon)\b', PY_SEND))),
     (45, 'goes after the sessions of Telegram and sends them away', near(600, r'telegram desk~~top["\'\\/, r]{1,8}tda~~ta\b', r'\bcopy~~tree\(|make_arch~~ive\(|\bzip~~file\.', PY_SEND)),
     (25, 'reads crypto wallets', near(700, r'(?:seed|recovery)[ _]phr~~ase|\bmnem~~onic\b', r'os\.wa~~lk\(|\.rgl~~ob\(', r'\bopen\(|\.read_text\(', PY_SEND)),
     (25, 'starts itself again and again until the PC stops responding', ENDLESS),
@@ -487,6 +494,7 @@ JS_POST = r'axios\.po~~st\(|\.req~~uest\(|\bfe~~tch\(|' + WEBHOOK
 JS_RULES = [
     (25, 'watches the clipboard for wallet addresses', near(500, ADDRESSES, r'\bsetinter~~val\(', r'\.read(?:sync|text)\(', r'\.write(?:sync|text)\(')),
     (45, 'takes commands over the network (remote shell)', near(400, r'\bspa~~wn\(\s{0,3}["\'](?:cm~~d|power~~shell|pwsh|/bin/(?:ba|z)?sh|(?:ba)?sh)(?:\.exe)?["\']', r'\.socket\(|\bnet\.(?:create)?conn~~ect', r'\.pi~~pe\(\s{0,3}[\w.]{1,40}\.std~~in\b')),
+    (45, 'copies browser cookies or game logins', near(900, r'--remote-debug~~ging-p(?:ort|ipe)', r'[\\/]user da~~ta\b', r'getall~~cookies|storage\.getcook~~ies')),
     (25, 'puts code into Discord', near(500, r'discord_desk~~top_core', r'\.write~~file(?:sync)?\(')),
     (25, 'reads crypto wallets', near(700, r'local extension set~~tings', r'\.read~~file(?:sync)?\(|\.readdir(?:sync)?\(|createreadstream\(', JS_POST)),
     (25, 'starts itself again and again until the PC stops responding', ENDLESS),
