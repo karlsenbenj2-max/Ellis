@@ -103,7 +103,7 @@ def reg_get(hive, sub, name, default=None, flag=0):
 # Windows' own tools that run a script, a library or another command named after them.
 _HOSTS = ('rundll32', 'regsvr32', 'wscript', 'cscript', 'mshta', 'powershell', 'pwsh', 'cmd', 'conhost')
 # Language runtimes. Many programs bring one along, properly signed, and what they do is in the script it is given.
-_RUNTIMES = re.compile(r'(python|pypy|node|java|autoit|autohotkey|ruby|perl|php|lua|bun|deno|electron)[\w.-]*$|pyw?$')
+_RUNTIMES = re.compile(r'(python|pypy|node|java|autoit|autohotkey|ruby|perl|php|lua|bun|deno|electron|rscript|julia)[\w.-]*$|pyw?$')
 _HOST_CMD = re.compile(r'(' + '|'.join(_HOSTS) + r')(?=\s|$)', re.I)
 _PROGRAM_CMD = re.compile(r'(.+?\.(?:exe|bat|cmd|com|ps1|vbs|js|dll|scr|lnk|hta|msi))(?![\w\\]|\.\w)', re.I)
 # The start of a path on a drive (C:\ or C:/, but not the end of https://), and a whole one that ends like a script or
@@ -298,6 +298,8 @@ _OPTIONS = {k: tuple(re.compile(x) for x in v) for k, v in {
     'java': (r'-p|--module-path', r'-javaagent', _NEVER, _NEVER),
     'perl': (_NEVER, _NEVER, r'-[aclnpsStTuUwWX\d]*[eE]', r'\b(?:eval|do|require)\b'),
     'ruby': (_NEVER, r'-r', r'-[aclnpsSvwW\d]*e', r'\b(?:\w*eval|load|require\w*)\b'),
+    'rscript': (r'-g|--gui', _NEVER, r'-e', r'\b(?:source|eval)\b'),
+    'julia': (r'-[JptCHm]|--(?:sysimage|procs|threads|home|cpu-target)', r'-L|--load', r'-[eE]|--eval|--print', r'\b(?:include\w*|eval)\b'),
     'lua': (_NEVER, _NEVER, r'-e', r'\b(?:dofile|load\w*|require)\b'),
     'autohotkey': (_NEVER, r'/include', _NEVER, _NEVER)}.items()}
 _JS_FILE = re.compile(r'\b(?:require|import)\s*\(\s*["\'`]((?:\.{0,2}[\\/]|[a-z]:)[^"\'`]+)', re.I)
@@ -1412,7 +1414,8 @@ def rate_command(r, cmd):
     E.finalize(r)
 
 
-_CODE_KIND = {'python': 'py', 'pypy': 'py', 'py': 'py', 'pyw': 'py', 'node': 'js', 'electron': 'js', 'bun': 'js', 'deno': 'js'}
+_CODE_KIND = {'python': 'py', 'pypy': 'py', 'py': 'py', 'pyw': 'py', 'node': 'js', 'electron': 'js', 'bun': 'js', 'deno': 'js', 'ruby': 'rb', 'perl': 'pl', 'php': 'php',
+              'rscript': 'r', 'julia': 'jl'}
 _ADDRESS_CODE = re.compile(r'(?:^|["\s])(?:(vbscript|javascript|jscript):|about:\s*<)', re.I)
 
 

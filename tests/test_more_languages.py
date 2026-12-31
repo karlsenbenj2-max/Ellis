@@ -80,12 +80,27 @@ class MoreLanguages(unittest.TestCase):
                 self.assertEqual(rate('x.php', '<?php ' + text)[0], 0)
 
     def test_on_a_command_line(self):
-        for k in ('php', 'ruby', 'perl'):
+        for k in ('php', 'ruby', 'perl', 'r', 'julia'):
             with self.subTest(k):
                 r = E.new_result('')
                 name, text = SAVED[k]
                 E.rate_given(r, E.ext_of(name), P(text % BARE).replace('<?php ', '').replace('\n', ' ' if k == 'perl' else ';'))
                 self.assertIn(50, [x[0] for x in r['reasons']])
+
+    def test_r_and_julia_are_known_as_programs_that_run_scripts(self):
+        import syscheck as S
+        for cmd, want in (('Rscript.exe --vanilla -e "x <- 1"', [('r', 'x <- 1')]), ('"C:\\Program Files\\R\\bin\\Rscript.exe" -e "x"', [('r', 'x')]), ('julia.exe --eval "f()"', [('jl', 'f()')]),
+                          ('julia.exe -t 4 -L a.jl -E "f()"', [('jl', 'f()')]), ('Rscript.exe a.R -e x', []),
+                          ('ruby.exe -e "p 1"', [('rb', 'p 1')]), ('perl.exe -we "print 1"', [('pl', 'print 1')]), ('php.exe -r "echo 1;"', [('php', 'echo 1;')]), ('lua.exe -e "x()"', [('lua', 'x()')]), ('julia.exe a.jl', [])):
+            with self.subTest(cmd):
+                self.assertEqual(S.code_on_line(cmd), want)
+        self.assertTrue(S.runs_files('Rscript.exe') and S.runs_files('julia.exe'))
+        self.assertFalse(S.runs_files('rstudio.exe'))
+        cmd = P('Rscript.exe -e "' + SAVED['r'][1] % BARE + '"')
+        p = {'pid': 5, 'ppid': 1, 'name': 'Rscript.exe', 'path': 'C:\\Program Files\\R\\bin\\Rscript.exe', 'cmd': cmd}
+        self.assertIn('high', [x['level'] for x in S.check_process(p, {5: p})])
+        p = dict(p, cmd='Rscript.exe -e "rmarkdown::render(\'a.Rmd\')"')
+        self.assertEqual(S.check_process(p, {5: p}), [])
 
     def test_ordinary_text_gets_nothing(self):
         for name, text in (('x.R', "sou~~rce('helpers.R')\nx <- read.csv(url('https://data.example.org/a.csv'))\nsys~~tem('ls')"),

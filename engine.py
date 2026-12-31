@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.97'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.98'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4317,7 +4317,7 @@ def rate_code(r, text, ext='', ctx=None):
         import listeners
         own['reasons'] += [(pts, why, False) for pts, why in C.table_signs(low, C.JS_RULES if ext.endswith('js') else C.PY_RULES)]
         own['reasons'] += [(pts, why, False) for pts, why in fetchrun.signs(ext, text, line=len(text) < 32768) + listeners.signs(ext, text) if pts >= 45]
-    elif ext in ('php', 'rb', 'pl'):
+    elif ext in ('php', 'rb', 'pl', 'r', 'jl'):
         import fetchrun
         import srcfetch
         own['reasons'] += [(pts, why, False) for pts, why in fetchrun.signs(ext, text) + srcfetch.signs(ext, text) if pts >= 45]

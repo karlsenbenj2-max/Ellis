@@ -18,6 +18,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fixed:** PowerShell scripts with many line breaks in their texts were called disguised.
 - **New:** reads code in R, Julia, Ruby, Perl, PHP, Groovy, Dart, Nim, Scala, MATLAB and Visual Basic for programs that are fetched and started, and finds
   PHP pages that run whatever a visitor sends.
+- **Fixed:** code given to Ruby, Perl or PHP on a command line was read as another language; R and Julia are known now too.
 - **New:** finds Python and Node.js programs that swap a copied wallet address for another one, or send pictures of your screen to a chat.
 - **Better:** looks for the same signs in the code of Electron programs, in user scripts (Tampermonkey) and in the settings of AI tools; finds
   login pages that send your password to a stranger's chat.

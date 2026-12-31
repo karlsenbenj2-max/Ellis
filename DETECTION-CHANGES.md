@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.98
+
+- Rscript and Julia are known as programs that run scripts, like Python or Node.js: the script they are given is looked at, and code after `-e` is rated.
+- Code given to Ruby, Perl and PHP on a command line is read as Ruby, Perl and PHP. It was read as Lua before, which found next to nothing.
+
 ## 2026-12-31.97
 
 - `srcfetch.py` also reads R, Julia, Ruby, Perl, PHP, Groovy and Gradle, Dart, Nim, Scala, MATLAB and Visual Basic: a program that is fetched, saved and
