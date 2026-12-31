@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.109
+
+- New `winmem.py`: AutoHotkey, AutoIt, Node.js, Lua and Python scripts that call Windows' functions to put machine code into memory and start it, or to copy
+  the memory of the program that holds the passwords of Windows (45 each). Before, only PowerShell, C# and the plain form in Python were known.
+- The password store of Windows copied with `winreg` from Python counts like `reg save` (45).
+
 ## 2026-12-31.108
 
 - Rarer ways to start with Windows: the sign-in program and the debugger of a program are found when VBScript, JScript or .NET code writes them,

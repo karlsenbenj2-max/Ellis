@@ -39,6 +39,7 @@ _OLD_NAME = re.compile(r'%(\w{1,60})%')
 
 _OPENS = re.compile(r'\b(?:create|open)key(?:ex)?\s{0,3}(?=\()', re.I)
 _PY_SETS = re.compile(r'\bsetvalue(ex)?\s{0,3}(?=\()', re.I)
+_PY_SAVES = re.compile(r'\bsave' + r'key(?:ex)?\s{0,3}(?=\()', re.I)
 _PY_COPIES = re.compile(r'\b(?:shutil\.(?:copy(?:2|file)?|move)|(?:win32(?:file|api)|kernel32)\.copyfile\w{0,2}|copyfile2?)\s{0,3}(?=\()', re.I)
 _AU_CALLS = re.compile(r'\b(regwrite|filecopy|filewrite|inetget)\s{0,3}(?=\()', re.I)
 # files written or fetched: only where they go counts, and only the start-up folder {call: which argument is the place}
@@ -187,6 +188,10 @@ def _python(text, say):
                 yield m.start(), _reg(opens[i][1], say.say(a[1]), say.say(a[4]))
         elif not m[1] and len(a) >= 4 and (root := re.search(r'hkey_\w+', a[0], re.I)):
             yield m.start(), _reg(_key(root[0] + '\\' + say.say(a[1])), '', say.say(a[3]))
+    for m in say.finds(_PY_SAVES, text, MOST, 'save' + 'key'):
+        i = bisect.bisect_left(at, m.start()) - 1
+        if i >= 0:
+            yield m.start(), 'reg save ' + opens[i][1] + ' file'
     for m in say.finds(_PY_COPIES, text, MOST, 'shutil.', 'copyfile'):
         a = _call(text, m.end(), True)
         if len(a) >= 2:
