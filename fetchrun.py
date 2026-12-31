@@ -311,6 +311,10 @@ def _sends(text):
                     break
             if out and out[-1][1] == why:
                 break
+        else:                                               # (another way out, or after a detour)
+            import sentaway
+            if (spots := _spots(text, what)) and sentaway.sent(text, spots, what, strict=why != TAKES):
+                out.append((pts, why))
     return out
 
 
@@ -402,8 +406,11 @@ def _seeks(text):
             continue
         for p in _POST.finditer(near):
             sent = _sent(near, p)
-            if any(not _MAKERS.search(h) and '.' in h for h in _ADDRESS.findall(sent)) and re.search(r'\bopen\(|readFile|createReadStream', sent):
+            if (any(not _MAKERS.search(h) and '.' in h for h in _ADDRESS.findall(sent)) or _where(sent, text, max(m.start() - 600, 0) + p.start()) in ('open', 'bare', 'hidden')) and re.search(r'\bopen\(|readFile|createReadStream', sent):
                 return [(50, SEEKS)]
+        import sentaway
+        if any(re.search(r'\bopen\(|readFile|createReadStream|InputFile\(', x) for _, x in sentaway.outs(text, max(m.start() - 600, 0), m.end() + 1500, strict=True)):
+            return [(50, SEEKS)]
     return []
 
 

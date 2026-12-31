@@ -4,6 +4,13 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.99
+
+- New `sentaway.py`: files of a browser, a wallet or a game account, and keys, are followed to every usual way out (libraries for chats and webhooks,
+  mail, FTP, SFTP, sockets, cloud storage, sessions), also when they are copied, packed, renamed or handed to a function first (50). Before, only one
+  form of a web request close by was known, and the rest stayed Medium.
+- Key loggers in Node.js that send by mail or through a library for chats count too (50). A plain socket does not: stream overlays use one.
+
 ## 2026-12-31.98
 
 - Rscript and Julia are known as programs that run scripts, like Python or Node.js: the script they are given is looked at, and code after `-e` is rated.

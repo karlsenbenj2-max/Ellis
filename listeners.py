@@ -99,6 +99,10 @@ def _keys(text, until):
             inside = m.start() < p.start() < m.end() + len(body)
             if F._where(sent, text, p.start()) in ('hidden', 'bare', 'open') and (F._uses(sent, kept) or inside and F._uses(sent, {m[1]})):
                 return 50
+        import sentaway
+        for at, sent in sentaway.outs(text, 0, len(text), strict=True, sockets=False):       # (a stream overlay sends keys to a socket)
+            if F._uses(sent, kept) or m.start() < at < m.end() + len(body) and F._uses(sent, {m[1]}):
+                return 50
     return 0
 
 
