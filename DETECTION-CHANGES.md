@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.96
+
+- `listeners.py`: Python and Node.js programs that read the clipboard and put a wallet address of their own into it (50), and those that send
+  pictures of the screen, or what was copied, to a chat or to a bare or hidden address (40). An ordinary address does not count.
+
 ## 2026-12-31.95
 
 - `fetchrun.py`: code from an address that cannot be told no longer counts (10) in files of 300,000 characters and more. JupyterLab's own library
