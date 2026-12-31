@@ -32,7 +32,7 @@ NODE, PYTHON = {'js', 'mjs', 'cjs', 'ts', 'mts', 'cts'}, {'py', 'pyw', 'pth', 'i
 _LIBS = r'(?:axios|got|superagent|needle|phin|bent|undici|node-?_?fetch|request|ky|https?|follow-redirects)'
 _JS_FETCH = _p(r'(?<![\w$.])(?:' + _LIBS + r'|fetch|require\(\s{0,3}["\'](?:node:)?' + _LIBS + r'["\']\s{0,3}\)(?:\.https?)?)(?:\.(?:get|post|request|default|fetch))?\s{0,3}\(', re.I)
 _JS_RUN = _p(r'(?<![\w$])(?:ev~~al\)?|Func~~tion(?:(?:\.constructor|\["constructor"\])\)?)?|vm\.(?:run\w{4,20}|compileFunction)|Script)\s{0,3}\('
-             r'|["\']vm["\']\s{0,3}\)\.(?:run\w{4,20}|compileFunction)\s{0,3}\(|\._com~~pile\s{0,3}\(|\.constructor\.constructor\s{0,3}\(|(?<=then\()\s{0,3}ev~~al\s{0,3}\)')
+             r'|["\']vm["\']\s{0,3}\)\.(?:run\w{4,20}|compileFunction)\s{0,3}\(|\._com~~pile\s{0,3}\(|\.constructor\.constructor\s{0,3}\(|\b(?:tabs|scripting)\.executeScript\s{0,3}\(|(?<=then\()\s{0,3}ev~~al\s{0,3}\)')
 _PY_FETCH = _p(r'(?<![\w.])(?:(?:requests|httpx|cloudscraper|session|sess|client)\.(?:get|post)|(?:urllib\d?\.)?(?:request\.)?urlopen|\w{1,20}\.urlopen|\w{1,20}\.getresponse|\w{1,20}\.recv)\s{0,3}\(')
 _PY_RUN = _p(r'(?<![\w.])(?:builtins\.|__buil~~tins__\.)?(?:ex~~ec|ev~~al)\s{0,3}\(|\bmar~~shal\.loads\s{0,3}\(|\btarget\s{0,3}=\s{0,3}(?:ex~~ec|ev~~al)\s{0,3},\s{0,3}args\s{0,3}='
              r'|\bgetattr\(\s{0,3}(?:builtins|__buil~~tins__)\s{0,3},\s{0,3}["\']ex~~ec["\']\s{0,3}\)\s{0,3}\(|__dict__\[\s{0,3}["\']ex~~ec["\']\s{0,3}\]\s{0,3}\(')
@@ -237,7 +237,7 @@ def _pipes(text, names):
     return any(x in names for x in re.findall(r'(' + _NAME + r')(?:\.\w{1,20})?\.pipe\(', text))
 
 
-_NODE_HERE = re.compile(r'\brequire\(\s{0,3}["\']|\(\s{0,3}require\s{0,3}[,)]|\bprocess\.(?:env|platform|argv)|\bmodule\.exports\b|\bfrom\s{1,3}["\'](?:node:|axios|node-fetch|fs|os|path|http|child)', re.I)
+_NODE_HERE = re.compile(r'\b(?:chrome|browser)\.(?:tabs|scripting|runtime|storage)\b|\brequire\(\s{0,3}["\']|\(\s{0,3}require\s{0,3}[,)]|\bprocess\.(?:env|platform|argv)|\bmodule\.exports\b|\bfrom\s{1,3}["\'](?:node:|axios|node-fetch|fs|os|path|http|child)', re.I)
 
 # The files and commands that hold the keys of a programmer
 _KEYS = _p(r'\.np~~mrc\b|\.s~~sh["\'\\/, ]{1,6}id_(?:r~~sa|ed~~25519|ecdsa)|\.a~~ws["\'\\/, ]{1,6}creden~~tials|\bgh auth tok~~en\b|\.docker["\'\\/, ]{1,6}config\.json|\.kube["\'\\/, ]{1,6}config\b'
@@ -282,7 +282,7 @@ def _sends(text):
     return out
 
 
-_JS_WORDS = [x.replace('~~', '') for x in ('ev~~al', 'Func~~tion(', 'Func~~tion (', 'Func~~tion.', 'Func~~tion[', 'Func~~tion"', "Func~~tion'", '.run', 'Script(', '_com~~pile', '.constructor.')]
+_JS_WORDS = [x.replace('~~', '') for x in ('ev~~al', 'Func~~tion(', 'Func~~tion (', 'Func~~tion.', 'Func~~tion[', 'Func~~tion"', "Func~~tion'", '.run', 'Script(', '_com~~pile', '.constructor.', '.executeScript')]
 _PY_WORDS = [x.replace('~~', '') for x in ('ex~~ec', 'ev~~al', 'mar~~shal')]
 _KEY_WORDS = [x.replace('~~', '') for x in ('.np~~mrc', '.s~~sh', '.a~~ws', 'gh auth', '.docker', '.kube', '.git-creden', '.pypirc', 'application_default', 'stringify(process.env', 'stringify({', 'os.envi~~ron')]
 

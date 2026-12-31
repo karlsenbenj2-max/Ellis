@@ -4,6 +4,13 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.84
+
+- Browser extensions and scripts of pages (`pagethief.py`) that send all cookies (55), the keys typed on a page (50), the passwords of all pages
+  (50) or every form (45) to an address in the script, or put another wallet address in the place of a copied one (50). What was taken is followed
+  by its name to the call that sends it. All pages led through a bare address: 35, as companies may do that. Code from the internet that an
+  extension puts into pages: 50.
+
 ## 2026-12-31.83
 
 - The rules of .78 for fetched code that is run also look at code on the command line of a running program (`node -e`, `python -c`) and at code

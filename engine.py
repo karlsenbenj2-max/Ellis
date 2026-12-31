@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.83'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.84'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4537,6 +4537,17 @@ def fetched_and_run(r, ext, texts):
             add(r, pts, why)
 
 
+def taken_from_pages(r, texts):
+    """Rates a script of a browser extension or a page that sends cookies, keys or passwords away, or swaps wallet addresses (pagethief.py)."""
+    import pagethief
+    have = {x[1] for x in r['reasons']}
+    for x in texts:
+        for pts, why in pagethief.signs(x):
+            if why not in have:
+                have.add(why)
+                add(r, pts, why)
+
+
 def started_by_itself(r, data, name, ctx=None):
     """Rates the commands that a project folder starts unasked: opened in an editor, used by an AI assistant, by Git (openers.py)."""
     import openers
@@ -4788,6 +4799,8 @@ def analyze_script(r, data, name, ctx=None):
         texts = hidden_code(r, get_text(data, 8 * MB, True), ext, ctx)
     if ext in ('py', 'pyw', 'js', 'mjs', 'cjs') and not (ext.endswith('js') and browser_extension(r['path'], full)):
         fetched_and_run(r, ext, [get_text(data, 8 * MB, True)] + texts[:20])
+    if ext in ('js', 'mjs', 'cjs'):
+        taken_from_pages(r, [get_text(data, 8 * MB, True)] + texts[:20])
     pup_checks(r, t.encode('utf-8', 'replace'))
     # The script host runs all of a script, so a payload after megabytes of comments must be read too. The rules are
     # linear, so the rest is checked in overlapping 4 MB windows.
