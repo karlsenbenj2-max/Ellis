@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.110
+
+- A line in the `hosts` file that sends a payment or sign-in site to an address on the internet counts 45.
+- A script that adds a root certificate and also changes the proxy or the DNS server counts 25: together they let somebody read encrypted connections. Each alone
+  stays without points, as many people and companies do that. A proxy on the own PC does not count.
+
 ## 2026-12-31.109
 
 - New `winmem.py`: AutoHotkey, AutoIt, Node.js, Lua and Python scripts that call Windows' functions to put machine code into memory and start it, or to copy

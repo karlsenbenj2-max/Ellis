@@ -84,6 +84,10 @@ BAD = {
         "$o = New-Object -ComObject Out~~look.Application; $l = $o.Session.Address~~Lists; $m = $o.CreateItem(0); $m.Attach~~ments.Add($PSCommand~~Path); $m.Send()",
     'opens Remote Desktop to the internet':
         '.\\ngr~~ok.exe tcp 33~~89',
+    'sends a payment or sign-in site to a computer of a stranger':
+        'Add-Content "$env:windir\\System32\\drivers\\etc\\ho~~sts" "8.8.4.4 www.paypal.com"',
+    'makes encrypted connections readable for others (own root certificate, rerouted traffic)':
+        'cert~~util -f -addstore root a.cer; netsh winhttp set proxy p.example.invalid:8080',
     'sends your internet traffic through a computer on the internet':
         "Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings' Proxy~~Server '203.0.113.9:8080'",
     'makes Windows trust a certificate out of a folder that any program can write to':

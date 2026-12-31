@@ -409,6 +409,14 @@ RULES = [
         N(r'\bsc(?:\.exe)?\s+cre~~ate\s', LINE, r'type\s?=\s{0,3}["\']?(?:ker~~nel|filesys)\b', LINE, E._LOOSE + r'\.sys\b', first=2))),
     (45, 'mails itself to your contacts', Every(r'\bout~~look\.application\b', r'\.address~~(?:lists|entries)\b|\.getdefaultfolder\(\s?10\s?\)', r'\.attach~~ments\.add\b[\s(]{1,3}[^\n]{0,60}(?:' + ITSELF + ')')),
     (25, 'opens Remote Desktop to the internet', N(r'\b(?:ngr~~ok|cloud~~flared|frpc|chis~~el|playit|pinggy|serveo|localtonet)\b', ALL, r'\b33~~89\b', first=1)),
+    # (not the sites that lists for users in some countries unblock in this way: GitHub, Google, Steam)
+    (45, 'sends a payment or sign-in site to a computer of a stranger', near(
+        600, r'drivers\\{1,2}etc\\{1,2}ho~~sts\b', PUBLIC_IP + r'(?:[ \t]|\\t){1,20}(?:[\w-]{1,40}\.){0,3}(?:paypal|binance|coinbase|kraken|bybit|okx|stripe|wise|revolut|metamask|blockchain|microsoftonline|live|icloud)'
+        r'\.(?:com|io|net)(?![\w.-])')),
+    (25, 'makes encrypted connections readable for others (own root certificate, rerouted traffic)', Every(
+        r'-addstore\s[^\n]{0,40}?\b(?:auth)?root\b|import-cert~~ificate\b[^\n]{0,200}?\\(?:auth)?root\b|x509~~store\([^\n]{0,60}?\broot\b',
+        r'\b(?:proxy~~server|autoconfig~~url)\b(?![^\n]{0,80}(?:127\.0\.0\.1|localhost))[^\n]{0,40}?["\'\s=](?:https?://|\w[\w.-]{2,80}:\d)|\bwinhttp\s+set\s+proxy\b(?!\s[^\n]{0,40}(?:127\.0\.0\.1|localhost))'
+        r'|\bset\s+dns(?:servers?)?\b(?![^\n]{0,80}\b(?:127\.0\.0\.1|dhcp))|\bset-dns~~clientserveraddress\b(?![^\n]{0,120}(?:127\.0\.0\.1|-reset))')),
     (25, 'sends your internet traffic through a computer on the internet', N(r'\bproxy~~server\b|\bautoconfig~~url\b|\bset~~\s+proxy\b', (120, 'line'), PUBLIC_IP)),
     (25, 'makes Windows trust a certificate out of a folder that any program can write to', (
         N(r'\bcert~~util(?:\.exe)?["\']?\s[^\n]{0,60}-add~~store\b', LINE, r'\b(?:ro~~ot|authroot)\b', LINE, E._LOOSE + r'\.(?:cer|crt|der|pem|p7b)\b'),
