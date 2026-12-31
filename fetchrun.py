@@ -25,6 +25,9 @@ OTHER = 'fetches code from the internet and runs it inside itself'
 SAVES = {'hidden': (55, 'fetches a file from an address that is hidden in it, and starts it'), 'bare': (50, 'fetches a file from a bare address on the internet and starts it'),
          'open': (30, 'fetches a file from the internet and starts it')}      # (as many installers do)
 SENDS = 'sends keys or passwords of a programmer to an address on the internet'
+OBEYS = 'takes commands from an address on the internet and runs them'
+SEEKS = 'searches your files for wallets, recovery words or passwords and sends them away'
+TAKES = 'sends files of a browser, a wallet or a game account, with which others can sign in as you, to an address on the internet'
 SENDS_ENV = 'sends all settings of its surroundings, with the keys in them, to an address on the internet'
 
 NODE, PYTHON = {'js', 'mjs', 'cjs', 'ts', 'mts', 'cts'}, {'py', 'pyw', 'pth', 'ipynb'}
@@ -242,6 +245,11 @@ _NODE_HERE = re.compile(r'\b(?:chrome|browser)\.(?:tabs|scripting|runtime|storag
 # The files and commands that hold the keys of a programmer
 _KEYS = _p(r'\.np~~mrc\b|\.s~~sh["\'\\/, ]{1,6}id_(?:r~~sa|ed~~25519|ecdsa)|\.a~~ws["\'\\/, ]{1,6}creden~~tials|\bgh auth tok~~en\b|\.docker["\'\\/, ]{1,6}config\.json|\.kube["\'\\/, ]{1,6}config\b'
            r'|\.git-creden~~tials|\.pypirc\b|application_default_creden~~tials', re.I)
+_PLACES = _p(r'\bLogin Da~~ta\b|\bLocal Extension Set~~tings\b|dis~~cord\w{0,10}[\\/"\', ]{1,8}Local Storage|Tele~~gram Desktop[\\/"\', ]{1,8}tda~~ta|\bss~~fn\b|\blogin~~users\.vdf'
+             r'|\bexo~~dus\.wallet\b|\bElec~~trum[\\/"\', ]{1,8}wallets\b|\bwal~~let\.dat\b|\blogins\.json\b[^\n]{0,200}\bkey4\.db\b', re.I)
+_SOUGHT = _p(r'(?:se~~ed|wal~~let|pass~~word|private.?key|mnem~~onic|meta~~mask|recov~~ery)', re.I)
+_WALKS = re.compile(r'\bos\.walk\(|\breaddir(?:Sync)?\(|\brglob\(|\bglob\.glob\([^\n]{0,200}\*\*')
+_HOME = re.compile(r'\bhomedir\(\)|expanduser\(|Path\.home\(|\bUSERPROFILE\b|["\'][A-Z]:[\\/]{1,2}["\']')
 _ENV = _p(r'JSON\.stringify\(\s{0,3}(?:\{\s{0,3}(?:\.\.\.|env\s{0,3}:\s{0,3}))?process\.env\s{0,3}[,)}]|\bjson\.dumps\(\s{0,3}dict\(\s{0,3}os\.envi~~ron\s{0,3}\)', re.I)
 _POST = re.compile(r'\bmethod\s{0,3}["\']?\s{0,3}[:=]\s{0,3}["\'](?:POST|PUT)["\']|\b(?:axios|got|needle|requests|httpx|superagent|request)(?:[\"\']\s{0,3}\))?\.(?:post|put)\s{0,3}\(|\burlopen\([^\n]{1,300}\bdata\s{0,3}=', re.I)
 
@@ -261,16 +269,39 @@ def _sent(text, p):
     return '\n'.join([out] + [_call(after, x.end()) for x in _WRITES.finditer(after)])
 
 
+_MADE_OF = re.compile(r'(?:\bfor\s{1,3}(' + _NAME + r')\s{1,3}in\s{1,3}|(?<![\w$.])(' + _NAME + r')\s{0,3}=(?![=>])\s{0,3})(?=([^;\n]{3,500}))')
+
+
+def _spots(text, rx, most=50):
+    """The places where this pattern fits, looked for only round its telling words: far quicker in a large file."""
+    out = {}
+    for word in _KEY_WORDS:
+        i = text.find(word)
+        while i >= 0 and len(out) < most:
+            if m := rx.search(text, max(i - 60, 0), i + 300):
+                out.setdefault(m.start(), m)
+            i = text.find(word, i + 300)
+    return list(out.values())
+
+
 def _sends(text):
     """Are keys of a programmer read close to a call that sends something to an open address, and is what was read in it?"""
     out = []
-    for pts, why, what in ((50, SENDS, _KEYS), (45, SENDS_ENV, _ENV)):
-        for m in [x for _, x in zip(range(50), what.finditer(text))]:
+    for pts, why, what in ((50, SENDS, _KEYS), (50, TAKES, _PLACES), (45, SENDS_ENV, _ENV)):
+        for m in _spots(text, what):
             line = text.rfind('\n', 0, m.start()) + 1
             names = set()
             if x := re.search(r'(?<![\w$.])(' + _NAME + r')\s{0,3}=(?!=)[^;\n]{0,300}$', text[max(line, m.start() - 400):m.start()]):
                 names.add(x[1])
             near = text[max(m.start() - 300, 0):m.end() + 1200]
+            for x in _MADE_OF.finditer(near):               # (for f in glob(...), const m = read(d + f))
+                if _uses(x[3], names) or what.search(x[3]):
+                    names.add(x[1] or x[2])
+            for x in re.finditer(r'\bmake_archive\(\s{0,3}["\']([\w./-]{1,60})["\']', near):      # (packed first: the name of the archive)
+                if _uses(_call(near, near.index('(', x.start()) + 1), names) or what.search(_call(near, near.index('(', x.start()) + 1)):
+                    near = re.sub(r'["\']' + re.escape(x[1]) + r'\.\w{2,4}["\']', ' packed_ ', near)
+                    names.add('packed_')
+                    break
             for p in _POST.finditer(near):
                 part = near[max(p.start() - 300, 0):p.end() + 400]
                 hosts = [h.rpartition('@')[2] for h in _ADDRESS.findall(part)] + re.findall(r'\bhost(?:name)?["\']?\s{0,3}:\s{0,3}["\']([\w.-]{4,100})["\']', part)
@@ -284,7 +315,7 @@ def _sends(text):
 
 _JS_WORDS = [x.replace('~~', '') for x in ('ev~~al', 'Func~~tion(', 'Func~~tion (', 'Func~~tion.', 'Func~~tion[', 'Func~~tion"', "Func~~tion'", '.run', 'Script(', '_com~~pile', '.constructor.', '.executeScript')]
 _PY_WORDS = [x.replace('~~', '') for x in ('ex~~ec', 'ev~~al', 'mar~~shal')]
-_KEY_WORDS = [x.replace('~~', '') for x in ('.np~~mrc', '.s~~sh', '.a~~ws', 'gh auth', '.docker', '.kube', '.git-creden', '.pypirc', 'application_default', 'stringify(process.env', 'stringify({', 'os.envi~~ron')]
+_KEY_WORDS = [x.replace('~~', '') for x in ('.np~~mrc', '.s~~sh', '.a~~ws', 'gh auth', '.docker', '.kube', '.git-creden', '.pypirc', 'application_default', 'Login Da~~ta', 'Extension Set~~tings', 'Local Storage', 'tda~~ta', 'ss~~fn', 'login~~users', 'exo~~dus.wal', 'Elec~~trum', 'wal~~let.dat', 'logins.json', 'stringify(process.env', 'stringify({', 'os.envi~~ron')]
 
 
 _SAVE_WORDS = [x.replace('~~', '') for x in ('writeFile', 'createWrite~~Stream', 'outputFile', 'Bun.write')], [x.replace('~~', '') for x in ('open(', 'urlre~~trieve', '.write_')]
@@ -315,6 +346,66 @@ def _address(text, m):
     return arg
 
 
+# Commands from outside: what comes over the net is handed to a shell. "exec" is also what a search pattern does, so the shell must be known.
+_SHELL_NAME = _p(r'(?<![\w$.])(' + _NAME + r'|\{[^{}\n]{1,200}\})\s{0,3}=\s{0,3}(?:await\s{1,3})?(?:require|import)\(\s{0,3}["\'](?:node:)?child_pro~~cess["\']|'
+                 r'\bimport\s{1,3}(?:\*\s{1,3}as\s{1,3})?(' + _NAME + r'|\{[^{}\n]{1,200}\})\s{1,3}from\s{1,3}["\'](?:node:)?child_pro~~cess["\']')
+_PY_SHELL = _p(r'\bsubpro~~cess\.\w{2,20}\s{0,3}\(|\bos\.(?:sys~~tem|popen)\s{0,3}\(')
+_LISTENS = re.compile(r'(?<![\w$.])(' + _NAME + r')\.(?:on|addEventListener)\(\s{0,3}["\'](?!error|close|open|connect["\']|end|disconnect)[\w:.-]{1,40}["\']\s{0,3},')
+_LINKS = r'\s{0,3}=\s{0,3}(?:new\s{1,3}[\w$.]{1,40}|(?:io|connect|require\(\s{0,3}["\'][\w.-]{1,40}["\']\s{0,3}\))(?:\.connect)?)\s{0,3}\(([^)\n]{1,300})'
+
+
+def _shells(text):
+    """A pattern for the calls of a shell in this Node.js program, or None."""
+    whole, single = ['require\\(\\s{0,3}["\'](?:node:)?child_' + 'process["\']\\s{0,3}\\)'], []
+    for _, at in zip(range(20), re.finditer(r'child_' + 'process["\']', text)):
+        m = None
+        for m in _SHELL_NAME.finditer(text, max(at.start() - 300, 0), at.end()):
+            pass
+        if not m:
+            continue
+        x = m[1] or m[2]
+        if x[0] == '{':
+            single += [y.split(':')[-1].split(' as ')[-1].strip() for y in x[1:-1].split(',') if re.match(r'\s{0,3}(?:ex' + r'ec|sp' + r'awn)', y)]
+        else:
+            whole.append(r'(?<![\w$.])' + re.escape(x))
+    calls = '(?:' + '|'.join(whole[:10]) + r')\.(?:ex' + r'ec|sp' + r'awn)(?:Sync)?'
+    return re.compile('(?:' + '|'.join([calls] + [r'(?<![\w$.])' + re.escape(x) for x in single[:10] if x]) + r')\s{0,3}\(')
+
+
+def _obeys(text, js, until):
+    if not any(x in text for x in (_START_WORDS[0][:1] if js else _START_WORDS[1])):
+        return []
+    run, got = _shells(text) if js else _PY_SHELL, set()
+    for _, x in zip(range(100), run.finditer(text)):
+        if time.monotonic() > until:
+            break
+        for m in (_JS_FETCH if js else _PY_FETCH).finditer(text, max(x.start() - NEAR, 0), x.end() + 200):
+            if time.monotonic() < until and not _in_remark(text, m.start()) and _runs_it(text, m, run):
+                got.add(_where(_address(text, m), text, m.start()))
+        for m in _LISTENS.finditer(text, max(x.start() - NEAR, 0), x.start()) if js else ():
+            to = re.search(r'(?<![\w$.])' + re.escape(m[1]) + _LINKS, text)
+            if to and time.monotonic() < until and not _in_remark(text, m.start()):
+                call = _call(text, text.index('(', m.start()) + 1)
+                given = _CALLED_BACK.search(call)
+                names = set(_NAMES.findall(given[1] or given[2] or given[3] or '')) if given else set()
+                if any(_uses(_call(call, y.end(), 1500), names) for y in run.finditer(call)):
+                    got.add(_where(re.sub(r'\bws(s?)://', r'http\1://', to[1]), text, to.start()))
+    return [(50, OBEYS)] if got & {'hidden', 'bare', 'open'} else []
+
+
+def _seeks(text):
+    """Does it go through the folders of the user for files with such names, and send what it finds?"""
+    for _, m in zip(range(20), _WALKS.finditer(text)):
+        near = text[max(m.start() - 600, 0):m.end() + 1500]
+        if len({x.lower() for x in _SOUGHT.findall(near)}) < 2 or not _HOME.search(near):
+            continue
+        for p in _POST.finditer(near):
+            sent = _sent(near, p)
+            if any(not _MAKERS.search(h) and '.' in h for h in _ADDRESS.findall(sent)) and re.search(r'\bopen\(|readFile|createReadStream', sent):
+                return [(50, SEEKS)]
+    return []
+
+
 def _in_remark(text, i):
     return text[text.rfind('\n', 0, i) + 1:i].lstrip()[:2] in ('//', '* ', '/*', '# ')
 
@@ -330,7 +421,7 @@ def signs(ext, text, line=False):
     elif ext in NODE or ext in PYTHON:
         fetch, run = (_JS_FETCH, _JS_RUN) if ext in NODE else (_PY_FETCH, _PY_RUN)
         out = _sends(text) if any(x in text for x in _KEY_WORDS) else []
-        out += _saved(text, ext in NODE, until)
+        out += _saved(text, ext in NODE, until) + _obeys(text, ext in NODE, until) + _seeks(text)
         if not any(x in text for x in (_JS_WORDS if ext in NODE else _PY_WORDS)):
             return out
         got, done = [], 0

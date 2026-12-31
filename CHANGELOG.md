@@ -7,7 +7,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **New:** finds project folders that start a harmful command as soon as they are opened in an editor, used by an AI assistant or by Git, or
   when their packages are installed (`openers.py`). Quick and Full scans did not look into these files until now.
 - **New:** finds programs in JavaScript, Python and other languages that fetch code and run it inside themselves, and ones that send a
-  programmer's keys away (`fetchrun.py`).
+  programmer's keys, wallets or sign-ins away or take commands from a stranger's address (`fetchrun.py`).
 - **New:** finds browser extensions that send your cookies, passwords or what you type to a stranger, or swap a copied wallet address
   (`pagethief.py`).
 - **Better:** harmful commands for Linux and macOS are found inside build files and program code, not only in shell scripts; and the settings of

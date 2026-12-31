@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.85
+
+- JavaScript for Node.js and Python (`fetchrun.py`), 50 points each: programs that take commands from an address in them and hand them to a shell;
+  that send files of a browser, a wallet, Discord, Telegram or Steam away with which others can sign in; that search the user's folders for names
+  such as wallet, seed and password and send what they find. A Node.js program that swaps a copied wallet address: 50.
+
 ## 2026-12-31.84
 
 - Browser extensions and scripts of pages (`pagethief.py`) that send all cookies (55), the keys typed on a page (50), the passwords of all pages
