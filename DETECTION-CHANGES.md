@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.80
+
+- Instructions for AI assistants (`SKILL.md`, `AGENTS.md`, `.cursorrules` and the like) that tell them to run a harmful command for Linux or
+  macOS are rated, as those with a command for Windows were. So are such commands written in base64, there and in build files.
+
 ## 2026-12-31.79
 
 - JavaScript and Python that save what they fetched and start it: the file is followed by its name from the call that saves it to the one that

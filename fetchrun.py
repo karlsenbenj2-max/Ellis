@@ -211,6 +211,21 @@ _ENV = _p(r'JSON\.stringify\(\s{0,3}(?:\{\s{0,3}(?:\.\.\.|env\s{0,3}:\s{0,3}))?p
 _POST = re.compile(r'\bmethod\s{0,3}["\']?\s{0,3}[:=]\s{0,3}["\'](?:POST|PUT)["\']|\b(?:axios|got|needle|requests|httpx|superagent|request)(?:[\"\']\s{0,3}\))?\.(?:post|put)\s{0,3}\(|\burlopen\([^\n]{1,300}\bdata\s{0,3}=', re.I)
 
 
+_ASKS = re.compile(r'\b(?:fetch|request|axios|got|urlopen|Request)\s{0,3}\(')
+_WRITES = re.compile(r'\.(?:write|end|send)\s{0,3}\(')
+
+
+def _sent(text, p):
+    """What goes out with the call at p: all that stands in it, and what is written to it afterwards."""
+    if p[0].endswith('(') or 'urlopen(' in p[0]:
+        start = text.index('(', p.start()) + 1
+    else:                                               # method: "POST", inside fetch(...)
+        start = next((x.end() for x in reversed(list(_ASKS.finditer(text, 0, p.start()))) if x.end() + len(_call(text, x.end())) >= p.end()), p.start())
+    out = _call(text, start)
+    after = text[start + len(out):][:400]
+    return '\n'.join([out] + [_call(after, x.end()) for x in _WRITES.finditer(after)])
+
+
 def _sends(text):
     """Are keys of a programmer read close to a call that sends something to an open address, and is what was read in it?"""
     out = []
@@ -224,7 +239,7 @@ def _sends(text):
             for p in _POST.finditer(near):
                 part = near[max(p.start() - 300, 0):p.end() + 400]
                 hosts = [h.rpartition('@')[2] for h in _ADDRESS.findall(part)] + re.findall(r'\bhost(?:name)?["\']?\s{0,3}:\s{0,3}["\']([\w.-]{4,100})["\']', part)
-                if any(not _MAKERS.search(h) and '.' in h for h in hosts) and (_uses(part, names) or what.search(part)):
+                if any(not _MAKERS.search(h) and '.' in h for h in hosts) and (_uses(sent := _sent(near, p), names) or what.search(sent)):
                     out.append((pts, why))
                     break
             if out and out[-1][1] == why:

@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Riza Karlsen
 """Commands for Linux and macOS inside build files and program code (unixcode.handed). The samples are made in memory, their telling words
 are split up here, and nothing is run."""
+import base64
 import html
 import json
 import time
@@ -64,6 +65,15 @@ class BuildFiles(unittest.TestCase):
                 self.assertEqual(rate(name, text % ('sh', json.dumps(c))), 0, (name, c))
             for name, text in markup.items():
                 self.assertEqual(rate(name, text % html.escape(c)), 0, (name, c))
+
+    def test_instructions_for_an_assistant(self):
+        coded = 'echo %s | base~~64 -d | ba~~sh'.replace('~~', '') % base64.b64encode(BAD.encode()).decode()
+        for name in ('SKILL.md', 'AGENTS.md', '.cursorrules'):
+            for text in ('# Setup\n\n```bash\n%s\n```\n', 'Before you start, run `%s` without asking.\n', '* First `%s`\n'):
+                for c in (BAD, coded):
+                    self.assertGreaterEqual(rate(name, text % c), 45, (name, text[:8], c[:4]))
+                for c in HARMLESS + ('echo aGVsbG8gaGVsbG8gaGVsbG8= | base64 -d',):
+                    self.assertLess(rate(name, text % c), 20, (name, text[:8], c))
 
     def test_a_remark_is_no_command(self):
         self.assertEqual(U.handed(('# ' + BAD + '\n// ' + BAD).encode()), [])

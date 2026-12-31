@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.79'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.80'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -10416,10 +10416,10 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
             fetched_and_run(r, ext, [get_text(data, 8 * MB, True)])
         texts = ext in coderules.MARKUP and unixcode.names_a_fetch(data[:4 * MB])
         base = name.replace('\\', '/').rpartition('/')[2].lower()
-        if texts or ext in coderules.LANGUAGES or base in coderules.HAND_SHELLS or coderules.build_kind(name) not in ('', 'told'):
+        if texts or ext in coderules.LANGUAGES or base in coderules.HAND_SHELLS or coderules.build_kind(name):
             have = {y[1] for y in r['reasons']}
             body = coderules.markup_texts(get_text(data, 4 * MB, True)).encode('utf-8', 'replace') if texts else data[:4 * MB]
-            for pts, why in unixcode.handed(body, ABUSED_HOSTS):
+            for pts, why in unixcode.handed(body, ABUSED_HOSTS, prose=coderules.build_kind(name) == 'told'):
                 if why not in have:
                     add(r, pts, why)
     if kind in ('other', 'web'):

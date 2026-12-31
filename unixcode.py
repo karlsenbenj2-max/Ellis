@@ -825,8 +825,9 @@ def signs(text, abused=()):
 
 # A command for a shell inside a build file or program code: something fetched that goes to a shell, or a connection a shell is tied to
 _HANDED = re.compile(_p(r'\b(?:cu~~rl|wg~~et)\b[^\n]{0,2000}?(?:\|\s{0,20}(?:su~~do\s{1,5})?(?:/\S{1,20}/)?(?:ba|z|k|da)?sh\b)|'
+                        r'\becho\s[^\n]{8,16000}?\|\s{0,5}base~~64\s{1,3}-[^\n]{1,80}?\|\s{0,5}(?:su~~do\s{1,5})?(?:ba|z|k|da)?sh\b|'
                         r'\b(?:ba|z|k|da)?sh\b(?:(?!\b(?:ba|z|k|da)?sh\b)[^\n]){0,200}?/dev/t~~cp/|\b(?:ba|z|k|da)?sh\s{1,5}-c\s[^\n]{0,40}\$\(\s{0,5}(?:cu~~rl|wg~~et)\b'), re.I)
-_HANDED_FAST = re.compile(_p(r'\b(?:cu~~rl|wg~~et)\b|/dev/t~~cp/').encode())
+_HANDED_FAST = re.compile(_p(r'\b(?:cu~~rl|wg~~et)\b|/dev/t~~cp/|\bbase~~64\s{1,3}-').encode())
 _TEXT_ENDS = re.compile(r'(?<!\\)["`]|(?<!\\)\'(?=\s{0,5}(?:[,)\]}]|$))')
 
 
@@ -835,15 +836,16 @@ def names_a_fetch(data):
     return _HANDED_FAST.search(data) is not None
 
 
-def handed(data, abused=(), most=50):
-    """[(points, reason)] for the commands for Linux or macOS in a build file or in program code. Only what is serious by itself counts."""
+def handed(data, abused=(), most=50, prose=False):
+    """[(points, reason)] for the commands for Linux or macOS in a build file or in program code. Only what is serious by itself counts.
+    prose: a text for a reader, in which a line that begins like a remark is a heading or a point of a list."""
     if not names_a_fetch(data):
         return []
     out, seen, until = {}, set(), time.monotonic() + SECONDS
     for line in bytes(data).decode('utf-8', 'replace').split('\n'):
         if time.monotonic() > until:
             break
-        if len(line) > 20_000 or line.lstrip()[:2] in ('//', '# ', '* ', '--') and not line.startswith('//go:generate ') or not (m := _HANDED.search(line)):
+        if len(line) > 20_000 or not prose and line.lstrip()[:2] in ('//', '# ', '* ', '--') and not line.startswith('//go:generate ') or not (m := _HANDED.search(line)):
             continue
         x = line[m.start():]
         end = _TEXT_ENDS.search(line, m.end())

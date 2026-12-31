@@ -67,6 +67,7 @@ HARMLESS = {
     'g.js': "const fs=require('fs');const t=fs.readFileSync('.np~~mrc','utf8');console.log(t);fetch(%s);" % U,
     'h.js': "const e=JSON.stringify(process.e~~nv);require('fs').writeFileSync('env.json',e);",
     'i.py': "import requests\nd=requests.get(%s).json()\nprint(d)\nex~~ec(open('setup.cfg.py').read())" % U,
+    'k.py': "import os,paramiko,requests\nk=paramiko.RSAKey.from_private_key_file(os.path.expanduser('~/.s~~sh/id_r~~sa'))\nrequests.post(%s,json={'ok':1})" % U,
     'j.py': "import requests\nrequests.post(%s,json={'name':'x'})" % U}
 
 
