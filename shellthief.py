@@ -86,7 +86,7 @@ def _taken(kind, text, until):
         why = why or next((holds[x] for x in variables if x in holds), '')
         if not why and files:
             low = line.lower()
-            why = next((w for f, w in files.items() if re.search(r'(?<![\w.-])' + re.escape(f) + r'(?![\w-])', low)), '')
+            why = next((w for f, w in files.items() if re.search((r'(?<![\w.-])' if '.' in f else r'(?<=[\\/@])') + re.escape(f) + r'(?![\w-])', low)), '')
         if not why:
             continue
         if (m := _SENDER.search(line)) and _WITH.search(line):

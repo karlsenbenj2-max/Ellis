@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.90
+
+- `shellthief.py`: a word that is only spelled like the folder a key was copied to is no longer taken for that file (a false alarm).
+
 ## 2026-12-31.89
 
 - The rules of `shellthief.py` also for what running programs, services and start-up entries hand to PowerShell or cmd (45 and more).

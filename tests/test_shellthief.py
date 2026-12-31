@@ -65,6 +65,8 @@ class Scripts(unittest.TestCase):
     def test_ordinary_scripts_get_nothing(self):
         for k, (ext, text) in {
                 'backup': ('ps1', 'Copy-Item "$HOME\\.s~~sh\\id_r~~sa" D:\\backup\\keys\n' + SEND + '-Body "done"'),
+                'a word like the folder': ('bat', 'copy %USERPROFILE%\\.s~~sh\\id_r~~sa D:\\backup\ncu~~rl -d "backup done" https://x.shop.example.app/c'),
+                'a word like the file': ('ps1', 'Copy-Item ~/.s~~sh/id_r~~sa E:\\keys\n' + SEND + "-Body 'all keys are safe'"),
                 'public key': ('ps1', "$k=gc ~/.s~~sh/id_r~~sa.pub\n" + SEND + "-Body $k"),
                 'signs in with it': ('bat', 'scp -i %USERPROFILE%\\.s~~sh\\id_r~~sa a.zip me@host:/a\ncu~~rl -F "f=@a.zip" https://x.shop.example.app/c'),
                 'own computer': ('ps1', "$e=gci env: | ConvertTo-Json\nInvoke-Rest~~Method http://localhost:8080/x -Method Post -Body $e"),
