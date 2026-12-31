@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.113
+
+- New `stash.py`: a script that runs code out of a picture, a font or a sound, out of the registry, or out of characters that cannot be seen counts 45
+  (Python, Node.js, PowerShell, VBScript, Lua, PHP). Before 0 to 15. The command that removes a program, which stands in the registry, does not count.
+
 ## 2026-12-31.112
 
 - Cookies read through the debugging port of your own browser profile count 45 in PowerShell and Node.js as well, not only in Python.

@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.112'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.113'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4545,10 +4545,11 @@ def fetched_and_run(r, ext, texts):
     import listeners
     import orders
     import settle
+    import stash
     import winmem
     out = {}
     for x in texts:
-        for pts, why in fetchrun.signs(ext, x) + listeners.signs(ext, x) + orders.signs(ext, x) + settle.signs(ext, x) + winmem.signs(ext, x):
+        for pts, why in fetchrun.signs(ext, x) + listeners.signs(ext, x) + orders.signs(ext, x) + settle.signs(ext, x) + winmem.signs(ext, x) + stash.signs(ext, x):
             out[why] = max(pts, out.get(why, 0))
     for why, pts in out.items():
         if why == fetchrun.SAVES['open'][1]:                            # (installers do this too: together with the older rules still Medium)
@@ -4562,8 +4563,9 @@ def started_from_source(r, ext, name, text):
     import orders
     import settle
     import srcfetch
+    import stash
     import winmem
-    for pts, why in srcfetch.signs(ext, text, name) + orders.signs(ext, text) + settle.signs(ext, text) + winmem.signs(ext, text):
+    for pts, why in srcfetch.signs(ext, text, name) + orders.signs(ext, text) + settle.signs(ext, text) + winmem.signs(ext, text) + stash.signs(ext, text):
         if why not in [x[1] for x in r['reasons']]:
             add(r, pts, why)
 
@@ -4572,10 +4574,11 @@ def sent_by_a_script(r, ext, texts):
     """Rates a script of Windows that sends keys, sign-ins or wallets away, or obeys a stranger (shellthief.py)."""
     import settle
     import shellthief
+    import stash
     import winmem
     for x in texts:
         stays = [y for code in shellthief._scripts(ext, x) for y in settle.signs('vbs', code)] if ext in shellthief.HOSTS else settle.signs(ext, x)
-        for pts, why in shellthief.signs(ext, x) + stays + winmem.signs(ext, x):
+        for pts, why in shellthief.signs(ext, x) + stays + winmem.signs(ext, x) + stash.signs(ext, x):
             if why not in [y[1] for y in r['reasons']]:
                 add(r, pts, why)
 

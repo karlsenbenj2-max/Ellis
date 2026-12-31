@@ -21,6 +21,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **New:** finds AutoHotkey and AutoIt scripts that record what you type and send it away.
 - **New:** finds PowerShell, VBScript, AutoHotkey and AutoIt scripts that send your saved passwords away by mail, FTP or in a roundabout way.
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
+- **New:** finds scripts that hide their real code in a picture, a font, the registry or characters nobody can see.
 - **New:** warns when a script sets up AnyDesk, RustDesk, ScreenConnect or a similar program without asking, as scammers do to get into a PC.
 - **New:** finds scripts for AutoHotkey, AutoIt, Node.js, Lua and Python that slip code into other programs, or copy the saved passwords of Windows from memory.
 - **New:** finds programs and scripts that copy themselves somewhere else, hide the copy and start it with Windows.
