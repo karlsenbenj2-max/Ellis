@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.92'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.93'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -3799,9 +3799,10 @@ def obfuscation_checks(r, t, prefix=''):
     # each split by a caret is not how anyone writes a line continuation or escapes an ampersand.
     if (prefix or ext_of(r.get('name') or r.get('path') or '') in ('bat', 'cmd')) and len(re.findall(r'[a-z]\^[a-z]\^[a-z]', t)) >= 3:
         hits.append('caret-split commands')
-    if len(re.findall(r'\w`\w', t)) >= 20 and \
+    if len(re.findall(r'\w`[a-z_]', t.replace('`r`n', ' '))) >= 20 and \
             ext_of(r.get('name') or r.get('path') or '') not in ('js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'html', 'htm', 'vue', 'ahk'):
-        # (backticks are ordinary string quotes in JavaScript, and `n is a line break in AutoHotkey)
+        # (backticks are ordinary string quotes in JavaScript, and `n is a line break in AutoHotkey; `r`n is one in PowerShell,
+        # Nullable`1 the name of a type in .NET)
         hits.append('PowerShell backtick tricks')
     if longest_b64_run(t) >= 1500:
         hits.append('large hidden base64 block')

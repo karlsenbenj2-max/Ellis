@@ -194,6 +194,11 @@ class StringBuilding(unittest.TestCase):
         self.assertTrue(at_least(r, 'medium'), (r['score'], why(r)))
         self.assertIn('downloads something from the internet and runs it', why(r))
 
+    def test_line_breaks_are_no_backtick_tricks(self):
+        for text in ('$text += "Name`r`nVersion"\r\n' * 30, '# see Nullable`1 and Dictionary`2\r\n' * 30):
+            self.assertNotIn('backtick', why(scan('ok.ps1', text)), text[:30])
+        self.assertIn('backtick', why(scan('odd.ps1', '$a = G`et-Da`te\r\n' * 15)))
+
     def test_ordinary_string_joining_is_not_disguise(self):
         js = ('function label(u) {\r\n  return "Hello, " + u.first + " " + u.last + "!";\r\n}\r\n'
               'var path = base + "/" + "img" + "/" + name + ".png";\r\n') * 8

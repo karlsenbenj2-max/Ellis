@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.93
+
+- "PowerShell backtick tricks" no longer counts ordinary line breaks (`` `r`n ``) and names of .NET types (`` Nullable`1 ``): five of Microsoft's own
+  PowerShell files got 12 points for them.
+
 ## 2026-12-31.92
 
 - The rules of `listeners.py` also for the scripts of Electron programs and for code on a command line (45 and more).
