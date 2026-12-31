@@ -4,6 +4,13 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.97
+
+- `srcfetch.py` also reads R, Julia, Ruby, Perl, PHP, Groovy and Gradle, Dart, Nim, Scala, MATLAB and Visual Basic: a program that is fetched, saved and
+  started (50 to 55; ordinary address 20), fetched code or commands that are run (50 to 60; in R from an ordinary address 10), and `.Rprofile` or `.onLoad`
+  in R that do so by themselves (50 to 60).
+- New: PHP pages that run what a visitor sends (60).
+
 ## 2026-12-31.96
 
 - `listeners.py`: Python and Node.js programs that read the clipboard and put a wallet address of their own into it (50), and those that send

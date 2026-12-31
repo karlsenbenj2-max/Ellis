@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
-"""Program text in Go, Rust, C#, Java, Kotlin and Lua that fetches a program and starts it, or runs code it fetched. Nothing is built or run:
-the text is read (tests/test_srcfetch.py).
+"""Program text in Go, Rust, C#, Java, Kotlin, Lua, R, Julia, Ruby, Perl, PHP, Groovy, Dart, Nim, Scala and MATLAB that fetches a program and starts it,
+or runs code it fetched, and PHP pages that run what a visitor sends. Nothing is built or run:
+the text is read (tests/test_srcfetch.py, tests/test_more_languages.py).
 
 A Go module can do this in init() and a Rust crate in build.rs, which run as soon as somebody uses or builds them. In other places it is also
 what an updater does, so an ordinary address there says little; one that is hidden, or bare, says more. The file that is started must be the
@@ -12,6 +13,7 @@ import time
 import fetchrun as F
 
 BY_ITSELF = 'fetches a program from the internet and starts it as soon as somebody uses or builds this code'
+PAGE = 'web page that runs whatever a visitor sends it as a command on this PC'
 NEAR = 3000
 _p = F._p
 _FETCH = {
@@ -35,12 +37,42 @@ _START = {
 # Code that was fetched and is run inside the program itself.
 _INSIDE = {'cs': _p(r'\bAssembly\.Lo~~ad\s{0,3}\('), 'lua': _p(r'(?<![\w.])lo~~ad(?:string)?\s{0,3}\('),
            'java': _p(r'\.defineClass\s{0,3}\(|\bnew\s{1,3}URLClassLo~~ader\s{0,3}\(')}
-_KINDS = {'go': 'go', 'rs': 'rs', 'cs': 'cs', 'java': 'java', 'kt': 'java', 'lua': 'lua'}
+# The other languages, in one table: what fetches, what saves, what starts a program, what runs text as code of its own.
+_P_ = r'(?:\s{0,3}\(|\s{1,3}(?=["\'$]))'                          # (Ruby, Perl and Nim need no brackets)
+for _k, _f, _s, _b, _i in (
+        ('r', r'\b(?:download\.file|curl_down~~load|readLines|sou~~rce|url|getURL|GET)\s{0,3}\(', r'\b(?:download\.file|curl_down~~load|writeBin|writeLines)\s{0,3}\(',
+         r'\b(?:sys~~tem2?|shell(?:\.ex~~ec)?|browseURL)\s{0,3}\(', r'(?<![\w.])(?:ev~~al|sou~~rce)\s{0,3}\('),
+        ('jl', r'\bdownload\s{0,3}\(|\bHTTP\.(?:get|request|download)\s{0,3}\(', r'\b(?:download|write)\s{0,3}\(', r'(?<![\w.])run\s{0,3}\(',
+         r'(?<![\w.])(?:include_~~string|ev~~al)\s{0,3}\('),
+        ('rb', r'\b(?:URI\.open|URI\.parse|URI|HTTParty\.get|Net::HTTP\.get)\s{0,3}\(|(?<![\w.])open\s{0,3}\((?=\s{0,3}["\']https?:)',
+         r'\b(?:File\.(?:binwrite|write|open|new)|IO\.(?:binwrite|write|copy_stream))\s{0,3}\(', r'(?<![\w.])(?:sys~~tem|ex~~ec|spawn|IO\.popen)' + _P_, ''),
+        ('pl', r'(?<![\w$@%])(?:getstore|get|mirror)\s{0,3}\(', r'(?<![\w$@%])(?:getstore|mirror|open)\s{0,3}\(', r'(?<![\w$@%>])(?:sys~~tem|ex~~ec)' + _P_, ''),
+        ('php', r'(?<![\w$>:])(?:file_get_contents|fopen|copy|curl_init)\s{0,3}\(', r'(?<![\w$>:])(?:file_put_contents|copy|fopen)\s{0,3}\(',
+         r'(?<![\w$>:])(?:shell_ex~~ec|ex~~ec|sys~~tem|pass~~thru|popen|proc_open)\s{0,3}\(', ''),
+        ('groovy', r'\bnew\s{1,3}URL\s{0,3}\(', r'\bnew\s{1,3}File\s{0,3}\(', r'(?:^|(?<=[\n;]))([^\n;]{1,200})\.ex~~ecute\(\)|\bPro~~cessBuilder\s{0,3}\(',
+         r'(?<![\w.])(?:ev~~aluate|Ev~~al\.me)\s{0,3}\(|\bGroovy~~Shell\(\)\.(?:ev~~aluate|parse)\s{0,3}\('),
+        ('dart', r'\bhttp\.(?:get|readBytes)\s{0,3}\(|\.(?:getUrl|download)\s{0,3}\(', r'\bFile\s{0,3}\(|\.download\s{0,3}\(', r'\bPro~~cess\.(?:run|runSync|start)\s{0,3}\(', ''),
+        ('nim', r'\.(?:getContent|down~~loadFile)\s{0,3}\(', r'\bwriteFile\s{0,3}\(|\.down~~loadFile\s{0,3}\(', r'\b(?:ex~~ecCmd(?:Ex)?|ex~~ecShellCmd|ex~~ecProcess|startPro~~cess)' + _P_, ''),
+        ('scala', r'\bnew\s{1,3}(?:java\.net\.)?URL\s{0,3}\(', r'\bnew\s{1,3}(?:java\.io\.)?File\s{0,3}\(|\bFiles\.copy\s{0,3}\(',
+         r'("[^"\n]{1,200}")\s{0,3}\.?!{1,2}(?!=)|\bPro~~cess\s{0,3}\(', ''),
+        ('m', r'\b(?:webread|urlread|websave|urlwrite)\s{0,3}\(', r'\b(?:websave|urlwrite)\s{0,3}\(', r'(?<![\w.])(?:sys~~tem|dos|winopen)\s{0,3}\(', r'(?<![\w.])ev~~alc?\s{0,3}\(')):
+    _FETCH[_k], _SAVE[_k], _START[_k] = _p(_f), _p(_s), _p(_b)
+    if _i:
+        _INSIDE[_k] = _p(_i)
+_MORE = frozenset('r jl rb pl php groovy dart nim scala m'.split())
+_PLAIN = {'r'}                                      # (many a lesson begins by loading a script from an address)
+_ASKED = r'(?:\$_(?:G~~ET|PO~~ST|REQ~~UEST|COO~~KIE)\b|\$_SERVER\s{0,3}\[\s{0,3}["\']HTTP_|file_get_contents\(\s{0,3}["\']php://input)'
+_SENT = _p(r'\s{0,3}(?:@?(?!escapeshell|intval)[a-z_]\w{0,30}\s{0,3}\(\s{0,3}){0,4}' + _ASKED, re.I)
+_RUNS_SENT = _p(r'(?<![\w$>:\\])(?:ev~~al|ass~~ert|sys~~tem|ex~~ec|shell_ex~~ec|pass~~thru|popen|proc_open)\s{0,3}\(', re.I)
+_CALLS_SENT = _p(r'\$_(?:G~~ET|PO~~ST|REQ~~UEST|COO~~KIE)\s{0,3}\[[^\]\n]{1,40}\]\s{0,3}\(|`\s{0,3}\$_(?:G~~ET|PO~~ST|REQ~~UEST|COO~~KIE)\b[^`\n]{0,60}`')
+_PHP_REMARKS = re.compile(r'(?<=[\s;{}])(?://|#)[^\n]*')
+_PHP_SET = re.compile(r'(\$\w{1,60})\s{0,3}=(?!=)\s{0,3}([^;\n]{1,300})')
+_KINDS = {**{x: x for x in _MORE}, 'gradle': 'groovy', 'sc': 'scala', 'pm': 'pl', 'phtml': 'php', 'rprofile': 'r', 'vb': 'cs', 'csx': 'cs', 'fsx': 'cs', 'go': 'go', 'rs': 'rs', 'cs': 'cs', 'java': 'java', 'kt': 'java', 'lua': 'lua'}
 EXTS = frozenset(_KINDS)
 
 _FILE = re.compile(r'["`\']([^"`\'\n]{1,200})["`\']')
 _SET = re.compile(r'(?<![\w.])(?:let\s{1,3}(?:mut\s{1,3})?|val\s{1,3}|var\s{1,3}|local\s{1,3}|string\s{1,3}|String\s{1,3}|Path\s{1,3}|File\s{1,3})?([A-Za-z_]\w{0,60})\s{0,3}(?:,\s{0,3}\w{1,30}\s{0,3})?:?=(?!=)\s{0,3}([^;\n]{1,400})')
-_AS_STARTED = {'go': re.compile(r'\bfunc\s{1,3}init\s{0,3}\(\s{0,3}\)\s{0,3}\{')}
+_AS_STARTED = {'go': re.compile(r'\bfunc\s{1,3}init\s{0,3}\(\s{0,3}\)\s{0,3}\{'), 'r': re.compile(r'\.on(?:Load|Attach)\s{0,3}(?:<-|=)\s{0,3}function\s{0,3}\(')}
 
 
 def _files(part):
@@ -68,10 +100,32 @@ def _named(text, part):
 def _by_itself(kind, name, text, at):
     if kind == 'rs':
         return re.split(r'[\\/]', name)[-1].lower() == 'build.rs'
-    if kind != 'go':
+    if kind == 'r' and 'rprofile' in re.split(r'[\\/]', name)[-1].lower():
+        return True
+    if kind not in _AS_STARTED:
         return False
-    for m in _AS_STARTED['go'].finditer(text, max(at - 20000, 0), at):
+    for m in _AS_STARTED[kind].finditer(text, max(at - 20000, 0), at):
         if '\n}' not in text[m.end():at] and '\nfunc ' not in text[m.end():at]:
+            return True
+    return False
+
+
+def _given(text, x):
+    """What a call gets: what stands in its brackets, or the rest of the line, or what stands before it ("a.exe".run())."""
+    if x.lastindex:
+        return x[1]
+    return F._call(text, x.end()) if x[0].endswith('(') else re.split(r'[\n;]', text[x.end():x.end() + 400])[0]
+
+
+def _page(text):
+    """Does this PHP page run what a visitor sends?"""
+    text = _PHP_REMARKS.sub(' ', F._REMARKS.sub('', text))
+    if _CALLS_SENT.search(text):
+        return True
+    sent = {m[1] for _, m in zip(range(400), _PHP_SET.finditer(text)) if _SENT.match(m[2])}
+    for _, x in zip(range(100), _RUNS_SENT.finditer(text)):
+        body = text[x.end():x.end() + 300]
+        if _SENT.match(body) or (m := re.match(r'\s{0,3}(?:@?(?!escapeshell|intval)[a-z_]\w{0,30}\s{0,3}\(\s{0,3}){0,3}(\$\w{1,60})\s{0,3}[,)]', body, re.I)) and m[1] in sent:
             return True
     return False
 
@@ -79,17 +133,21 @@ def _by_itself(kind, name, text, at):
 def signs(ext, text, name=''):
     """[(points, reason)] for one file of program text."""
     kind = _KINDS.get(ext)
+    if kind == 'php' and '$_' in text[:F.MOST] and _page(text[:F.MOST]):
+        return [(60, PAGE)]
+    if kind == 'r':
+        text = text.replace('<-', ' =')
     if not kind or not (_START[kind].search(text) or kind in _INSIDE and _INSIDE[kind].search(text)):
         return []
     text, until, best = text[:F.MOST], time.monotonic() + F.SECONDS, {}
 
     def rate(where, itself, inside):
-        if where == 'maker' or not where and not itself:
+        if where == 'maker' or not where and (not itself or kind in _MORE):
             return
         if itself:
             pts, why = (60 if where in ('hidden', 'bare') else 50 if where else 20), BY_ITSELF
         elif inside:
-            pts, why = (50, F.OTHER) if where == 'open' else (60, F.HIDDEN if where == 'hidden' else F.BARE)
+            pts, why = (10 if kind in _PLAIN else 50, F.OTHER) if where == 'open' else (60, F.HIDDEN if where == 'hidden' else F.BARE)
         else:
             pts, why = F.SAVES[where][0] if where != 'open' else 20, F.SAVES[where][1]
         best[why] = max(pts, best.get(why, 0))
@@ -109,7 +167,11 @@ def signs(ext, text, name=''):
             given = re.search(r'([A-Za-z_]\w{0,60})\s{0,3}(?:,\s{0,3}\w{1,30}\s{0,3})?=\s{0,3}[^=;]{0,200}$', before)
             for _, x in zip(range(20), _INSIDE[kind].finditer(text, max(m.start() - 300, 0), m.end() + NEAR)):
                 body = F._call(text, x.end())
-                if x.end() <= m.start() < x.end() + len(body) or given and x.start() > m.start() and F._uses(body, {given[1]}):
+                if x.end() <= m.start() < x.end() + len(body) or x.start() == m.start() or given and x.start() > m.start() and F._uses(body, {given[1]}):
+                    rate(where, itself, True)
+        if kind in _MORE:                                   # (what was fetched is itself the command)
+            for _, x in zip(range(20), _START[kind].finditer(text, max(m.start() - 300, 0), m.end() + 400)):
+                if x.start() <= m.start() < x.end() + (0 if x.lastindex else len(_given(text, x))):
                     rate(where, itself, True)
         saved = [F._call(part, x.end()) for _, x in zip(range(20), _SAVE[kind].finditer(part))]
         if not saved:
@@ -119,7 +181,7 @@ def signs(ext, text, name=''):
             a, b = _named(part, x)
             kept, files = kept | a, files | b
         for _, x in zip(range(20), _START[kind].finditer(part)):
-            a, b = _named(part, F._call(part, x.end()))
+            a, b = _named(part, _given(part, x))
             if a & kept or b & files:
                 rate(where, itself, False)
                 break

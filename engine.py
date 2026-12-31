@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.96'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.97'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4317,6 +4317,10 @@ def rate_code(r, text, ext='', ctx=None):
         import listeners
         own['reasons'] += [(pts, why, False) for pts, why in C.table_signs(low, C.JS_RULES if ext.endswith('js') else C.PY_RULES)]
         own['reasons'] += [(pts, why, False) for pts, why in fetchrun.signs(ext, text, line=len(text) < 32768) + listeners.signs(ext, text) if pts >= 45]
+    elif ext in ('php', 'rb', 'pl'):
+        import fetchrun
+        import srcfetch
+        own['reasons'] += [(pts, why, False) for pts, why in fetchrun.signs(ext, text) + srcfetch.signs(ext, text) if pts >= 45]
     else:
         import shellthief
         own['reasons'] += [(pts, why, False) for pts, why in shellthief.signs(ext if ext in shellthief.KINDS else 'ps1', text) if pts >= 45]
@@ -10492,7 +10496,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         import unixcode
         if ext in ('ts', 'mts', 'cts', 'php', 'rb', 'pl'):                   # (the others: analyze_script)
             fetched_and_run(r, ext, [get_text(data, 8 * MB, True)])
-        if ext in ('go', 'rs', 'cs', 'java', 'kt'):
+        import srcfetch
+        if ext in srcfetch.EXTS and ext != 'lua':
             started_from_source(r, ext, name, get_text(data, 8 * MB, True))
         texts = ext in coderules.MARKUP and unixcode.names_a_fetch(data[:4 * MB])
         base = name.replace('\\', '/').rpartition('/')[2].lower()
