@@ -409,6 +409,16 @@ RULES = [
         N(r'\bsc(?:\.exe)?\s+cre~~ate\s', LINE, r'type\s?=\s{0,3}["\']?(?:ker~~nel|filesys)\b', LINE, E._LOOSE + r'\.sys\b', first=2))),
     (45, 'mails itself to your contacts', Every(r'\bout~~look\.application\b', r'\.address~~(?:lists|entries)\b|\.getdefaultfolder\(\s?10\s?\)', r'\.attach~~ments\.add\b[\s(]{1,3}[^\n]{0,60}(?:' + ITSELF + ')')),
     (25, 'opens Remote Desktop to the internet', N(r'\b(?:ngr~~ok|cloud~~flared|frpc|chis~~el|playit|pinggy|serveo|localtonet)\b', ALL, r'\b33~~89\b', first=1)),
+    # (companies set up their PCs like this too, and the makers show how: medium. The number to connect to, sent away as well, makes it high)
+    (25, 'sets up remote control of this PC without asking', (
+        *both(r'\bany~~desk\b', r'\s--set-pass~~word\b'), *both(r'\brust~~desk\b', r'\s--(?:silent-install|pass~~word)\b'),
+        N(r'\bmsi~~exec\b', LINE, r'https?://[^\s"\']{1,200}(?:screen~~connect|connect~~wisecontrol)[^\s"\']{0,60}client~~setup', first=1),
+        Every(r'(?:screen~~connect|connect~~wisecontrol)[^\s"\']{0,60}client~~setup', r'\bmsi~~exec\b[^\n]{0,300}?\s[/-]q'),
+        Every(r'\bintegrator~~login\s{0,3}=', r'\bmsi~~exec\b[^\n]{0,300}?\s[/-]q'),
+        Every(r'\bmesh~~agents?\b', r'\s-fullinstall\b'), Every(r'\bteamviewer', r'\bassign(?:ment)?\s+--?(?:id|api-token)\b', r'\.(?:exe|msi)["\']?\s[^\n]{0,60}?(?:/s|/qn)\b'),
+        R(r'\bwin~~vnc(?:\.exe)?["\']?\s[^\n]{0,60}?-connect\s'))),
+    (25, 'sends the number for remote control of this PC away', Every(r'\b(?:any|rust)~~desk\b', r'\s--get-id\b', SEND + '|' + WEBHOOK)),
+    (45, 'starts a remote control program out of a folder that any program can write to', Every(E._LOOSE + r'\bclient~~32\.exe\b', r'\bclient~~32\.ini\b|\bgatewayaddress\s{0,3}=|\bnsm\.lic\b|\bpcicl32\b')),
     # (not the sites that lists for users in some countries unblock in this way: GitHub, Google, Steam)
     (45, 'sends a payment or sign-in site to a computer of a stranger', near(
         600, r'drivers\\{1,2}etc\\{1,2}ho~~sts\b', PUBLIC_IP + r'(?:[ \t]|\\t){1,20}(?:[\w-]{1,40}\.){0,3}(?:paypal|binance|coinbase|kraken|bybit|okx|stripe|wise|revolut|metamask|blockchain|microsoftonline|live|icloud)'

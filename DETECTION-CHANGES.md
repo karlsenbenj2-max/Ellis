@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.111
+
+- Ordinary programs for remote support that a script sets up without asking (AnyDesk and RustDesk with a password of its own, ScreenConnect, Atera, MeshCentral,
+  TeamViewer, VNC that calls out) count 25. Companies do this too, so it stays Medium; 25 more when the number to connect to is sent away.
+- NetSupport started out of a folder that any program can write to counts 45. Installing these programs yourself, or starting them, gives nothing.
+
 ## 2026-12-31.110
 
 - A line in the `hosts` file that sends a payment or sign-in site to an address on the internet counts 45.
