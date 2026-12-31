@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.94
+
+- "Strings chopped into pieces" needs its 60 joins within 60,000 characters: large libraries have as many here and there.
+
 ## 2026-12-31.93
 
 - "PowerShell backtick tricks" no longer counts ordinary line breaks (`` `r`n ``) and names of .NET types (`` Nullable`1 ``): five of Microsoft's own

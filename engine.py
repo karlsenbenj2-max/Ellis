@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.93'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.94'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -3806,7 +3806,8 @@ def obfuscation_checks(r, t, prefix=''):
         hits.append('PowerShell backtick tricks')
     if longest_b64_run(t) >= 1500:
         hits.append('large hidden base64 block')
-    if len(re.findall(r'["\']\s*\+\s*["\']', t)) >= 60:
+    joins = [m.start() for m in re.finditer(r'["\']\s*\+\s*["\']', t)]
+    if any(b - a <= 60_000 for a, b in zip(joins, joins[59:])):         # (close together: a large library has as many here and there)
         hits.append('strings chopped into pieces')
     elif len(re.findall(r'["\'][a-z0-9.]{1,4}["\']\s*[+&]\s*(?=["\'][a-z0-9.]{1,4}["\'])', t)) >= 12:
         hits.append('words chopped into pieces of a few letters')
