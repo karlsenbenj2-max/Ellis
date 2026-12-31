@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.85'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.86'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4537,6 +4537,14 @@ def fetched_and_run(r, ext, texts):
             add(r, pts, why)
 
 
+def started_from_source(r, ext, name, text):
+    """Rates program text (Go, Rust, C#, Java, Lua) that fetches a program and starts it (srcfetch.py)."""
+    import srcfetch
+    for pts, why in srcfetch.signs(ext, text, name):
+        if why not in [x[1] for x in r['reasons']]:
+            add(r, pts, why)
+
+
 def taken_from_pages(r, texts):
     """Rates a script of a browser extension or a page that sends cookies, keys or passwords away, or swaps wallet addresses (pagethief.py)."""
     import pagethief
@@ -4799,6 +4807,8 @@ def analyze_script(r, data, name, ctx=None):
         texts = hidden_code(r, get_text(data, 8 * MB, True), ext, ctx)
     if ext in ('py', 'pyw', 'js', 'mjs', 'cjs') and not (ext.endswith('js') and browser_extension(r['path'], full)):
         fetched_and_run(r, ext, [get_text(data, 8 * MB, True)] + texts[:20])
+    if ext == 'lua':
+        started_from_source(r, ext, name, get_text(data, 8 * MB, True))
     if ext in ('js', 'mjs', 'cjs'):
         taken_from_pages(r, [get_text(data, 8 * MB, True)] + texts[:20])
     pup_checks(r, t.encode('utf-8', 'replace'))
@@ -10429,6 +10439,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         import unixcode
         if ext in ('ts', 'mts', 'cts', 'php', 'rb', 'pl'):                   # (the others: analyze_script)
             fetched_and_run(r, ext, [get_text(data, 8 * MB, True)])
+        if ext in ('go', 'rs', 'cs', 'java', 'kt'):
+            started_from_source(r, ext, name, get_text(data, 8 * MB, True))
         texts = ext in coderules.MARKUP and unixcode.names_a_fetch(data[:4 * MB])
         base = name.replace('\\', '/').rpartition('/')[2].lower()
         if texts or ext in coderules.LANGUAGES or base in coderules.HAND_SHELLS or coderules.build_kind(name):

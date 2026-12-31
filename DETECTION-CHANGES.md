@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.86
+
+- Program text in Go, Rust, C#, Java, Kotlin and Lua (`srcfetch.py`) that fetches a program and starts it: 50 when it does so in Go's `init()`
+  or in `build.rs`, which run by themselves (60 with a hidden or bare address); elsewhere 55 hidden, 50 bare, 20 for an ordinary address, as
+  updaters do the same. Code that is fetched and run inside the program (C#, Java, Lua): 50 to 60.
+
 ## 2026-12-31.85
 
 - JavaScript for Node.js and Python (`fetchrun.py`), 50 points each: programs that take commands from an address in them and hand them to a shell;

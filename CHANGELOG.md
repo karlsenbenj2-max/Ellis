@@ -10,6 +10,8 @@ All notable changes to Ellis. Each version's installer is built from the matchin
   programmer's keys, wallets or sign-ins away or take commands from a stranger's address (`fetchrun.py`).
 - **New:** finds browser extensions that send your cookies, passwords or what you type to a stranger, or swap a copied wallet address
   (`pagethief.py`). The System check reads the scripts of the extensions in your browsers for it.
+- **New:** finds Go modules and Rust crates that fetch and start a program as soon as you build with them, and the same in C#, Java and Lua
+  (`srcfetch.py`).
 - **Better:** harmful commands for Linux and macOS are found inside build files and program code, not only in shell scripts; and the settings of
   more tools for programmers (JetBrains, Visual Studio, Nx, nodemon, dev containers and others) are read. Instructions for AI assistants, too.
 
