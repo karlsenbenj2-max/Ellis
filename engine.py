@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.87'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.88'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4314,6 +4314,9 @@ def rate_code(r, text, ext='', ctx=None):
         import fetchrun
         own['reasons'] += [(pts, why, False) for pts, why in C.table_signs(low, C.JS_RULES if ext.endswith('js') else C.PY_RULES)]
         own['reasons'] += [(pts, why, False) for pts, why in fetchrun.signs(ext, text, line=len(text) < 32768) if pts >= 45]
+    else:
+        import shellthief
+        own['reasons'] += [(pts, why, False) for pts, why in shellthief.signs(ext if ext in shellthief.KINDS else 'ps1', text) if pts >= 45]
     makers = any(x[1] in C.DOWNLOADS for x in own['reasons']) and makers_own_download(low)
     for pts, why, _ in own['reasons']:
         if not (makers and why in C.DOWNLOADS):
@@ -4543,6 +4546,15 @@ def started_from_source(r, ext, name, text):
     for pts, why in srcfetch.signs(ext, text, name):
         if why not in [x[1] for x in r['reasons']]:
             add(r, pts, why)
+
+
+def sent_by_a_script(r, ext, texts):
+    """Rates a script of Windows that sends keys, sign-ins or wallets away, or obeys a stranger (shellthief.py)."""
+    import shellthief
+    for x in texts:
+        for pts, why in shellthief.signs(ext, x):
+            if why not in [y[1] for y in r['reasons']]:
+                add(r, pts, why)
 
 
 def taken_from_pages(r, texts):
@@ -4807,6 +4819,8 @@ def analyze_script(r, data, name, ctx=None):
         texts = hidden_code(r, get_text(data, 8 * MB, True), ext, ctx)
     if ext in ('py', 'pyw', 'js', 'mjs', 'cjs') and not (ext.endswith('js') and browser_extension(r['path'], full)):
         fetched_and_run(r, ext, [get_text(data, 8 * MB, True)] + texts[:20])
+    if ext in ('ps1', 'psm1', 'bat', 'cmd', 'vbs', 'ahk', 'au3'):
+        sent_by_a_script(r, ext, [get_text(data, 8 * MB, True)] + texts[:20])
     if ext == 'lua':
         started_from_source(r, ext, name, get_text(data, 8 * MB, True))
     if ext in ('js', 'mjs', 'cjs'):

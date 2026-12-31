@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Riza Karlsen
+"""PowerShell, batch, VBScript, AutoHotkey and AutoIt scripts that send away what lets others in: keys, saved sign-ins, wallets, all settings.
+Nothing is run: the text is read (tests/test_shellthief.py).
+
+What a line takes is followed line by line: into the variable or the file it is put in, and from there to a line that sends it to an address
+in the script. A script that only copies such a file (a backup), or only sends something else, gets nothing."""
+import re
+import time
+
+import fetchrun as F
+import pagethief as T
+
+RUNS = 'takes commands from an address on the internet and runs them'
+_p = F._p
+KINDS = {'ps1': 'ps', 'psm1': 'ps', 'psd1': 'ps', 'bat': 'bat', 'cmd': 'bat', 'vbs': 'vbs', 'ahk': 'ahk', 'au3': 'au3'}
+LINES = 20_000
+
+_ALL_SETTINGS = _p(r'\b(?:get-child~~item|gci|dir|ls|get-item)\s{1,3}(?:-path\s{1,3})?["\']?env:\\?\*?["\']?(?![\w:\\*])|\[(?:system\.)?environment\]::getenvironmentvariables\(|^\s{0,8}set\s{0,3}>', re.I)
+_SEARCH = re.compile(r'(?:get-childitem|\bgci|\bdir|\bls)\b[^\n]{0,400}?(?:\s-r(?:ec\w{0,5})?\b|\s/s\b)|\bwhere\s{1,3}/r\b|\bfor\s{1,3}/r\b', re.I)
+_PUBLIC = re.compile(r'id_\w{2,10}\.pub\b', re.I)
+_SENDER = _p(r'(?<![\w.-])(?:invoke-(?:rest~~method|web~~request)|i~~rm|i~~wr|cu~~rl(?:\.exe)?|wg~~et(?:\.exe)?)(?![\w-])|\.upload(?:string|file|data|values)(?:async|taskasync)?\s{0,3}\(|\.(?:post|put)async\s{0,3}\(', re.I)
+_WITH = re.compile(r'\s-(?:body|infile|form|method\s{1,3}["\']?(?:post|put))\b|\s(?:-F|-T|-d|--form|--data(?:-\w{3,10})?|--upload-file|--post-(?:file|data)|-X\s{0,3}(?:POST|PUT))\b|\.upload|\.(?:post|put)async', re.I)
+_VARIABLE = {'ps': re.compile(r'\$(?:(?:script|global|env):)?(\w{1,60})', re.I), 'bat': re.compile(r'[%!](\w{1,60})[%!]')}
+_GIVEN = {'ps': re.compile(r'^[\s{(]{0,8}(?:\[[\w.\[\]]{1,40}\]\s{0,3})?\$(?:(?:script|global|env):)?(\w{1,60})\s{0,3}\+?=(?!=)', re.I),
+          'bat': re.compile(r'^\s{0,8}@?set\s{1,3}"?(\w{1,60})=', re.I)}
+_COPY = re.compile(r'\b(?:copy(?:-item)?|cp|move(?:-item)?|xcopy|robocopy|compress-archive|tar|7z|out-file|set-content|add-content|export-\w{3,12}|readallbytes|writeall\w{4,6}|copyfile)\b|>', re.I)
+_EVERYDAY = {'', '.', '..', 'default', 'temp', 'null', 'true', 'false', 'force', 'recurse', 'env', 'c', 'http', 'https', 'https:', 'http:', 'post', 'put', '-', 'appdata', 'localappdata',
+             'userprofile', 'home', 'google', 'chrome', 'user', 'data', 'roaming', 'local', 'nul', '_'}
+
+_ANSWER = re.compile(r'(?<![\w.])(\w{1,60})\.response(?:text|body)\b', re.I)
+_VBS_RUN = _p(r'\.(?:ru~~n|ex~~ec)\s{0,3}\(?\s{0,3}([^\n:]{1,300})|\bex~~ecute(?:global)?\s{0,3}\(?\s{0,3}([^\n:]{1,300})', re.I)
+_CLIP = re.compile(r'(?:\bset-clipboard(?:\s{1,3}-value)?\s{1,3}|(?<!\w)(?:a_)?clipboard\s{0,3}:=\s{0,3}|\bclipput\s{0,3}\(\s{0,3}|::settext\s{0,3}\(\s{0,3})(?:["\'](' + T._ADDRESS + r')["\']|\$?(\w{1,60}))', re.I)
+_FETCHED = {'ahk': re.compile(r'^\s{0,20}(?:urldownloadtofile\s{0,3},?|download\s{0,3}\(?)\s{0,3}["\']?(https?://[^\s,"\']{4,400})["\']?\s{0,3},\s{0,3}([^\n]{1,300})', re.I | re.M),
+            'au3': re.compile(r'\binetget\s{0,3}\(\s{0,3}["\'](https?://[^\s"\']{4,400})["\']\s{0,3},\s{0,3}([^,\n]{1,300})', re.I)}
+_STARTED = {'ahk': re.compile(r'^\s{0,20}run(?:wait)?\b[\s,(]{0,5}([^\n]{1,300})', re.I | re.M), 'au3': re.compile(r'\b(?:run(?:wait)?|shellexecute(?:wait)?)\s{0,3}\(\s{0,3}([^\n]{1,300})', re.I)}
+
+
+def _what(line):
+    """What of value this line takes: a reason, or ''."""
+    line = _PUBLIC.sub('', line)
+    if F._KEYS.search(line) or F._KEYS.search(line.replace('\\', '/')):
+        return F.SENDS
+    if F._PLACES.search(line) or F._PLACES.search(line.replace('\\', '/')):
+        return F.TAKES
+    if _ALL_SETTINGS.search(line):
+        return F.SENDS_ENV
+    if _SEARCH.search(line) and len({x.lower() for x in F._SOUGHT.findall(line)}) > 1:
+        return F.SEEKS
+    return ''
+
+
+def _lines(kind, text):
+    """The commands of the script, one by one; what goes on in the next line belongs together."""
+    text = re.sub(r'[`^]\r?\n\s{0,40}', ' ', text) if kind in ('ps', 'bat') else text
+    text = re.sub(r'\|\s{0,5}\r?\n\s{0,40}', '| ', text)
+    remark = re.compile(r'\s{0,40}#' if kind == 'ps' else r'\s{0,40}@?(?:rem\b|::)', re.I)
+    for line in text.split('\n')[:LINES]:
+        if remark.match(line):
+            continue
+        yield from (x for x in (re.split(r';(?=(?:[^"\n]{0,2000}"[^"\n]{0,2000}")*[^"\n]{0,2000}$)', line) if kind == 'ps' and len(line) < 4000 else [line]) if x.strip())
+
+
+def _target(line):
+    """The last path in a line that copies or packs: where it goes."""
+    parts = [x for x in re.findall(r'"[^"\n]{1,400}"|\'[^\'\n]{1,400}\'|[^\s"\'|;]{1,400}', line) if not re.match(r'-|/\w\b|[|>&]', x)]
+    parts = [x.strip('"\'') for x in parts if re.search(r'[\\/.]|^\w{1,40}$', x.strip('"\''))]
+    if not parts:
+        return ''
+    name = re.split(r'[\\/]', parts[-1].rstrip('\\/ '))[-1].lower()
+    return '' if name in _EVERYDAY or re.fullmatch(r'\$\w+|%\w+%', name) else name
+
+
+def _taken(kind, text, until):
+    out, holds, files = {}, {}, {}
+    for line in _lines(kind, text):
+        if time.monotonic() > until:
+            break
+        if len(line) > 20_000:
+            continue
+        why = _what(line)
+        variables = {x.lower() for x in _VARIABLE[kind].findall(line)}
+        given = _GIVEN[kind].match(line)
+        if given:
+            variables.discard(given[1].lower())
+        why = why or next((holds[x] for x in variables if x in holds), '')
+        if not why and files:
+            low = line.lower()
+            why = next((w for f, w in files.items() if re.search(r'(?<![\w.-])' + re.escape(f) + r'(?![\w-])', low)), '')
+        if not why:
+            continue
+        if (m := _SENDER.search(line)) and _WITH.search(line):
+            address = F._ADDRESS.search(line)
+            arg = line[m.start():]
+            if not address:                             # -Uri $u, with $u = "https://..." before
+                for x in _VARIABLE[kind].findall(line):
+                    if y := re.search(r'(?:\$|\bset\s{1,3}"?)' + re.escape(x) + r'\s{0,3}=\s{0,3}([^\n]{1,400})', text, re.I):
+                        if F._where(y[1], '', 0):
+                            arg = y[1]
+                            break
+            if F._where(arg, '', 0) in ('hidden', 'bare', 'open'):
+                out[why] = 50 if why != F.SENDS_ENV else 45
+                continue
+        if given:
+            holds[given[1].lower()] = why
+        if _COPY.search(line) and (name := _target(line)) and len(files) < 50:
+            files[name] = why
+    return out
+
+
+def signs(ext, text):
+    """[(points, reason)] for one script."""
+    kind = KINDS.get(ext)
+    if not kind:
+        return []
+    text, until = text[:F.MOST], time.monotonic() + F.SECONDS
+    out = _taken(kind, text, until) if kind in ('ps', 'bat') and _SENDER.search(text) else {}
+    if kind == 'vbs' and (names := {m[1].lower() for m in _ANSWER.finditer(text)}):
+        kept = {m[1].lower() for m in re.finditer(r'(?<![\w.])(\w{1,60})\s{0,3}=\s{0,3}\w{1,60}\.response(?:text|body)\b', text, re.I)}
+        given = any(F._where(y, '', 0) in ('hidden', 'bare', 'open') for y in
+                    re.findall(r'\.open\s{0,3}\(?\s{0,3}"\w{3,7}"\s{0,3},([^\n]{1,400})', text, re.I)[:20])
+        for m in _VBS_RUN.finditer(text) if given else ():
+            arg = (m[1] or m[2]).lower()
+            if any(re.search(r'\b' + re.escape(x) + r'\.response', arg) for x in names) or any(re.search(r'(?<![\w."])' + re.escape(x) + r'(?![\w"])', arg) for x in kept):
+                out[RUNS] = 50
+                break
+    if kind != 'bat':
+        for _, m in zip(range(40), _CLIP.finditer(text)):
+            near = text[max(m.start() - 2500, 0):m.end() + 500]
+            if T._LOOKS.search(near) and (m[1] or re.search(r'(?<!\w)\$?' + re.escape(m[2]) + r'\s{0,3}:?=\s{0,3}["\']' + T._ADDRESS + r'["\']', text)):
+                out[T.SWAPS] = 50
+                break
+    if kind in _FETCHED:
+        started = [x for _, x in zip(range(200), _STARTED[kind].findall(text))]
+        for _, m in zip(range(50), _FETCHED[kind].finditer(text)):
+            name = re.split(r'[\\/]', m[2].strip(' )"\'\r'))[-1].strip(' )"\'')
+            where = F._where(m[1], '', 0)
+            if len(name) > 2 and where in ('bare', 'open') and any(name.lower() in x.lower() for x in started):
+                out[F.SAVES[where][1]] = 50 if where == 'bare' else 30          # (a script that keeps itself up to date does this too)
+    return sorted(((p, w) for w, p in out.items()), reverse=True)

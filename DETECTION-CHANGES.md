@@ -4,6 +4,13 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.88
+
+- PowerShell, batch, VBScript, AutoHotkey and AutoIt scripts (`shellthief.py`), and PowerShell on the command line: keys of a programmer, files of a
+  browser, a wallet, Discord, Telegram or Steam, or files with telling names that are sent to an address in the script (50), all settings (45).
+  What was taken is followed through variables and files to the line that sends it. A copied wallet address that is swapped: 50. A VBScript
+  that runs what an address answers: 50. An AutoHotkey or AutoIt script that fetches a file and starts it: 50 from a bare address, else 30.
+
 ## 2026-12-31.87
 
 - The scripts of an Electron program (`app.asar`, `resources\app`) are read with the rules of `fetchrun.py` too, for at most 4 seconds, its own
