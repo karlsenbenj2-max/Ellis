@@ -32,7 +32,7 @@ NODE, PYTHON = {'js', 'mjs', 'cjs', 'ts', 'mts', 'cts'}, {'py', 'pyw', 'pth', 'i
 _LIBS = r'(?:axios|got|superagent|needle|phin|bent|undici|node-?_?fetch|request|ky|https?|follow-redirects)'
 _JS_FETCH = _p(r'(?<![\w$.])(?:' + _LIBS + r'|fetch|require\(\s{0,3}["\'](?:node:)?' + _LIBS + r'["\']\s{0,3}\)(?:\.https?)?)(?:\.(?:get|post|request|default|fetch))?\s{0,3}\(', re.I)
 _JS_RUN = _p(r'(?<![\w$])(?:ev~~al\)?|Func~~tion(?:(?:\.constructor|\["constructor"\])\)?)?|vm\.(?:run\w{4,20}|compileFunction)|Script)\s{0,3}\('
-             r'|["\']vm["\']\s{0,3}\)\.(?:run\w{4,20}|compileFunction)\s{0,3}\(|\._com~~pile\s{0,3}\(|\.constructor\.constructor\s{0,3}\(')
+             r'|["\']vm["\']\s{0,3}\)\.(?:run\w{4,20}|compileFunction)\s{0,3}\(|\._com~~pile\s{0,3}\(|\.constructor\.constructor\s{0,3}\(|(?<=then\()\s{0,3}ev~~al\s{0,3}\)')
 _PY_FETCH = _p(r'(?<![\w.])(?:(?:requests|httpx|cloudscraper|session|sess|client)\.(?:get|post)|(?:urllib\d?\.)?(?:request\.)?urlopen|\w{1,20}\.urlopen|\w{1,20}\.getresponse|\w{1,20}\.recv)\s{0,3}\(')
 _PY_RUN = _p(r'(?<![\w.])(?:builtins\.|__buil~~tins__\.)?(?:ex~~ec|ev~~al)\s{0,3}\(|\bmar~~shal\.loads\s{0,3}\(|\btarget\s{0,3}=\s{0,3}(?:ex~~ec|ev~~al)\s{0,3},\s{0,3}args\s{0,3}='
              r'|\bgetattr\(\s{0,3}(?:builtins|__buil~~tins__)\s{0,3},\s{0,3}["\']ex~~ec["\']\s{0,3}\)\s{0,3}\(|__dict__\[\s{0,3}["\']ex~~ec["\']\s{0,3}\]\s{0,3}\(')
@@ -152,7 +152,7 @@ def _runs_it(text, m, run, names=None):
     chain = True
     for _, runs, x in steps[:300]:
         if runs:
-            if _uses(_call(after, x.end(), 1500) if x[0].endswith('(') else after[x.end():x.end() + 200], names):
+            if x[0].endswith(')') or _uses(_call(after, x.end(), 1500) if x[0].endswith('(') else after[x.end():x.end() + 200], names):
                 return True
         elif x[1]:
             if chain or names:
@@ -319,8 +319,8 @@ def _in_remark(text, i):
     return text[text.rfind('\n', 0, i) + 1:i].lstrip()[:2] in ('//', '* ', '/*', '# ')
 
 
-def signs(ext, text):
-    """[(points, reason)] for a program in one of the languages known here."""
+def signs(ext, text, line=False):
+    """[(points, reason)] for a program in one of the languages known here. line: it stands on the command line of Node.js."""
     text = _JOINED.sub('', text[:MOST])
     if ext in PYTHON or ext in NODE and any(x in text for x in _JS_WORDS):
         text = _plain_names(ext, text)
@@ -345,7 +345,7 @@ def signs(ext, text):
                     continue
                 done = m.end()
                 got.append(_where(_address(text, m), text, m.start()))
-        if ext in NODE and got and not _NODE_HERE.search(text):
+        if ext in NODE and got and not line and not _NODE_HERE.search(text):
             got = []                                    # (a web page may load scripts of its own site like this)
         got = got + [('', x) for x in out]
     else:

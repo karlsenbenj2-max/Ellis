@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.82'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.83'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4311,7 +4311,9 @@ def rate_code(r, text, ext='', ctx=None):
     analyze_script_text(general, low, ctx=ctx, single=True)
     own['reasons'] += [x for x in general['reasons'] if x[1] in C.SINGLE]
     if ext in ('py', 'pyw', 'js', 'mjs', 'cjs'):
+        import fetchrun
         own['reasons'] += [(pts, why, False) for pts, why in C.table_signs(low, C.JS_RULES if ext.endswith('js') else C.PY_RULES)]
+        own['reasons'] += [(pts, why, False) for pts, why in fetchrun.signs(ext, text, line=len(text) < 32768) if pts >= 45]
     makers = any(x[1] in C.DOWNLOADS for x in own['reasons']) and makers_own_download(low)
     for pts, why, _ in own['reasons']:
         if not (makers and why in C.DOWNLOADS):
@@ -4531,7 +4533,7 @@ def fetched_and_run(r, ext, texts):
     for why, pts in out.items():
         if why == fetchrun.SAVES['open'][1]:                            # (installers do this too: together with the older rules still Medium)
             pts = min(pts, max(40 - sum(x[0] for x in r['reasons'] if x[0] > 0), 0))
-        if pts:
+        if pts and why not in [x[1] for x in r['reasons']]:
             add(r, pts, why)
 
 

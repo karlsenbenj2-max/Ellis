@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.83
+
+- The rules of .78 for fetched code that is run also look at code on the command line of a running program (`node -e`, `python -c`) and at code
+  that was hidden in a script. Only what has 45 points or more there counts.
+
 ## 2026-12-31.82
 
 - Programs that fetch code and run it (.78) are also found when the code is handed to a function of the program itself, comes in an answer that

@@ -9,6 +9,7 @@ import unittest
 from tests import _env  # noqa: F401  (own data folder)
 import engine as E
 import fetchrun as F
+import syscheck as S
 
 
 def P(s):
@@ -107,6 +108,18 @@ class Fetched(unittest.TestCase):
                 'handed.js': "const axios=require('axios');function show(c){console.log(c)}\naxios.get(%s).then(r=>show(r.data));\nev~~al('1');" % U,
                 'local.py': "import socket\ns=socket.create_connection(('127.0.0.1',443))\nd=s.recv(65536)\nex~~ec(d)"}.items():
             self.assertEqual(signs(name, text), [], name)
+
+    def test_on_the_command_line_of_a_running_program(self):
+        def found(name, cmd):
+            p = {'name': name, 'path': 'C:\\Program Files\\x\\' + name, 'cmd': P(cmd), 'pid': 5, 'ppid': 1}
+            return S.check_process(p, {5: p})
+        for name, cmd in (('node.exe', 'node -e "%s"' % JS_GET['then'].replace('RUN', JS_RUN['Function'])), ('node.exe', 'node -e "fetch(%s).then(r=>r.text()).then(ev~~al)"' % U),
+                          ('python.exe', 'python -c "import urllib.request as u;ex~~ec(u.urlopen(%s).read())"' % U)):
+            self.assertTrue(found(name, cmd), cmd[:30])
+        for name, cmd in (('python.exe', 'python -c "import urllib.request as u;ex~~ec(u.urlopen(\'https://bootstrap.pypa.io/get-pip.py\').read())"'),
+                          ('node.exe', 'node -e "fetch(\'http://localhost:3000/health\').then(r=>r.text()).then(console.log)"'),
+                          ('node.exe', 'node -e "require(\'https\').get(%s,r=>console.log(r.statusCode))"' % U)):
+            self.assertEqual(found(name, cmd), [], cmd[:30])
 
     def test_typescript_and_notebooks(self):
         self.assertGreaterEqual(rate('x.ts', JS_GET['axios'].replace('RUN', JS_RUN['Function'])), 45)
