@@ -299,12 +299,14 @@ RULES = [
         N(r'schedule\.ser~~vice', ALL, r'\.newtask~~\(', ALL, r'-w[a-z]*\s{1,5}["\']?h[i\b]|' + LOOSE),
         N(r'new-ser~~vice|\bsc(?:\.exe)?\s+cre~~ate\s', L, POOR + r'|\$env:programdata\\[^\s"\']{1,200}\.exe'),
         N(r'register-scheduled~~task|new-scheduledtask~~action|sch~~tasks(?:\.exe)?\s+/cre~~ate', L, POOR))),
+    (25, 'makes a hidden script, or a program in a folder that any program can write to, start with Windows',
+        N(WRITE, L, r'\\{1,2}win~~dows nt\\{1,2}current~~version\\{1,2}win~~dows["\'\\]', (80, 'line'), r'\b(?:lo~~ad|run)\b', L, POOR, first=1)),
     (45, 'hides a start-up in WMI', (
-        Every(r'__event~~filter', r'commandline~~eventconsumer|activescript~~eventconsumer', r'set-wmi~~instance|new-cim~~instance|\.put\(|\.createinstance|invoke-(?:wmi|cim)~~method|register-(?:wmi|cim)'),
+        Every(r'__event~~filter|__filter~~toconsumer~~binding', r'commandline~~eventconsumer|activescript~~eventconsumer', r'set-wmi~~instance|new-cim~~instance|\.put(?:\(|_\b)|spawn~~instance_\b|\.createinstance|invoke-(?:wmi|cim)~~method|register-(?:wmi|cim)'),
         R(r'(?:set-wmi~~instance|new-cim~~instance)\b[^\n;]{0,200}?(?:commandline|activescript)~~eventconsumer'))),
     (25, 'changes what Windows runs at sign-in', (
-        N(r'(?:set|new)-item~~property|\breg(?:\.exe)?\s+add', L, r'currentversion\\{1,2}win~~logon', L, r'\b(?:user~~init|sh~~ell)\b', first=1),
-        N(r'(?:set|new)-item~~property|\breg(?:\.exe)?\s+add', L, r'image file exec~~ution options', L, r'\bdebug~~ger\b(?![^\n]{0,80}\b(?:vsjitdebugger|devenv|windbgx?|cdb|ntsd|gflags)\b)|monitor~~process', first=1))),
+        N(WRITE, L, r'currentversion\\{1,2}win~~logon', L, r'\b(?:user~~init|sh~~ell)\b', first=1),
+        N(WRITE, L, r'image file exec~~ution options', L, r'\bdebug~~ger\b(?![^\n]{0,80}\b(?:vsjitdebugger|devenv|windbgx?|cdb|ntsd|gflags)\b)|monitor~~process', first=1))),
     (45, 'opens a back door on the sign-in screen', (
         N(IFEO + AT_SIGN_IN, L, r'debug~~ger', (120, 'line'), r'\b(?:cmd|power~~shell|pwsh|explorer|taskmgr)\b'),
         N(r'\b(?:copy|copy-item|cp|move|move-item|ren|xcopy)\b', LINE, r'\b(?:cmd|power~~shell)\.exe\b', LINE, r'\\' + AT_SIGN_IN, first=2))),

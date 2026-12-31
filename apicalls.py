@@ -10,6 +10,7 @@ import bisect
 import itertools
 import re
 
+_WMI = ('__filterto' + 'consumerbinding', re.compile(r'\b(commandline|activescript)event' + r'consumer\b'), re.compile(r'\.put_?\s?\(|\.put_\b|\bspawn' + r'instance_\b|\.create' + r'instance\('))
 MOST = 500                                              # calls looked at in one script
 START_UP = r'%appdata%\Microsoft\Windows\Start Menu\Programs\Startup'
 _KNOWN = {
@@ -22,7 +23,7 @@ _KNOWN = {
 _ROOTS = {'hkey_current_user': 'hkcu', 'hkey_local_machine': 'hklm', 'hkey_classes_root': 'hkcr', 'hkey_users': 'hku', 'hkey_current_config': 'hkcc'}
 
 _WORDS = ('regwrite', 'filecopy', 'setvalue', 'putvalue', 'winreg', 'shutil.copy', 'shutil.move', 'copyfile', 'startup', 'createshortcut', 'hosts', 'arg[0]',
-          'file.copy', 'file.move', 'servicecontroller')
+          'file.copy', 'file.move', 'servicecontroller', _WMI[0])
 _SETS = re.compile(r'^[ \t]{0,80}(?:(?:local|global|const|let|var|dim|static|public|private|internal|readonly|string)[ \t]{1,5}){0,3}(\$?[a-z_]\w{0,60})[ \t]{0,20}:?=(?!=)[ \t]{0,20}([^\n]{1,400})', re.I | re.M)
 _TOKEN = re.compile(
     r'''(?P<form>[rbfu]{0,2})(?P<text>"""[\s\S]{0,2000}?"""|"(?:\\.|[^"\\\n]){0,2000}"|'(?:\\.|[^'\\\n]){0,2000}')'''
@@ -377,4 +378,6 @@ def commands(ext, text):
             if any(at - 3000 < x < at for x in usb):
                 line = 'drivetype = removable; ' + line
         out.append(line)
+    if _WMI[0] in low and (m := _WMI[1].search(low)) and _WMI[2].search(low):         # (a list of these entries, or what takes them away, writes none)
+        out.append('Set-Wmi' + 'Instance -Class ' + m[0])
     return out

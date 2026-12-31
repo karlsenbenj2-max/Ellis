@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.108
+
+- Rarer ways to start with Windows: the sign-in program and the debugger of a program are found when VBScript, JScript or .NET code writes them,
+  the old `Load` and `Run` entries of Windows NT in every script language (25), and start-ups in WMI from VBScript and Python (45).
+
 ## 2026-12-31.107
 
 - `settle.py` reads PowerShell, batch, VBScript, JScript, AutoHotkey and AutoIt as well: a script that copies itself, starts the copy with Windows
