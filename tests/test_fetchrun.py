@@ -91,6 +91,23 @@ class Fetched(unittest.TestCase):
                         text = "const os=require('os');" + text
                     self.assertGreaterEqual(rate('x.' + ext, text.replace('RUN', run)), 45, (ext, g, x))
 
+    def test_with_other_names_and_through_functions(self):
+        js, py = JS_GET['axios'].replace('RUN', JS_RUN['Function']), PY_GET['requests'].replace('RUN', PY_RUN['exec'])
+        for name, text in {
+                'index.js': js.replace('axios.get', "axios['get']").replace('new Func~~tion', "new global['Func~~tion']"),
+                'error.js': "const axios=require('axios');const h=(err)=>{const f=new Func~~tion('require',err);f(require)};axios.get(%s).catch(e=>h(e.response.data));" % U,
+                'handed.js': "const axios=require('axios');function run(c){return ev~~al(c)}\naxios.get(%s).then(r=>run(r.data));" % U,
+                'alias.py': py.replace('import requests', 'import requests as rq').replace('requests.get', 'rq.get'),
+                'taken.py': py.replace('import requests', 'from requests import get').replace('requests.get', 'get'),
+                'function.py': "import requests\ndef load():\n    return requests.get(%s).text\nex~~ec(load())" % U,
+                'def.py': "import requests\ndef go(c):\n    ex~~ec(c)\nr=requests.get(%s)\ngo(r.text)" % U,
+                'socket.py': "import socket\ns=socket.create_connection(('198.51.100.7',443))\nd=s.recv(65536)\nex~~ec(d)"}.items():
+            self.assertGreaterEqual(rate(name, text), 45, name)
+        for name, text in {
+                'handed.js': "const axios=require('axios');function show(c){console.log(c)}\naxios.get(%s).then(r=>show(r.data));\nev~~al('1');" % U,
+                'local.py': "import socket\ns=socket.create_connection(('127.0.0.1',443))\nd=s.recv(65536)\nex~~ec(d)"}.items():
+            self.assertEqual(signs(name, text), [], name)
+
     def test_typescript_and_notebooks(self):
         self.assertGreaterEqual(rate('x.ts', JS_GET['axios'].replace('RUN', JS_RUN['Function'])), 45)
         code = P(PY_GET['httpx'].replace('RUN', PY_RUN['exec'])).splitlines(True)
@@ -131,7 +148,7 @@ class Fetched(unittest.TestCase):
 
     def test_hostile_files_do_not_take_long(self):
         for name, x in (('a.js', "require('child_pro~~cess');axios.get(x,d=>{fs.writeFile~~Sync(p,d2)});ex~~ec(q);"),
-                        ('a.py', "import subpro~~cess\nopen(p,'wb').write(requests.get(u).content)\nsubpro~~cess.run(q)\n"), ('a.js', "axios.get(ev~~al("), ('a.js', "a=ev~~al(b);"), ('a.py', "d=requests.get(x)\nex~~ec(d2)\n"), ('a.py', "ex~~ec("), ('a.js', "JSON.stringify(process.e~~nv)"),
+                        ('a.py', "import subpro~~cess\nopen(p,'wb').write(requests.get(u).content)\nsubpro~~cess.run(q)\n"), ('a.js', "axios.get(ev~~al("), ('a.js', "function g(c){ev~~al(1)};axios.get(u).then(r=>g(r));"), ('a.py', "import requests as r\nd=r.get(u)\ng(d)\nex~~ec(1)\n"), ('a.js', "a=ev~~al(b);"), ('a.py', "d=requests.get(x)\nex~~ec(d2)\n"), ('a.py', "ex~~ec("), ('a.js', "JSON.stringify(process.e~~nv)"),
                         ('a.js', ".np~~mrc fetch(x,{method:'POST'})"), ('a.php', "ev~~al("), ('a.rb', "ev~~al( open"), ('a.js', "new Func~~tion(" + "a" * 3000)):
             start = time.perf_counter()
             signs(name, x * (1_000_000 // len(x)))

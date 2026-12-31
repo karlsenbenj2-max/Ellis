@@ -33,7 +33,7 @@ _LIBS = r'(?:axios|got|superagent|needle|phin|bent|undici|node-?_?fetch|request|
 _JS_FETCH = _p(r'(?<![\w$.])(?:' + _LIBS + r'|fetch|require\(\s{0,3}["\'](?:node:)?' + _LIBS + r'["\']\s{0,3}\)(?:\.https?)?)(?:\.(?:get|post|request|default|fetch))?\s{0,3}\(', re.I)
 _JS_RUN = _p(r'(?<![\w$])(?:ev~~al\)?|Func~~tion(?:(?:\.constructor|\["constructor"\])\)?)?|vm\.(?:run\w{4,20}|compileFunction)|Script)\s{0,3}\('
              r'|["\']vm["\']\s{0,3}\)\.(?:run\w{4,20}|compileFunction)\s{0,3}\(|\._com~~pile\s{0,3}\(|\.constructor\.constructor\s{0,3}\(')
-_PY_FETCH = _p(r'(?<![\w.])(?:(?:requests|httpx|cloudscraper|session|sess|client)\.(?:get|post)|(?:urllib\d?\.)?(?:request\.)?urlopen|\w{1,20}\.urlopen|\w{1,20}\.getresponse)\s{0,3}\(')
+_PY_FETCH = _p(r'(?<![\w.])(?:(?:requests|httpx|cloudscraper|session|sess|client)\.(?:get|post)|(?:urllib\d?\.)?(?:request\.)?urlopen|\w{1,20}\.urlopen|\w{1,20}\.getresponse|\w{1,20}\.recv)\s{0,3}\(')
 _PY_RUN = _p(r'(?<![\w.])(?:builtins\.|__buil~~tins__\.)?(?:ex~~ec|ev~~al)\s{0,3}\(|\bmar~~shal\.loads\s{0,3}\(|\btarget\s{0,3}=\s{0,3}(?:ex~~ec|ev~~al)\s{0,3},\s{0,3}args\s{0,3}='
              r'|\bgetattr\(\s{0,3}(?:builtins|__buil~~tins__)\s{0,3},\s{0,3}["\']ex~~ec["\']\s{0,3}\)\s{0,3}\(|__dict__\[\s{0,3}["\']ex~~ec["\']\s{0,3}\]\s{0,3}\(')
 _ONE_LINE = {'php': _p(r'\b(?:ev~~al|assert|create_func~~tion)\s{0,3}\([^;\n]{0,200}?\b(?:file_get_con~~tents|curl_exec)\s{0,3}\(([^;\n]{0,300})', re.I),
@@ -42,7 +42,7 @@ _ONE_LINE = {'php': _p(r'\b(?:ev~~al|assert|create_func~~tion)\s{0,3}\([^;\n]{0,
 
 _NAME = r'[A-Za-z_$][\w$]{0,60}'
 _SET_BEFORE = re.compile(r'(' + _NAME + r'|\{[^{}\n]{1,200}\})\s{0,3}(?::\s{0,3}[\w.<>\[\]]{1,60}\s{0,3})?=\s{0,3}(?:[\s(]|await\b|JSON\.parse\(|json\.loads\(|\(?await\s|[\w.]{1,40}(?=[.]))*$')
-_STEP = re.compile(r'\.then\(\s{0,5}(?:async\s{1,3})?(?:function\s{0,3}\w{0,30}\s{0,3})?\(?\s{0,5}(\{[^{}\n]{1,200}\}|' + _NAME + r')'
+_STEP = re.compile(r'\.(?:then|catch)\(\s{0,5}(?:async\s{1,3})?(?:function\s{0,3}\w{0,30}\s{0,3})?\(?\s{0,5}(\{[^{}\n]{1,200}\}|' + _NAME + r')'
                    r'|\.on\(\s{0,3}["\'](?:data|response)["\']\s{0,3},\s{0,3}(?:function\s{0,3})?\(?\s{0,3}(' + _NAME + r')'
                    r'|(?<![\w$.])(' + _NAME + r'|\{[^{}\n]{1,200}\})\s{0,3}\+?=(?![=>])(?=\s{0,3}([^;\n]{1,600}))'
                    r'|\bas\s{1,3}(\w{1,60})\s{0,3}:')
@@ -73,6 +73,39 @@ def _where(arg, text, at):
         return ''
     host = m[1].rpartition('@')[2]
     return 'bare' if _IP.match(host) else 'maker' if _MAKERS.search(host) or re.match(r'[\d.]+$|\[', host) else 'open'
+
+
+_ALIAS = re.compile(r'^[ \t]*import[ \t]+(requests|httpx|cloudscraper|urllib\.request|subprocess|marshal|os)[ \t]+as[ \t]+(\w{1,40})', re.M)
+_TAKEN = re.compile(r'^[ \t]*from[ \t]+(requests|httpx|cloudscraper)[ \t]+import[ \t]+(get|post)(?:[ \t]+as[ \t]+(\w{1,40}))?', re.M)
+_BY_INDEX = re.compile(r'(?<=[\w$)\]])\[\s{0,3}(["\'])([A-Za-z_$][\w$]{1,40})\1\s{0,3}\]')
+
+
+def _plain_names(ext, text):
+    """The text with the usual names: import requests as r -> requests, axios["get"] -> axios.get"""
+    if ext in NODE:
+        return _BY_INDEX.sub(r'.\2', text) if '["' in text or "['" in text else text
+    for name, own in sorted({(m[1], m[2]) for m in _ALIAS.finditer(text)})[:20]:
+        text = re.sub(r'(?<![\w.])' + own + r'\.(?=\w)', name + '.', text)
+    for name, call, own in sorted({(m[1], m[2], m[3] or m[2]) for m in _TAKEN.finditer(text)})[:5]:
+        text = re.sub(r'(?<![\w.])' + own + r'(?=\s{0,3}\()', name + '.' + call, text)
+    return text
+
+
+def _passes_on(text, after, names, run):
+    """Does a function of the program itself get it, and run it?"""
+    for _, x in zip(range(100), re.finditer(r'(?<![\w$.])(' + _NAME + r')\s{0,3}\(', after)):
+        if x[1] in _NO_FUNCTION or not _uses(_call(after, x.end(), 600), names):
+            continue
+        made = re.search(r'(?<![\w$.])(?:(?:function|def)\s{1,5}' + re.escape(x[1]) + r'\s{0,3}\(([^()\n]{1,200})\)|' + re.escape(x[1])
+                         + r'\s{0,3}=\s{0,3}(?:async\s{0,3})?(?:function\s{0,3}\w{0,30}\s{0,3})?\(?([^()=\n]{1,200})\)?\s{0,3}(?:=>|\{))', text)
+        if made:
+            given, body = set(_NAMES.findall(made[1] or made[2])), text[made.end():made.end() + 1500]
+            if any(_uses(_call(body, y.end(), 1500) if y[0].endswith('(') else body[y.end():y.end() + 200], given) for _, y in zip(range(20), run.finditer(body))):
+                return True
+    return False
+
+
+_NO_FUNCTION = set('if for while switch catch function return await async print require import def elif with str len open typeof'.split())
 
 
 def _call(text, i, most=3000):
@@ -108,6 +141,8 @@ def _runs_it(text, m, run, names=None):
     names = set() if names is None else names
     if x := _SET_BEFORE.search(before[-300:]):
         names.update(_NAMES.findall(x[1]))
+    if re.search(r'\breturn\s[\w.\s(]{0,60}$', before[-200:]) and (made := re.findall(r'\bdef\s{1,5}(\w{1,60})\s{0,3}\(', text[max(m.start() - 1500, 0):m.start()])):
+        names.add(made[-1])                             # def load(): return requests.get(u).text
     inside = _call(text, m.end())
     if x := _CALLED_BACK.search(inside):
         got = _NAMES.findall(x[1] or x[2] or x[3] or '')
@@ -126,7 +161,7 @@ def _runs_it(text, m, run, names=None):
             names.add(x[2] or x[5])
         elif _uses(x[4], names):
             names.update(_NAMES.findall(x[3]))
-    return False
+    return bool(names) and run is not _NOTHING and _passes_on(text, after, names, run)
 
 
 # A file is saved: (path, what is written). And something is started.
@@ -247,7 +282,7 @@ def _sends(text):
     return out
 
 
-_JS_WORDS = [x.replace('~~', '') for x in ('ev~~al', 'Func~~tion(', 'Func~~tion (', 'Func~~tion.', 'Func~~tion[', '.run', 'Script(', '_com~~pile', '.constructor.')]
+_JS_WORDS = [x.replace('~~', '') for x in ('ev~~al', 'Func~~tion(', 'Func~~tion (', 'Func~~tion.', 'Func~~tion[', 'Func~~tion"', "Func~~tion'", '.run', 'Script(', '_com~~pile', '.constructor.')]
 _PY_WORDS = [x.replace('~~', '') for x in ('ex~~ec', 'ev~~al', 'mar~~shal')]
 _KEY_WORDS = [x.replace('~~', '') for x in ('.np~~mrc', '.s~~sh', '.a~~ws', 'gh auth', '.docker', '.kube', '.git-creden', '.pypirc', 'application_default', 'stringify(process.env', 'stringify({', 'os.envi~~ron')]
 
@@ -264,7 +299,7 @@ def _saved(text, js, until):
         if time.monotonic() > until:
             break
         for m in fetch.finditer(text, max(x.start() - NEAR, 0), min(x.end() + 300, len(text))):
-            if not _in_remark(text, m.start()) and _saves_it(text, m, js):
+            if time.monotonic() < until and not _in_remark(text, m.start()) and _saves_it(text, m, js):
                 got.add(_where(_address(text, m), text, m.start()))
     return next(([SAVES[x]] for x in ('hidden', 'bare', 'open') if x in got), [])
 
@@ -272,6 +307,9 @@ def _saved(text, js, until):
 def _address(text, m):
     """What the call that fetches is given."""
     arg = _call(text, m.end(), 600)
+    if '.recv' in m[0]:
+        y = re.findall(r'connect(?:ion|_ex)?\(\s{0,3}\(\s{0,3}["\']([\w.-]{3,100})["\']', text[max(m.start() - 3000, 0):m.start()])
+        return "'https://" + y[-1] + "'" if y else 'unknown_'
     if 'getresponse' in m[0] and (y := re.search(r'HTTPS?Connection\(\s{0,3}([^)\n]{1,300})', text[max(m.start() - 2000, 0):m.start()])):
         arg = re.sub(r'^(["\'])', r'\1https://', y[1])
     return arg
@@ -284,6 +322,8 @@ def _in_remark(text, i):
 def signs(ext, text):
     """[(points, reason)] for a program in one of the languages known here."""
     text = _JOINED.sub('', text[:MOST])
+    if ext in PYTHON or ext in NODE and any(x in text for x in _JS_WORDS):
+        text = _plain_names(ext, text)
     until = time.monotonic() + SECONDS
     if ext in _ONE_LINE:
         got = [_where(m[1], text, m.start()) for _, m in zip(range(20), _ONE_LINE[ext].finditer(_REMARKS.sub('', text)))]
@@ -299,6 +339,8 @@ def signs(ext, text):
             if time.monotonic() > until:
                 break
             for m in fetch.finditer(text, start, end):
+                if time.monotonic() > until:
+                    break
                 if m.start() < done or _in_remark(text, m.start()) or not _runs_it(text, m, run):
                     continue
                 done = m.end()

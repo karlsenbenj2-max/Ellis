@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.82
+
+- Programs that fetch code and run it (.78) are also found when the code is handed to a function of the program itself, comes in an answer that
+  is an error, over a plain connection (Python), or when the names are changed (`import requests as r`, `axios["get"]`).
+
 ## 2026-12-31.81
 
 - The rules of .76, .77 and .80 also see these files in a tar archive (`.tar.gz` and the like). Only those in a zip were.
