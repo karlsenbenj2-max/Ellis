@@ -22,6 +22,8 @@ CALLS = 400                     # calls that fetch, looked at in one file
 HIDDEN = 'fetches code from an address that is hidden in it, and runs it'
 BARE = 'fetches code from a bare address on the internet and runs it'
 OTHER = 'fetches code from the internet and runs it inside itself'
+SAVES = {'hidden': (55, 'fetches a file from an address that is hidden in it, and starts it'), 'bare': (50, 'fetches a file from a bare address on the internet and starts it'),
+         'open': (30, 'fetches a file from the internet and starts it')}      # (as many installers do)
 SENDS = 'sends keys or passwords of a programmer to an address on the internet'
 SENDS_ENV = 'sends all settings of its surroundings, with the keys in them, to an address on the internet'
 
@@ -42,7 +44,7 @@ _NAME = r'[A-Za-z_$][\w$]{0,60}'
 _SET_BEFORE = re.compile(r'(' + _NAME + r'|\{[^{}\n]{1,200}\})\s{0,3}(?::\s{0,3}[\w.<>\[\]]{1,60}\s{0,3})?=\s{0,3}(?:[\s(]|await\b|JSON\.parse\(|json\.loads\(|\(?await\s|[\w.]{1,40}(?=[.]))*$')
 _STEP = re.compile(r'\.then\(\s{0,5}(?:async\s{1,3})?(?:function\s{0,3}\w{0,30}\s{0,3})?\(?\s{0,5}(\{[^{}\n]{1,200}\}|' + _NAME + r')'
                    r'|\.on\(\s{0,3}["\'](?:data|response)["\']\s{0,3},\s{0,3}(?:function\s{0,3})?\(?\s{0,3}(' + _NAME + r')'
-                   r'|(?<![\w$.])(' + _NAME + r'|\{[^{}\n]{1,200}\})\s{0,3}\+?=(?![=>])\s{0,3}([^;\n]{1,600})'
+                   r'|(?<![\w$.])(' + _NAME + r'|\{[^{}\n]{1,200}\})\s{0,3}\+?=(?![=>])(?=\s{0,3}([^;\n]{1,600}))'
                    r'|\bas\s{1,3}(\w{1,60})\s{0,3}:')
 _CALLED_BACK = re.compile(r',\s{0,5}(?:async\s{1,3})?(?:function\s{0,3}\w{0,30}\s{0,3}\(([^()\n]{0,200})\)|\(([^()\n]{0,200})\)\s{0,3}=>|(' + _NAME + r')\s{0,3}=>)')
 _NAMES = re.compile(_NAME)
@@ -97,13 +99,13 @@ def _uses(part, names):
     return bool(names) and any(x in names for x in _NAMES.findall(_TEXTS.sub('""', part)))
 
 
-def _runs_it(text, m, run):
-    """Is what this call fetches handed to a call that runs code?"""
+def _runs_it(text, m, run, names=None):
+    """Is what this call fetches handed to a call that runs code? names: gets the names under which it is known."""
     before = text[max(m.start() - 400, 0):m.start()]
     for x in run.finditer(before):                      # eval((await axios.get(u)).data)
         if len(_call(before, x.end())) == len(before) - x.end():
             return True
-    names = set()
+    names = set() if names is None else names
     if x := _SET_BEFORE.search(before[-300:]):
         names.update(_NAMES.findall(x[1]))
     inside = _call(text, m.end())
@@ -125,6 +127,79 @@ def _runs_it(text, m, run):
         elif _uses(x[4], names):
             names.update(_NAMES.findall(x[3]))
     return False
+
+
+# A file is saved: (path, what is written). And something is started.
+_JS_SAVE = re.compile(r'\b(?:writeFile(?:Sync)?|outputFile(?:Sync)?|createWriteStream|Bun\.write)\s{0,3}\(')
+_JS_START = _p(r'(?<![\w$])(?:(?:[\w$]{1,30}|\))\.)?(?:ex~~ec|exec~~File|sp~~awn|fork|ex~~ecSync|exec~~FileSync|sp~~awnSync|execa|require|import)\s{0,3}\(')
+_PY_SAVE = _p(r'\bopen\s{0,3}\(|\burlre~~trieve\s{0,3}\(|(?<![\w.])(\w{1,60})\.write_(?:bytes|text)\s{0,3}\(')
+_PY_START = _p(r'\bsubpro~~cess\.\w{2,20}\s{0,3}\(|\bos\.(?:sys~~tem|popen|start~~file|exec\w{1,3}|spawn\w{1,3})\s{0,3}\(|(?<![\w.])(?:Popen|check_call|check_output)\s{0,3}\(')
+_PY_FILE = _p(r'(?<![\w.])(?:(?:requests|httpx|cloudscraper|session|sess|client)\.(?:get|post)|(?:urllib\d?\.)?(?:request\.)?url(?:open|re~~trieve)|\w{1,20}\.(?:urlopen|urlre~~trieve|getresponse))\s{0,3}\(')
+_COMMON = set('os path fs process sys tempfile __dirname __file__ join tmpdir str gettempdir env environ TEMP TMP HOME resolve cp child_process Path pathlib shell True False None stdio detached node'.split())
+_FILE_TEXT = re.compile(r'["\'`]([^"\'`\n]{0,200}[\\/])?([\w .$-]{1,80}\.\w{1,5}|\w{2,60})["\'`]')
+
+
+def _files(part):
+    """The names by which a call knows a file: its variables, and the last part of a path that is written out."""
+    said = {x[1].rpartition('.')[0].lower() if x[1].lower().endswith('.js') else x[1].lower() for x in _FILE_TEXT.findall(part) if '.' in x[1] or '/' in x[0]}
+    return (set(_NAMES.findall(_TEXTS.sub('""', part))) - _COMMON) | {'"' + x for x in said}
+
+
+def _first(part):
+    """The first of the values in a call."""
+    depth = 0
+    for i, c in enumerate(part):
+        depth += (c in '([{') - (c in ')]}')
+        if c == ',' and not depth:
+            return part[:i]
+    return part
+
+
+def _saves_it(text, m, js):
+    """Is what this call fetches saved as a file that is started afterwards?"""
+    save, start = (_JS_SAVE, _JS_START) if js else (_PY_SAVE, _PY_START)
+    after = text[m.start():m.end() + NEAR]
+    if not (starts := [_call(after, x.end(), 800) for _, x in zip(range(50), start.finditer(after))]):
+        return False
+    names = set()
+    _runs_it(text, m, _NOTHING, names)
+    names -= _COMMON
+    begin = max(m.start() - 300, 0)
+    near = text[begin:m.end() + NEAR]
+    at = m.start() - begin
+    for x in [y for _, y in zip(range(50), save.finditer(near))]:
+        part = _call(near, x.end(), 1500)
+        if x[0].startswith(('urlre', 'Bun')) or 'create' in x[0] or (js and at < x.start()) or x.start() > at or x.end() + len(part) + 200 > at:
+            where, what = _first(part), part
+        else:
+            continue
+        if 'create' in x[0]:
+            mine = _pipes(near, names) or x.start() < at + 1500
+        elif 'retrieve' in x[0]:
+            where, mine = part[len(where) + 1:], x.end() == m.end() - begin
+        elif not js and x[1]:
+            where, mine = x[1], _uses(part, names) or x.start() < at < x.end() + len(part)
+        elif not js:                                    # open(p, "wb").write(d), and "as f:" with f.write(d) after it
+            if not re.search(r'["\'][wax]b?\+?["\']', part):
+                continue
+            rest = near[x.end() + len(part):][:400]
+            w = re.search(r'\.write\s{0,3}\(', rest)
+            inside = x.end() + len(part) + w.end() if w else 0
+            what = _call(near, inside) if w else ''
+            mine = bool(w) and (_uses(what, names) or inside <= at < inside + len(what))
+        else:
+            what = part[len(where):]
+            mine = _uses(what, names) or x.end() <= at < x.end() + len(part)
+        if mine and any(_files(where) & _files(y) for y in starts):
+            return True
+    return False
+
+
+_NOTHING = re.compile(r'(?!)')
+
+
+def _pipes(text, names):
+    return any(x in names for x in re.findall(r'(' + _NAME + r')(?:\.\w{1,20})?\.pipe\(', text))
 
 
 _NODE_HERE = re.compile(r'\brequire\(\s{0,3}["\']|\(\s{0,3}require\s{0,3}[,)]|\bprocess\.(?:env|platform|argv)|\bmodule\.exports\b|\bfrom\s{1,3}["\'](?:node:|axios|node-fetch|fs|os|path|http|child)', re.I)
@@ -162,6 +237,31 @@ _PY_WORDS = [x.replace('~~', '') for x in ('ex~~ec', 'ev~~al', 'mar~~shal')]
 _KEY_WORDS = [x.replace('~~', '') for x in ('.np~~mrc', '.s~~sh', '.a~~ws', 'gh auth', '.docker', '.kube', '.git-creden', '.pypirc', 'application_default', 'stringify(process.env', 'stringify({', 'os.envi~~ron')]
 
 
+_SAVE_WORDS = [x.replace('~~', '') for x in ('writeFile', 'createWrite~~Stream', 'outputFile', 'Bun.write')], [x.replace('~~', '') for x in ('open(', 'urlre~~trieve', '.write_')]
+_START_WORDS = [x.replace('~~', '') for x in ('child_pro~~cess', 'execa', 'require(')], [x.replace('~~', '') for x in ('subpro~~cess', 'os.sys~~tem', 'os.popen', 'os.start~~file', 'os.exec', 'os.spawn')]
+
+
+def _saved(text, js, until):
+    if not all(any(x in text for x in words[not js]) for words in (_SAVE_WORDS, _START_WORDS)):
+        return []
+    got, fetch = set(), _JS_FETCH if js else _PY_FILE
+    for _, x in zip(range(CALLS), (_JS_SAVE if js else _PY_SAVE).finditer(text)):       # (saving is rarer than fetching)
+        if time.monotonic() > until:
+            break
+        for m in fetch.finditer(text, max(x.start() - NEAR, 0), min(x.end() + 300, len(text))):
+            if not _in_remark(text, m.start()) and _saves_it(text, m, js):
+                got.add(_where(_address(text, m), text, m.start()))
+    return next(([SAVES[x]] for x in ('hidden', 'bare', 'open') if x in got), [])
+
+
+def _address(text, m):
+    """What the call that fetches is given."""
+    arg = _call(text, m.end(), 600)
+    if 'getresponse' in m[0] and (y := re.search(r'HTTPS?Connection\(\s{0,3}([^)\n]{1,300})', text[max(m.start() - 2000, 0):m.start()])):
+        arg = re.sub(r'^(["\'])', r'\1https://', y[1])
+    return arg
+
+
 def _in_remark(text, i):
     return text[text.rfind('\n', 0, i) + 1:i].lstrip()[:2] in ('//', '* ', '/*', '# ')
 
@@ -175,6 +275,7 @@ def signs(ext, text):
     elif ext in NODE or ext in PYTHON:
         fetch, run = (_JS_FETCH, _JS_RUN) if ext in NODE else (_PY_FETCH, _PY_RUN)
         out = _sends(text) if any(x in text for x in _KEY_WORDS) else []
+        out += _saved(text, ext in NODE, until)
         if not any(x in text for x in (_JS_WORDS if ext in NODE else _PY_WORDS)):
             return out
         got, done = [], 0
@@ -186,10 +287,7 @@ def signs(ext, text):
                 if m.start() < done or _in_remark(text, m.start()) or not _runs_it(text, m, run):
                     continue
                 done = m.end()
-                arg = _call(text, m.end(), 600)
-                if 'getresponse' in m[0] and (y := re.search(r'HTTPS?Connection\(\s{0,3}([^)\n]{1,300})', text[max(m.start() - 2000, 0):m.start()])):
-                    arg = re.sub(r'^(["\'])', r'\1https://', y[1])
-                got.append(_where(arg, text, m.start()))
+                got.append(_where(_address(text, m), text, m.start()))
         if ext in NODE and got and not _NODE_HERE.search(text):
             got = []                                    # (a web page may load scripts of its own site like this)
         got = got + [('', x) for x in out]
@@ -197,5 +295,5 @@ def signs(ext, text):
         return []
     more = [x[1] for x in got if isinstance(x, tuple)]
     got = {x for x in got if isinstance(x, str)}
-    best = [(60, HIDDEN)] if 'hidden' in got else [(60, BARE)] if 'bare' in got else [(50, OTHER)] if 'open' in got else [(20, OTHER)] if '' in got else []
+    best = [(60, HIDDEN)] if 'hidden' in got else [(60, BARE)] if 'bare' in got else [(50, OTHER)] if 'open' in got else [(10, OTHER)] if '' in got else []
     return best + more

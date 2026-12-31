@@ -4,11 +4,16 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.79
+
+- JavaScript and Python that save what they fetched and start it: the file is followed by its name from the call that saves it to the one that
+  starts it. 55 points for a hidden address, 50 for a bare one. From another address it stays Medium (at most 40), as installers do the same.
+
 ## 2026-12-31.78
 
 - Programs that fetch code from the internet and run it in their own language, without a shell or a file (`fetchrun.py`; JavaScript and
   TypeScript for Node.js, Python, notebooks, PHP, Ruby, Perl): what was fetched is followed by its names to the call that runs it. 60 points for a
-  hidden or a bare address, 50 for another open one, 20 when the address cannot be told, none for well-known places of code and for this PC.
+  hidden or a bare address, 50 for another open one, 10 when the address cannot be told, none for well-known places of code and for this PC.
 - Programs that send keys of a programmer (npm, SSH, AWS, GitHub, Docker, Kubernetes) or all their environment settings to an address: 50 and 45.
 
 ## 2026-12-31.77
