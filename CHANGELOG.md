@@ -16,6 +16,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
   (`shellthief.py`).
 - **New:** finds chat bots that run whatever somebody writes to them as a command on your PC (`listeners.py`).
 - **Fixed:** PowerShell scripts with many line breaks in their texts were called disguised.
+- **New:** finds PowerShell, VBScript, AutoHotkey and AutoIt scripts that send your saved passwords away by mail, FTP or in a roundabout way.
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** finds programs that copy themselves somewhere else, hide the copy and start it with Windows.
 - **New:** finds more kinds of remote control: programs that run commands which reach them over a chat service, mail, a web page or an open connection.

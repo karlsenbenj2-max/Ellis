@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.102
+
+- `shellthief.py` follows files of a browser, a wallet or a game account, and keys, to more ways out: mail with an attachment, FTP and functions of the
+  script in PowerShell, and requests in VBScript, AutoHotkey and AutoIt (50). Orders that come over DNS or a WebSocket and go to a shell count in
+  PowerShell and batch files (45).
+
 ## 2026-12-31.101
 
 - New `settle.py`: a program in Python, Node.js, Go, Rust or C# that copies itself to another folder and lets Windows start the copy (25, Medium: a

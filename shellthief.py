@@ -9,6 +9,7 @@ import re
 import time
 
 import fetchrun as F
+import orders as O
 import pagethief as T
 
 RUNS = 'takes commands from an address on the internet and runs them'
@@ -71,8 +72,35 @@ def _target(line):
     return '' if name in _EVERYDAY or re.fullmatch(r'\$\w+|%\w+%', name) else name
 
 
-def _taken(kind, text, until):
-    out, holds, files = {}, {}, {}
+# By mail: there is no address to look at. (Something has to be attached: a mail that says "backup done" is ordinary.)
+_MAILS = _p(r'(?<![\w.-])send-mail~~message\b[^\n]{0,600}?\s-at~~tachments?\b|\.attachments\.add\s{0,3}\(', re.I)
+_FTP = re.compile(r'\bftps?://', re.I)
+_FUNCTION = re.compile(r'\bfunction\s{1,5}([\w-]{1,60})\s{0,5}(?:\(([^()\n]{0,300})\)\s{0,5})?\{', re.I)
+_PARAM = re.compile(r'\s{0,40}(?:\[cmdletbinding\([^()\n]{0,100}\)\]\s{0,40})?param\s{0,5}\(((?:[^()]|\([^()]{0,100}\)){0,800})\)', re.I)
+
+
+def _helpers(text, until):
+    """The functions of a PowerShell script that send what they are given."""
+    out = set()
+    for _, m in zip(range(100), _FUNCTION.finditer(text)):
+        if time.monotonic() > until:
+            break
+        body, depth = text[m.end():m.end() + 3000], 1
+        for x in re.finditer(r'[{}]', body):
+            depth += 1 if x[0] == '{' else -1
+            if not depth:
+                body = body[:x.start()]
+                break
+        given = m[2] or (p[1] if (p := _PARAM.match(body)) else '')
+        names = {x.lower(): F.TAKES for x in _VARIABLE['ps'].findall(given)}
+        if names and (_SENDER.search(body) or _MAILS.search(body)) and _taken('ps', body, until, names):
+            out.add(m[1].lower())
+    return out
+
+
+def _taken(kind, text, until, holds=None, helpers=()):
+    out, holds, files = {}, dict(holds or {}), {}
+    call = re.compile(r'(?<![\w$.-])(?:' + '|'.join(map(re.escape, sorted(helpers))) + r')(?![\w-])', re.I) if helpers else None
     for line in _lines(kind, text):
         if time.monotonic() > until:
             break
@@ -89,6 +117,10 @@ def _taken(kind, text, until):
             why = next((w for f, w in files.items() if re.search((r'(?<![\w.-])' if '.' in f else r'(?<=[\\/@])') + re.escape(f) + r'(?![\w-])', low)), '')
         if not why:
             continue
+        if why != F.SENDS_ENV and (_MAILS.search(line) or call and call.search(line) and not _FUNCTION.search(line)):
+            out[why] = 50
+            continue
+        line = _FTP.sub('https://', line)
         if (m := _SENDER.search(line)) and _WITH.search(line):
             address = F._ADDRESS.search(line)
             arg = line[m.start():]
@@ -108,13 +140,73 @@ def _taken(kind, text, until):
     return out
 
 
+_SETS = re.compile(r'^\s{0,40}(?:set\s{1,3}|local\s{1,3}|global\s{1,3})?\$?(\w{1,60})\s{0,3}[:&.]?=(?!=)\s{0,3}(.{1,1000})', re.I)
+_LOADS = re.compile(r'^\s{0,40}\$?(\w{1,60})\.(?:loadfromfile|write|writetext)\b(.{1,1000})', re.I)
+_SAYS = re.compile(r'^\s{0,40}\$?\w{1,60}\.send\b(.{1,1000})', re.I)
+_OPENS = re.compile(r'\.open\s{0,3}\(?\s{0,3}"(?:POST|PUT)"\s{0,3},([^\n]{1,400})', re.I)
+
+
+def _objects(text, until):
+    """VBScript, AutoHotkey and AutoIt send with an object: h.Open "POST", address / h.Send what."""
+    if not any(F._where(x, '', 0) in ('hidden', 'bare', 'open') for x in _OPENS.findall(text)[:20]):
+        return {}
+    out, holds = {}, {}
+
+    def held(part):
+        said = re.sub(r'"[^"\n]{0,1000}"', ' ', part).lower()
+        return _what(part) or next((holds[x] for x in re.findall(r'(?<![\w.])\$?(\w{1,60})', said) if x in holds), '')
+    for line in text.split('\n')[:LINES]:
+        if time.monotonic() > until:
+            break
+        if m := _SAYS.match(line):
+            if (why := held(m[1])) and why != F.SENDS_ENV:
+                out[why] = 50
+        elif (m := _LOADS.match(line) or _SETS.match(line)) and (why := held(m[2])) and not re.search(r'exists?\b', m[2], re.I):
+            holds[m[1].lower()] = why
+    return out
+
+
+# Orders that come in over a name server or an open connection, and the shell that gets them.
+_COMES = _p(r'\bresolve-dns~~name\b[^\n]{0,200}\btxt\b|\bnslookup(?:\.exe)?\b[^\n]{0,200}\btxt\b', re.I)
+_RECEIVES = re.compile(r'\.receiveasync\s{0,3}\(\s{0,3}(?:\[[^\]\n]{1,60}\]\s{0,3})?\$(\w{1,60})', re.I)
+_OBEYS = _p(r'(?:\bcmd(?:\.exe)?["\']?\s{1,5}/[ckr]\s{0,5}["\'(]{0,3}|(?<![\w-])(?:ie~~x|invoke-expres~~sion)\s{1,5}["\'(]{0,3}|\[scriptblock\]::create\(\s{0,5}|'
+            r'\b(?:power~~shell|pwsh)(?:\.exe)?\s[^\n|;]{0,80}?-c\w{0,8}\s{1,5}["\'(]{0,3}|&\s{0,3})\$(\w{1,60})', re.I)
+_PIPED = _p(r'\|\s{0,5}(?:ie~~x|invoke-expres~~sion|cmd(?:\.exe)?|power~~shell(?:\.exe)?)\b(?!\s{0,3}/c)', re.I)
+_LOOPED = re.compile(r'\bdo\b[^\n]{0,60}?\b(?:cmd(?:\.exe)?\s{1,3}/c|call|start|powershell(?:\.exe)?[^\n%]{0,60})\s{1,3}["\']?%%\w', re.I)
+
+
+def _ordered(kind, text):
+    if kind == 'bat':
+        return any(_COMES.search(line) and _LOOPED.search(line) for line in text.split('\n')[:LINES])
+    far = [x for x in re.findall(r'\bwss?://([\w.-]{1,100})', text, re.I) if not O._HERE.match(x)] or not re.search(r'\bwss?://', text, re.I)
+    came = {m[1].lower() for m in _RECEIVES.finditer(text)} if far else set()
+    if not came and not _COMES.search(text):
+        return False
+    for line in _lines(kind, text):
+        if len(line) > 20_000:
+            continue
+        comes = bool(_COMES.search(line))
+        if comes and _PIPED.search(line) or any(x.lower() in came for x in _OBEYS.findall(line)):
+            return True
+        if (given := _GIVEN[kind].match(line)) and (comes or came & {x.lower() for x in _VARIABLE[kind].findall(line[given.end():])}):
+            came.add(given[1].lower())
+    return False
+
+
 def signs(ext, text):
     """[(points, reason)] for one script."""
     kind = KINDS.get(ext)
     if not kind:
         return []
     text, until = text[:F.MOST], time.monotonic() + F.SECONDS
-    out = _taken(kind, text, until) if kind in ('ps', 'bat') and _SENDER.search(text) else {}
+    out = {}
+    if kind in ('ps', 'bat') and (_SENDER.search(text) or _MAILS.search(text)):
+        helpers = _helpers(text, until) if kind == 'ps' else ()
+        out = _taken(kind, text, until, helpers=helpers)
+    elif kind not in ('ps', 'bat'):
+        out = _objects(text, until)
+    if kind in ('ps', 'bat') and _ordered(kind, text):
+        out[O.REMOTE] = 45
     if kind == 'vbs' and (names := {m[1].lower() for m in _ANSWER.finditer(text)}):
         kept = {m[1].lower() for m in re.finditer(r'(?<![\w.])(\w{1,60})\s{0,3}=\s{0,3}\w{1,60}\.response(?:text|body)\b', text, re.I)}
         given = any(F._where(y, '', 0) in ('hidden', 'bare', 'open') for y in
