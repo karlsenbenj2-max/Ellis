@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.106'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.107'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4568,9 +4568,11 @@ def started_from_source(r, ext, name, text):
 
 def sent_by_a_script(r, ext, texts):
     """Rates a script of Windows that sends keys, sign-ins or wallets away, or obeys a stranger (shellthief.py)."""
+    import settle
     import shellthief
     for x in texts:
-        for pts, why in shellthief.signs(ext, x):
+        stays = [y for code in shellthief._scripts(ext, x) for y in settle.signs('vbs', code)] if ext in shellthief.HOSTS else settle.signs(ext, x)
+        for pts, why in shellthief.signs(ext, x) + stays:
             if why not in [y[1] for y in r['reasons']]:
                 add(r, pts, why)
 

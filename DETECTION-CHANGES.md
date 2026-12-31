@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.107
+
+- `settle.py` reads PowerShell, batch, VBScript, JScript, AutoHotkey and AutoIt as well: a script that copies itself, starts the copy with Windows
+  (25) and hides it (20 more, High). Before, hiding the copy made no difference.
+
 ## 2026-12-31.106
 
 - The rules for remote control over a network (`orders.py`) read the code inside Electron programs as well.

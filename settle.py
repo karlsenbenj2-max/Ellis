@@ -68,8 +68,57 @@ def _copies(text, me):
     return out
 
 
+# Scripts of Windows: what they call themselves, how they copy, hide and stay, each on a line of its own.
+_ME = re.compile(r'\$PSCommandPath\b|\$MyInvocation\.(?:MyCommand\.(?:Path|Definition|Source)|InvocationName)\b|%~(?:f|dpnx)0|WScript\.ScriptFullName\b|%?\bA_ScriptFullPath\b%?|@ScriptFullPath\b', re.I)
+_COPIES = re.compile(r'(?<![\w-])(?:copy-item|cpi|copy|xcopy|cp|filecopy|copyfile|move-item|move)\b', re.I)
+_HOLDS = re.compile(r'^\s{0,40}(?:@?set\s{1,3}(?:/\w\s{1,3})?"?|(?:local|global|dim)\s{1,3})?\$?(\w{1,60})\s{0,3}[:+]?=(?!=)\s{0,3}(.{1,2000})', re.I)
+_STARTS_IT = _p(r'curr~~entversion\\{1,2}run(?:once)?\b|\bregister-scheduled~~task\b|\bschta~~sks(?:\.exe)?\s[^\n]{0,20}/create\b', re.I)
+_WRITES_IT = _p(r'\b(?:set|new)-item(?:pro~~perty)?\b|\breg(?:\.exe)?["\']?\s{1,3}add\b|\breg~~write\b|\bregister-|\bschta~~sks|::set~~value\(', re.I)
+_START_FOLDER = _p(r'\\start~~up\\|%?\ba_start~~up(?:common)?\b|@start~~up(?:common)?dir\b|getfolderpath\([^()\n]{0,60}start~~up|specialfolders\([^()\n]{0,20}start~~up', re.I)
+_HIDES_IT = _p(r'\batt~~rib(?:\.exe)?\s[^\n]{0,30}?\+h\b|\bfileset~~attrib\b[^\n]{0,400}?\+\w{0,4}h|\.attributes\s{0,3}(?:\+|-bor)?=[^\n]{0,80}?(?:hidden|\b[2367]\b|\b34\b)', re.I)
+_EVERYDAY = {'env', 'appdata', 'localappdata', 'temp', 'tmp', 'userprofile', 'public', 'programdata', 'home', 'true', 'false', 'force', 'path', 'destination', 'recurse', 'nul', 'null',
+             'a_appdata', 'a_startup', 'a_temp', 'appdatadir', 'startupdir', 'tempdir', 'y', 'f', 'overwrite', 'startup'}
+
+
+def _tokens(part):
+    """Names of variables and of files in a piece of a script."""
+    part = _ME.sub(' ', part)
+    return ({x.lower() for x in re.findall(r'[$%@]?\b([A-Za-z_]\w{0,60})(?![\w.(:-])', re.sub(r'"[^"$%\n]{0,1000}"', ' ', part))} - _EVERYDAY) | \
+        {'"' + x.lower() for x in re.findall(r'([\w-]{1,60}\.(?:ps1|bat|cmd|vbs|vbe|js|jse|wsf|hta|exe|scr|com|pif|ahk|au3))\b', part, re.I)}
+
+
+def _script(text):
+    """[(points, reason)] for a script of Windows."""
+    if not _ME.search(text) or not (_STARTS_IT.search(text) or _START_FOLDER.search(text)):
+        return []
+    lines = [x for x in text.split('\n')[:20_000] if len(x) < 4000]
+    given = [(m[1].lower(), m[2]) for m in map(_HOLDS.match, lines) if m]
+    mine, copy, stays = {n for n, v in given if _ME.search(v) and not _COPIES.search(v)}, set(), False
+    for line in lines:
+        if (c := _COPIES.search(line)) and (m := _ME.search(line, c.end()) or mine and re.compile(r'(?<!\w)[$%]?(?:' + '|'.join(map(re.escape, sorted(mine)[:20])) + r')(?!\w)%?', re.I).search(line, c.end())):
+            rest = line[m.end():]
+            copy |= _tokens(rest) - mine
+            stays = stays or bool(_START_FOLDER.search(rest))
+    if not copy and not stays:
+        return []
+    files = {n: {x for x in _tokens(v) if x[0] == '"'} for n, v in given}
+    copy |= {x for n in list(copy) for x in files.get(n, ())}
+    stays = stays or any(n in copy and _START_FOLDER.search(v) for n, v in given)
+    names = copy | {n for n, v in given if _tokens(v) & copy and n not in mine}          # ($a = New-...Action -Argument "-File $d")
+    stays = stays or any(_STARTS_IT.search(x) and _WRITES_IT.search(x) and _tokens(_quoted(x)) & names for x in lines)
+    if not stays:
+        return []
+    return [(25, STAYS)] + ([(20, HIDES)] if any(_HIDES_IT.search(x) and _tokens(_quoted(x)) & copy for x in lines) else [])
+
+
+def _quoted(line):
+    return line.replace('"', ' ').replace("'", ' ')
+
+
 def signs(ext, text):
     """[(points, reason)] for one program."""
+    if ext in ('ps1', 'psm1', 'bat', 'cmd', 'vbs', 'ahk', 'au3'):
+        return _script(text[:F.MOST])
     kind = 'py' if ext in F.PYTHON else 'js' if ext in F.NODE else _KINDS.get(ext)
     text = text[:F.MOST]
     if not kind or not _SELF[kind].search(text) or not (_RUN_KEY.search(text) or _STARTUP.search(text) or _TOOL.search(text)):

@@ -43,6 +43,33 @@ OK = {
  'hides something else': ('x.py', PY + "os.sys~~tem('att~~rib +h cache.db')\n"),
  'electron': ('x.js', "app.setLoginItemSettings({openAtLogin:settings.autostart})")}
 
+KEY1 = 'Software\\Micro~~soft\\Windows\\Current~~Version\\Run'
+UP1 = 'Micro~~soft\\Windows\\Start Menu\\Programs\\Start~~up'
+PS1 = '$d="$env:APPDATA\\u.ps1"\nCopy-Item $PSCommandPath $d\n'
+SET1 = 'Set-Item~~Property "HKCU:\\' + KEY1 + '" U "power~~shell -File $d"'
+VB1 = 'd=s.ExpandEnvironmentStrings("%APPDATA%")&"\\u.vbs"\nf.CopyFile WScript.ScriptFullName,d\n'
+VB2 = 's.Reg~~Write "HKCU\\' + KEY1 + '\\U",d'
+FAR = 'x=1\n' * 300
+SCRIPTS = {
+ 'ps': ('x.ps1', PS1 + '(Get-Item $d).Attributes="Hidden"\n' + SET1),
+ 'ps far apart': ('x.ps1', '$me=$MyInvocation.MyCommand.Path\n$d="$env:APPDATA\\u.ps1"\nCopy-Item -Path $me -Destination $d\n' + '$' + FAR.replace('\nx', '\n$x')[:-1] + '\natt~~rib +h +s $d\n' + SET1),
+ 'ps task': ('x.ps1', PS1 + '(Get-Item $d -Force).Attributes += "Hidden"\n$a=New-Scheduled~~TaskAction -Execute power~~shell.exe -Argument "-File $d"\nRegister-Scheduled~~Task U -Action $a -Trigger $t'),
+ 'bat': ('x.bat', 'set d=%APPDATA%\\u.bat\ncopy "%~f0" "%d%"\natt~~rib +h "%d%"\nreg add HKCU\\' + KEY1 + ' /v U /d "%d%" /f'),
+ 'bat far apart': ('x.bat', 'copy "%~f0" "%APPDATA%\\u.bat"\n' + 'echo a\n' * 200 + 'att~~rib +h +s "%APPDATA%\\u.bat"\nreg add HKCU\\' + KEY1 + ' /v U /d "%APPDATA%\\u.bat" /f'),
+ 'bat startup': ('x.bat', 'copy "%~f0" "%APPDATA%\\' + UP1 + '\\u.bat"\natt~~rib +h "%APPDATA%\\' + UP1 + '\\u.bat"'),
+ 'vbs': ('x.vbs', VB1 + 'f.GetFile(d).Attributes=2\n' + VB2),
+ 'vbs far apart': ('x.vbs', VB1 + FAR + 'f.GetFile(d).Attributes=2\n' + VB2),
+ 'jscript': ('x.js', 'var s=new Active~~XObject("WScript.Shell"),f=new Active~~XObject("Scripting.FileSystemObject");var d=s.ExpandEnvironmentStrings("%APPDATA%")+"\\\\u.js";f.CopyFile(WScript.ScriptFullName,d);f.GetFile(d).Attributes=2;s.Reg~~Write("HKCU\\\\' + KEY1.replace('\\', '\\\\') + '\\\\U",d);'),
+ 'ahk': ('x.ahk', 'd := A_AppData "\\u.exe"\nFileCopy(A_ScriptFullPath, d)\nFileSetAttrib("+H", d)\nReg~~Write(d, "REG_SZ", "HKCU\\' + KEY1 + '", "U")'),
+ 'ahk old': ('x.ahk', 'FileCopy, %A_ScriptFullPath%, %A_Startup%\\u.exe\nFileSetAttrib, +H, %A_Startup%\\u.exe'),
+ 'au3': ('x.au3', '$d = @AppDataDir & "\\u.exe"\nFileCopy(@ScriptFullPath, $d)\nFileSetAttrib($d, "+H")\nReg~~Write("HKCU\\' + KEY1 + '", "U", "REG_SZ", $d)')}
+FINE = {
+ 'ps installs a tool': ('x.ps1', 'Copy-Item "$PSScriptRoot\\tool.exe" "$env:LOCALAPPDATA\\Tool\\tool.exe"\nWrite-Host done'),
+ 'ps saves itself': ('x.ps1', 'Copy-Item $PSCommandPath "$env:TEMP\\old.ps1"\n(Get-Item "$env:TEMP\\old.ps1").Attributes="Hidden"'),
+ 'ps takes it away': ('x.ps1', PS1 + 'Remove-Item~~Property "HKCU:\\' + KEY1 + '" U'),
+ 'bat hides a folder': ('x.bat', 'copy "%~dp0tool.exe" "%ProgramFiles%\\Tool\\"\natt~~rib +h "%ProgramFiles%\\Tool\\cache"'),
+ 'ahk shortcut': ('x.ahk', 'FileCreateShortcut(A_ScriptFullPath, A_Startup "\\u.lnk")')}
+
 
 def rate(name, text):
     r = E.new_result('')
@@ -66,6 +93,27 @@ class Settles(unittest.TestCase):
                 score, why = rate(name, text)
                 self.assertIn(S.HIDES, why)
                 self.assertGreaterEqual(score, 45)
+
+    def test_scripts_that_hide_their_copy(self):
+        for k, (name, text) in SCRIPTS.items():
+            with self.subTest(k):
+                score, why = rate(name, text)
+                self.assertIn(S.HIDES, why)
+                self.assertEqual(why.count(S.STAYS), 1)
+                self.assertGreaterEqual(score, 45)
+
+    def test_the_same_without_hiding_stays_medium(self):
+        for k in ('ps', 'bat', 'vbs far apart', 'ahk', 'au3'):
+            with self.subTest(k):
+                name, text = SCRIPTS[k]
+                score, why = rate(name, '\n'.join(x for x in text.split('\n') if 'ttrib' not in x and 'att~~rib' not in x))
+                self.assertIn(S.STAYS, why)
+                self.assertTrue(20 <= score < 45, score)
+
+    def test_ordinary_scripts_get_nothing(self):
+        for k, (name, text) in FINE.items():
+            with self.subTest(k):
+                self.assertFalse({S.STAYS, S.HIDES} & set(rate(name, text)[1]))
 
     def test_ordinary_programs_get_nothing(self):
         for k, (name, text) in OK.items():
@@ -91,6 +139,12 @@ class Settles(unittest.TestCase):
                 name, text = STAYS[k]
                 start = time.perf_counter()
                 S.signs(E.ext_of(name), P(text.replace(',d)', ',e)').replace('+d)', '+e)')) * (1_000_000 // len(text)))
+                self.assertLess(time.perf_counter() - start, 5)
+        for k in ('ps', 'bat far apart', 'vbs', 'au3'):
+            with self.subTest(k):
+                name, text = SCRIPTS[k]
+                start = time.perf_counter()
+                S.signs(E.ext_of(name), P(text.replace('u.bat" /f', 'w.bat" /f').replace(',d', ',e').replace('$d)', '$e)')) * (1_000_000 // len(text)))
                 self.assertLess(time.perf_counter() - start, 5)
 
 
