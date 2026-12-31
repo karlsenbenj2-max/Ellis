@@ -194,12 +194,25 @@ _ODD = _p(r'(?<![\w.-])(?:no~~de|bun|deno\s{1,3}run|pyt~~hon3?|(?:ba|z|da)?sh|w~
 _GAP = re.compile(r'\S[ \t\u00a0\u2000-\u200b\u3000]{120,}\S')
 
 
+# Fetched into a file and started in the same command: "... -o a.exe && a.exe"
+_KEPT = _p(_FETCH + r'[^\n&;|]{0,2000}?\s(?:-o|--output|-outf\w{0,3}|>)\s{0,5}(["\']?)([^\s"\'&;|]{1,300})\1([^\n]{0,2000})')
+_NEXT = r'(?:&&?|;|\|\||\n)\s{0,5}(?:(?:start|call|sh|bash|sudo|start-process|pyt' + r'hon3?|node|cmd(?:\.exe)?\s{1,3}/c|po' + r'wershell[^&;|\n]{0,200}?-f\w{0,3}|&)\s{1,5}(?:"[^"\n]{0,40}"\s{1,3})?){0,3}["\']?(?:\.[\\/])?'
+
+
+def _starts_kept(low):
+    for _, m in zip(range(20), _KEPT.finditer(low)):
+        name = re.split(r'[\\/]', m[2])[-1]
+        if len(name) > 1 and re.search(_NEXT + r'(?:[^\s"\'&;|]{0,300}[\\/])?' + re.escape(name) + r'(?![\w.-])', m[3]):
+            return True
+    return False
+
+
 def signs(when, commands):
     """[(points, reason)] for what no project needs to do unasked."""
     out = {}
     for x in commands:
         low = x.lower()
-        if any(r.search(low) for r in _RUNS):
+        if any(r.search(low) for r in _RUNS) or _starts_kept(low):
             out['fetches code from the internet and runs it ' + when] = 50 if when in SOON else 30
         if _ODD.search(low):
             out['runs a file that calls itself a picture, a font or the like as a program ' + when] = 50

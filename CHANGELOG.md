@@ -12,6 +12,8 @@ All notable changes to Ellis. Each version's installer is built from the matchin
   (`pagethief.py`). The System check reads the scripts of the extensions in your browsers for it.
 - **New:** finds Go modules and Rust crates that fetch and start a program as soon as you build with them, and the same in C#, Java and Lua
   (`srcfetch.py`).
+- **Better:** looks for the same signs in the code of Electron programs, in user scripts (Tampermonkey) and in the settings of AI tools; finds
+  login pages that send your password to a stranger's chat.
 - **Better:** harmful commands for Linux and macOS are found inside build files and program code, not only in shell scripts; and the settings of
   more tools for programmers (JetBrains, Visual Studio, Nx, nodemon, dev containers and others) are read. Instructions for AI assistants, too.
 

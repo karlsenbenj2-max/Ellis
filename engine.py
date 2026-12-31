@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.86'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.87'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -5222,6 +5222,10 @@ def without_pictures(t, data=None):
         out.append(t[a:i])
 
 
+# (the address with the key of the bot, not a link to one; "t" is in lower case)
+_TO_A_CHAT = re.compile(r'api\.tele' r'gram\.org/bot(?:\d{6,12}:[\w-]{30,}|["\'`]\s{0,3}\+|\$\{)|disc' r'ord(?:app)?\.com/api/web' r'hooks/\d{15,}/')
+
+
 def analyze_web(r, data, name, ctx=None, depth=0):
     t = get_text(data, 16 * MB)
     narrow = narrow_text(data, t, 16 * MB)
@@ -5255,6 +5259,8 @@ def analyze_web(r, data, name, ctx=None, depth=0):
         add(r, 20, 'picture (.svg) that contains script code')
     if '<input' in t and re.search(r'type\s*=\s*["\']?password', t) and re.search(r'action\s*=\s*["\']https?:', t):
         add(r, 20, 'local web page with a password form that sends to a website (phishing)')
+    if '<input' in t and re.search(r'type\s*=\s*["\']?password', t) and _TO_A_CHAT.search(t):
+        add(r, 45, 'page that asks for a password and sends it to somebody\'s chat (phishing)')
     for u in re.findall(r'(?:http-equiv=["\']refresh["\'][^>]{0,300}url=|window\.location(?:\.href)?\s{0,20}=\s{0,20}["\'])(https?://[^"\'>\s]{1,2000})', t)[:5]:
         judge_url(r, u, 'redirects to', True)
 
@@ -9744,6 +9750,7 @@ APP_PIECE, APP_NEAR_MAX = 16 * MB, 8 * MB
 APP_READ, APP_FILES, APP_KEYS = 512 * MB, 20000, 8000
 _APP_VERSION_DIR = re.compile(r'[0-9a-f]{8,40}|(app-)?\d+(\.\d+)+', re.I)
 ASAR_HEADER, ASAR_FILES = 32 * MB, 200000               # real ones: up to 6 MB and 23,000 files
+APP_SCRIPT_SECONDS = 4
 APP_CODE_EXT = set('js cjs mjs json html htm jsc'.split())
 _APP_QUOTED = (b'login data', b'local state', b'web data', b'dpapi', b'discordcanary', b'discordptb', b'lightcord',
                b'discord_desktop_core', b'tdata')        # everyday words: only as a whole name or a part of a path
@@ -9781,6 +9788,19 @@ class AppCode:
         self.scrambled, self.names, self.compiled, self.marks = 0, set(), '', set()
         self.size, self.sha = 0, hashlib.sha256()
         self.known = {s: s.encode() for s in IOCS['strings'] | IOCS['domains'] if len(s) >= 10}
+        self.does, self.time_left = {}, APP_SCRIPT_SECONDS
+
+    def script(self, body):
+        """One script of the app, by the rules for programs that fetch code or obey a stranger (fetchrun.py). Only what is serious counts:
+        an app of this kind asks its own server for much."""
+        import fetchrun
+        if self.time_left <= 0 or len(body) > 8 * MB or not fetchrun.may(body):
+            return
+        start = time.perf_counter()
+        for pts, why in fetchrun.signs('js', body.decode('utf-8', 'replace')):
+            if pts >= 45:
+                self.does[why] = max(pts, self.does.get(why, 0))
+        self.time_left -= time.perf_counter() - start
 
     def feed(self, data, ctx=None):
         """False when the time ran out before all of it was read."""
@@ -9835,7 +9855,7 @@ class AppCode:
 
     def signs(self):
         """[(points, text)]"""
-        w, out = self.words, []
+        w, out = self.words, [(pts, why) for why, pts in self.does.items()]
         shown = lambda *names: ', '.join(x.decode().strip('\\/:') for x in names if x in w)
         chrome_key = w & {b'local state', b'cryptunprotectdata', b'dpapi', b'os_crypt'}
         cookies = w & {b'network\\cookies', b'network/cookies'}
@@ -9850,7 +9870,7 @@ class AppCode:
                        b'ethereum\\keystore'}
         if len(wallets) >= 2 or b'local extension settings' in w and any(len(x) == 32 and x.isalpha() for x in w):
             out.append((12, 'looks for crypto wallets'))
-        steals = len(out)
+        steals = len(out) - len(self.does)
         if w & {b'discord.com/api/webhooks', b'discordapp.com/api/webhooks', b'api.telegram.org/bot'}:
             out.append((10, 'has a Telegram bot or Discord webhook address (a common way to send away stolen data)'))
             if steals:
@@ -10057,6 +10077,12 @@ def feed_archive(code, data, ctx, files):
         if ext in APP_CODE_EXT and bytes(data[off:off + 2]) in _UTF16_MARKS and \
                 not code.feed(_as_utf8(bytes(data[off:off + min(n, 64 * MB)])), ctx):
             return False
+    # The app's own scripts first, then the small ones of the packages it uses
+    for name, off, n in sorted((x for x in files or [] if ext_of(x[0]) in ('js', 'cjs', 'mjs') and 40 <= x[2] <= 8 * MB),
+                               key=lambda x: ('node_modules' in x[0], x[2])):
+        if code.time_left <= 0 or ctx_expired(ctx):
+            break
+        code.script(bytes(data[off:off + n]))
     return True
 
 
@@ -10230,6 +10256,8 @@ def electron_checks(r, path, ctx):
                     if sealed and apart.get(p.lower()) != hashlib.sha256(body).hexdigest():
                         sealed = _says_nothing(p[len(res) + 1:], body, ctx)
                     unread += not code.feed(_as_utf8(body), ctx)
+                    if ext in ('js', 'cjs', 'mjs'):
+                        code.script(_as_utf8(body))
                     unread += n > 64 * MB
         except (OSError, ValueError):
             unread += 1

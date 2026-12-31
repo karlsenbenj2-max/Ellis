@@ -4,6 +4,14 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.87
+
+- The scripts of an Electron program (`app.asar`, `resources\app`) are read with the rules of `fetchrun.py` too, for at most 4 seconds, its own
+  ones first; only what has 45 or more counts.
+- Commands that start by themselves (settings of editors and AI assistants): also when a file is fetched and then started in the same command (50).
+- User scripts (Tampermonkey and the like) by the rules for browser extensions and fetched code.
+- A page that asks for a password and holds the key of a chat bot or a webhook: 45.
+
 ## 2026-12-31.86
 
 - Program text in Go, Rust, C#, Java, Kotlin and Lua (`srcfetch.py`) that fetches a program and starts it: 50 when it does so in Go's `init()`

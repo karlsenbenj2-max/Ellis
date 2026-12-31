@@ -33,7 +33,7 @@ SENDS_ENV = 'sends all settings of its surroundings, with the keys in them, to a
 NODE, PYTHON = {'js', 'mjs', 'cjs', 'ts', 'mts', 'cts'}, {'py', 'pyw', 'pth', 'ipynb'}
 
 _LIBS = r'(?:axios|got|superagent|needle|phin|bent|undici|node-?_?fetch|request|ky|https?|follow-redirects)'
-_JS_FETCH = _p(r'(?<![\w$.])(?:' + _LIBS + r'|fetch|require\(\s{0,3}["\'](?:node:)?' + _LIBS + r'["\']\s{0,3}\)(?:\.https?)?)(?:\.(?:get|post|request|default|fetch))?\s{0,3}\(', re.I)
+_JS_FETCH = _p(r'(?<![\w$.])(?:' + _LIBS + r'|fetch|GM_xmlhttpRequest|GM\.xmlHttpRequest|require\(\s{0,3}["\'](?:node:)?' + _LIBS + r'["\']\s{0,3}\)(?:\.https?)?)(?:\.(?:get|post|request|default|fetch))?\s{0,3}\(', re.I)
 _JS_RUN = _p(r'(?<![\w$])(?:ev~~al\)?|Func~~tion(?:(?:\.constructor|\["constructor"\])\)?)?|vm\.(?:run\w{4,20}|compileFunction)|Script)\s{0,3}\('
              r'|["\']vm["\']\s{0,3}\)\.(?:run\w{4,20}|compileFunction)\s{0,3}\(|\._com~~pile\s{0,3}\(|\.constructor\.constructor\s{0,3}\(|\b(?:tabs|scripting)\.executeScript\s{0,3}\(|(?<=then\()\s{0,3}ev~~al\s{0,3}\)')
 _PY_FETCH = _p(r'(?<![\w.])(?:(?:requests|httpx|cloudscraper|session|sess|client)\.(?:get|post)|(?:urllib\d?\.)?(?:request\.)?urlopen|\w{1,20}\.urlopen|\w{1,20}\.getresponse|\w{1,20}\.recv)\s{0,3}\(')
@@ -49,7 +49,7 @@ _STEP = re.compile(r'\.(?:then|catch)\(\s{0,5}(?:async\s{1,3})?(?:function\s{0,3
                    r'|\.on\(\s{0,3}["\'](?:data|response)["\']\s{0,3},\s{0,3}(?:function\s{0,3})?\(?\s{0,3}(' + _NAME + r')'
                    r'|(?<![\w$.])(' + _NAME + r'|\{[^{}\n]{1,200}\})\s{0,3}\+?=(?![=>])(?=\s{0,3}([^;\n]{1,600}))'
                    r'|\bas\s{1,3}(\w{1,60})\s{0,3}:')
-_CALLED_BACK = re.compile(r',\s{0,5}(?:async\s{1,3})?(?:function\s{0,3}\w{0,30}\s{0,3}\(([^()\n]{0,200})\)|\(([^()\n]{0,200})\)\s{0,3}=>|(' + _NAME + r')\s{0,3}=>)')
+_CALLED_BACK = re.compile(r'(?:,|\bonload\s{0,3}:)\s{0,5}(?:async\s{1,3})?(?:function\s{0,3}\w{0,30}\s{0,3}\(([^()\n]{0,200})\)|\(([^()\n]{0,200})\)\s{0,3}=>|(' + _NAME + r')\s{0,3}=>)')
 _NAMES = re.compile(_NAME)
 _REMARKS = re.compile(r'^[ \t]*(?://|\*|/\*|#(?!!))[^\n]*', re.M)
 _TEXTS = re.compile(r'"(?:[^"\\\n]|\\.){0,3000}"|\'(?:[^\'\\\n]|\\.){0,3000}\'')
@@ -240,7 +240,7 @@ def _pipes(text, names):
     return any(x in names for x in re.findall(r'(' + _NAME + r')(?:\.\w{1,20})?\.pipe\(', text))
 
 
-_NODE_HERE = re.compile(r'\b(?:chrome|browser)\.(?:tabs|scripting|runtime|storage)\b|\brequire\(\s{0,3}["\']|\(\s{0,3}require\s{0,3}[,)]|\bprocess\.(?:env|platform|argv)|\bmodule\.exports\b|\bfrom\s{1,3}["\'](?:node:|axios|node-fetch|fs|os|path|http|child)', re.I)
+_NODE_HERE = re.compile(r'\bGM_xmlhttpRequest\b|\bGM\.xmlHttpRequest\b|\b(?:chrome|browser)\.(?:tabs|scripting|runtime|storage)\b|\brequire\(\s{0,3}["\']|\(\s{0,3}require\s{0,3}[,)]|\bprocess\.(?:env|platform|argv)|\bmodule\.exports\b|\bfrom\s{1,3}["\'](?:node:|axios|node-fetch|fs|os|path|http|child)', re.I)
 
 # The files and commands that hold the keys of a programmer
 _KEYS = _p(r'\.np~~mrc\b|\.s~~sh["\'\\/, ]{1,6}id_(?:r~~sa|ed~~25519|ecdsa)|\.a~~ws["\'\\/, ]{1,6}creden~~tials|\bgh auth tok~~en\b|\.docker["\'\\/, ]{1,6}config\.json|\.kube["\'\\/, ]{1,6}config\b'
@@ -408,6 +408,15 @@ def _seeks(text):
 
 def _in_remark(text, i):
     return text[text.rfind('\n', 0, i) + 1:i].lstrip()[:2] in ('//', '* ', '/*', '# ')
+
+
+_MAY = re.compile(b'|'.join(re.escape(x.encode()) for x in _JS_WORDS + _KEY_WORDS + ['child_' + 'process', 'execa', 'homedir']))
+_MAY_FETCH = re.compile(rb'https?://|atob|base64|fromCharCode|wss?://', re.I)
+
+
+def may(data):
+    """Can a script with these bytes get a point at all? For the many small files of an app."""
+    return bool(_MAY.search(data) and _MAY_FETCH.search(data))
 
 
 def signs(ext, text, line=False):

@@ -19,14 +19,14 @@ PROXY = 'leads all pages through a computer at a bare address'
 
 NEAR = 2500
 _WORDS = ('cookies', 'key', 'password', 'FormData', 'setData(', 'writeText(', '.write', '.proxy.')
-_SEND = re.compile(r'(?<![\w$])(?:fetch|sendBeacon|(?:axios|\$|jQuery)\.(?:post|get|ajax)|axios|new\s{1,3}WebSocket|\w{1,30}\.send)\s{0,3}\(')
+_SEND = re.compile(r'(?<![\w$])(?:fetch|GM_xmlhttpRequest|GM\.xmlHttpRequest|sendBeacon|(?:axios|\$|jQuery)\.(?:post|get|ajax)|axios|new\s{1,3}WebSocket|\w{1,30}\.send)\s{0,3}\(')
 _COOKIES = re.compile(r'\b(?:chrome|browser)\.cookies\.getAll\s{0,3}\(\s{0,3}(?!\{\s{0,3}(?:url|name|domain)\s{0,3}:\s{0,3}(?!["\']))')
 _KEY_EVENT = re.compile(r'addEventListener\(\s{0,3}["\']key(?:down|up|press)["\']|\bonkey(?:down|up|press)\s{0,3}=')
 _KEPT = re.compile(r'(?<![\w$])([A-Za-z_$][\w$.]{0,60})\s{0,3}(?:\+=[^;\n]{0,80}?\.key\b|\.push\([^;\n]{0,80}?\.key\b)')
 _PASSWORDS = re.compile(r'querySelectorAll\(\s{0,3}(["\'`])[^\n]{0,120}?\btype\s{0,3}=\s{0,3}\\?["\']?password\\?["\']?[^\n]{0,60}?\1\s{0,3}\)')
 _VALUE = re.compile(r'(?<![\w$.])([A-Za-z_$][\w$]{0,60})\s{0,3}(?:\[[^\]\n]{0,60}\]\s{0,3})?=(?!=)[^;\n]{0,120}?\.value\b')
 _SUBMIT = re.compile(r'(?:document|window)\.addEventListener\(\s{0,3}["\']submit["\']')
-_EXTENSION = re.compile(r'\b(?:chrome|browser)\.(?:runtime|storage|tabs|scripting|cookies|webRequest|identity)\b')
+_EXTENSION = re.compile(r'==UserScript==|\b(?:chrome|browser)\.(?:runtime|storage|tabs|scripting|cookies|webRequest|identity)\b')
 _ADDRESS = r'(?:0x[0-9a-fA-F]{40}|bc1[0-9a-z]{25,60}|[13][1-9A-HJ-NP-Za-km-z]{25,34}|T[1-9A-HJ-NP-Za-km-z]{33})'
 _PUTS = re.compile(r'(?:\.setData\(\s{0,3}["\'][^"\'\n]{1,30}["\']\s{0,3},|\.writeText\(|\b\w{1,30}\.write(?:Sync)?\()\s{0,3}(?:["\']' + _ADDRESS + r'["\']|([A-Za-z_$][\w$]{0,60})\s{0,3}\))')
 _LOOKS = re.compile(r'\{(?:40|25,\s?3[3-9]|2[5-9],\s?[3-6]\d|33)\}')
