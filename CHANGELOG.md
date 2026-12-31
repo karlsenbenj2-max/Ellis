@@ -2,6 +2,11 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
+## Unreleased
+
+- **New:** finds project folders that start a harmful command as soon as they are opened in an editor, used by an AI assistant or by Git, or
+  when their packages are installed (`openers.py`). Quick and Full scans did not look into these files until now.
+
 ## 1.8.15
 
 - **Changed:** "Block it" closes and blocks a program also when it was let go while the question was still open. Until now Ellis only said

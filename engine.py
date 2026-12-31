@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.74'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.75'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4519,6 +4519,31 @@ def handed_commands(r, data, name, ctx=None):
     code = C.code_in(name, text)
     for pts, why in (C.csharp_signs(code) or C.table_signs(code, C.CS_RULES)) if code else ():
         add(r, pts, why)
+
+
+def started_by_itself(r, data, name, ctx=None):
+    """Rates the commands that a project folder starts unasked: opened in an editor, used by an AI assistant, by Git (openers.py)."""
+    import openers
+    if not openers.wanted(name, data):
+        return
+    when, found = openers.started(name, get_text(data, openers.MOST, True))
+    if not found:
+        return
+    before = len(r['reasons'])
+    for pts, why in openers.signs(when, found):
+        add(r, pts, why)
+    own = new_result('')
+    handed_commands(own, '\n'.join(found).encode('utf-8', 'replace'), 'x.sh', ctx)
+    for x in found:
+        unix_script(own, x.encode('utf-8', 'replace'), 'x.sh', ctx)
+    have = {y[1] for y in r['reasons']}
+    for x in own['reasons']:
+        if x[1] not in have:
+            add(r, *x)
+    if sum(y[0] for y in r['reasons'] if y[0] > 0) >= 20:
+        r['details']['when it starts'] = when
+        if len(r['reasons']) == before or not any(when in y[1] for y in r['reasons']):
+            add(r, 20, 'starts this ' + when)
 
 
 def unix_script(r, data, name, ctx=None):
@@ -7288,8 +7313,9 @@ def _nothing_to_check(name, data):
     if ext_of(name) in INTERESTING_EXT | _CAN_HIDE_CODE or sniff(data, name) != 'other' or _names_a_shell(data):
         return False
     import modelcode
+    import openers
     import unixcode
-    if unixcode.is_script(ext_of(name), data):                          # (what it does is rated by unix_script)
+    if unixcode.is_script(ext_of(name), data) or openers.wanted(name, data):    # (rated by unix_script and started_by_itself)
         return False
     return name.replace('\\', '/').rpartition('/')[2].lower() not in modelcode.TEMPLATE_FILES
 
@@ -10366,6 +10392,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         analyze_launcher_file(r, data, ext, ctx)
     if kind in ('other', 'web') and (ext in HANDS_OVER or hands_a_shell(data, name)):
         handed_commands(r, data, name, ctx)
+    if kind in ('other', 'web', 'script'):
+        started_by_itself(r, data, path or name, ctx)
     if kind in ('other', 'web'):
         import unixcode
         if unixcode.is_script(ext, data):
@@ -11001,6 +11029,18 @@ def passed_over(name, path, quick):
     return IS_WINDOWS and name in FULL_SKIP_DIRS and windows_owns(path)      # elsewhere no such folder is Windows' own
 
 
+def starts_unasked(path, size):
+    """Is this a file of a project folder that can start commands by itself, and does it have any? (openers.py)"""
+    import openers
+    if not openers.kind_of(path) or size > openers.MOST:
+        return False
+    try:
+        with open_shared(path) as f:
+            return openers.wanted(path, f.read(openers.MOST))
+    except (OSError, ValueError):
+        return False
+
+
 def starts_like_program(path):
     """True when the file starts the way a Windows program or a shortcut does, also one that is written as text, or like a script
     under a harmless name. Reads 4 KB."""
@@ -11026,6 +11066,7 @@ def iter_files(root, max_depth=99, only_interesting=False, skip_dirs=None, unrea
     out but Windows' own folders. skip_dirs: names to leave out instead of the usual ones. tick(folder): called for every
     folder and every few files in it, also when none of them is kept (a drive full of photos); when it returns True, the
     listing ends."""
+    import openers
     by_content = only_interesting == BY_CONTENT
     if os.path.isfile(root):
         yield root
@@ -11083,8 +11124,12 @@ def iter_files(root, max_depth=99, only_interesting=False, skip_dirs=None, unrea
                         if _not_here(getattr(st, 'st_file_attributes', 0)):
                             continue
                         p = whole(e.path)
-                        if st.st_size >= 64 and starts_like_program(p) or stream_hides_program(p):
+                        if st.st_size >= 64 and starts_like_program(p) or stream_hides_program(p) or starts_unasked(p, st.st_size):
                             yield p
+                    elif openers.kind_of(e.path):                # (a project folder on the Desktop or in Downloads)
+                        st = e.stat(follow_symlinks=False)
+                        if not _not_here(getattr(st, 'st_file_attributes', 0)) and starts_unasked(e.path, st.st_size):
+                            yield whole(e.path)
                 except FileNotFoundError:
                     pass                    # deleted a moment ago
                 except OSError:             # listed, but may not be looked at (a Linux folder without the "x" right)

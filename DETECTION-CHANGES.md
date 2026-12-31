@@ -4,6 +4,15 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.75
+
+- Project folders that start commands by themselves (`openers.py`): tasks of VS Code and Cursor that run when the folder is opened, hooks and
+  tool servers of AI assistants, settings and hooks of Git, `.envrc`, and what runs when a package is installed. A command in them that would
+  be suspicious anyway gets 20 points more. Fetching code and running it at once gets 50 there (30 at an install), whatever the site.
+  Commands for Linux and macOS in these files are read, too. An ordinary task or hook gets nothing.
+- Running a picture or a font as a program in such a file: 50.
+- Quick and Full scans look into these files. Before, they went by names of programs and scripts and passed them over.
+
 ## 2026-12-31.74
 
 - Shell scripts in a tar archive (`.tar.gz` and the like) and in a disk image are rated, too. Only those in a zip were.
