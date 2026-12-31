@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.103
+
+- AutoHotkey and AutoIt scripts that note the keys typed in any program and send them away (50), and scripts, PowerShell included, that send the
+  clipboard to a chat or a bare address (40). Text expanders, hotkeys and a clipboard sent to a named service get nothing (`shellthief.py`).
+
 ## 2026-12-31.102
 
 - `shellthief.py` follows files of a browser, a wallet or a game account, and keys, to more ways out: mail with an attachment, FTP and functions of the

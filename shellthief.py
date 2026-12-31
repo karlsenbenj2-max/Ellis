@@ -9,6 +9,7 @@ import re
 import time
 
 import fetchrun as F
+import listeners as L
 import orders as O
 import pagethief as T
 
@@ -106,9 +107,9 @@ def _taken(kind, text, until, holds=None, helpers=()):
             break
         if len(line) > 20_000:
             continue
-        why = _what(line)
+        why = _what(line) or (L.LOOKS if _CLIPPED.search(line) else '')
         variables = {x.lower() for x in _VARIABLE[kind].findall(line)}
-        given = _GIVEN[kind].match(line)
+        given = _GIVEN[kind].match(line) or kind == 'ps' and '{' in line and _GIVEN[kind].match(line.rpartition('{')[2])      # while(1){$x=...
         if given:
             variables.discard(given[1].lower())
         why = why or next((holds[x] for x in variables if x in holds), '')
@@ -117,7 +118,7 @@ def _taken(kind, text, until, holds=None, helpers=()):
             why = next((w for f, w in files.items() if re.search((r'(?<![\w.-])' if '.' in f else r'(?<=[\\/@])') + re.escape(f) + r'(?![\w-])', low)), '')
         if not why:
             continue
-        if why != F.SENDS_ENV and (_MAILS.search(line) or call and call.search(line) and not _FUNCTION.search(line)):
+        if why not in (F.SENDS_ENV, L.LOOKS) and (_MAILS.search(line) or call and call.search(line) and not _FUNCTION.search(line)):
             out[why] = 50
             continue
         line = _FTP.sub('https://', line)
@@ -130,8 +131,11 @@ def _taken(kind, text, until, holds=None, helpers=()):
                         if F._where(y[1], '', 0):
                             arg = y[1]
                             break
-            if F._where(arg, '', 0) in ('hidden', 'bare', 'open'):
-                out[why] = 50 if why != F.SENDS_ENV else 45
+            if (place := F._where(arg, '', 0)) in ('hidden', 'bare', 'open'):
+                if why != L.LOOKS:
+                    out[why] = 50 if why != F.SENDS_ENV else 45
+                elif place != 'open' or L._A_CHAT.search(arg):      # (to a service one uses: ordinary)
+                    out[why] = 40
                 continue
         if given:
             holds[given[1].lower()] = why
@@ -163,6 +167,72 @@ def _objects(text, until):
                 out[why] = 50
         elif (m := _LOADS.match(line) or _SETS.match(line)) and (why := held(m[2])) and not re.search(r'exists?\b', m[2], re.I):
             holds[m[1].lower()] = why
+    return out
+
+
+# Keys that are typed in any program, and what was copied, in AutoHotkey and AutoIt. (V: the keys still reach the program they are typed in.)
+_KEY_HOOK = _p(r'\binput~~hook\s{0,3}\(\s{0,3}"[^"\n]{0,60}v', re.I)
+_ON_KEY = re.compile(r'\.on(?:char|keydown|keyup)\s{0,3}:=\s{0,3}(?:func\(")?(?:\(([^()\n]{1,100})\)\s{0,3}=>|(\w{1,60}))', re.I)
+_OLD_INPUT = re.compile(r'^\s{0,40}input\s{0,3},\s{0,3}(\w{1,60})\s{0,3},[^,\n]{0,60}(?<![a-z{])v', re.I | re.M)
+_PRESSED = _p(r'\b_is~~pressed\s{0,3}\([^()\n]{0,60}\)[^\n]{0,60}?\bthen\s{1,3}(?:\$(\w{1,60})\s{0,3}&?=|(filewrite(?:line)?)\s{0,3}\()', re.I)
+_CLIPPED = _p(r'\bget-clip~~board\b|\bclip~~get\s{0,3}\(|(?<![\w.])a_clip~~board\b(?!\s{0,3}:=)|(?<![\w.])%clip~~board%', re.I)
+_TO_FILE = re.compile(r'\bfile(?:append|write(?:line)?)\b[\s,(]{1,4}([^\n]{1,400})', re.I)
+_FILE_NAME = re.compile(r'([\w-]{1,60}\.\w{1,8})\b')
+_FUNCTIONS = re.compile(r'^\s{0,40}(?:func\s{1,3})?(\w{1,60})\s{0,3}\(([^()\n]{1,200})\)\s{0,3}(?:\{|$)', re.I | re.M)
+_CALLED = re.compile(r'(?<![\w.])(\w{1,60})\(((?:[^()\n]|\([^()\n]{0,100}\)){1,200})\)')
+_STRING = re.compile(r'"[^"\n]{0,1000}"')
+
+
+def _typed(kind, text, until):
+    """{reason: points} for keys or the clipboard that an AutoHotkey or AutoIt script sends away."""
+    keys, copied, files = set(), set(), {}
+    functions = {m[1].lower(): [re.split(r'[:=]', x)[0].strip(' $*&').lower() for x in m[2].split(',')] for _, m in zip(range(500), _FUNCTIONS.finditer(text))}
+    if kind == 'ahk':
+        keys |= {m[1].lower() for m in _OLD_INPUT.finditer(text)}
+        for m in _ON_KEY.finditer(text) if _KEY_HOOK.search(text) else ():
+            keys |= set([x.strip(' *&').lower() for x in m[1].split(',')] if m[1] else functions.get(m[2].lower(), ()))
+    else:
+        for m in _PRESSED.finditer(text):
+            if m[1]:
+                keys.add(m[1].lower())
+            elif x := _FILE_NAME.search(text, m.end(), m.end() + 200):
+                files[x[1].lower()] = 'keys'
+    if not keys and not files and not _CLIPPED.search(text):
+        return {}
+
+    def held(part):
+        said = {x.lower() for x in re.findall(r'(?<![\w.])\$?(\w{1,60})', _STRING.sub(' ', part)) + re.findall(r'%(\w{1,60})%', part)}
+        low = part.lower()
+        return 'keys' if said & keys else 'copied' if said & copied or _CLIPPED.search(part) else next((w for f, w in files.items() if f in low), '')
+    lines = [x for x in text.split('\n')[:LINES] if len(x) < 4000]
+    for _ in range(3):                                              # (a function may stand below the place where it is used)
+        before = len(keys), len(copied), len(files)
+        for line in lines:
+            if time.monotonic() > until:
+                return {}
+            if (m := _TO_FILE.search(line)) and (why := held(m[1])) and (names := _FILE_NAME.findall(m[1])):
+                files.setdefault(names[-1].lower(), why)
+            elif (m := _SETS.match(line)) and (why := held(m[2])):
+                (keys if why == 'keys' else copied).add(m[1].lower())
+            for m in _CALLED.finditer(line):
+                if m[1].lower() in functions and (why := held(m[2])):
+                    (keys if why == 'keys' else copied).update(functions[m[1].lower()][:1])
+        if (len(keys), len(copied), len(files)) == before or len(keys) + len(copied) + len(files) > 300:
+            break
+    out, opened = {}, [(m.start(), m[1]) for _, m in zip(range(100), _OPENS.finditer(text))]
+    at = 0
+    for line in text.split('\n')[:LINES]:
+        sent, where = '', ''
+        if m := _SAYS.match(line):
+            sent, where = m[1], next((x for p, x in reversed(opened) if p < at + len(line)), '')
+        elif (m := _SENDER.search(line)) and _WITH.search(line):
+            sent, where = line, line[m.start():]
+        at += len(line) + 1
+        if len(line) < 4000 and where and (why := held(sent)) and (place := F._where(where, '', 0)) in ('hidden', 'bare', 'open'):
+            if why == 'keys':
+                out[L.KEYS] = 50
+            elif place != 'open' or L._A_CHAT.search(where):
+                out[L.LOOKS] = 40
     return out
 
 
@@ -205,6 +275,8 @@ def signs(ext, text):
         out = _taken(kind, text, until, helpers=helpers)
     elif kind not in ('ps', 'bat'):
         out = _objects(text, until)
+        if kind != 'vbs':
+            out.update(_typed(kind, text, until))
     if kind in ('ps', 'bat') and _ordered(kind, text):
         out[O.REMOTE] = 45
     if kind == 'vbs' and (names := {m[1].lower() for m in _ANSWER.finditer(text)}):
