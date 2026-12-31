@@ -177,6 +177,12 @@ class Fetched(unittest.TestCase):
                 'own tool': ('py', "import requests,subpro~~cess\nv=requests.get(%s).text\nprint(v)\nsubpro~~cess.run(['git','pull'])" % U)}.items():
             self.assertEqual(signs('a.' + ext, text), [], k)
 
+    def test_an_unknown_address_in_a_large_library_says_nothing(self):
+        text = "const axios=require('axios');function load(place){return axios.get(place).then(r=>ev~~al(r.data))}\n"
+        self.assertEqual([x[0] for x in signs('a.js', text)], [10])
+        self.assertEqual(signs('a.js', text + 'function f(a){return a}\n' * 20_000), [])
+        self.assertEqual([x[0] for x in signs('a.js', text.replace('get(place)', 'get(%s)' % U) + 'function f(a){return a}\n' * 20_000)], [50])
+
     def test_keys_that_are_sent_away(self):
         for name, text in OUT.items():
             self.assertGreaterEqual(rate(name, text), 45, name)

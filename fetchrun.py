@@ -17,6 +17,7 @@ def _p(t, flags=0):
 MOST = 8 * 2 ** 20
 NEAR = 2500                     # letters between the call that fetches and the one that runs
 SECONDS = 2                     # for one file; an ordinary one takes a few thousandths
+LIBRARY = 300_000               # letters; a file of this size loads parts of itself, so an address that cannot be told says nothing
 CALLS = 400                     # calls that fetch, looked at in one file
 
 HIDDEN = 'fetches code from an address that is hidden in it, and runs it'
@@ -452,5 +453,5 @@ def signs(ext, text, line=False):
         return []
     more = [x[1] for x in got if isinstance(x, tuple)]
     got = {x for x in got if isinstance(x, str)}
-    best = [(60, HIDDEN)] if 'hidden' in got else [(60, BARE)] if 'bare' in got else [(50, OTHER)] if 'open' in got else [(10, OTHER)] if '' in got else []
+    best = [(60, HIDDEN)] if 'hidden' in got else [(60, BARE)] if 'bare' in got else [(50, OTHER)] if 'open' in got else [(10, OTHER)] if '' in got and len(text) < LIBRARY else []
     return best + more
