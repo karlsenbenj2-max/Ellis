@@ -2,7 +2,7 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+## 1.8.15
 
 - **Changed:** "Block it" closes and blocks a program also when it was let go while the question was still open. Until now Ellis only said
   that it was too late.
