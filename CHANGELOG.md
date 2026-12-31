@@ -14,6 +14,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
   (`srcfetch.py`).
 - **New:** finds PowerShell, batch, VBScript and AutoHotkey scripts that send your keys, sign-ins or wallets away or swap a copied wallet address
   (`shellthief.py`).
+- **New:** finds chat bots that run whatever somebody writes to them as a command on your PC (`listeners.py`).
 - **Better:** looks for the same signs in the code of Electron programs, in user scripts (Tampermonkey) and in the settings of AI tools; finds
   login pages that send your password to a stranger's chat.
 - **Better:** harmful commands for Linux and macOS are found inside build files and program code, not only in shell scripts; and the settings of

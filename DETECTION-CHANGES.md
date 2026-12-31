@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.91
+
+- Python and Node.js programs (`listeners.py`) that hand the text of a chat message (Discord, Telegram, Slack) to a shell: 45, or 30 when they check
+  who writes. A bot that only starts a fixed program gets nothing. Node.js programs that note the keys typed anywhere and send them away: 50.
+
 ## 2026-12-31.90
 
 - `shellthief.py`: a word that is only spelled like the folder a key was copied to is no longer taken for that file (a false alarm).

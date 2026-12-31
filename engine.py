@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.90'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.91'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4534,9 +4534,10 @@ def handed_commands(r, data, name, ctx=None):
 def fetched_and_run(r, ext, texts):
     """Rates a program that fetches code and runs it in its own language, or sends the keys of a programmer away (fetchrun.py)."""
     import fetchrun
+    import listeners
     out = {}
     for x in texts:
-        for pts, why in fetchrun.signs(ext, x):
+        for pts, why in fetchrun.signs(ext, x) + listeners.signs(ext, x):
             out[why] = max(pts, out.get(why, 0))
     for why, pts in out.items():
         if why == fetchrun.SAVES['open'][1]:                            # (installers do this too: together with the older rules still Medium)
