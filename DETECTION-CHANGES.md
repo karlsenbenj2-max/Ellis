@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.100
+
+- New `orders.py`: programs that hand what comes in over a network to a shell (45): over WebSocket, Socket.IO, MQTT, mail or DNS in Python, over a
+  connection or MQTT in Node.js, remote shells in Go, Rust, C#, Java and Kotlin, and pages of Flask, FastAPI or Express that run what a visitor sends.
+  Only when what came in is itself the command; a word of it in a command that is written out does not count, nor does a connection to this PC.
+
 ## 2026-12-31.99
 
 - New `sentaway.py`: files of a browser, a wallet or a game account, and keys, are followed to every usual way out (libraries for chats and webhooks,
