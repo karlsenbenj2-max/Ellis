@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.73
+
+- A command hidden with a key that changes from letter to letter is read whatever the rule is (`keyrule.py`): the arithmetic of the loop is
+  read from the script and worked out by a small calculator that knows only whole numbers. Before, one kind of rule was known.
+
 ## 2026-12-31.72
 
 - Shell scripts for Linux, macOS and Git Bash (`.sh`, `.bash`, `.zsh`, `.ksh`, `.command`, or a first line that names a shell) are rated by

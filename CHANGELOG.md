@@ -8,6 +8,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **New:** opens commands and programs that a script carries encrypted when the key is in the same script: AES, 3DES, RC4, Fernet, CryptoJS,
   OpenSSL and PowerShell's SecureString (`locked.py`).
 - **New:** rates shell scripts for Linux, macOS and Git Bash by what they would do (`unixcode.py`). Until now they were hardly rated at all.
+- **New:** reads commands hidden with a key that changes by a rule of the script's own, whatever the rule is (`keyrule.py`).
 
 ## 1.8.13
 

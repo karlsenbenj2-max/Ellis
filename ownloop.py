@@ -13,6 +13,8 @@ import itertools
 import math
 import re
 
+import keyrule
+
 LOOK = 400                      # letters of one text in which the words are looked for
 WORK = 400_000                  # letters gone through for one script, all tries together (about half a second)
 TEXTS = 30                      # texts and lists of one script
@@ -282,7 +284,7 @@ def commands(text, strings):
     data = [n for n in data if len(n) >= 10]
     if any(map(_BACK.search, places)):
         data += [n[::-1] for n in data]
-    ways = {}
+    ways, rule, left = {}, False, None
     for first, i in itertools.product((True, False), range(len(data))):  # the usual ways for every text, then all the others
         n = data[i]
         if n is None:
@@ -308,6 +310,10 @@ def commands(text, strings):
         if not hit and not first and min(n) >= 0 and work > 0:
             work -= 10_000
             hit = _grown(n, wide[:12])
+            if not hit:                                                 # (last: the rule as it stands in the script)
+                if rule is False:
+                    rule, left = keyrule.rules(places), [keyrule.WORK]
+                hit = keyrule.text(n, rule, wide, _good, left) if rule else ''
         if hit:
             out.append(hit)
             data[i] = None
