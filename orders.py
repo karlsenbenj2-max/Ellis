@@ -157,6 +157,14 @@ def _built(kind, text, until):
     return {}
 
 
+_MAY = re.compile(rb'\bnet\.|\btls\.|mqtt|express|fastify|\bkoa\b|createServer')
+
+
+def may(data):
+    """Can a script of an Electron program say anything here? (Far quicker than the rules.)"""
+    return b'child_' + b'process' in data and _MAY.search(data) is not None
+
+
 def signs(ext, text):
     """[(points, reason)] for one program."""
     text, until = text[:F.MOST], time.monotonic() + F.SECONDS

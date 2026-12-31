@@ -72,6 +72,13 @@ class Orders(unittest.TestCase):
                 self.assertGreaterEqual(score, 45)
                 self.assertIn(O.DOOR, why)
 
+    def test_the_same_inside_an_electron_program(self):
+        for d, k, reason in ((FAR, 'js net', O.REMOTE), (FAR, 'js mqtt', O.REMOTE), (DOOR, 'express', O.DOOR), (OK, 'js regex', None), (OK, 'express part', None)):
+            with self.subTest(k):
+                app = E.AppCode()
+                app.script(P(d[k][1]).encode())
+                self.assertEqual(set(app.does), {reason} - {None})
+
     def test_ordinary_programs_get_nothing(self):
         for k, (name, text) in OK.items():
             with self.subTest(k):

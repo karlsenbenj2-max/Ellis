@@ -293,6 +293,26 @@ def _spots(text, rx, most=50):
     return list(out.values())
 
 
+def _near_words(text, rx, words):
+    """The matches of a pattern in their order, looked for only round the words of which each match has one: far quicker in a large file."""
+    spots = []
+    for word in words:
+        i = text.find(word)
+        while i >= 0:
+            spots.append(i)
+            i = text.find(word, i + 1)
+    spots.sort()
+    done = k = 0
+    while k < len(spots):
+        start, end = max(spots[k] - 120, done), spots[k] + 160
+        while k < len(spots) and spots[k] - 120 <= end:
+            end = max(end, spots[k] + 160)
+            k += 1
+        for m in rx.finditer(text, start, end):
+            yield m
+            done = m.end()
+
+
 def _sends(text):
     """Are keys of a programmer read close to a call that sends something to an open address, and is what was read in it?"""
     out = []
@@ -450,7 +470,7 @@ def signs(ext, text, line=False):
         if not any(x in text for x in (_JS_WORDS if ext in NODE else _PY_WORDS)):
             return out
         got, done = [], 0
-        for _, x in zip(range(CALLS), run.finditer(text)):
+        for _, x in zip(range(CALLS), _near_words(text, run, _JS_WORDS if ext in NODE else _PY_WORDS)):
             start, end = max(x.start() - NEAR, done), min(x.end() + 200, len(text))
             if time.monotonic() > until:
                 break

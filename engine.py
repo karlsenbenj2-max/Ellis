@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.105'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.106'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -9829,11 +9829,12 @@ class AppCode:
         an app of this kind asks its own server for much."""
         import fetchrun
         import listeners
-        if self.time_left <= 0 or len(body) > 8 * MB or not (fetchrun.may(body) or listeners.may(body)):
+        import orders
+        if self.time_left <= 0 or len(body) > 8 * MB or not (fetchrun.may(body) or listeners.may(body) or orders.may(body)):
             return
         start = time.perf_counter()
         text = body.decode('utf-8', 'replace')
-        for pts, why in fetchrun.signs('js', text) + listeners.signs('js', text):
+        for pts, why in fetchrun.signs('js', text) + listeners.signs('js', text) + orders.signs('js', text):
             if pts >= 45:
                 self.does[why] = max(pts, self.does.get(why, 0))
         self.time_left -= time.perf_counter() - start

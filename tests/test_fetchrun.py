@@ -191,6 +191,15 @@ class Fetched(unittest.TestCase):
         for name, text in HARMLESS.items():
             self.assertEqual(signs(name, text), [], name)
 
+    def test_the_quick_search_finds_the_same(self):
+        """_near_words looks only round certain words; every match of the whole text has to be among what it finds, in the same order."""
+        call = 'x.ev' + 'al(a);'
+        texts = [call * 5, call + ' ' * 119 + call + ' ' * 500 + 'new Func' + 'tion("a")();' + 'y' * 279 + call, 'no match', 'ev' + 'al' * 300 + '(b)',
+                 '.then(ev' + 'al)' + 'z' * 1000 + 'vm.runInThisContext(a)', "a['x'] = " + 'Func' + 'tion.constructor(b)']
+        for x in texts:
+            with self.subTest(x[:20]):
+                self.assertEqual([m.span() for m in F._near_words(x, F._JS_RUN, F._JS_WORDS)], [m.span() for m in F._JS_RUN.finditer(x)])
+
     def test_hostile_files_do_not_take_long(self):
         for name, x in (('a.js', "require('child_pro~~cess');axios.get(x,d=>{fs.writeFile~~Sync(p,d2)});ex~~ec(q);"),
                         ('a.py', "import subpro~~cess\nopen(p,'wb').write(requests.get(u).content)\nsubpro~~cess.run(q)\n"), ('a.js', "axios.get(ev~~al("), ('a.js', "function g(c){ev~~al(1)};axios.get(u).then(r=>g(r));"), ('a.py', "import requests as r\nd=r.get(u)\ng(d)\nex~~ec(1)\n"), ('a.js', "a=ev~~al(b);"), ('a.py', "d=requests.get(x)\nex~~ec(d2)\n"), ('a.py', "ex~~ec("), ('a.js', "JSON.stringify(process.e~~nv)"),
