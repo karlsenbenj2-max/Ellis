@@ -4,6 +4,14 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.115
+
+- New `loginpage.py`: a web page on this PC that asks for a password and sends it to a website gets 25 more when it already has the address of the
+  person in it, carries the name of a well-known company but sends elsewhere, or hides its form in encoded text. Sending from a script counts 20, as a
+  form does. A page that sends to the site it was saved from gets none of this.
+- Pictures (`.svg`) that ask for a password count 45, and ones that open a website by themselves get 25 more.
+- Pages that open a website whose address they hide, or with your address in the link, count 25.
+
 ## 2026-12-31.114
 
 - `desktop.ini` that takes the picture of a folder from a computer on the internet counts 25, as `.scf` and `.url` files do. A server in the own network does not.

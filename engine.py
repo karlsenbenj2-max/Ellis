@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.114'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.115'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -5332,6 +5332,11 @@ def analyze_web(r, data, name, ctx=None, depth=0):
         add(r, 20, 'local web page with a password form that sends to a website (phishing)')
     if '<input' in t and re.search(r'type\s*=\s*["\']?password', t) and _TO_A_CHAT.search(t):
         add(r, 45, 'page that asks for a password and sends it to somebody\'s chat (phishing)')
+    import loginpage
+    have = {x[1] for x in r['reasons']}
+    for n, why in loginpage.signs(name, get_text(data, 4 * MB, True)):
+        if why not in have:
+            add(r, n, why)
     for u in re.findall(r'(?:http-equiv=["\']refresh["\'][^>]{0,300}url=|window\.location(?:\.href)?\s{0,20}=\s{0,20}["\'])(https?://[^"\'>\s]{1,2000})', t)[:5]:
         judge_url(r, u, 'redirects to', True)
 
