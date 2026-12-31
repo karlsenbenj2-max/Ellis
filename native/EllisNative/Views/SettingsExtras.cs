@@ -27,7 +27,7 @@ public sealed partial class SettingsView
             "Ellis could be completely wrong about a program: safe programs sometimes look like malware. That is why it asks instead of deciding, and why nothing is deleted.",
             "The limits: Ellis notices a program a moment after it has started (up to about 0.2 seconds), so this is a pause, not a block before the first instruction. It can't pause a program that was started as administrator, because Ellis runs without administrator rights, or more than 8 programs at once. Ellis still checks such a program and warns you if it is risky, but it keeps running. Programs started from a network share are not looked at. Everything paused continues by itself when real-time protection is turned off.",
         }, Sel("gatekeeper", "Pause risky programs and ask me", ("off", "Off"), ("watch", "Watch only"), ("block", "Pause and ask")),
-        _gateState, Small("Open Blocked programs", () => S.Go("blocked")));
+        _gateState, Ui.Row(Small("Open Blocked programs", () => S.Go("blocked"))));
     }
 
     /// <summary>A line of .rewind-files: the name (path as tooltip) and buttons.</summary>
