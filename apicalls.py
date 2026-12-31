@@ -97,10 +97,15 @@ def _call(text, i, python=False):
     return []
 
 
+# (what a program says that goes through the drives; without it a name of one letter is no drive)
+_DRIVES = re.compile(r'''drive|removable|\busb|\bpsutil\b|ascii_(?:upper|lower|letters)|["'][c-z]:|abcdefg|defgh|efghi''')
+
+
 class _Reader:
     """Works out what an expression says, as far as the text itself gives the parts."""
     def __init__(self, text, python, low):
         self.python, self.low, self.names, self.known = python, low, {}, {}
+        self.drives = bool(_DRIVES.search(low))
         for m in itertools.islice(_SETS.finditer(text), 5000):
             self.names.setdefault(m[1].lower(), m[2])
 
@@ -114,7 +119,7 @@ class _Reader:
             if (x, deep) not in self.known:                         # (worked out once: names can stand for each other many times over)
                 self.known[x, deep] = self.say(self.names[x], deep + 1)
             return self.known[x, deep]
-        return '%' + x.lstrip('$')[:20]
+        return '%' + x.lstrip('$')[:20] + ('_' if len(x) == 1 and not self.drives else '')
 
     def say(self, x, deep=0):
         out, x = [], x[:2000]

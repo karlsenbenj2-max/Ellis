@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.100'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.101'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -3627,7 +3627,7 @@ SCRIPT_RULES = [
         r'enablelua[^\n]{0,20}\b0\b|consentpromptbehavioradmin|set-executionpolicy\s+(bypass|unrestricted)(?![^\n#;|&]{0,80}-scope\s+process)',
         Near(r'netsh\s+(adv)?firewall\s+set', L, r'off|disable'),
         Near(r'set-netfirewallprofile', L, r'-enabled\s+(false|\$false)'),
-        Near(r'reg(\.exe)?\s+add', L, r'\\run\b|image file execution|winlogon'))),
+        Near(r'reg(\.exe)?\s+add', L, r'image file execution|winlogon'))),
     # (what a program calls its own function, "def eval(", is no use of it)
     (10, 'builds and runs code on the fly',
      r'((?<!\bdef )(?<!\bstatic )(?<!\bfunction )\beval\s*\((?!\s*\))|\bexec\s*\(\s*(compile|base64|zlib|marshal|__import__)|marshal\.loads|invoke-expression\s*\(|\biex\s*\(|'
@@ -4544,9 +4544,10 @@ def fetched_and_run(r, ext, texts):
     import fetchrun
     import listeners
     import orders
+    import settle
     out = {}
     for x in texts:
-        for pts, why in fetchrun.signs(ext, x) + listeners.signs(ext, x) + orders.signs(ext, x):
+        for pts, why in fetchrun.signs(ext, x) + listeners.signs(ext, x) + orders.signs(ext, x) + settle.signs(ext, x):
             out[why] = max(pts, out.get(why, 0))
     for why, pts in out.items():
         if why == fetchrun.SAVES['open'][1]:                            # (installers do this too: together with the older rules still Medium)
@@ -4558,8 +4559,9 @@ def fetched_and_run(r, ext, texts):
 def started_from_source(r, ext, name, text):
     """Rates program text (Go, Rust, C#, Java, Lua) that fetches a program and starts it (srcfetch.py)."""
     import orders
+    import settle
     import srcfetch
-    for pts, why in srcfetch.signs(ext, text, name) + orders.signs(ext, text):
+    for pts, why in srcfetch.signs(ext, text, name) + orders.signs(ext, text) + settle.signs(ext, text):
         if why not in [x[1] for x in r['reasons']]:
             add(r, pts, why)
 

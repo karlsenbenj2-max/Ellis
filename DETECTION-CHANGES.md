@@ -4,6 +4,14 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.101
+
+- New `settle.py`: a program in Python, Node.js, Go, Rust or C# that copies itself to another folder and lets Windows start the copy (25, Medium: a
+  setup for one user does that too), and one that hides the copy as well (20 more, High).
+- `reg add` for the Run key no longer gives the reason "weakens Windows security settings": starting with Windows has its own reason.
+- False alarm: a folder whose variable has a one-letter name (`os.path.join(d, ...)`) was taken for a drive, and a program that copies itself there for
+  one that spreads over USB sticks (45). Now only when the program says something about drives.
+
 ## 2026-12-31.100
 
 - New `orders.py`: programs that hand what comes in over a network to a shell (45): over WebSocket, Socket.IO, MQTT, mail or DNS in Python, over a
