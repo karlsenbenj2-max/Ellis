@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-30.71'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.72'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4521,6 +4521,27 @@ def handed_commands(r, data, name, ctx=None):
         add(r, pts, why)
 
 
+def unix_script(r, data, name, ctx=None):
+    """Rates a shell script for Linux, macOS or Git Bash by what it would do (unixcode.py), and what is hidden in it."""
+    import unixcode
+    import undisguise as U
+    text = get_text(data, 8 * MB, True)
+    found, texts = unixcode.signs(text, ABUSED_HOSTS)
+    if _DECODES_SH.search(text) and len(text) <= 300_000:                  # (what is encrypted, or put together in some other way)
+        for how, x in U.layers(text, 'sh', ctx and ctx['deadline'])[:20]:
+            more = [y for y in unixcode.signs(x, ABUSED_HOSTS)[0] if y[0] >= 45]
+            found += more + ([(20, 'hides what it does (' + how + ')')] if more else [])
+            texts.append(x)
+    for why in dict.fromkeys(why for _, why in found):
+        add(r, max(pts for pts, y in found if y == why), why)
+    for x in texts[:20]:                                                # (Windows' own tools can be started from Git Bash and WSL)
+        before = len(r['reasons'])
+        handed_commands(r, x.encode('utf-8', 'replace'), 'x.sh', ctx)
+        if len(r['reasons']) > before and not any(y[1].startswith('hides what') for y in r['reasons']):
+            add(r, 20, 'hides what it does (decoded and run at once)')
+
+
+_DECODES_SH = re.compile(r'\bopenssl\b|\bbase64\b|\bxxd\b|\beval\b|\bpython|\bperl\b')
 _LOADED_POINTS = {'runs': (55, 'starts a program or command as soon as it is loaded'),
                   'code': (50, 'runs Python code of its own as soon as it is loaded'),
                   'fetches': (30, 'reaches the internet as soon as it is loaded'),
@@ -10342,6 +10363,10 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         analyze_launcher_file(r, data, ext, ctx)
     if kind in ('other', 'web') and (ext in HANDS_OVER or hands_a_shell(data, name)):
         handed_commands(r, data, name, ctx)
+    if kind in ('other', 'web'):
+        import unixcode
+        if unixcode.is_script(ext, data):
+            unix_script(r, data, name, ctx)
     # Windows runs a script by its extension whatever its first bytes are, so a script that starts like a PDF or an
     # archive is still read as a script.
     if ext in DRESSED_EXT and kind not in ('script', 'urlfile', 'web'):

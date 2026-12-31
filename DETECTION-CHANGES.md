@@ -4,6 +4,14 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.72
+
+- Shell scripts for Linux, macOS and Git Bash (`.sh`, `.bash`, `.zsh`, `.ksh`, `.command`, or a first line that names a shell) are rated by
+  what they would do (`unixcode.py`). The script is walked through as text: variables, pipes, decoding and files it writes are followed,
+  nothing is run or fetched. New reasons: code from a bare address, an abused site or a hiding place that is run at once, a remote shell,
+  something that fetches code again and again, keys or passwords sent away, a password asked in a window of its own, deleting everything or
+  overwriting a disk, a library loaded into every program, mining. Installers fetched from an ordinary https site stay without a warning.
+
 ## 2026-12-30.71
 
 - Scripts that carry a command or a program encrypted, with the key in the same script, are read (`locked.py`): AES in its usual ways, 3DES
