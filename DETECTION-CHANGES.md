@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.104
+
+- JScript for the script host, the scripts inside HTA, WSF and SCT files, and macros of Office and LibreOffice documents get the rules that VBScript
+  has: files of a browser or a wallet that are sent away, and commands taken from an address (50, `shellthief.py`).
+
 ## 2026-12-31.103
 
 - AutoHotkey and AutoIt scripts that note the keys typed in any program and send them away (50), and scripts, PowerShell included, that send the

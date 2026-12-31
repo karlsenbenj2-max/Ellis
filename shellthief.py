@@ -31,7 +31,7 @@ _EVERYDAY = {'', '.', '..', 'default', 'temp', 'null', 'true', 'false', 'force',
              'userprofile', 'home', 'google', 'chrome', 'user', 'data', 'roaming', 'local', 'nul', '_'}
 
 _ANSWER = re.compile(r'(?<![\w.])(\w{1,60})\.response(?:text|body)\b', re.I)
-_VBS_RUN = _p(r'\.(?:ru~~n|ex~~ec)\s{0,3}\(?\s{0,3}([^\n:]{1,300})|\bex~~ecute(?:global)?\s{0,3}\(?\s{0,3}([^\n:]{1,300})', re.I)
+_VBS_RUN = _p(r'\.(?:ru~~n|ex~~ec)\s{0,3}\(?\s{0,3}([^\n:]{1,300})|(?:\bex~~ecute(?:global)?|(?<![\w.])shell)\s{0,3}\(?\s{0,3}([^\n:]{1,300})', re.I)
 _CLIP = re.compile(r'(?:\bset-clipboard(?:\s{1,3}-value)?\s{1,3}|(?<!\w)(?:a_)?clipboard\s{0,3}:=\s{0,3}|\bclipput\s{0,3}\(\s{0,3}|::settext\s{0,3}\(\s{0,3})(?:["\'](' + T._ADDRESS + r')["\']|\$?(\w{1,60}))', re.I)
 _FETCHED = {'ahk': re.compile(r'^\s{0,20}(?:urldownloadtofile\s{0,3},?|download\s{0,3}\(?)\s{0,3}["\']?(https?://[^\s,"\']{4,400})["\']?\s{0,3},\s{0,3}([^\n]{1,300})', re.I | re.M),
             'au3': re.compile(r'\binetget\s{0,3}\(\s{0,3}["\'](https?://[^\s"\']{4,400})["\']\s{0,3},\s{0,3}([^,\n]{1,300})', re.I)}
@@ -263,8 +263,45 @@ def _ordered(kind, text):
     return False
 
 
+HOSTS = {'js', 'jse', 'wsf', 'wsc', 'sct', 'hta'}
+_JSCRIPT = _p(r'\bactive~~xobject\b|\bwscript\.', re.I)
+_PIECES = re.compile(r'"(?:[^"\\\n]|\\.){0,4000}"|\'(?:[^\'\\\n]|\\.){0,4000}\'|//[^\n]*|/\*(?:[^*]|\*(?!/)){0,20000}\*/|[;{}]|[^"\';{}/]+|.', re.S)
+_SCRIPT = re.compile(r'<script\b([^<>]{0,400})>', re.I)
+
+
+def _plain(text):
+    """JScript for the script host, written as VBScript would be: one statement in a line, strings in double quotes."""
+    out = []
+    for m in _PIECES.finditer(text):
+        x = m[0]
+        if x[0] in '"\'' and len(x) > 1:
+            out.append('"' + re.sub(r'\\(.)', r'\1', x[1:-1], flags=re.S).replace('"', "'").replace('\n', ' ') + '"')
+        elif x in (';', '{', '}'):
+            out.append('\n')
+        elif not x.startswith(('//', '/*')):
+            out.append(x)
+    return re.sub(r'(?m)^\s{0,40}(?:var|let|const)\s{1,5}', '', ''.join(out))
+
+
+def _scripts(ext, text):
+    """[the script as VBScript] of a file for the script host."""
+    if ext in ('js', 'jse'):
+        return [_plain(text)] if _JSCRIPT.search(text) else []
+    out, low = [], text.lower()
+    for _, m in zip(range(50), _SCRIPT.finditer(text)):
+        end = low.find('</script', m.end())
+        code = text[m.end():end if end >= 0 else len(text)]
+        out.append(re.sub(r'<!\[CDATA\[|\]\]>', '', code) if re.search(r'vbs', m[1], re.I) else _plain(code) if _JSCRIPT.search(code) else '')
+        if end < 0:
+            break
+    return [x for x in out if x.strip()]
+
+
 def signs(ext, text):
     """[(points, reason)] for one script."""
+    if ext in HOSTS:
+        found = dict.fromkeys(x for code in _scripts(ext, text[:F.MOST]) for x in signs('vbs', code))
+        return sorted(found, reverse=True)
     kind = KINDS.get(ext)
     if not kind:
         return []

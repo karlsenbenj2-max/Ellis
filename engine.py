@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.103'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.104'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4837,7 +4837,7 @@ def analyze_script(r, data, name, ctx=None):
         texts = hidden_code(r, get_text(data, 8 * MB, True), ext, ctx)
     if ext in ('py', 'pyw', 'js', 'mjs', 'cjs') and not (ext.endswith('js') and browser_extension(r['path'], full)):
         fetched_and_run(r, ext, [get_text(data, 8 * MB, True)] + texts[:20])
-    if ext in ('ps1', 'psm1', 'bat', 'cmd', 'vbs', 'ahk', 'au3'):
+    if ext in ('ps1', 'psm1', 'bat', 'cmd', 'vbs', 'ahk', 'au3', 'wsf', 'wsc', 'sct', 'hta', 'jse') or ext == 'js' and not browser_extension(r['path'], full):
         sent_by_a_script(r, ext, [get_text(data, 8 * MB, True)] + texts[:20])
     if ext == 'lua':
         started_from_source(r, ext, name, get_text(data, 8 * MB, True))
@@ -6093,6 +6093,7 @@ def analyze_ole(r, data, name, ctx=None):
             analyze_script_text(r, src, 'macro: ', ctx)
             strong_signs(r, src, ctx)
             hidden_code(r, as_is, 'vbs', ctx)
+            sent_by_a_script(r, 'vbs', [as_is])
         auto = [x for x in (b'autoopen', b'auto_open', b'document_open', b'workbook_open', b'autoexec', b'auto_close')
                 if x in low and ext != 'mdb']       # (an Access program that starts by itself is an ordinary one)
         act = [w for w, rx in _MACRO_ACTS if rx.search(low)]
@@ -6445,6 +6446,7 @@ def odf_macros(r, texts, ctx):
     analyze_script_text(r, src, 'macro: ', ctx)
     strong_signs(r, src, ctx)
     hidden_code(r, code, 'vbs', ctx)
+    sent_by_a_script(r, 'vbs', [code])
     act = [w for w, rx in _MACRO_ACTS if rx.search(src.encode('utf-8', 'replace'))]
     if act and any('vnd.sun.star.script:' in m[1].lower() and _ODF_START.search(m[1]) for t in texts for m in _ODF_EVENT.finditer(t)):
         add(r, 30, f'macro runs by itself when opened and can launch programs or download ({", ".join(act[:3])})')
