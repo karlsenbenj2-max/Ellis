@@ -6,6 +6,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 
 - **New:** finds project folders that start a harmful command as soon as they are opened in an editor, used by an AI assistant or by Git, or
   when their packages are installed (`openers.py`). Quick and Full scans did not look into these files until now.
+- **Better:** harmful commands for Linux and macOS are found inside build files and program code, not only in shell scripts.
 
 ## 1.8.15
 

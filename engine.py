@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2026-12-31.75'          # bump whenever detection rules change
+RULES_REV = '2026-12-31.76'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -10394,6 +10394,13 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         handed_commands(r, data, name, ctx)
     if kind in ('other', 'web', 'script'):
         started_by_itself(r, data, path or name, ctx)
+        import coderules
+        import unixcode
+        if ext in coderules.LANGUAGES or coderules.build_kind(name) not in ('', 'told'):
+            have = {y[1] for y in r['reasons']}
+            for pts, why in unixcode.handed(data[:4 * MB], ABUSED_HOSTS):
+                if why not in have:
+                    add(r, pts, why)
     if kind in ('other', 'web'):
         import unixcode
         if unixcode.is_script(ext, data):

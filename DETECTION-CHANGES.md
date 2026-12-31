@@ -4,6 +4,13 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2026-12-31.76
+
+- Commands for Linux and macOS in build files and program code (`Dockerfile`, YAML, `Makefile`, `build.rs`, Python and others) are rated when
+  they are serious by themselves: code fetched from a bare address, without encryption or from an often abused site and run at once, or a
+  shell tied to a network connection. Before, only commands for Windows were read there.
+- `setup.cfg`, `tox.ini`, `Pipfile`, `Procfile`, `.tf`, `.service` and `.desktop` are read like other build files.
+
 ## 2026-12-31.75
 
 - Project folders that start commands by themselves (`openers.py`): tasks of VS Code and Cursor that run when the folder is opened, hooks and

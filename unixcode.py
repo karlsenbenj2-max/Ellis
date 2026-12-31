@@ -823,6 +823,34 @@ def signs(text, abused=()):
     return found, list(dict.fromkeys(s.texts))[:20]
 
 
+# A command for a shell inside a build file or program code: something fetched that goes to a shell, or a connection a shell is tied to
+_HANDED = re.compile(_p(r'\b(?:cu~~rl|wg~~et)\b[^\n]{0,2000}?(?:\|\s{0,20}(?:su~~do\s{1,5})?(?:/\S{1,20}/)?(?:ba|z|k|da)?sh\b)|'
+                        r'\b(?:ba|z|k|da)?sh\b(?:(?!\b(?:ba|z|k|da)?sh\b)[^\n]){0,200}?/dev/t~~cp/|\b(?:ba|z|k|da)?sh\s{1,5}-c\s[^\n]{0,40}\$\(\s{0,5}(?:cu~~rl|wg~~et)\b'), re.I)
+_HANDED_FAST = re.compile(_p(r'\b(?:cu~~rl|wg~~et)\b|/dev/t~~cp/').encode())
+_TEXT_ENDS = re.compile(r'(?<!\\)["`]|(?<!\\)\'(?=\s{0,5}(?:[,)\]}]|$))')
+
+
+def handed(data, abused=(), most=50):
+    """[(points, reason)] for the commands for Linux or macOS in a build file or in program code. Only what is serious by itself counts."""
+    if not _HANDED_FAST.search(data):
+        return []
+    out, seen, until = {}, set(), time.monotonic() + SECONDS
+    for line in bytes(data).decode('utf-8', 'replace').split('\n'):
+        if time.monotonic() > until:
+            break
+        if len(line) > 20_000 or line.lstrip()[:2] in ('//', '# ', '* ', '--') or not (m := _HANDED.search(line)):
+            continue
+        x = line[m.start():]
+        end = _TEXT_ENDS.search(line, m.end())
+        for y in {x, line[m.start():end.start()] if end else x}:
+            if y not in seen and len(seen) < most:
+                seen.add(y)
+                for pts, why in signs(y.replace('\\"', '"'), abused)[0]:
+                    if pts >= 45:
+                        out[why] = max(pts, out.get(why, 0))
+    return [(pts, why) for why, pts in out.items()]
+
+
 _FIRST = re.compile(rb'\s{0,3}#!\s{0,3}/\S{1,60}(?:\s{1,3}-\S{1,20}){0,2}(?:\s{1,3}\S{1,40})?')
 ENDINGS = {'sh', 'bash', 'zsh', 'ksh', 'dash', 'command'}
 

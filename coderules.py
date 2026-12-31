@@ -663,7 +663,7 @@ MARKUP = {'xml', 'provxml', 'csproj', 'vbproj', 'fsproj', 'vcxproj', 'proj', 'ta
 # Build files, hooks of Git and settings, which hand whole lines to a shell; and program code that names the shell and its words in quotes
 LINES = {'makefile', 'gnumakefile', 'justfile', '.justfile', 'cmakelists.txt', 'taskfile.yml', 'taskfile.yaml', '.gitconfig', '.gitmodules', 'post-checkout', 'post-commit', 'post-merge', 'post-rewrite',
          'pre-commit', 'pre-push', 'pre-rebase', 'commit-msg', 'prepare-commit-msg', 'mk', 'mak', 'cmake', 'just',
-         'yml', 'yaml', 'dockerfile', 'toml', '.npmrc', 'npmrc', 'nsi', 'nsh', 'iss', 'rdp', 'pssc', 'psrc'}
+         'setup.cfg', 'tox.ini', 'pipfile', 'procfile', 'tf', 'service', 'desktop', 'yml', 'yaml', 'dockerfile', 'toml', '.npmrc', 'npmrc', 'nsi', 'nsh', 'iss', 'rdp', 'pssc', 'psrc'}
 QUOTES = {'rs', 'go', 'java', 'kt', 'kts', 'scala', 'nim', 'nims', 'fsx', 'csx', 'linq', 'r', 'jl', 'tcl', 'vim', 'el', 'bzl', 'bazel', 'sublime-build', 'swift', 'dart',
           'cs', 'vb', 'mof', 'gd', 'jsx', 'jsxinc', 'ms', 'mcr', 'mel', 'lsp', 'mnl'}      # (also Godot, Adobe programs, 3ds Max, Maya and AutoCAD)
 # What an assistant (an AI that may use the PC) reads as its instructions: the blocks of code in it, and lines that begin with a shell
