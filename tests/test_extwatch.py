@@ -386,8 +386,9 @@ class InEllis(unittest.TestCase):
             self.assertEqual(look(), [('info', 'New browser extension added: Chrome (Default): Fixture')])
             with mock.patch.object(m.extensions, 'look', side_effect=ValueError('odd')):
                 m.extensions.stamp = None
-                look()
-                self.assertRaises(ValueError, m.poll_extensions)
+                with self.assertRaises(ValueError):        # (by the first call already when the thread was that quick)
+                    look()
+                    m.poll_extensions()
 
     def test_the_list_on_the_tools_page(self):
         t = tempfile.TemporaryDirectory()
