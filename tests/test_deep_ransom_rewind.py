@@ -527,6 +527,15 @@ class InTheApp(unittest.TestCase):
         self.assertTrue(all(os.path.exists(v._obj(x['sha'])) for e in v.index.values() for x in e['versions']))
         self.assertEqual(len(v.index), len(files))
 
+    def test_a_file_that_is_open_for_a_moment_does_not_stop_the_deleting(self):
+        write(os.path.join(self.docs, 'a.txt'), b'text ' * 90)
+        self.assertEqual(P.rewind_snapshot(self.s), 1)
+        held = next(os.path.join(d, n) for d, _, names in os.walk(self.store) for n in names)
+        f = open(held, 'rb')                                            # (as a virus scanner has it: nobody can delete it)
+        threading.Timer(0.4, f.close).start()
+        self.assertEqual(P.rewind_clear(), {'ok': True})
+        self.assertFalse(os.path.exists(self.store))
+
     @staticmethod
     def seconds(what):
         t = time.monotonic()

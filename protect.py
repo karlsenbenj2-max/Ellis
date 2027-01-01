@@ -1422,7 +1422,9 @@ def rewind_resume(settings):
 def rewind_clear():
     """Deletes every saved version. Only ever the Rewind folder inside Ellis's own data folder. A run under way is ended
     first (Vault.end), or it would write its list of files back, naming copies that are gone. The wait for it is outside
-    _rewind_lock: the status and an alarm need that lock."""
+    _rewind_lock: the status and an alarm need that lock. So is the one for a file that another program (a virus scanner,
+    the search) has open for a moment: that is tried again for a second and a half."""
+    tries = 0
     while True:
         with _rewind_lock:
             v = _rewind['vault']
@@ -1431,8 +1433,13 @@ def rewind_clear():
                 if os.path.isdir(REWIND_DIR) and os.path.dirname(os.path.abspath(REWIND_DIR)) == os.path.abspath(E.APP_DIR):
                     shutil.rmtree(REWIND_DIR, ignore_errors=True)
                 left = os.path.isdir(REWIND_DIR)        # asked here: whoever waits for the lock may make a new, empty store
-                break
-        v.end()
+                tries += 1
+                if not left or tries > 6:
+                    break
+        if v is None or v.closed:
+            time.sleep(0.25)
+        else:
+            v.end()
     if left:
         log_event('error', 'Rewind: not all saved versions could be deleted')
         return {'ok': False, 'error': 'Not all saved versions could be deleted: another program may have one of them open. '
