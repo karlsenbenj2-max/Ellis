@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.126
+
+- `unixcode.py`: three more things in scripts for macOS and Linux: the mark of a download taken off a file that is started at once (50), a program that starts by
+  itself out of a hiding place (45), code from the internet run with the list of commands switched off (45).
+
 ## 2027-01-01.125
 
 - `wrapping.py`: what a zip file is told by how it is put together now counts for TAR, 7z, RAR and CAB archives too: a lone script with the name of a document (25), a

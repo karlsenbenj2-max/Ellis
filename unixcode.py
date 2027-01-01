@@ -795,6 +795,38 @@ def _shorter(text):
             break
     return '\n'.join(out)
 
+UNMARKS = 'takes the mark of a download off a file from the internet and starts it out of a folder for temporary files'
+STARTS_HIDDEN = 'has a program start by itself out of a hiding place'
+NO_TRACE = 'switches off the list of commands and runs code from the internet'
+_FETCHED_TO = re.compile(_p(r'\bcu~~rl\b[^\n;|&]{0,300}?\s(?:-\w{0,6}o|--output)\s{0,3}["\']?(/(?:private/)?(?:var/)?tmp/[\w./-]{1,100})'))
+_UNIT = re.compile(r'(?:/Library/Launch(?:Agents|Daemons)/|/systemd/(?:system|user)/)[\w.@-]{1,80}')
+_FROM_HIDING = re.compile(r'(?:<string>|^[ \t]{0,8}ExecStart=[-@+!]{0,3})(?:/(?:private/)?(?:var/)?tmp/|/dev/shm/|/U(?:sers/Shared)/\.|(?:/Users/[\w.-]{1,40}|/home/[\w.-]{1,40}|\$HOME|~)/\.(?!local/|config/|nvm/|cargo/|npm|bun/|deno/|pyenv/|asdf/)[\w-]{1,40}(?:</string>|[ \t]|$))', re.M)
+_NO_LIST = re.compile(r'\bunset\s{1,3}HISTFILE\b|\bHISTFILE=(?:/dev/null|["\']{2}|(?=[\s;]))|\bHISTSIZE=0\b|\bset\s{1,3}\+o\s{1,3}history\b')
+_TO_A_SHELL = re.compile(_p(r'\b(?:cu~~rl|wg~~et)\b([^\n|;]{0,600})\|\s{0,5}(?:sudo\s{1,3}(?:-\w\s{1,3})?)?(?:/\S{1,20}/)?(?:ba|z|da)?sh\b'))
+
+
+def together(text):
+    """[(points, reason)] for lines that are ordinary one by one and not together."""
+    import fetchrun as F
+    text, out = '\n'.join(x for x in text[:MOST].split('\n') if not x.lstrip().startswith('#')), []
+    if 'com.apple.quarantine' in text:
+        for m in list(_FETCHED_TO.finditer(text))[:20]:
+            path, rest = re.escape(m[1]), text[m.end():m.end() + 4000]
+            if not F._MAKERS.search(_named_host(text[max(m.start() - 1, 0):m.end() + 300].split('\n')[0])) and re.search(r'\bxattr\b[^\n;]{0,200}?' + path, rest) \
+                    and re.search(r'(?:^|[;&|]|\bopen|\bsudo|\bnohup)[ \t]{0,8}["\']?' + path + r'(?![\w./-])', rest, re.M):
+                out.append((50, UNMARKS))
+                break
+    if _UNIT.search(text) and _FROM_HIDING.search(text):
+        out.append((45, STARTS_HIDDEN))
+    if _NO_LIST.search(text) and any(not F._MAKERS.search(_named_host(m[1])) for m in list(_TO_A_SHELL.finditer(text))[:20]):
+        out.append((45, NO_TRACE))
+    return out
+
+
+def _named_host(text):
+    m = re.search(r'https?://([\w.-]{1,200})', text)
+    return m[1] if m else ''
+
 
 def signs(text, abused=()):
     """([(points, reason)], [texts that were hidden in it])"""
@@ -816,6 +848,7 @@ def signs(text, abused=()):
     if len(s.kinds) > 3 and {GO_TO, RUNS_ODD, RUNS_OPEN} & set(s.found):
         s.add(30, 'has the same program for every kind of processor')
     found = [(pts, why) for why, pts in s.found.items()]
+    found += [x for x in together(text) if x[1] not in s.found]
     if any(pts >= 45 for pts, _ in found):
         found += [(pts, why) for why, pts in s.weak.items()]
     if s.hid:
