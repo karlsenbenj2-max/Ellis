@@ -8,7 +8,7 @@ Please report security problems privately, not in a public issue:
 2. Click **Report a vulnerability**. This is GitHub's private vulnerability reporting, so only the maintainers can see your report.
 
 Please include:
-- the Ellis version (shown in **Settings > About**)
+- the Ellis version (shown in **Settings > Data and about**)
 - your Windows version
 - the steps to reproduce the problem
 - what an attacker could gain from it

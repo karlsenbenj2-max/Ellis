@@ -48,8 +48,8 @@ public sealed class BlockedView : ViewBase
             mode == "off" ? "Gatekeeper is off: programs are not paused. You can turn it on in Settings."
             : !J.Bool(r, "realtime_on") ? "Real-time protection is off, so Gatekeeper is not running and nothing is paused."
             : !J.Bool(r, "programs_watch") ? "The watch on programs that start is off, so Gatekeeper is not running."
-            : mode == "block" ? "Gatekeeper is on. A program that starts from a folder outside Windows and Program Files is paused for a moment while it is scanned. If it is rated High or Critical, or can't be checked, it stays paused and Ellis asks you: Allow or Block."
-            : "Gatekeeper is in Watch only: it pauses nothing and writes in the log what it would have done. Choose \"Pause and ask\" in Settings to turn it on.";
+            : mode == "block" ? "Gatekeeper is on. A program that starts from a folder outside Windows and Program Files is paused for up to 3 seconds while it is scanned. If it is rated High or Critical, or can't be checked, it stays paused and Ellis asks you: Allow or Block. If the scan takes longer, the program goes on and is paused again only if the finished scan finds it risky."
+            : "Gatekeeper is in Watch only: it pauses nothing and writes in the log file what it would have done. Choose \"Pause and ask\" in Settings to turn it on.";
         _body.Children.Add(Ui.P(Ease.Plain(state)));
         if (J.Str(r, "error") is { Length: > 0 } err) _body.Children.Add(Ui.P(Ease.Plain("Gatekeeper has a problem: ") + err, "High"));
 

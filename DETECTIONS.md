@@ -23,7 +23,7 @@ Ellis rates files with published, behaviour-based rules. It never rates a file a
 
 Other labels are "Zip bomb - do not extract", "Could not fully scan", "Not checked: only online", "Low risk", "Trusted (signed)" and "No threats found". The last one means that Ellis found nothing, not that nothing is there.
 
-The rules are in the source code (`engine.py`, `syscheck.py` and `yara_rules/`), so anyone can see exactly why a file got its rating.
+The rules are in the source code (`engine.py`, `syscheck.py`, `yara_rules/` and smaller files beside them, such as `fetchrun.py` and `shellthief.py`), so anyone can see exactly why a file got its rating.
 
 ## What Ellis does with a rating
 
@@ -55,7 +55,7 @@ Many tools are written in Python and packed with PyInstaller: a small starter, t
 
 ### Scripts and setups
 
-Ellis reads scripts and setups without running them. It undoes common ways to hide a command (encoded, compressed, backwards, cut into pieces), and rates what comes out. It also checks a program that a script carries in its own text, and the files in setups made with NSIS or Inno Setup.
+Ellis reads scripts and setups without running them. It undoes common ways to hide a command (encoded, compressed, backwards, cut into pieces), and rates what comes out. It also checks a program that a script carries in its own text, and the files in setups made with NSIS or Inno Setup. It also reads what Windows installer packages (`.msi`) and setups made with IExpress, 7-Zip or WinRAR start, and the script in programs made with AutoHotkey. The same for AutoIt is new and has not been tried on genuine files yet.
 
 - A setup that needs a password, or that was made in a way Ellis doesn't know, can't be opened. The result says so.
 - The rules know common ways to hide code and to do harm. New ones can get past them.
@@ -86,7 +86,7 @@ If you put a script on the Allow list, the code Windows records from that exact 
 
 ### Trusted command launchers (your choice)
 
-Programs such as coding assistants and build tools often run hidden or encoded PowerShell commands. Ellis decodes them and rates what they say. One it finds no harm in but cannot judge is Medium when it is long or hides its window, and you are told about it once (once a day if it hides its window), however often it is started. After three a day from one program, the rest come together in one notification, up to four hours later. One that is long, hides its window and could not be read in full is High, and you are told every time. If a program you know keeps starting new ones and you do not want to be told, you can list its signer name in **Settings > Allowed files and folders > Trusted command launchers**, exactly as Windows shows it (separate names with `;`). The list is empty unless you fill it in.
+Programs such as coding assistants and build tools often run hidden or encoded PowerShell commands. Ellis decodes them and rates what they say. One it finds no harm in but cannot judge is Medium when it is long or hides its window, and you are told about it once (once a day if it hides its window), however often it is started. After three a day from one program, the rest come together in one notification, up to four hours later. One that is long, hides its window and could not be read in full is High, and you are told every time. If a program you know keeps starting new ones and you do not want to be told, you can list its signer name in **Settings > Protection > Allowed files and folders > Trusted command launchers** (in the simple view, press **Show everything** at the foot of Settings first), exactly as Windows shows it (separate names with `;`). The list is empty unless you fill it in.
 
 When a command was started by a program signed by a name on your list:
 - A Medium "suspicious command" alert is shown as Info, with the launcher and its signer named.
@@ -114,7 +114,7 @@ Aegis is a learned model that rates the structure of a Windows program (`.exe`, 
 - **A reason, never a verdict.** A high score adds 20 points ("looks much like malware the model learned from"), a lower one 10 points ("looks somewhat like"). Like every other heuristic, these count less for a validly signed program. On its own Aegis can rate a file **Medium** at most. It never makes a file "Reported as malware", and never quarantines anything by itself.
 - **The reason says why.** It names the parts of the file that weighed most, for example its imports or its section layout. The model's score is shown with the reason. It is a number between 0 and 100% that the model gives, not the chance that the file is malware.
 - **Measured mistakes.** These figures are for the model in this version, on four later weeks of EMBER2024 data that it wasn't trained on. About 1 clean program in 1,000 got the weaker reason, and about 1 in 10,000 the stronger one. Unusual but legitimate programs, such as packed, protected or very old ones, are the most likely to be flagged. On the same weeks the weaker reason caught about 92% of the malicious programs and the stronger one about 83%, but the weaker reason caught only about 42% of the harder samples in the set's "challenge" group, so a clean Aegis result means little on its own. These are results on one set of data, not a promise: on your PC, and with newer malware, they can be worse.
-- **Limits.** Aegis reads at most 256 MB of a file; above 4 MB it ignores byte and string statistics. It skips Ellis's own program files. Turn it off in **Settings > Aegis learned check**.
+- **Limits.** Aegis reads at most 256 MB of a file; above 4 MB it ignores byte and string statistics. It skips Ellis's own program files. Turn it off in **Settings > Checks > Aegis learned check** (in the simple view, press **Show everything** at the foot of Settings first).
 
 ## Think a rating is wrong?
 

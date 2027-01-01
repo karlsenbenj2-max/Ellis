@@ -161,7 +161,7 @@ public sealed class WelcomeView : UserControl
         var tzSet = Fieldset("Your time zone", true, why, _tzAuto, _tzPick, _tzSel);
         tzSet.Margin = new Thickness(0, 22, 0, 24);
         AddPage("The daily check",
-            "Threat, quick and full scans never start by themselves. When you press Run daily check (on Home or in Settings), the ticked checks run one after the other and each run is recorded.",
+            "Threat, quick and full scans never start by themselves. When you press Check my PC on Home, or Run daily check for the day in Settings, the ticked checks run one after the other and each run is recorded.",
             Fieldset("Recommended: all of them", true, _daily.Select(f => (UIElement)f.cb).ToArray()),
             _dailyMsg, tzSet);
 
@@ -189,7 +189,7 @@ public sealed class WelcomeView : UserControl
         })
             facts.Children.Add(Fact(b, rest));
         AddPage("Harden Windows (optional)",
-            "Windows has strong security settings that are switched off by default. Ellis can turn them on for you. You can skip this and do it later from the Harden Windows page.",
+            "Windows has strong security settings that are switched off by default. Ellis can turn them on for you. You can skip this and do it later from the Harden Windows page (in the simple view, press Show all pages at the foot of the menu to see it).",
             Cols(hdLeft, Side(facts)));
 
         // ---- 6: tools tour
@@ -205,7 +205,7 @@ public sealed class WelcomeView : UserControl
         // ---- 7: everything else
         AddPage("Everything else", "What each part of Ellis is for.",
             Points(true,
-                ("Home", "Your security score, your daily-check streak (it glows orange at 10 days, red at 30, purple at 90 and ember after a year), anything that needs attention, and one-click scans, the daily check and the weekly check."),
+                ("Home", "Your security score, your daily-check streak (it glows orange at 10 days, red at 30, purple at 90 and ember after a year), anything that needs attention, and Check my PC. Single scans, the daily check and the weekly check are under More checks."),
                 ("Scan", "Threat scan (recommended), Quick, Full, or pick files and folders. Every result says why it was flagged. Scans ask before they start."),
                 ("System check", "Looks at start-up entries, services, drivers, browser extensions and settings, and Windows protection."),
                 ("Real-time protection", "What Ellis watches in the background, and a history of what it reported over the last 30 days, which you can export. Changes need Apply changes."),
@@ -219,7 +219,7 @@ public sealed class WelcomeView : UserControl
         var sumWrap = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Child = _summary, MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left };
         sumWrap.SetResourceReference(Border.BorderBrushProperty, "Line");
         _more = Ui.Btn("Show 5 more steps", () => { _flow = Whole; Go(3); });
-        var moreText = Note("Free keys for online look-ups, what the daily check does, stronger Windows settings and a short tour. You can also find all of it later in the menu.");
+        var moreText = Note("Free keys for online look-ups, what the daily check does, stronger Windows settings and a short tour. You can also do all of it later: Settings has the keys and the daily check, and Show all pages at the foot of the menu brings Harden Windows.");
         moreText.Margin = new Thickness(0, 24, 0, 8);
         _moreBox = new StackPanel { MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left };
         _moreBox.Children.Add(moreText); _moreBox.Children.Add(_more);

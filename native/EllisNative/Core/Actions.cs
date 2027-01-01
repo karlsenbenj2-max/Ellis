@@ -21,8 +21,8 @@ public static class Actions
 
     static readonly Dictionary<string, (string title, string body)> ScanAsk = new()
     {
-        ["threat"] = ("Start a threat scan?", "Ellis checks running programs and start-up items first, then Downloads, Desktop and start-up folders. In Downloads and Desktop it looks for the file types malware uses up to eight folders deep; a full scan goes all the way. It usually takes a few minutes."),
-        ["quick"] = ("Start a quick scan?", "Ellis checks Downloads, Desktop and start-up folders. In Downloads and Desktop it looks for the file types malware uses up to eight folders deep; a full scan goes all the way. It usually takes a minute or two."),
+        ["threat"] = ("Start a threat scan?", "Ellis checks running programs and start-up items first, then Downloads, Desktop and start-up folders, and looks for risky file types in Documents, Temp, AppData and other places where programs put files. In Downloads and Desktop it looks for the file types malware uses up to eight folders deep; a full scan goes all the way. It usually takes a few minutes."),
+        ["quick"] = ("Start a quick scan?", "Ellis checks Downloads, Desktop and start-up folders, and looks for risky file types in Documents, Temp, AppData and other places where programs put files. In Downloads and Desktop it looks for the file types malware uses up to eight folders deep; a full scan goes all the way. It usually takes a minute or two."),
         ["full"] = ("Start a full scan?", "Ellis checks every internal and USB drive of this PC, looking at the file types malware uses. Discs, mounted ISO images and network drives are left out: pick those under \"Choose what to scan\". This can take a long time. It runs at low priority and slows down while you type, so the PC stays usable."),
     };
 
@@ -440,7 +440,7 @@ public static class Pending
 
     public static readonly (string key, string label)[] RtOpts =
     {
-        ("rt_files", "New downloads, and new files on the Desktop and in start-up folders"),
+        ("rt_files", "New files in Downloads, in the other folders chosen in Settings and in start-up folders"),
         ("rt_processes", "Programs and scripts as they start (checks ones in your user folders and what PowerShell runs)"),
         ("rt_usb", "USB drives when you plug them in (autorun files, shortcut tricks)"),
         ("rt_persistence", "New start-up entries, scheduled tasks, services and forced browser extensions"),
@@ -449,7 +449,7 @@ public static class Pending
         ("rt_defender", "Microsoft Defender being switched off"),
         ("rt_ransom", "Ransomware watch: many of your documents and photos encrypted, renamed or joined by ransom notes (warns only)"),
         ("tripwire", "Ransomware tripwire: hidden bait files in Documents, Desktop and Pictures"),
-        ("auto_quarantine", "Quarantine reported malware automatically (Critical files that a malware list or Microsoft Defender reports)"),
+        ("auto_quarantine", "Quarantine reported malware automatically (Critical files that a malware list, Microsoft Defender, an online look-up or the marks of a known malware family report)"),
         ("notify", "Windows notifications for Medium risk and above"),
         ("quiet_mode", "Quiet mode: hold notifications while a full-screen game, video or presentation runs (Critical ones still show)"),
     };

@@ -9,12 +9,12 @@ Ellis works on your PC, not in a cloud. This page says what it looks at, what it
 ## What Ellis looks at
 
 To find signs of malware, Ellis reads some things that can be personal. It reads them on your PC, and apart from the fingerprints described below it sends none of this anywhere:
-- the files you scan, and new files in the folders you let it watch
+- the files you scan, and new files in the folders you let it watch. A threat scan or quick scan also looks into Documents, Temp, AppData and other places where programs put files. Start-up folders, USB drives you plug in and Minecraft's mods folder are watched too
 - programs that start, the command lines of Windows' own tools such as PowerShell, and which programs open connections to which addresses
 - the code that PowerShell runs, from Windows' event log, and the script files that programs are started with. To find such a file, Ellis reads which folder the program works in and the variables its command line names
 - start-up entries, scheduled tasks, services and drivers
 - commands typed into the Run box (Win+R) and the last 4,000 lines of PowerShell's history, to find traces of the "ClickFix" trick
-- browser extensions and browser policies. No check reads your browsing history or saved passwords
+- browser extensions, with the scripts in them, and browser policies. No check reads your browsing history or saved passwords
 - Windows' security settings, the list of administrator accounts, shared folders, and the name and security of the Wi-Fi network you are on
 
 **If other people use this PC,** tell them Ellis is on it and what it records. Ellis is not made for watching people, and in many places that is against the law. Employers have to follow workplace surveillance laws first.
@@ -23,16 +23,17 @@ To find signs of malware, Ellis reads some things that can be personal. It reads
 
 Almost everything Ellis keeps is in `%LOCALAPPDATA%\Ellis`, inside your own Windows user profile:
 - your settings
-- the activity log (`events.log`) and the 30-day protection history. **They can hold file and folder names, web and network addresses, the command lines of programs (encoded PowerShell commands also decoded), and parts of the PowerShell code that Ellis warned about, which sometimes contain a password. Ellis hides the passwords and keys it recognises, but it can miss some.** The log has no time limit: a new one is started at about 2 MB, and one older copy is kept
+- the activity log (`events.log`) and the 30-day protection history. **They can hold file and folder names, web and network addresses, the command lines of programs (encoded PowerShell commands also decoded), and parts of the PowerShell code that Ellis warned about, which sometimes contain a password. Ellis hides the passwords and keys it recognises, but it can miss some.** The log has no time limit: a new one is started at about 2 MB, and one older copy is kept. The history keeps at most 50,000 entries; when it is full, the least important go first
 - error reports for when Ellis itself crashes. They stay on your PC
 - your allow list, the list of files you restored, and the threat lists
 - copies of a list or of the settings, when the file was damaged or changed by something else
 - the scan cache
+- when you last ran a scan or check and its result in short (`state.json`), and which changed tripwire files you were already told about (`baits.json`)
 - when each program was first seen on this PC and where its copies are (`prevalence.json`, used by Spectre; turn it off in Settings)
 - quarantined files, which are stored scrambled so they can't run by accident, with where each one was and the web address it came from, if Windows had noted that
 - the signed daily-check record
 - Gatekeeper's lists of the programs you blocked, the programs you allowed and the programs it has paused (paths, SHA-256, verdicts, reasons and times), in `%LOCALAPPDATA%\Ellis\gatekeeper.json`
-- if you turn Rewind on (it is off unless you do): copies of the usual kinds of documents, pictures and other personal files in your Documents, Desktop and Pictures folders (camera RAW photos only if you turn that on too), and earlier versions of them, in `%LOCALAPPDATA%\Ellis\Rewind`. They are not encrypted, they are readable by anything running as you, and they stay until Rewind makes room, you press Delete saved versions in Settings, or you delete the folder. Files that exist only in the cloud are not downloaded for this
+- if you turn Rewind on (it is off unless you do): copies of the usual kinds of documents, pictures and other personal files in your Documents, Desktop and Pictures folders (camera RAW photos only if you turn that on too), and earlier versions of them, in `%LOCALAPPDATA%\Ellis\Rewind`. They are not encrypted, they are readable by anything running as you, and they stay until Rewind makes room, a file has more than 5 versions (only versions replaced more than 7 days ago then go), you press Delete saved versions in Settings, or you delete the folder. Files that exist only in the cloud are not downloaded for this
 - a record of when you confirmed the terms (`agreement.txt`: date, version, and fingerprints of the main points and the full terms)
 - a list of the encoded commands you were already told about (`told.json`): a fingerprint of each and a date, not the command. It holds at most 1,000
 - a keyed fingerprint beside the allow list, the settings, the restored list, that list of commands, the scan cache, Gatekeeper's list, the threat lists and a downloaded Aegis model (`.seal` files), and the key for them (`.seal-key`, encrypted by Windows for your account). Ellis uses these to notice when one of those files was changed by something other than Ellis. They never leave your PC.
@@ -44,7 +45,7 @@ Outside that folder, Ellis keeps:
 - if you used Harden Windows: your earlier settings, in the registry for the whole PC (`HKLM\SOFTWARE\Ellis`), so that Undo can put them back
 - on each program you blocked: a Windows permission that stops it from starting
 - if you turned them on: tripwire files, hidden in your document folders
-- a folder `Ellis recovered` in Documents, if you restored a file whose old place no longer exists or can't be used
+- a folder `Ellis recovered` in Documents, if you restored a file whose old place no longer exists or can't be used. The uninstaller leaves it, because the files in it are yours
 
 Your VirusTotal and abuse.ch keys are encrypted with Windows (DPAPI) for your account, and are never shown to the app's page. If Windows can't encrypt a key, Ellis doesn't save it.
 

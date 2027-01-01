@@ -301,7 +301,7 @@ public sealed partial class SettingsView : ViewBase
             folders.Children.Add(cb);
         }
         Row(f, "Folders real-time protection watches",
-            new[] { "New and changed files here are checked as they appear: in Downloads and the folders directly in it, and at the top level of Desktop, Documents and OneDrive. Files in deeper folders are checked when you scan them. Start-up folders are always watched." },
+            new[] { "New and changed files here are checked as they appear: in Downloads and the folders directly in it, and at the top level of Desktop, Documents and OneDrive. Files in deeper folders are checked when you scan them. Start-up folders, and Minecraft's mods folder if there is one, are always watched." },
             folders);
         Row(f, "Double-check with Microsoft Defender",
             new[] { "Also asks the Microsoft Defender on this PC about files that Ellis rates Medium or higher, that came from the internet, that are part of a small scan, or that are named like a program but have content Ellis doesn't recognise. Defender works under your own Windows settings, which may include Microsoft's cloud checks." },

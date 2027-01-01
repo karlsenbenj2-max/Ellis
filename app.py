@@ -1965,7 +1965,7 @@ ConvertTo-Json -Compress -InputObject $o
             P.toast('Do your daily check',
                     (f'Keep your {streak}-day streak going. ' if streak else '')
                     + ('Last daily check: ' + day_text(last.get('when')) + '. ' if last else 'No daily check yet. ')
-                    + 'Open Ellis and press Daily check to look over your PC.')
+                    + 'Open Ellis and press Check my PC.')
             sent['daily'] = today
         w = self.weekly_status()
         if w.get('due') and sent.get('weekly') != today:

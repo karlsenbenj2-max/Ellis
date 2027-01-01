@@ -5,16 +5,14 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 ## Unreleased
 
 - **New:** finds project folders that start a harmful command as soon as they are opened in an editor, used by an AI assistant or by Git, or
-  when their packages are installed (`openers.py`). Quick and Full scans did not look into these files until now.
+  when their packages are installed. Quick and Full scans did not look into these files until now.
 - **New:** finds programs in JavaScript, Python and other languages that fetch code and run it inside themselves, and ones that send a
-  programmer's keys, wallets or sign-ins away or take commands from a stranger's address (`fetchrun.py`).
-- **New:** finds browser extensions that send your cookies, passwords or what you type to a stranger, or swap a copied wallet address
-  (`pagethief.py`). The System check reads the scripts of the extensions in your browsers for it.
-- **New:** finds Go modules and Rust crates that fetch and start a program as soon as you build with them, and the same in C#, Java and Lua
-  (`srcfetch.py`).
-- **New:** finds PowerShell, batch, VBScript and AutoHotkey scripts that send your keys, sign-ins or wallets away or swap a copied wallet address
-  (`shellthief.py`).
-- **New:** finds chat bots that run whatever somebody writes to them as a command on your PC (`listeners.py`).
+  programmer's keys, wallets or sign-ins away or take commands from a stranger's address.
+- **New:** finds browser extensions that send your cookies, passwords or what you type to a stranger, or swap a copied wallet address.
+  The System check reads the scripts of the extensions in your browsers for it, which can take up to 20 seconds more.
+- **New:** finds Go modules and Rust crates that fetch and start a program as soon as you build with them, and the same in C#, Java and Lua.
+- **New:** finds PowerShell, batch, VBScript and AutoHotkey scripts that send your keys, sign-ins or wallets away or swap a copied wallet address.
+- **New:** finds chat bots that run whatever somebody writes to them as a command on your PC.
 - **Fixed:** PowerShell scripts with many line breaks in their texts were called disguised.
 - **New:** finds npm packages and project folders whose install command fetches code and runs it with Node.js or Python.
 - **New:** finds Office macros, HTA, WSF and JScript files that send your saved passwords away or take commands from the internet.
@@ -23,9 +21,9 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **New look: Windows.** Ellis now looks and behaves like Windows 11's own apps: flat, in Windows' text sizes and colours, light or dark as Windows is set. An Ellis with the usual look of before gets it once and says so; whoever chose Legacy or another colour keeps that. Glass, Modern and Legacy stay in Settings, Appearance.
 - **Improved:** Setup, the uninstaller and the first-run pages have the same new look as the window.
-- **New look: Windows.** Ellis now looks and behaves like Windows 11's own apps: flat, in Windows' text sizes and colours, light or dark as Windows is set. An Ellis with the usual look of before gets it once and says so; Glass, Modern and Legacy stay in Settings, Appearance.
-- **New Home:** one card with the state of the protection, then what needs attention, then a list of how things stand, each line leading to its page.
+- **New Home:** one card with the state of the protection, then what needs attention, then a list of how things stand, each line leading to its page. The box "This PC" is gone; the data folder stands in Settings, Data and about.
 - **New scan page:** the scans stand in one list with what each of them checks. A running scan shows its progress, time, items and detections in plain cards, and "New scan" stands above the results.
 - **New menu:** Settings stands at the foot, next to the state of the protection. The simple view has a line "Show all pages".
 - **Changed:** Akari is in the window only when switched on: Settings, Appearance, Show Akari.
@@ -42,27 +40,25 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fixed:** on a nearly full disk Rewind goes on with the smaller files instead of giving up after twenty large ones, and clears up half-written copies.
 - **Fixed:** a second ransomware alarm within 30 days promised 30 more days of saved versions; now it names the days that are left.
 - **Fixed:** deleting all versions that Rewind has saved gave an error when another program had one of them open for a moment.
-- **Fixed:** the event log forgot things: the window kept only the newest 3,000 entries and the saved history 5,000 instead of the promised 30 days, and the oldest went first, even when they said that malware was found. Now it is up to 50,000 entries of the last 30 days (20,000 of them in the window), and when it is full the least important go first. It never takes more than 100 MB. The Event log page names the limit.
+- **Fixed:** the event log forgot things: the window kept only the newest 3,000 entries and the saved history 5,000 instead of the promised 30 days, and the oldest went first, even when they said that malware was found. Now it is up to 50,000 entries of the last 30 days (20,000 of them in the window), and when it is full the least important go first. It is cleaned up when it reaches about 100 MB. The Event log page names the limit.
 - **Fixed:** the two lists of Ellis's own errors can no longer grow without end.
 - **Improved:** finds .NET programs that unscramble a hidden program with a method of their own and start it from memory.
-- **Improved:** Home with the keyboard and with a screen reader: the tiles say what stands on them, a change of the protection is read out, and a button under "Needs attention" keeps the focus when Home is updated.
+- **Improved:** Home with a screen reader: a change of the protection is read out, and a button under "Needs attention" keeps the focus when Home is updated.
 - **Improved:** finds scripts in all common languages that send away the sign-ins Windows has saved.
 - **Fixed:** a harmful script or web page could get a low score when much filler stood in front of it, such as thousands of empty lines.
 - **Improved:** a heap of harmless files inside a .NET program can no longer hide a harmful one, and scripts in it are found under any name.
 - **Improved:** scripts, web pages and large packages are checked 14 to 40 % faster, with the same results.
-- **New look for Home:** one large shield shows at a glance how things stand: green with a tick, orange or red. Beside it are the buttons, and below it tiles for the security score, the last scan and the quarantine.
-- **Improved:** The window moves softly: pages slide in, the marker in the menu glides to the open page, numbers count, cards light up under the pointer, and a scan shows its progress in a ring that ends in a tick or a warning sign. If animations are switched off in Windows, nothing moves.
+- **Improved:** the window moves softly: pages slide in, the marker in the menu glides to the open page, and a scan shows its progress in a ring that ends in a tick or a warning sign. If animations are switched off in Windows, nothing moves.
 - **Improved:** scripts can no longer hide behind well-known addresses where anybody can upload, behind a licence remark or behind a word about localhost.
 - **Fixed:** a small Word document made for it could make a scan hang. Four other slow spots in presentations, tables and zip files are gone as well.
 - **Improved:** more hidden places in winmail.dat, old Excel and PowerPoint files and macro sheets are read.
 - **Improved:** .NET programs: hidden programs inside are unpacked and checked, and loading one into memory to start it is noticed in many more forms.
 - **Added:** when a bait file was touched, Rewind keeps the versions it holds for 30 days, also when it is full.
-- **Fixed:** a bait file that was changed while Ellis was closed sets off the alarm at the next start, and the alarm no longer waits for the list of programs.
+- **Fixed:** a bait file that was changed while Ellis was closed sets off the alarm at the next start.
 - **Added:** attachments inside a `winmail.dat` from Outlook are opened and checked.
 - **Added:** PowerPoint shapes that run a command, old Excel macro sheets that run by themselves, and add-ins that a document brings along are noticed.
 - **Added:** files dropped into Word, Excel and PowerPoint documents are opened and checked.
 - **Fixed:** zip archives with a wrong number in a header, which Windows opens anyway, are checked in full.
-- **Fixed:** honest scripts (updaters, bots, build tools, WordPress themes, sign-in pages) set off far fewer warnings than the new rules did at first.
 - **Fixed:** what Ellis found inside a program no longer gets lost when data or a signature follows the program.
 - **Fixed:** small, deliberately damaged installers, help files and programs can no longer stall a scan or end it early.
 - **Fixed:** programs with an honest name close to one of Windows (Ssms.exe, Service1.exe) or with two endings (PortableGit.7z.exe) are not called disguised,
@@ -107,6 +103,8 @@ All notable changes to Ellis. Each version's installer is built from the matchin
   login pages that send your password to a stranger's chat.
 - **Better:** harmful commands for Linux and macOS are found inside build files and program code, not only in shell scripts; and the settings of
   more tools for programmers (JetBrains, Visual Studio, Nx, nodemon, dev containers and others) are read. Instructions for AI assistants, too.
+- **New:** finds more of the rarer ways in which scripts make a program start with Windows.
+- **Clearer:** Settings and the README now say that Gatekeeper lets a program go on when its check takes longer than 3 seconds. That was so before.
 
 ## 1.8.15
 
