@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.133
+
+- New `jspack.py`: the JavaScript in programs that bring their own engine for it (Bun, Node.js "single executable", pkg, nexe) is found and rated like the code of
+  an Electron app, and the programs packed with it are checked. Before, such a program was only looked at from the outside.
+
 ## 2027-01-01.132
 
 - New `msitable.py`: the tables of an installer package (.msi) are read, so that the commands and scripts it runs while it installs and its entries for the

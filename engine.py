@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.132'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.133'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -8668,6 +8668,8 @@ def installer_payloads(r, data, kind, ctx, depth, truncated):
     if truncated:
         return
     subs = []
+    if kind == 'pe':
+        subs += packed_javascript(r, data, ctx, depth)
     end = pe_image_end(data) if kind == 'pe' else 0
     manifest = []
     files = dotnet_bundle(data, end, manifest) if kind == 'pe' else None
@@ -10201,6 +10203,51 @@ class AppCode:
         if self.marks:
             out.append((45, f'contains text found in malware samples ({", ".join(sorted(self.marks)[:3])})'))
         return out
+
+
+def feed_packed(code, data, files, ctx):
+    """Feeds the JavaScript in a program that brings its own engine for it (jspack.py). False when not all of it was read."""
+    import jspack
+    left = jspack.MOST_CODE
+    for name, at, n in files:
+        if name.endswith(jspack.UNREAD):
+            code.compiled = code.compiled or name
+            continue
+        body = bytes(data[at:at + min(n, left)])
+        if not jspack.readable(body):
+            continue
+        left -= len(body)
+        if len(body) < n or not code.feed(body + b'\n', ctx):
+            return False
+        if n >= 40 and code.time_left > 0:
+            code.script(body)
+    return True
+
+
+def packed_javascript(r, data, ctx, depth):
+    """The author's own code in a program made from JavaScript, and the programs packed with it -> [results]."""
+    import jspack
+    maker, files = jspack.files(data, resource_part(data))
+    if not files:
+        return []
+    code = AppCode()
+    r['details']['made with'] = f'{maker}, from JavaScript'
+    if not feed_packed(code, data, files, ctx):
+        incomplete(r, 'not all of the JavaScript in this program was checked (time or size limit)')
+    app_code_reasons(r, code, 'this program\'s JavaScript')
+    subs, programs = [], [x for x in files if x[2] >= 64 and is_program_start(bytes(data[x[1]:x[1] + 20]))]
+    for name, at, n in programs:
+        if len(subs) >= ADDONS or ctx_expired(ctx) or depth >= MAX_NEST or n > 64 * MB:
+            incomplete(r, 'not every program packed with the JavaScript was checked (time or size limit)')
+            break
+        body = bytes(data[at:at + n])
+        ctx['budget'] -= n
+        sub = new_result(r['path'] + '!' + name, n)
+        listed_hash(sub, body)
+        analyze_blob(sub, name, body, ctx, depth + 1, size=n)
+        finalize(sub)
+        subs.append(sub)
+    return subs
 
 
 def app_code_reasons(r, code, what):
