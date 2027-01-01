@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.129
+
+- New `oddfiles.py`: libraries and search connectors count by the place they lead to (share on the internet 45, web address 30). Before, the name of the file
+  format at the top was taken for such a place, so that Windows' own libraries got 30 points. New: app installers (30) and Office add-ins (45) from a bare address,
+  contacts that start a program (45), tasks that start a program out of an open folder by themselves (30).
+
 ## 2027-01-01.128
 
 - New `pycode.py`: compiled Python, from packed programs and now from `.pyc` files too, is read module by module. What one module brings together counts:

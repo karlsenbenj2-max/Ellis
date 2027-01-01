@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.128'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.129'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4977,11 +4977,11 @@ def analyze_script(r, data, name, ctx=None):
                 add(r, 30, f'internet shortcut that opens a Windows tool through a "{found[0]}:" address'
                            + (' with a file on another computer' if found[1] else '') + ' - used to run or disguise malware')
                 break
-    if ext in ('search-ms', 'library-ms', 'searchconnector-ms', 'settingcontent-ms'):
-        if re.search(r'(https?:|\\\\|webdav|@ssl)', t):
-            add(r, 30, f'.{ext} file that opens a remote folder - used to make malware look like a local folder')
-        if ext == 'settingcontent-ms' and 'deeplink' in t:
-            add(r, 30, 'settings shortcut that can launch a program')
+    import oddfiles
+    for pts, why in oddfiles.signs(ext, t):
+        add(r, pts, why)
+    if ext == 'settingcontent-ms' and 'deeplink' in t:
+        add(r, 30, 'settings shortcut that can launch a program')
     if ext == 'appinstaller' and re.search(r'uri\s*=\s*["\']https?:', t):
         add(r, 15, 'installs an app straight from a website (App Installer abuse)')
     if ext == 'reg':
@@ -10735,6 +10735,10 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         opened_file(r, data, name)
         ordered(r, data, name)
     web_door(r, data, name, ext, kind)
+    if kind in ('other', 'web') and ext in ('xml', 'job', 'vsto', 'contact') and size < 4 * MB:
+        import oddfiles
+        for pts, why in oddfiles.signs(ext, get_text(data, 2 * MB, True).lower()):
+            add(r, pts, why)
     if kind == 'other' and ext in ('bas', 'vba', 'cls', 'frm') and re.search(rb'(?i)\b(?:sub|function)\b', data[:4 * MB]):      # macros saved as text
         text = get_text(data, 4 * MB, True)
         rate_code(r, text, 'vbs', ctx)
