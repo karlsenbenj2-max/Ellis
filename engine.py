@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.121'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.122'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -6167,6 +6167,13 @@ def ole_objects(r, b, name=''):
                     judge_url(r, u[:2000], 'loads an object from', False)
 
 
+def macro_signs(r, src):
+    import macrocode
+    for pts, why in macrocode.signs(src):
+        if why not in [x[1] for x in r['reasons']]:
+            add(r, pts, why)
+
+
 def analyze_ole(r, data, name, ctx=None):
     ext = ext_of(name)
     b = bytes(data[:32 * MB if ext in ('msi', 'msp', 'mst') else OLE_READ])
@@ -6216,9 +6223,14 @@ def analyze_ole(r, data, name, ctx=None):
             strong_signs(r, src, ctx)
             hidden_code(r, as_is, 'vbs', ctx)
             sent_by_a_script(r, 'vbs', [as_is])
+            macro_signs(r, src)
         auto = [x for x in (b'autoopen', b'auto_open', b'document_open', b'workbook_open', b'autoexec', b'auto_close')
                 if x in low and ext != 'mdb']       # (an Access program that starts by itself is an ordinary one)
         act = [w for w, rx in _MACRO_ACTS if rx.search(low)]
+        if src and set(act) <= {'createobject', 'environ'} and all(x.encode() in code for x in act):
+            import macrocode
+            if macrocode.office_work(src):                    # (a list, a letter in Outlook, a database: everyday work)
+                act = []
         if auto and act:
             add(r, 30, f'macro runs by itself when opened and can launch programs or download ({", ".join(act[:3])})')
         elif [x for x in act if x not in ('createobject', 'environ')]:      # many tidy up or note a user name on closing
@@ -6567,6 +6579,7 @@ def odf_macros(r, texts, ctx):
     src = code.lower()
     analyze_script_text(r, src, 'macro: ', ctx)
     strong_signs(r, src, ctx)
+    macro_signs(r, src)
     hidden_code(r, code, 'vbs', ctx)
     sent_by_a_script(r, 'vbs', [code])
     act = [w for w, rx in _MACRO_ACTS if rx.search(src.encode('utf-8', 'replace'))]
@@ -10669,6 +10682,10 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         opened_file(r, data, name)
         ordered(r, data, name)
     web_door(r, data, name, ext, kind)
+    if kind == 'other' and ext in ('bas', 'vba', 'cls', 'frm') and re.search(rb'(?i)\b(?:sub|function)\b', data[:4 * MB]):      # macros saved as text
+        text = get_text(data, 4 * MB, True)
+        rate_code(r, text, 'vbs', ctx)
+        macro_signs(r, text.lower())
     if kind in ('other', 'web') and ext in ('iss', 'isl', 'nsi', 'nsh', 'nsis', 'wxs', 'wxi'):
         installer_source(r, data, ext, ctx)
     if kind in ('other', 'web') and (ext in HANDS_OVER or hands_a_shell(data, name)):

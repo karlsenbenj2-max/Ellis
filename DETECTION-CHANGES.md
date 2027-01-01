@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.122
+
+- New `macrocode.py`: Office macros that fetch a template, start code in memory through odd calls of Windows, copy themselves into every new document or
+  mail themselves (45 each), run a command kept in a cell or a form (20), or open a download (25). Macros saved as text (`.bas`, `.cls`, `.frm`) are rated too.
+- Fewer false alarms: a macro that starts by itself and only makes lists, letters or database connections no longer gets the 30 points for "can launch programs".
+
 ## 2027-01-01.121
 
 - New `mailtext.py`: the text of saved mails (`.eml`, `.msg`) is rated, before only their attachments were. Links that show the address of a well known

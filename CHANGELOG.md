@@ -21,6 +21,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **New:** finds AutoHotkey and AutoIt scripts that record what you type and send it away.
 - **New:** finds PowerShell, VBScript, AutoHotkey and AutoIt scripts that send your saved passwords away by mail, FTP or in a roundabout way.
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
+- **New:** finds Office macros that fetch templates, copy or mail themselves. Workbooks whose macros only do office work no longer cause a warning.
 - **New:** reads the text of saved mails: links that lie, senders that are not who they say, login forms and "press Windows+R" tricks.
 - **New:** finds many more back doors for web servers (PHP, ASP, JSP, Perl, Ruby), also when they hide in a picture.
 - **New:** reads the scripts that installers are built from (Inno Setup, NSIS, WiX).
