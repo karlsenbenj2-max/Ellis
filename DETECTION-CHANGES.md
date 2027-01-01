@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.121
+
+- New `mailtext.py`: the text of saved mails (`.eml`, `.msg`) is rated, before only their attachments were. Links that show the address of a well known
+  brand and open another website (45), senders that say they are such a brand (45 or 25), and a failed check of the sender (25). A mail with a form, a
+  script or orders to paste something in it is also rated like a web page. A mail that brings a login page gets 30.
+
 ## 2027-01-01.120
 
 - New `webdoor.py`: back doors for web servers in PHP, ASP, ASP.NET, JSP, Perl, Ruby and Python. What a visitor sends is followed through variables and

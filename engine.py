@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.120'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.121'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -9710,10 +9710,14 @@ def analyze_uue(r, data, ctx, depth):
         check_attached(r, [(n, lambda d=d: d) for n, d in files], ctx, depth)
 
 
+MAIL_BODY = 'text of the mail.html'
+
+
 def analyze_eml(r, data, ctx, depth):
     """An e-mail saved as a file (.eml): its attachments, and those of any message forwarded inside it, are decoded
     in memory and checked like the files in an archive."""
-    todo, sealed, parts, known, raw = [], False, 0, [], bytes(data[:MAIL_READ])
+    import mailtext
+    todo, sealed, parts, known, raw, texts = [], False, 0, [], bytes(data[:MAIL_READ]), []
     try:
         msg = _mail_message(r, raw, ctx, 'e-mail', 'its attachments were not checked')
         if msg is None:
@@ -9732,10 +9736,13 @@ def analyze_eml(r, data, ctx, depth):
             disp = str(part.get('Content-Disposition') or '').lower()
             if not name and (ctype.startswith('text/') and 'attachment' not in disp and sniff(known[-1][1], '') not in _NOT_OF_A_PAGE
                              or 'pkcs7' in ctype or 'pgp' in ctype):
+                if ctype.startswith('text/') and len(texts) < 50:
+                    texts.append(_mail_text(part, known[-1][1]))
                 continue                                    # the message itself, or a signature
             todo.append((name or f'attachment {len(todo) + 1}', part))
         todo = [(n, lambda p=p: p.get_payload(decode=True)) for n, p in todo]
         todo += [(n, lambda x=x: x) for n, x in _mail_leftovers(raw, known, ctx)]
+        mail_says(r, texts, mailtext.sender(msg), todo)
     except Exception:
         incomplete(r, 'this e-mail file could not be read, so its attachments were not checked')
         return
@@ -9746,9 +9753,27 @@ def analyze_eml(r, data, ctx, depth):
     check_attached(r, todo, ctx, depth)
 
 
+def _mail_text(part, blob):
+    try:
+        return blob.decode(part.get_content_charset() or 'utf-8', 'replace')
+    except LookupError:                                  # a character set that Python does not know
+        return blob.decode('latin1')
+
+
+def mail_says(r, texts, about, todo):
+    """Rates the text of a mail (mailtext.py). When it has a form, a script or the like in it, it is also rated like a page (added to todo)."""
+    import mailtext
+    for pts, why in dict.fromkeys(about + [y for x in texts for y in mailtext.links(x)]):
+        add(r, pts, why)
+    page = mailtext.page(texts)
+    if page:
+        todo.append((MAIL_BODY, lambda: page))
+
+
 def check_attached(r, todo, ctx, depth):
     """Rates the files a mail, a calendar entry or a notebook carries. todo: (name, function that gives the contents)."""
-    r['details']['attachments'] = ', '.join(n for n, _ in todo[:12]) + (' ...' if len(todo) > 12 else '') if todo else 'none'
+    shown = [n for n, _ in todo if n != MAIL_BODY]
+    r['details']['attachments'] = ', '.join(shown[:12]) + (' ...' if len(shown) > 12 else '') if shown else 'none'
     dangerous_names = [n for n, _ in todo if ext_of(n) in DANGEROUS]
     todo.sort(key=lambda x: (ext_of(x[0]) not in DANGEROUS, ext_of(x[0]) not in INTERESTING_EXT))
     members, unopened = [], []
@@ -9774,6 +9799,10 @@ def check_attached(r, todo, ctx, depth):
             sub['error'] = str(e)[:100]
         finalize(sub)
         members.append(sub)
+        if (r['kind'] == 'eml' or r['details'].get('type') == 'e-mail saved by Outlook') and any(x[0] >= 15 and re.search(r'\b(?:password|login page|login form)\b', x[1]) for x in sub['reasons']):
+            import mailtext
+            if mailtext.LOGIN not in [x[1] for x in r['reasons']]:
+                add(r, 30, mailtext.LOGIN)
     if unopened:
         incomplete(r, f'could not open the attachment "{unopened[0][:60]}"' + (f' and {len(unopened) - 1:,} more' if len(unopened) > 1 else ''))
     if dangerous_names:
@@ -9781,7 +9810,7 @@ def check_attached(r, todo, ctx, depth):
     merge_members(r, members)
 
 
-_MSG_STREAM = re.compile(r'__substg1\.0_(3707|3704|3703|3701)(001f|001e|0102)', re.I)
+_MSG_STREAM = re.compile(r'__substg1\.0_(3707|3704|3703|3701|1000|1013|007d)(001f|001e|0102)', re.I)
 
 
 def analyze_msg(r, data, ctx, depth):
@@ -9813,8 +9842,8 @@ def analyze_msg(r, data, ctx, depth):
         m = _MSG_STREAM.fullmatch(title(rows[i]))
         if i in home and m:
             what, form = m[1], m[2].lower()
-            parts.setdefault(home[i], {})[what] = blob if what == '3701' else blob.decode(
-                'utf-16-le' if form == '001f' else 'cp1252', 'replace').strip('\0')
+            parts.setdefault(home[i], {})[what.lower()] = blob if what == '3701' else blob.decode(
+                'utf-16-le' if form == '001f' else 'utf-8' if form == '0102' else 'cp1252', 'replace').strip('\0')
     files = []
     for p in parts.values():
         if '3701' in p:
@@ -9823,10 +9852,16 @@ def analyze_msg(r, data, ctx, depth):
     if missed:
         incomplete(r, f'{len(missed):,} parts of this e-mail could not be read')
     r['details']['type'] = 'e-mail saved by Outlook'
+    import mailtext
+    from email.parser import HeaderParser
+    about = [y for p in parts.values() if '007d' in p for y in mailtext.sender(HeaderParser().parsestr(p['007d'][:200_000].lstrip()))]
+    texts = [p[k] for p in parts.values() for k in ('1000', '1013') if k in p][:50]
+    had = bool(files)
+    mail_says(r, texts, about, files)
     check_attached(r, files, ctx, depth)
     # (an attached mail and an embedded object are both a folder of their own; only the mail has properties of its own)
     objects = [i for i, row in enumerate(rows) if i in home and row[66] == 1 and title(row).lower() == '__substg1.0_3701000d']
-    return bool(files) and all(any(home.get(k) == i and title(rows[k]) == '__properties_version1.0' for k in range(len(rows)))
+    return had and all(any(home.get(k) == i and title(rows[k]) == '__properties_version1.0' for k in range(len(rows)))
                                for i in objects[:50])
 
 
