@@ -23,6 +23,8 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **New look for Home:** one large shield shows at a glance how things stand: green with a tick, orange or red. Beside it are the buttons, and below it tiles for the security score, the last scan and the quarantine.
+- **Improved:** The window moves softly: pages slide in, the marker in the menu glides to the open page, numbers count, cards light up under the pointer, and a scan shows its progress in a ring that ends in a tick or a warning sign. If animations are switched off in Windows, nothing moves.
 - **Improved:** scripts can no longer hide behind well-known addresses where anybody can upload, behind a licence remark or behind a word about localhost.
 - **Fixed:** a small Word document made for it could make a scan hang. Four other slow spots in presentations, tables and zip files are gone as well.
 - **Improved:** more hidden places in winmail.dat, old Excel and PowerPoint files and macro sheets are read.

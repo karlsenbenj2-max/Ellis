@@ -73,21 +73,27 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{DynamicResource RBtn}" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
-            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False"/>
-          </Border>
+          <Grid RenderTransformOrigin="0.5,0.5">
+            <Grid.RenderTransform><ScaleTransform x:Name="s"/></Grid.RenderTransform>
+            <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{DynamicResource RBtn}" SnapsToDevicePixels="True"/>
+            <Border x:Name="h" Opacity="0" Background="{DynamicResource Raised2}" CornerRadius="{DynamicResource RBtn}" SnapsToDevicePixels="True"/>
+            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False"/>
+          </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="b" Property="Background" Value="{DynamicResource Raised2}"/>
+              <Trigger.EnterActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="h" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.12"/></Storyboard></BeginStoryboard></Trigger.EnterActions>
+              <Trigger.ExitActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="h" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.2"/></Storyboard></BeginStoryboard></Trigger.ExitActions>
               <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Line3}"/>
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True">
               <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Rust}"/>
             </Trigger>
-            <Trigger Property="IsPressed" Value="True">
-              <Setter TargetName="b" Property="RenderTransform"><Setter.Value><TranslateTransform Y="1"/></Setter.Value></Setter>
-            </Trigger>
+            <MultiDataTrigger>
+              <MultiDataTrigger.Conditions><Condition Binding="{Binding IsPressed, RelativeSource={RelativeSource Self}}" Value="True"/><Condition Binding="{Binding Path=(SystemParameters.ClientAreaAnimation)}" Value="True"/></MultiDataTrigger.Conditions>
+              <MultiDataTrigger.EnterActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="s" Storyboard.TargetProperty="ScaleX" To="0.965" Duration="0:0:0.07"/><DoubleAnimation Storyboard.TargetName="s" Storyboard.TargetProperty="ScaleY" To="0.965" Duration="0:0:0.07"/></Storyboard></BeginStoryboard></MultiDataTrigger.EnterActions>
+              <MultiDataTrigger.ExitActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="s" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.18"/><DoubleAnimation Storyboard.TargetName="s" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.18"/></Storyboard></BeginStoryboard></MultiDataTrigger.ExitActions>
+            </MultiDataTrigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter TargetName="b" Property="Background" Value="Transparent"/>
               <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Line2}"/>
@@ -109,21 +115,27 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                  BorderThickness="1" CornerRadius="{DynamicResource RBtn}" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
-            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False"/>
-          </Border>
+          <Grid RenderTransformOrigin="0.5,0.5">
+            <Grid.RenderTransform><ScaleTransform x:Name="s"/></Grid.RenderTransform>
+            <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="1" CornerRadius="{DynamicResource RBtn}" SnapsToDevicePixels="True"/>
+            <Border x:Name="h" Opacity="0" Background="{DynamicResource RustHover}" CornerRadius="{DynamicResource RBtn}" SnapsToDevicePixels="True"/>
+            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False"/>
+          </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="b" Property="Background" Value="{DynamicResource RustHover}"/>
+              <Trigger.EnterActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="h" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.12"/></Storyboard></BeginStoryboard></Trigger.EnterActions>
+              <Trigger.ExitActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="h" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.2"/></Storyboard></BeginStoryboard></Trigger.ExitActions>
               <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource RustHover}"/>
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True">
               <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Ink}"/>
             </Trigger>
-            <Trigger Property="IsPressed" Value="True">
-              <Setter TargetName="b" Property="RenderTransform"><Setter.Value><TranslateTransform Y="1"/></Setter.Value></Setter>
-            </Trigger>
+            <MultiDataTrigger>
+              <MultiDataTrigger.Conditions><Condition Binding="{Binding IsPressed, RelativeSource={RelativeSource Self}}" Value="True"/><Condition Binding="{Binding Path=(SystemParameters.ClientAreaAnimation)}" Value="True"/></MultiDataTrigger.Conditions>
+              <MultiDataTrigger.EnterActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="s" Storyboard.TargetProperty="ScaleX" To="0.965" Duration="0:0:0.07"/><DoubleAnimation Storyboard.TargetName="s" Storyboard.TargetProperty="ScaleY" To="0.965" Duration="0:0:0.07"/></Storyboard></BeginStoryboard></MultiDataTrigger.EnterActions>
+              <MultiDataTrigger.ExitActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="s" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.18"/><DoubleAnimation Storyboard.TargetName="s" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.18"/></Storyboard></BeginStoryboard></MultiDataTrigger.ExitActions>
+            </MultiDataTrigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter TargetName="b" Property="Background" Value="Transparent"/>
               <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Line2}"/>
@@ -140,22 +152,27 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                  BorderThickness="1" CornerRadius="{DynamicResource RBtn}" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
-            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False"/>
-          </Border>
+          <Grid RenderTransformOrigin="0.5,0.5">
+            <Grid.RenderTransform><ScaleTransform x:Name="s"/></Grid.RenderTransform>
+            <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="1" CornerRadius="{DynamicResource RBtn}" SnapsToDevicePixels="True"/>
+            <Border x:Name="h" Opacity="0" Background="{DynamicResource Ink}" CornerRadius="{DynamicResource RBtn}" SnapsToDevicePixels="True"/>
+            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False"/>
+          </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="b" Property="Opacity" Value="0.86"/>
-              <Setter TargetName="b" Property="Background" Value="{DynamicResource Critical}"/>
+              <Trigger.EnterActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="h" Storyboard.TargetProperty="Opacity" To="0.14" Duration="0:0:0.12"/></Storyboard></BeginStoryboard></Trigger.EnterActions>
+              <Trigger.ExitActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="h" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.2"/></Storyboard></BeginStoryboard></Trigger.ExitActions>
               <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Critical}"/>
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True">
               <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Ink}"/>
             </Trigger>
-            <Trigger Property="IsPressed" Value="True">
-              <Setter TargetName="b" Property="RenderTransform"><Setter.Value><TranslateTransform Y="1"/></Setter.Value></Setter>
-            </Trigger>
+            <MultiDataTrigger>
+              <MultiDataTrigger.Conditions><Condition Binding="{Binding IsPressed, RelativeSource={RelativeSource Self}}" Value="True"/><Condition Binding="{Binding Path=(SystemParameters.ClientAreaAnimation)}" Value="True"/></MultiDataTrigger.Conditions>
+              <MultiDataTrigger.EnterActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="s" Storyboard.TargetProperty="ScaleX" To="0.965" Duration="0:0:0.07"/><DoubleAnimation Storyboard.TargetName="s" Storyboard.TargetProperty="ScaleY" To="0.965" Duration="0:0:0.07"/></Storyboard></BeginStoryboard></MultiDataTrigger.EnterActions>
+              <MultiDataTrigger.ExitActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="s" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.18"/><DoubleAnimation Storyboard.TargetName="s" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.18"/></Storyboard></BeginStoryboard></MultiDataTrigger.ExitActions>
+            </MultiDataTrigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter TargetName="b" Property="Background" Value="Transparent"/>
               <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Line2}"/>
@@ -221,8 +238,9 @@
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="{DynamicResource Surface}"/></Trigger>
+            <!-- (what lies behind the open page's line is the marker in MainWindow.cs) -->
             <Trigger Property="IsChecked" Value="True">
-              <Setter TargetName="b" Property="Background" Value="{DynamicResource Raised2}"/>
+              <Setter TargetName="b" Property="Background" Value="Transparent"/>
               <Setter Property="FontWeight" Value="SemiBold"/>
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Ink2}"/></Trigger>
@@ -243,14 +261,24 @@
         <ControlTemplate TargetType="ToggleButton">
           <Border x:Name="b" Background="{DynamicResource Raised}" BorderBrush="{DynamicResource Line3}" BorderThickness="1" CornerRadius="11">
             <Border x:Name="k" Width="14" Height="14" Margin="3,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"
-                    Background="{DynamicResource Ink2}" CornerRadius="7"/>
+                    Background="{DynamicResource Ink2}" CornerRadius="7">
+              <Border.RenderTransform><TranslateTransform x:Name="kt"/></Border.RenderTransform>
+            </Border>
           </Border>
           <ControlTemplate.Triggers>
+            <MultiDataTrigger>
+              <MultiDataTrigger.Conditions><Condition Binding="{Binding IsChecked, RelativeSource={RelativeSource Self}}" Value="True"/><Condition Binding="{Binding Path=(SystemParameters.ClientAreaAnimation)}" Value="True"/></MultiDataTrigger.Conditions>
+              <MultiDataTrigger.EnterActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="kt" Storyboard.TargetProperty="X" To="20" Duration="0:0:0.16"><DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction></DoubleAnimation></Storyboard></BeginStoryboard></MultiDataTrigger.EnterActions>
+              <MultiDataTrigger.ExitActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="kt" Storyboard.TargetProperty="X" To="0" Duration="0:0:0.16"><DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction></DoubleAnimation></Storyboard></BeginStoryboard></MultiDataTrigger.ExitActions>
+            </MultiDataTrigger>
+            <MultiDataTrigger>
+              <MultiDataTrigger.Conditions><Condition Binding="{Binding IsChecked, RelativeSource={RelativeSource Self}}" Value="True"/><Condition Binding="{Binding Path=(SystemParameters.ClientAreaAnimation)}" Value="False"/></MultiDataTrigger.Conditions>
+              <Setter TargetName="k" Property="Margin" Value="23,0,0,0"/>
+            </MultiDataTrigger>
             <Trigger Property="IsChecked" Value="True">
               <Setter TargetName="b" Property="Background" Value="{DynamicResource Rust}"/>
               <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Rust}"/>
               <Setter TargetName="k" Property="Background" Value="{DynamicResource OnRust}"/>
-              <Setter TargetName="k" Property="Margin" Value="23,0,0,0"/>
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Ink}"/></Trigger>
             <Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Opacity" Value="0.5"/></Trigger>
@@ -271,15 +299,25 @@
         <ControlTemplate TargetType="CheckBox">
           <Border x:Name="b" Background="{DynamicResource Raised}" BorderBrush="{DynamicResource Line3}" BorderThickness="1" CornerRadius="11">
             <Border x:Name="k" Width="14" Height="14" Margin="3,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"
-                    Background="{DynamicResource Ink2}" CornerRadius="7"/>
+                    Background="{DynamicResource Ink2}" CornerRadius="7">
+              <Border.RenderTransform><TranslateTransform x:Name="kt"/></Border.RenderTransform>
+            </Border>
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Ink2}"/></Trigger>
+            <MultiDataTrigger>
+              <MultiDataTrigger.Conditions><Condition Binding="{Binding IsChecked, RelativeSource={RelativeSource Self}}" Value="True"/><Condition Binding="{Binding Path=(SystemParameters.ClientAreaAnimation)}" Value="True"/></MultiDataTrigger.Conditions>
+              <MultiDataTrigger.EnterActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="kt" Storyboard.TargetProperty="X" To="20" Duration="0:0:0.16"><DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction></DoubleAnimation></Storyboard></BeginStoryboard></MultiDataTrigger.EnterActions>
+              <MultiDataTrigger.ExitActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="kt" Storyboard.TargetProperty="X" To="0" Duration="0:0:0.16"><DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction></DoubleAnimation></Storyboard></BeginStoryboard></MultiDataTrigger.ExitActions>
+            </MultiDataTrigger>
+            <MultiDataTrigger>
+              <MultiDataTrigger.Conditions><Condition Binding="{Binding IsChecked, RelativeSource={RelativeSource Self}}" Value="True"/><Condition Binding="{Binding Path=(SystemParameters.ClientAreaAnimation)}" Value="False"/></MultiDataTrigger.Conditions>
+              <Setter TargetName="k" Property="Margin" Value="23,0,0,0"/>
+            </MultiDataTrigger>
             <Trigger Property="IsChecked" Value="True">
               <Setter TargetName="b" Property="Background" Value="{DynamicResource Rust}"/>
               <Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Rust}"/>
               <Setter TargetName="k" Property="Background" Value="{DynamicResource OnRust}"/>
-              <Setter TargetName="k" Property="Margin" Value="23,0,0,0"/>
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Ink}"/></Trigger>
             <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>

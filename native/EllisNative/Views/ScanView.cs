@@ -204,19 +204,35 @@ public sealed class ScanView : ViewBase
 
     // ------------------------------------------------------------------ building blocks
 
+    static TextBlock Sign(string icon)
+    {
+        var t = Ui.Icon(icon, 17, "Rust");
+        t.Margin = new Thickness(0, 1, 9, 0);
+        t.VerticalAlignment = VerticalAlignment.Center;
+        return t;
+    }
+
     Button PickCard(string kind, string title, string text, bool rec, string? more = null)
     {
         var sp = new StackPanel();
         var head = new WrapPanel();
+        head.Children.Add(Sign(kind switch { "threat" => "\uEA18", "quick" => "\uE945", _ => "\uEDA2" }));
         var name = Ui.T(title, size: 14, wrap: false, weight: FontWeights.SemiBold);
         name.Margin = new Thickness(0, 0, 8, 0);
+        name.VerticalAlignment = VerticalAlignment.Center;
         head.Children.Add(name);
-        if (rec) head.Children.Add(Ui.Pill("Recommended", "Rust"));
         sp.Children.Add(head);
         var t = Ui.T(text, size: 12.5, brush: "Ink2", weight: FontWeights.Normal);
         t.Margin = new Thickness(0, 6, 0, 0);
         t.LineHeight = 18;
         sp.Children.Add(t);
+        if (rec)
+        {
+            var pill = Ui.Pill("Recommended", "Rust");
+            pill.HorizontalAlignment = HorizontalAlignment.Left;
+            pill.Margin = new Thickness(0, 9, 0, 0);
+            sp.Children.Add(pill);
+        }
         var b = ScHelp.CardButton(sp, rec);
         System.Windows.Automation.AutomationProperties.SetName(b, title);
         System.Windows.Automation.AutomationProperties.SetHelpText(b, (rec ? "Recommended. " : "") + text + (more == null ? "" : " " + more));
@@ -230,7 +246,11 @@ public sealed class ScanView : ViewBase
     {
         var sp = new DockPanel { LastChildFill = false };
         var top = new StackPanel();
-        top.Children.Add(Ui.T("Choose what to scan", size: 14, weight: FontWeights.SemiBold));
+        var name = Ui.T("Choose what to scan", size: 14, weight: FontWeights.SemiBold);
+        name.VerticalAlignment = VerticalAlignment.Center;
+        var head = new DockPanel();
+        head.Children.Add(Sign("\uE8B7")); head.Children.Add(name);
+        top.Children.Add(head);
         var t = Ui.T("Pick files or a folder. Or right-click anything in File Explorer and choose Scan with Ellis.", size: 12.5, brush: "Ink2");
         t.Margin = new Thickness(0, 6, 0, 0);
         t.LineHeight = 18;
@@ -640,10 +660,11 @@ internal static class ScHelp
     }
 
     /// <summary>A .sp scan choice: a big button with a title and a line of text.</summary>
-    public static Button CardButton(UIElement content, bool rec)
+    public static Button CardButton(UIElement content, bool rec, Thickness? pad = null, VerticalAlignment stands = VerticalAlignment.Top)
     {
         var tpl = new ControlTemplate(typeof(Button));
-        var bd = new FrameworkElementFactory(typeof(Border));
+        var p = pad ?? new Thickness(16, 14, 16, 14);
+        var bd = new FrameworkElementFactory(typeof(Ellis.Controls.GlowCard));
         bd.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
         bd.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
         bd.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
@@ -651,12 +672,12 @@ internal static class ScHelp
         bd.SetResourceReference(Border.CornerRadiusProperty, "RCard");
         var cp = new FrameworkElementFactory(typeof(ContentPresenter));
         cp.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
-        cp.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Top);
+        cp.SetValue(FrameworkElement.VerticalAlignmentProperty, stands);
         bd.AppendChild(cp);
         tpl.VisualTree = bd;
         var b = new Button
         {
-            Template = tpl, Content = content, Padding = new Thickness(16, 14, 16, 14), Height = double.NaN, BorderThickness = new Thickness(1),
+            Template = tpl, Content = content, Padding = p, Height = double.NaN, BorderThickness = new Thickness(1),
             Margin = new Thickness(0, 0, 12, 12), HorizontalContentAlignment = HorizontalAlignment.Stretch, Cursor = Cursors.Hand,
             FocusVisualStyle = null,
         };
@@ -668,7 +689,7 @@ internal static class ScHelp
             bool hot = b.IsEnabled && (b.IsMouseOver || b.IsKeyboardFocused);
             b.SetResourceReference(Control.BorderBrushProperty, hot && !rec ? "Ink3" : idleLine);
             b.BorderThickness = new Thickness(b.IsKeyboardFocused ? 2 : 1);
-            b.Padding = b.IsKeyboardFocused ? new Thickness(15, 13, 15, 13) : new Thickness(16, 14, 16, 14);
+            b.Padding = b.IsKeyboardFocused ? new Thickness(p.Left - 1, p.Top - 1, p.Right - 1, p.Bottom - 1) : p;
             b.Opacity = b.IsEnabled ? 1 : 0.5;
         }
         b.MouseEnter += (_, _) => Look();

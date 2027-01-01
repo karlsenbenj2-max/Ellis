@@ -8,14 +8,15 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
+using Ellis.Controls;
 using WPath = System.Windows.Shapes.Path;
 
 namespace Ellis.Views;
 
 /// <summary>
 /// Home / Overview (index.html #view-overview; app.js avLine, attentionItems, renderOverview, renderStreak,
-/// syncRoutineButtons). The protection card with the security score and the action buttons, the daily streak card,
-/// "Needs attention", the last scan, and "This PC" with recent activity.
+/// syncRoutineButtons). The shield with the state of the protection and the main buttons, three tiles (security score, last scan,
+/// quarantine), the daily streak card, "Needs attention", recent activity and "This PC".
 /// Drawn only while it is the open page, as in app.js.
 /// </summary>
 public sealed class OverviewView : ViewBase
@@ -23,9 +24,9 @@ public sealed class OverviewView : ViewBase
     public override string Key => "overview";
 
     // hero
-    readonly Border _badge;
-    readonly TextBlock _shield, _readout, _status, _sub, _scoreN, _scoreWord, _scoreWhen;
-    readonly WPath _ring;
+    readonly Orb _orb = new();
+    readonly TextBlock _readout, _status, _sub, _scoreN, _scoreWord, _scoreWhen;
+    readonly Ring _ring = new() { Width = 58, Height = 58, Thickness = 6 };
     // streak
     readonly Border _streak;
     readonly FrameworkElement _flame;
@@ -36,7 +37,8 @@ public sealed class OverviewView : ViewBase
     string _tierShown = "\0";
     // the rest
     readonly StackPanel _attn;
-    readonly TextBlock _last;
+    readonly TextBlock _lastWhen, _last, _quarN, _quarText;
+    readonly FrameworkElement[] _parts;
     readonly Button _actOn, _actPc, _actMore, _actScan, _actCheck, _actDaily, _actWeekly, _actRt;
     readonly WrapPanel _more;
     readonly Button _why;
@@ -45,15 +47,12 @@ public sealed class OverviewView : ViewBase
     readonly StackPanel _ledger;
     readonly StackPanel _events;
     readonly Grid _layout;
-    readonly FrameworkElement _main, _side;
+    readonly FrameworkElement _top, _main, _side;
 
     public OverviewView()
     {
-        // ================================================================ protection, score and actions
-        _shield = Ui.Icon("\uEA18", 26);
-        _shield.HorizontalAlignment = HorizontalAlignment.Center;
-        _badge = new Border { Width = 56, Height = 56, CornerRadius = new CornerRadius(28), Child = _shield, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 18, 0) };
-        _readout = Ui.T("Checking…", "H1", size: 26);
+        // ================================================================ protection and actions
+        _readout = Ui.T("Checking…", "H1", size: 30);
         _status = Ui.T("", "Body", size: 14);
         _status.Margin = new Thickness(0, 6, 0, 0);
         _sub = Ui.T("Loading…", "Body", brush: "Ink2");
@@ -61,29 +60,30 @@ public sealed class OverviewView : ViewBase
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         words.Children.Add(_readout); words.Children.Add(_status); words.Children.Add(_sub);
 
-        _scoreN = Ui.Even(Ui.T("–", "H1", size: 32, wrap: false));
+        // ================================================================ the tiles: score, last scan, quarantine
+        _scoreN = Ui.Even(Ui.T("–", "H1", size: 19, wrap: false));
         _scoreN.HorizontalAlignment = HorizontalAlignment.Center;
-        var of = Ui.T("of 100", size: 12, brush: "Ink2", wrap: false);
-        of.HorizontalAlignment = HorizontalAlignment.Center;
-        of.Margin = new Thickness(0, -4, 0, 0);
-        var num = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        num.Children.Add(_scoreN); num.Children.Add(of);
-        var track = new Ellipse { StrokeThickness = RingWidth };
-        track.SetResourceReference(Shape.StrokeProperty, "Raised2");
-        _ring = new WPath { StrokeThickness = RingWidth, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
-        var dial = new Grid { Width = RingSize, Height = RingSize, HorizontalAlignment = HorizontalAlignment.Center };
-        dial.Children.Add(track); dial.Children.Add(_ring); dial.Children.Add(num);
-        _scoreWord = Ui.T("Security score", size: 13, wrap: false, weight: FontWeights.SemiBold);
-        _scoreWord.HorizontalAlignment = HorizontalAlignment.Center;
-        _scoreWord.Margin = new Thickness(0, 8, 0, 0);
-        _scoreWhen = Ui.T("No system check yet", size: 12, brush: "Ink2", wrap: false);
-        _scoreWhen.HorizontalAlignment = HorizontalAlignment.Center;
-        var score = new StackPanel { Margin = new Thickness(24, 0, 0, 0), MinWidth = 130 };
-        score.Children.Add(dial); score.Children.Add(_scoreWord); score.Children.Add(_scoreWhen);
-        _why = Ui.Link("What lowers it?", () => { _whyOpen = !_whyOpen; RenderWhy(); });
-        _why.HorizontalAlignment = HorizontalAlignment.Center;
-        _why.Margin = new Thickness(0, 4, 0, 0);
-        score.Children.Add(_why);
+        _scoreN.VerticalAlignment = VerticalAlignment.Center;
+        _ring.SetResourceReference(Ring.TrackProperty, "Raised2");
+        var dial = new Grid { Width = 58, Height = 58, Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center };
+        dial.Children.Add(_ring); dial.Children.Add(_scoreN);
+        _scoreWord = Ui.T("Security score", size: 13.5, wrap: false, weight: FontWeights.SemiBold);
+        _scoreWhen = Ui.T("No system check yet", size: 12.5, brush: "Ink2");
+        _why = Ui.Link("What lowers it?", () => { _whyOpen = !_whyOpen; RenderWhy(); if (_whyOpen) Feel.Enter(_whyBox!, 0, -10); });
+        _why.HorizontalAlignment = HorizontalAlignment.Left;
+        _why.Margin = new Thickness(0, 2, 0, 0);
+        var score = Ui.Card(Side(dial, Ui.Stack(_scoreWord, _scoreWhen, _why)), TilePad);
+
+        _lastWhen = Ui.T("No scan yet", size: 13.5, wrap: false, weight: FontWeights.SemiBold);
+        _last = Ui.T("", size: 12.5, brush: "Ink2");
+        _last.MaxHeight = 36; _last.TextTrimming = TextTrimming.CharacterEllipsis;
+        var lastTile = Tile("\uE721", "Last scan", "Opens the Scan page", Ui.Stack(Ui.T("Last scan", size: 12.5, brush: "Ink2", wrap: false), _lastWhen, _last), () => S.Go("scan"));
+        _quarN = Ui.Even(Ui.T("0", size: 13.5, wrap: false, weight: FontWeights.SemiBold));
+        _quarText = Ui.T("", size: 12.5, brush: "Ink2");
+        var quarTile = Tile("\uE7B8", "Quarantine", "Opens the Quarantine page", Ui.Stack(Ui.T("Quarantine", size: 12.5, brush: "Ink2", wrap: false), _quarN, _quarText), () => S.Go("quarantine"));
+        var tiles = new UniformGrid { Columns = 3, Margin = new Thickness(0, 16, -12, -12) };
+        foreach (var x in new FrameworkElement[] { score, lastTile, quarTile }) { x.Margin = new Thickness(0, 0, 12, 12); tiles.Children.Add(x); }
+        tiles.SizeChanged += (_, e) => { int c = e.NewSize.Width < 620 ? 1 : 3; if (tiles.Columns != c) tiles.Columns = c; };      // (small window, large text)
 
         _actOn = Act("Turn on protection", () => _ = Actions.SetRealtime(true), "BtnPrimary");
         _actPc = Act(CheckPc, () => _ = Actions.CheckMyPc(), "BtnPrimary");
@@ -103,16 +103,12 @@ public sealed class OverviewView : ViewBase
         var buttons = new StackPanel();
         buttons.Children.Add(actions); buttons.Children.Add(_more);
 
-        var hero = new Grid();
-        hero.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        hero.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        hero.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        hero.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        hero.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        hero.Children.Add(_badge);
-        Grid.SetColumn(words, 1); words.VerticalAlignment = VerticalAlignment.Top; hero.Children.Add(words);
-        Grid.SetColumn(score, 2); hero.Children.Add(score);
-        Grid.SetRow(buttons, 1); Grid.SetColumnSpan(buttons, 3); hero.Children.Add(buttons);
+        var beside = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(30, 0, 0, 0) };
+        beside.Children.Add(words); beside.Children.Add(buttons);
+        var hero = new DockPanel();
+        DockPanel.SetDock(_orb, Dock.Left);
+        _orb.Margin = new Thickness(8, 6, 0, 6);
+        hero.Children.Add(_orb); hero.Children.Add(beside);
 
         // ================================================================ streak
         _flO = new WPath { Data = Geometry.Parse("M8 .8C9.2 4 13.6 6.4 14.2 11.2C14.8 15.9 11.8 19.2 8 19.2C4.2 19.2 1.2 16.4 1.6 12.4C1.9 9.6 3.6 8 4.6 6.6C4.9 8.6 5.8 9.6 6.8 9.9C6.2 6.6 6.6 3.4 8 .8Z") };
@@ -136,20 +132,18 @@ public sealed class OverviewView : ViewBase
 
         // ================================================================ attention, last scan
         _attn = new StackPanel();
-        _last = Ui.T("", size: 13, brush: "Ink2");
-        _last.Margin = new Thickness(0, 14, 0, 0);
 
-        var main = new StackPanel();
-        main.Children.Add(Ui.Card(hero, new Thickness(22, 22, 22, 22)));
         _whyRows = new StackPanel();
         _whyBox = new StackPanel { Visibility = Visibility.Collapsed };
         _whyBox.Children.Add(Ui.HSec("What lowers your score", new Thickness(0, 24, 0, 10)));
         _whyBox.Children.Add(Ui.Card(_whyRows, new Thickness(0)));
-        main.Children.Add(_whyBox);
-        main.Children.Add(_streak);
+        var shield = Ui.Card(hero, new Thickness(22, 20, 22, 20));
+        var top = new StackPanel();
+        foreach (var x in new FrameworkElement[] { shield, tiles, _whyBox, _streak }) top.Children.Add(x);
+        _top = top;
+        var main = new StackPanel();
         main.Children.Add(Ui.HSec("Needs attention", new Thickness(0, 24, 0, 10)));
         main.Children.Add(Ui.Card(_attn, new Thickness(0)));
-        main.Children.Add(_last);
         _main = main;
 
         // ================================================================ this PC, recent activity
@@ -159,19 +153,22 @@ public sealed class OverviewView : ViewBase
         pc.Children.Add(Ui.HSec("This PC", new Thickness(0, 0, 0, 8)));
         pc.Children.Add(_ledger);
         var recent = new StackPanel();
-        recent.Children.Add(Ui.HSec("Recent activity", new Thickness(0, 0, 0, 6)));
-        recent.Children.Add(_events);
+        recent.Children.Add(Ui.HSec("Recent activity", new Thickness(0, 24, 0, 10)));
+        recent.Children.Add(Ui.Card(_events, new Thickness(18, 9, 18, 9)));
         var side = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
-        side.Children.Add(Ui.Card(pc));
-        side.Children.Add(Ui.Card(recent, margin: new Thickness(0, 16, 0, 0)));
+        side.Children.Add(recent);
+        side.Children.Add(Ui.Card(pc, margin: new Thickness(0, 16, 0, 0)));
         _side = side;
+        _parts = new FrameworkElement[] { shield, score, lastTile, quarTile, _main, _side };
 
         _layout = new Grid { Margin = new Thickness(24, 24, 24, 24), MaxWidth = 1180, HorizontalAlignment = HorizontalAlignment.Left };
         _layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
         _layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(288) });
-        _layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (int i = 0; i < 3; i++) _layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetColumnSpan(_top, 3);
+        Grid.SetRow(_main, 1);
+        _layout.Children.Add(_top);
         _layout.Children.Add(_main);
         _layout.Children.Add(_side);
         Layout(true);
@@ -197,15 +194,13 @@ public sealed class OverviewView : ViewBase
         {
             _layout.ColumnDefinitions[1].Width = new GridLength(16);
             _layout.ColumnDefinitions[2].Width = new GridLength(288);
-            Grid.SetRow(_side, 0); Grid.SetColumn(_side, 2); Grid.SetColumnSpan(_side, 1);
-            _side.Margin = new Thickness(0);
+            Grid.SetRow(_side, 1); Grid.SetColumn(_side, 2); Grid.SetColumnSpan(_side, 1);
         }
         else
         {
             _layout.ColumnDefinitions[1].Width = new GridLength(0);
             _layout.ColumnDefinitions[2].Width = new GridLength(0);
-            Grid.SetRow(_side, 1); Grid.SetColumn(_side, 0); Grid.SetColumnSpan(_side, 3);
-            _side.Margin = new Thickness(0, 24, 0, 0);
+            Grid.SetRow(_side, 2); Grid.SetColumn(_side, 0); Grid.SetColumnSpan(_side, 3);
         }
     }
 
@@ -216,18 +211,30 @@ public sealed class OverviewView : ViewBase
         return b;
     }
 
-    const double RingSize = 112, RingWidth = 9;
+    static readonly Thickness TilePad = new(18, 14, 16, 14);
 
-    /// <summary>The part of the score's ring that is filled, clockwise from the top.</summary>
-    static Geometry Arc(double share)
+    static DockPanel Side(FrameworkElement left, FrameworkElement right)
     {
-        double c = RingSize / 2, r = c - RingWidth / 2;
-        if (share <= 0) return Geometry.Empty;
-        if (share >= 1) return new EllipseGeometry(new Point(c, c), r, r);
-        double a = 2 * Math.PI * share;
-        var fig = new PathFigure { StartPoint = new Point(c, c - r) };
-        fig.Segments.Add(new ArcSegment(new Point(c + r * Math.Sin(a), c - r * Math.Cos(a)), new Size(r, r), 0, share > 0.5, SweepDirection.Clockwise, true));
-        return new PathGeometry(new[] { fig });
+        var d = new DockPanel();
+        DockPanel.SetDock(left, Dock.Left);
+        right.VerticalAlignment = VerticalAlignment.Center;
+        d.Children.Add(left); d.Children.Add(right);
+        return d;
+    }
+
+    /// <summary>A tile that leads to a page.</summary>
+    static Button Tile(string sign, string name, string help, FrameworkElement words, Action open)
+    {
+        var icon = Ui.Icon(sign, 20, "Rust");
+        icon.HorizontalAlignment = HorizontalAlignment.Center;
+        var round = new Border { Width = 44, Height = 44, CornerRadius = new CornerRadius(22), Child = icon, Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center };
+        round.SetResourceReference(Border.BackgroundProperty, "RustSoft");
+        var b = ScHelp.CardButton(Side(round, words), false, TilePad, VerticalAlignment.Center);
+        System.Windows.Automation.AutomationProperties.SetName(b, name);
+        System.Windows.Automation.AutomationProperties.SetHelpText(b, help);
+        b.FontWeight = FontWeights.Normal;
+        b.Click += (_, _) => open();
+        return b;
     }
 
     const string CheckPc = "Check my PC";
@@ -284,6 +291,7 @@ public sealed class OverviewView : ViewBase
     {
         _more.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         _actMore.Content = on ? "Fewer checks" : "More checks";
+        if (on) Feel.Enter(_more, 0, -8);
     }
 
     void OpenRoutine(string kind)
@@ -292,7 +300,11 @@ public sealed class OverviewView : ViewBase
         else S.Go("settings");
     }
 
-    public override void Shown() => RenderOverview();
+    public override void Shown()
+    {
+        RenderOverview();
+        Feel.EnterAll(_parts);
+    }
 
     public override void Render(HashSet<string> dirty)
     {
@@ -417,7 +429,7 @@ public sealed class OverviewView : ViewBase
 
         double? sc = J.Num(st, "score");
         int? score = sc == null ? null : (int)Math.Round(sc.Value, MidpointRounding.AwayFromZero);
-        _scoreN.Text = score == null ? "–" : score.Value.ToString(CultureInfo.InvariantCulture);
+        if (score == null) _scoreN.Text = "–"; else Feel.Count(_scoreN, score.Value, 700);
         _scoreN.SetResourceReference(TextBlock.ForegroundProperty, score == null ? "Ink3" : "Ink");
         _scoreWord.Text = "Security score" + (score == null ? "" : score >= 80 ? ": good" : score >= 60 ? ": fair" : ": low");
         var lc = J.Obj(st, "last_check");
@@ -427,12 +439,10 @@ public sealed class OverviewView : ViewBase
         RenderWhy();
 
         var mode = S.ShieldMode();
-        string key = mode switch { "armed" => "Ok", "partial" => "High", "off" => "Critical", _ => "Info" };
-        _badge.SetResourceReference(Border.BackgroundProperty, key + "Soft");
-        _shield.SetResourceReference(TextBlock.ForegroundProperty, key);
+        _orb.Set(mode, routine || S.Scanning || S.Checking);
         _readout.Text = Store.ShieldWords[mode];
-        _ring.Data = Arc((score ?? 0) / 100.0);
-        _ring.SetResourceReference(Shape.StrokeProperty, score >= 80 ? "Ok" : score >= 60 ? "Medium" : "Critical");
+        _ring.To((score ?? 0) / 100.0);
+        _ring.SetResourceReference(Ring.FillProperty, score >= 80 ? "Ok" : score >= 60 ? "Medium" : "Critical");
 
         // needs attention
         _attn.Children.Clear();
@@ -440,7 +450,9 @@ public sealed class OverviewView : ViewBase
         if (items.Count == 0)
         {
             var none = Ui.T("Nothing needs attention.", size: 13.5, brush: "Ink2");
-            _attn.Children.Add(Ui.CardRow(none, true));
+            var tick = Ui.Icon("\uE73E", 15, "Ok");
+            tick.Margin = new Thickness(0, 1, 12, 0);
+            _attn.Children.Add(Ui.CardRow(Side(tick, none), true));
         }
         foreach (var it in items)
         {
@@ -453,19 +465,16 @@ public sealed class OverviewView : ViewBase
 
         RenderStreak();
 
-        // last scan
+        // last scan, quarantine
         var ls = J.Obj(st, "last_scan");
-        _last.Inlines.Clear();
-        if (ls != null)
-        {
-            var lbl = J.Str(ls, "label");
-            _last.Inlines.Add(new Run("Last scan " + (string.IsNullOrEmpty(lbl) ? "" : "(" + lbl + ") ")));
-            var w = new Run(Fmt.When(ls["when"])) { FontWeight = FontWeights.SemiBold };
-            w.SetResourceReference(TextElement.ForegroundProperty, "Ink");
-            _last.Inlines.Add(w);
-            _last.Inlines.Add(new Run(" · " + Fmt.LastScanText(ls)));
-        }
-        _last.Visibility = ls != null ? Visibility.Visible : Visibility.Collapsed;
+        var lbl = J.Str(ls, "label");
+        var said = ls == null ? "Nothing on this PC has been scanned." : (string.IsNullOrEmpty(lbl) ? "" : lbl + ": ") + Fmt.LastScanText(ls);
+        _lastWhen.Text = S.Scanning ? "Running now" : ls == null ? "No scan yet" : Sentence(Fmt.When(ls["when"]));
+        _last.Text = said;
+        _last.ToolTip = said;
+        long kept = J.Long(st, "quarantine_count");
+        _quarN.Text = Fmt.Plural(kept, "item");
+        _quarText.Text = kept == 0 ? "Nothing is locked away." : "Locked away, they cannot run.";
 
         _actOn.Visibility = mode == "off" && !S.EngineGone ? Visibility.Visible : Visibility.Collapsed;
         _actRt.Visibility = mode == "off" ? Visibility.Collapsed : Visibility.Visible;
@@ -488,8 +497,6 @@ public sealed class OverviewView : ViewBase
         {
             ("Antivirus", avText),
             ("Account", J.Bool(st, "is_admin") ? "Administrator" : "Standard user"),
-            ("Quarantine", Fmt.Plural(J.Long(st, "quarantine_count"), "item")),
-            ("Last check", lc != null ? Fmt.When(lc["when"]) : "Never"),
             ("Data folder", dataFolder),
         }, 104));
 
@@ -524,6 +531,8 @@ public sealed class OverviewView : ViewBase
             first = false;
         }
     }
+
+    static string Sentence(string s) => s.Length == 0 ? s : char.ToUpper(s[0], CultureInfo.InvariantCulture) + s[1..];
 
     static FrameworkElement AttnRow(FrameworkElement what, FrameworkElement risk, FrameworkElement act)
     {

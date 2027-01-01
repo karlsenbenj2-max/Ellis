@@ -35,6 +35,8 @@ public sealed class MainWindow : Window
     readonly Ellipse _watchDot = new() { Width = 8, Height = 8, Margin = new Thickness(0, 5, 8, 0), VerticalAlignment = VerticalAlignment.Top };
     readonly TextBlock _watch = new() { FontSize = 12.5, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
     Button _ease = null!;
+    readonly Grid _marker = new() { VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, Visibility = Visibility.Collapsed, RenderTransform = new TranslateTransform() };
+    StackPanel _menu = null!;
     readonly TextBlock _ver = new() { FontSize = 12, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap };
     TrayIcon? _ni;
     bool _quitting;
@@ -126,7 +128,7 @@ public sealed class MainWindow : Window
         brand.Children.Add(bn);
         g.Children.Add(brand);
 
-        var nav = new StackPanel();
+        var nav = _menu = new StackPanel();
         (string key, string sign, string label)[] items =
         {
             ("overview", "\uE80F", "Home"), ("scan", "\uE721", "Scan"), ("check", "\uE9D5", "System check"), ("realtime", "\uEA18", "Real-time protection"),
@@ -153,7 +155,17 @@ public sealed class MainWindow : Window
             _nav[key] = rb; _navN[key] = c;
             nav.Children.Add(rb);
         }
-        var navScroll = new ScrollViewer { Content = nav, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+        // the open page's line in the menu has one marker, which glides to the next line
+        var face = new Border { Margin = new Thickness(10, 1, 10, 1) };
+        face.SetResourceReference(Border.BackgroundProperty, "Raised2");
+        face.SetResourceReference(Border.CornerRadiusProperty, "RNav");
+        var bar = new Border { Width = 3, Height = 16, CornerRadius = new CornerRadius(1.5), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+        bar.SetResourceReference(Border.BackgroundProperty, "Rust");
+        _marker.Children.Add(face); _marker.Children.Add(bar);
+        var menu = new Grid();
+        menu.Children.Add(_marker); menu.Children.Add(nav);
+        nav.SizeChanged += (_, _) => PlaceMarker(false);
+        var navScroll = new ScrollViewer { Content = menu, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
         Grid.SetRow(navScroll, 1);
         g.Children.Add(navScroll);
 
@@ -361,6 +373,7 @@ public sealed class MainWindow : Window
                 }
             }
             Theme.Apply(J.Obj(S.State, "settings"));
+            await SnapMotion(dir);
         }
         ShowOverlay(new AgreeView(HideOverlay)); await Task.Delay(1500); Save(System.IO.Path.Combine(dir, "agree.png"));
         var first = new WelcomeView(HideOverlay); ShowOverlay(first); await Task.Delay(2500); Save(System.IO.Path.Combine(dir, "welcome.png"));
@@ -372,7 +385,7 @@ public sealed class MainWindow : Window
         for (int k = 0; k < 3; k++)
             S.HandleEvent(new JsonObject { ["type"] = "rt_event", ["item"] = new JsonObject { ["time"] = DateTime.Now.ToString("HH:mm:ss"), ["level"] = k == 0 ? "critical" : "medium", ["title"] = "Test event " + k, ["detail"] = "", ["path"] = "" } });
         await Task.Delay(1500); Save(System.IO.Path.Combine(dir, "small-realtime-log-live.png"));
-        Go("overview"); await Task.Delay(800);
+        Go("overview"); await Task.Delay(800); Save(System.IO.Path.Combine(dir, "small-overview.png"));
         S.HandleEvent(new JsonObject { ["type"] = "rt_event", ["item"] = new JsonObject { ["time"] = DateTime.Now.ToString("HH:mm:ss"), ["level"] = "medium", ["title"] = "Test event while away", ["detail"] = "", ["path"] = "" } });
         await Task.Delay(800); RealtimeView.WantLog = true; Go("realtime"); await Task.Delay(1500); Save(System.IO.Path.Combine(dir, "small-realtime-log-back.png"));
         // how many events the app holds and how many the list shows: they must be the same, however many there are
@@ -481,6 +494,44 @@ public sealed class MainWindow : Window
             Ev($$"""{"type":"rt_event","item":{"time":"14:0{{i}}:27","level":"{{lv[i]}}","title":"{{titles[i]}}","detail":"","path":""} }""");
         await Task.Delay(2000);                 // the end of a scan asks the engine for its state again
         Ev("""{"type":"score","score":74}""");
+    }
+
+    /// <summary>Test aid: a PC on which all is well, and what moves as a row of pictures: a page coming in, and the end of a scan.</summary>
+    async Task SnapMotion(string dir)
+    {
+        void Ev(string json) => S.HandleEvent((JsonObject)JsonNode.Parse(json)!);
+        async Task Film(string name, int pictures, int between)
+        {
+            for (int i = 0; i < pictures; i++) { Save(System.IO.Path.Combine(dir, name + "-" + i + ".png")); await Task.Delay(between); }
+        }
+        Go("quarantine"); await Task.Delay(800);
+        void Well()
+        {
+            S.State!["realtime_on"] = true;
+            S.State["protection"] = JsonNode.Parse("""{"state":"protected","problems":[]}""");
+        }
+        Well(); Go("overview"); await Film("motion-home", 5, 30);
+        await Task.Delay(1800); Well(); Go("overview"); await Task.Delay(150); Save(System.IO.Path.Combine(dir, "armed.png"));
+        // what the moving parts of Home cost, beside a page on which nothing moves
+        var cost = "";
+        foreach (var page in new[] { "overview", "other", "overview", "other" })
+        {
+            Go(page); await Task.Delay(2000);
+            var me = System.Diagnostics.Process.GetCurrentProcess();
+            var t0 = me.TotalProcessorTime; var w = System.Diagnostics.Stopwatch.StartNew();
+            await Task.Delay(5000); me.Refresh();
+            cost += $"{page} {(me.TotalProcessorTime - t0).TotalMilliseconds / w.ElapsedMilliseconds * 100:0.0}% of one core, seen {Motion.Seen}\n";
+        }
+        File.WriteAllText(System.IO.Path.Combine(dir, "cost.txt"), cost);
+        Go("scan");
+        Ev("""{"type":"scan_start","label":"Threat scan","kind":"threat","total":900}""");
+        Ev("""{"type":"scan_stage","stages":[{"key":"a","label":"Running programs","state":"done"},{"key":"b","label":"Downloads and Desktop","state":"done"}]}""");
+        Ev("""{"type":"scan_progress","done":900,"total":900,"scanned":900,"detections":0,"path":""}""");
+        Go("overview"); await Task.Delay(900); Save(System.IO.Path.Combine(dir, "home-scanning.png"));
+        Go("scan"); await Task.Delay(900);
+        Ev("""{"type":"scan_done","files":900,"scanned":900,"counts":{"low":900},"errors":0}""");
+        await Film("motion-well", 4, 60);
+        await Task.Delay(1500); Save(System.IO.Path.Combine(dir, "scan-well.png"));
     }
 
     /// <summary>Test aid: turns the wheel on the Settings page (two notches down, later five up) and writes where the
@@ -598,6 +649,7 @@ public sealed class MainWindow : Window
         _overlay.Children.Clear();
         _overlay.Children.Add(el);
         _overlay.Visibility = Visibility.Visible;
+        if (IsVisible) Feel.Enter(el, 0, 18, 0, 320);
     }
     public void HideOverlay()
     {
@@ -632,16 +684,37 @@ public sealed class MainWindow : Window
     public void Go(string view)
     {
         if (!ViewKeys.All.Contains(view)) view = "overview";
+        var keys = _nav.Keys.ToList();
+        int way = Math.Sign(keys.IndexOf(view) - keys.IndexOf(S.View));
         S.View = view;
         ShowMenu();
         if (_nav.TryGetValue(view, out var rb) && rb.IsChecked != true) rb.IsChecked = true;
         if (rb != null) rb.BringIntoView();                    // in a low window the menu scrolls
         var el = ViewFor(view);
+        bool other = !ReferenceEquals(_host.Content, el);
         _host.Content = el;
+        PlaceMarker(other);
+        if (other && IsVisible) Feel.Enter(_host, 0, 16 * way);          // from below when it is further down in the menu, else from above
         if (view == "realtime") { S.UnseenAlerts = 0; S.Mark("navn"); }
         (el as IView)?.Shown();
         S.Mark(view, "overview", "scan", "rtlog");
         if (view == "realtime") S.Mark("realtime", "rtlog");
+    }
+
+    /// <summary>Puts the marker behind the open page's line in the menu. glide: on its way there from the last one.</summary>
+    void PlaceMarker(bool glide)
+    {
+        if (!_nav.TryGetValue(S.View, out var line) || _menu.ActualHeight <= 0) return;
+        _menu.UpdateLayout();
+        if (line.ActualHeight <= 0 || line.Visibility != Visibility.Visible) { _marker.Visibility = Visibility.Collapsed; return; }
+        double y = line.TranslatePoint(new Point(0, 0), _menu).Y;
+        var t = (TranslateTransform)_marker.RenderTransform;
+        bool shown = _marker.Visibility == Visibility.Visible;
+        _marker.Height = line.ActualHeight;
+        _marker.Visibility = Visibility.Visible;
+        if (glide && shown) Feel.Glide(t, TranslateTransform.YProperty, y, 320);
+        else if (t.Y != y && !t.HasAnimatedProperties) t.Y = y;
+        else if (!glide) { t.BeginAnimation(TranslateTransform.YProperty, null); t.Y = y; }
     }
 
     /// <summary>Every page is made at start-up so each one hears the events meant for it (as on the web page).</summary>
@@ -747,7 +820,7 @@ public sealed class MainWindow : Window
         card.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 14, ShadowDepth = 3, Opacity = 0.35 };
         var dp = new DockPanel();
         var x = new Button { Content = "Dismiss", Style = Ui.S("BtnSmall"), Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top };
-        x.Click += (_, _) => _notices.Children.Remove(card);
+        x.Click += (_, _) => Feel.Leave(card, _notices);
         DockPanel.SetDock(x, Dock.Right);
         dp.Children.Add(x);
         var dot = new Ellipse { Width = 8, Height = 8, Margin = new Thickness(0, 10, 10, 0), VerticalAlignment = VerticalAlignment.Top };
@@ -763,12 +836,13 @@ public sealed class MainWindow : Window
         dp.Children.Add(t);
         card.Child = dp;
         _notices.Children.Add(card);
+        if (IsVisible) Feel.Enter(card, 36, 0);
         Ui.Announce(t);
         while (_notices.Children.Count > 4) _notices.Children.RemoveAt(0);
         if (!sticky && l is not ("critical" or "high" or "error" or "warning"))
         {
             var tm = new DispatcherTimer { Interval = TimeSpan.FromSeconds(9) };
-            tm.Tick += (_, _) => { tm.Stop(); _notices.Children.Remove(card); };
+            tm.Tick += (_, _) => { tm.Stop(); Feel.Leave(card, _notices); };
             tm.Start();
         }
         return card;

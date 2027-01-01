@@ -76,7 +76,7 @@ public static class Ui
 
     /// <summary>A rounded box on the page. Lists go in without padding, their rows bring their own.</summary>
     public static Border Card(UIElement child, Thickness? padding = null, Thickness? margin = null) =>
-        new() { Style = S("Panel"), Child = child, Padding = padding ?? new Thickness(18, 16, 18, 16), Margin = margin ?? default };
+        new Ellis.Controls.GlowCard { Style = S("Panel"), Child = child, Padding = padding ?? new Thickness(18, 16, 18, 16), Margin = margin ?? default };
 
     /// <summary>One row of a list in a Card, with a line above it unless it is the first.</summary>
     public static Border CardRow(UIElement child, bool first)
@@ -325,7 +325,7 @@ public sealed class SheetWindow : Window
         sp.Children.Add(btns);
         card.Child = sp;
         Content = outer;
-        Loaded += (_, _) => (focusCancel ? (UIElement)cancel : okb).Focus();
+        Loaded += (_, _) => { (focusCancel ? (UIElement)cancel : okb).Focus(); Feel.Pop(card); };
         MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) try { DragMove(); } catch { } };
     }
 }

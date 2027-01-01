@@ -62,6 +62,7 @@ static class MoreWindow
         MainButton((OverviewView)View("overview"));
         WhatToDo((ScanView)View("scan"), (CheckView)View("check"));
         Score((OverviewView)View("overview"), (CheckView)View("check"));
+        Shield(w, (OverviewView)View("overview"));
         Size(w);
         Finder(w, (SettingsView)View("settings"));
         Simple(w, (ScanView)View("scan"), (SettingsView)View("settings"), (RealtimeView)View("realtime"));
@@ -227,7 +228,7 @@ static class MoreWindow
                 }
                 foreach (var t in new[] { "Ink", "Ink2", "Ink3", "Rust", "Critical", "High", "Medium", "Ok", "Info" })
                 {
-                    Need(t, ground, "the ground"); Need(t, card, "a card"); Need(t, On(ground, "Side"), "the menu");
+                    Need(t, ground, "the ground"); Need(t, card, "a card"); Need(t, Over(card, Color.FromArgb((byte)Math.Ceiling(255 * Ellis.Controls.GlowCard.Brightest), 255, 255, 255)), "a card with light on it"); Need(t, On(ground, "Side"), "the menu");
                     foreach (var f in new[] { "Float", "Sheet" }) if (t != "Ink3" || f != "Float") Need(t, On(ground, f), f);
                 }
                 foreach (var f in new[] { "Raised", "Raised2", "Face", "Sel" }) { Need("Ink", On(card, f), f); Need("Ink2", On(card, f), f); }
@@ -751,6 +752,47 @@ static class MoreWindow
         }
         Check("a finding has a button to its page", For("windowsupdate").Contains("Open Windows Settings") && For("exclusions").Contains("Open Windows Security") && For("uac").Contains("Open the UAC settings"));
         Check("... if it has one", !For("").Any(b => b != null && b.StartsWith("Open ")), string.Join(",", For("")));
+    }
+
+    /// <summary>The shield on Home, the tiles, and the marker in the menu: what moves has to end at the right place.</summary>
+    static void Shield(Ellis.MainWindow w, OverviewView home)
+    {
+        var orb = (Ellis.Controls.Orb)Field(home, "_orb");
+        bool Seen(string f) => ((FrameworkElement)Field(orb, f)).Visibility == Visibility.Visible;
+        string Sign() => ((System.Windows.Shapes.Path)Field(orb, "_sign")).Data.ToString();
+        Color Ink() => ((SolidColorBrush)Field(orb, "_ink")).Color;
+        bool moves = SystemParameters.ClientAreaAnimation;
+        orb.Set("armed", false); Pump(900);
+        var tick = Sign();
+        Check("the shield is green when Ellis watches", Ink() == Theme.Color("Ok") && Seen("_waves") == moves, Ink());
+        orb.Set("armed", true);
+        Check("... a light goes round it during a scan", Seen("_sweep") == moves && !Seen("_waves"));
+        orb.Set("off", false); Pump(900);
+        Check("... and it is red and still when protection is off", Ink() == Theme.Color("Critical") && !Seen("_waves") && !Seen("_sweep") && Sign() != tick, Ink());
+        orb.Set("checking", false); Pump(900);
+        Check("... and no tick is shown before anything is known", Ink() == Theme.Color("Info") && Sign() != tick);
+
+        var ring = new Ellis.Controls.Ring();
+        for (int i = 0; i < 20; i++) { ring.To(0.74); Pump(5); }          // (Home is drawn again and again meanwhile)
+        Pump(900);
+        Check("the score's ring ends at the score", Math.Abs(ring.Share - 0.74) < 1e-9, ring.Share);
+        ring.To(double.NaN); Pump(900);
+        Check("... and is empty without one", ring.Share == 0, ring.Share);
+        var t = new TextBlock { Text = "–" };
+        Feel.Count(t, 1234);
+        Check("a number that is not shown does not count", t.Text == Fmt.Num(1234), t.Text);
+
+        var nav = (Dictionary<string, RadioButton>)Field(w, "_nav");
+        var mark = (FrameworkElement)Field(w, "_marker");
+        var menu = (FrameworkElement)Field(w, "_menu");
+        menu.Measure(new Size(226, 2000)); menu.Arrange(new Rect(0, 0, 226, menu.DesiredSize.Height));
+        foreach (var k in new[] { "settings", "overview", "realtime" })
+        {
+            Method(w, "Go").Invoke(w, new object[] { k }); Pump(700);
+            double at = ((TranslateTransform)mark.RenderTransform).Y, line = nav[k].TranslatePoint(new Point(0, 0), menu).Y;
+            Check("the menu's marker is at " + k, mark.Visibility == Visibility.Visible && Math.Abs(at - line) < 0.6, at + " and " + line);
+        }
+        Method(w, "Go").Invoke(w, new object[] { "overview" }); Pump(300);
     }
 
     static void Clock()

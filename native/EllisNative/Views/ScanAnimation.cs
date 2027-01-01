@@ -52,7 +52,11 @@ public sealed class ScanAnimation : UserControl
     readonly TextBlock _dur, _scannedT, _detT;
     readonly Ellipse _detSq;
     readonly Border _led;
-    readonly TextBlock _labelT, _title, _pathT;
+    readonly TextBlock _labelT, _title, _pathT, _farT;
+    readonly Ring _far = new() { Width = 76, Height = 76, Thickness = 6 };
+    readonly Path _seal;
+    readonly Grid _dial;
+    string _sealed = "";
     readonly Border _stagesBox;
     readonly StackPanel _stagesList;
     readonly List<SvStageRow> _rows = new();
@@ -117,6 +121,15 @@ public sealed class ScanAnimation : UserControl
         _pathT = new TextBlock { FontFamily = Ui.Mono, FontSize = 12, Margin = new Thickness(0, 8, 0, 22), MinHeight = 17, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
         _pathT.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
 
+        // the ring: how many steps are done; at the end the sign of how it went
+        _farT = Ui.Even(new TextBlock { FontSize = 17, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+        _farT.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+        _seal = new Path { Width = 24, Height = 24, StrokeThickness = 2, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
+        var sealBox = new Viewbox { Child = _seal, Width = 44, Height = 44 };
+        _far.SetResourceReference(Ring.TrackProperty, "Raised2");
+        _dial = new Grid { Width = 76, Height = 76, Margin = new Thickness(0, 0, 20, 0), VerticalAlignment = VerticalAlignment.Top };
+        _dial.Children.Add(_far); _dial.Children.Add(_farT); _dial.Children.Add(sealBox);
+
         _stagesList = new StackPanel();
         _stagesBox = Ui.Card(_stagesList, new Thickness(5));
         _stagesBox.Visibility = Visibility.Collapsed;
@@ -146,9 +159,14 @@ public sealed class ScanAnimation : UserControl
         foreach (var b in new[] { _pause, _cancel, _results, _close }) actions.Children.Add(b);
 
         _right = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
-        _right.Children.Add(eyebrow);
-        _right.Children.Add(_title);
-        _right.Children.Add(_pathT);
+        var words = new StackPanel();
+        words.Children.Add(eyebrow);
+        words.Children.Add(_title);
+        words.Children.Add(_pathT);
+        var heading = new DockPanel();
+        DockPanel.SetDock(_dial, Dock.Left);
+        heading.Children.Add(_dial); heading.Children.Add(words);
+        _right.Children.Add(heading);
         _right.Children.Add(_stagesBox);
         _right.Children.Add(_prog);
         _right.Children.Add(_summary);
@@ -556,6 +574,22 @@ public sealed class ScanAnimation : UserControl
         }
     }
 
+    void Dial(string ph, bool active, bool alert)
+    {
+        double part = _total > 0 ? Math.Min(1, (double)_done / _total) : 0;
+        int steps = _stages?.Count ?? 0, over = _stages?.Count(s => s.State is "done" or "skip") ?? 0;
+        bool well = ph == "done" && !alert && _unread == 0 && _closed == 0;
+        string sign = active || ph == "idle" ? "" : ph == "stopped" ? "stopped" : alert || ph == "failed" || !well ? "look" : "well";
+        _far.SetResourceReference(Ring.FillProperty, alert ? "Critical" : sign switch { "well" => "Ok", "look" => "High", "stopped" => "Ink3", _ => "Rust" });
+        _far.To(sign is "well" or "look" ? 1 : steps > 0 ? Math.Min(1, (over + (over < steps ? part : 0)) / steps) : part);
+        _farT.Text = !active ? "" : steps > 0 ? Math.Min(over + 1, steps) + "/" + steps : _total > 0 ? Math.Floor(part * 100) + "%" : "";
+        if (sign == _sealed) { if (sign != "") _seal.SetResourceReference(Shape.StrokeProperty, alert ? "Critical" : sign == "well" ? "Ok" : sign == "look" ? "High" : "Ink3"); return; }
+        _sealed = sign;
+        _seal.Data = sign == "" ? null : Geometry.Parse(sign switch { "well" => "M5.5 12.6 L10.2 17.2 L18.8 7.4", "look" => "M12 5.5 L12 13.5 M12 18 L12 18.01", _ => "M7 12 L17 12" });
+        _seal.SetResourceReference(Shape.StrokeProperty, alert ? "Critical" : sign == "well" ? "Ok" : sign == "look" ? "High" : "Ink3");
+        if (sign != "") Feel.Pop((FrameworkElement)_seal.Parent, 0.4, 520);
+    }
+
     void Paint()
     {
         string ph = _phase;
@@ -573,7 +607,8 @@ public sealed class ScanAnimation : UserControl
         _pathT.Text = showPath ? ShortPath(_path, 78) : active ? "Preparing…" : "";
         _pathT.ToolTip = showPath ? _path : null;
 
-        _scannedT.Text = Fmt.Num(_scanned);
+        Dial(ph, active, alert);
+        Feel.Count(_scannedT, _scanned, 300);
         _detT.Text = Fmt.Num(_det);
         _detT.SetResourceReference(TextBlock.ForegroundProperty, alert ? "Critical" : "Ink");
         _detSq.Visibility = alert ? Visibility.Visible : Visibility.Collapsed;
