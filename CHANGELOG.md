@@ -21,6 +21,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **New:** finds AutoHotkey and AutoIt scripts that record what you type and send it away.
 - **New:** finds PowerShell, VBScript, AutoHotkey and AutoIt scripts that send your saved passwords away by mail, FTP or in a roundabout way.
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
+- **Fixed:** fewer false alarms about old Windows fonts, app packages without a signature and files with search rules.
 - **Fixed:** the libraries of Windows (Documents, Music, Pictures …) are no longer said to open a remote folder.
 - **New:** finds more of what packed Python programs do, and reads compiled Python files.
 - **New:** reads Java programs and game mods class by class and finds those that steal sign-ins or fetch and run code.

@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.130
+
+- Fewer false alarms, found with one file of every type on a real PC: fonts and programs of 16-bit Windows are not "damaged", files with search rules for YARA are
+  not rated by the words they look for, and an app package without a signature gets 10 points instead of 20, as Windows does not install one (20 with the mark in
+  its publisher's name that allows it).
+
 ## 2027-01-01.129
 
 - New `oddfiles.py`: libraries and search connectors count by the place they lead to (share on the internet 45, web address 30). Before, the name of the file

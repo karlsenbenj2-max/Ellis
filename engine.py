@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.129'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.130'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2685,11 +2685,25 @@ def file_place(rp, section_align):
     return rp & ~0x1FF if section_align >= 0x1000 else rp
 
 
+def old_format(data):
+    """Is this a whole program, library or font of 16-bit Windows ("NE")? Its tables have to lie inside the file, in order."""
+    if len(data) < 0x80:
+        return False
+    e = struct.unpack_from('<I', data, 0x3c)[0]
+    if not 0x40 <= e <= len(data) - 64 or bytes(data[e:e + 2]) != b'NE':
+        return False
+    segments, resources, names = struct.unpack_from('<HHH', data, e + 0x22)
+    return 64 <= segments <= resources <= names and e + names <= len(data)
+
+
 def analyze_pe(r, m, size, truncated=False, packed_in=False):
     """packed_in: the program lies inside an archive or an installer, not in a folder of its own."""
     d, before = r['details'], {x[1] for x in r['reasons']}
     try:
         e = struct.unpack_from('<I', m, 0x3c)[0]
+        if old_format(m):
+            d['type'] = 'program or font of 16-bit Windows'         # (Windows 10 and 11 of today cannot start one)
+            return
         if e <= 0 or e > len(m) - 248 or bytes(m[e:e + 4]) != b'PE\x00\x00':
             add(r, 12, 'program header is damaged or deliberately malformed')
             return
@@ -6341,6 +6355,15 @@ JAR_RULES = [
 ]
 
 
+def installs_unsigned(zf):
+    """Has this app package the mark in its publisher's name with which Windows installs one without a signature (or can that not be told)?"""
+    try:
+        with zf.open('AppxManifest.xml') as f:
+            return b'2.25.311729368913984317654407730594956997722' in f.read(1 * MB)
+    except Exception:
+        return True
+
+
 def check_jar_classes(r, zf, infos, ctx):
     wanted = {x for _, _, needles, _, _ in JAR_RULES for x in needles} | {b'accesstoken', b'discord.com/api/webhooks',
                                                                          b'http', b'session', b'post'}
@@ -7037,7 +7060,7 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
         r['details']['type'] = 'Java archive / Minecraft mod'
         check_jar_classes(r, zf, infos, ctx)
     if ext in ('msix', 'appx', 'msixbundle', 'appxbundle') and not any('appxsignature.p7x' in x for x in names_low):
-        add(r, 20, 'app package without a signature')
+        add(r, 20 if installs_unsigned(zf) else 10, 'app package without a signature')       # (Windows installs none, but for that mark)
     # 1. the central directory only (nothing decompressed): traversal, names, passwords, padding, what to open
     enc, enc_exec, todo, rest = 0, 0, [], []
     members = unlisted_files(r, src, infos, spans, zf.start_dir, name, ctx, depth) if n <= 60000 else []
@@ -10605,7 +10628,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     if ext == 'pdf' and kind == 'other' and _PDF_OBJ_START.search(bytes(data[:16 * MB])):
         kind = r['kind'] = 'pdf'                # no mark where it belongs, but some readers open it all the same
     name_checks(r, name)
-    if kind == 'pe' and ext and ext not in PE_OK_EXT:
+    if kind == 'pe' and ext and ext not in PE_OK_EXT and not (ext == 'fon' and old_format(data)):
         if ext in LOOKS_HARMLESS:
             add(r, 40, f'is really a program disguised as a .{ext} file', True)
         else:
@@ -10880,9 +10903,17 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
                 continue                                     # (the rule cannot see whose address it is)
             if r.get('only_shown') and _y.get('overlaps') in webcode.SHELL_ACTS:
                 continue                                     # (nor that a page only shows the command)
+            if rules_file(ext_of(name), kind, data):
+                continue                                     # (a list of what to look for holds just that, and nothing in Windows starts it)
             add(r, _y['points'], 'matches rule ' + _y['rule'] + ' (' + _y['desc'] + ')', hard=True)
     except Exception:
         pass
+
+
+def rules_file(ext, kind, data):
+    """Is this a text with search rules for YARA?"""
+    return ext in ('yar', 'yara') and kind == 'other' and b'\0' not in bytes(data[:4096]) \
+        and re.search(rb'(?m)^[ \t]{0,8}(?:(?:private|global)[ \t]{1,8}){0,2}rule[ \t]{1,8}\w{1,128}', data[:1 * MB]) is not None and b'condition:' in data
 
 
 def scanner_failed(r, e):
