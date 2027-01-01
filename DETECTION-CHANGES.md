@@ -4,6 +4,14 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.162
+
+- Scripts and web pages: filler no longer hides anything. Some rules read only the first megabytes or the first 20,000 lines, so empty lines,
+  remarks or junk code in front could lower the score, and Ellis did not say so. A long script is now rated once more without its filler, or
+  piece by piece. It counts only when one piece is High by itself. 2,100 real long scripts and 4,112 real web pages: no new warning.
+- A download from a maker's own site is no longer excused when the script first stops checking certificates, sends its traffic through
+  another computer, or gives the download command a meaning of its own.
+
 ## 2027-01-01.161
 
 - .NET programs: a heap of harmless files can no longer hide a harmful one. Up to 400 different files inside one program are checked

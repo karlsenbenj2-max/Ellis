@@ -1880,7 +1880,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.161'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.162'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -3882,7 +3882,11 @@ def makers_own_download(t):
                 re.search(re.escape(name) + r'\s{0,5}=\s{0,5}(?:\(?join-path\s{1,3}(?:-path\s)?["\']?\$env:te?mp["\']?\s{1,3}(?:-childpath\s)?)?(["\']?)(?:\$env:te?mp\\)?[\w.\\:-]{1,200}\.(?:ps1|exe|msi)\1(?=[\s;)]|$)', t):
             t = re.sub(r'&\s{0,5}' + re.escape(name) + r'\b', '& saved', t)
     if re.search(r'frombase64|\[char|-join|-replace|\.replace\(|-f\s|certutil|bitsadmin|xmlhttp|http://|invoke-expression\s{1,5}\$|\biex\s{1,5}\$|'
-                 r'set-variable|new-variable|-enc|&\s{0,5}\$|urllib|requests\.', t):
+                 r'set-variable|new-variable|-enc|&\s{0,5}\$|urllib|requests\.|'
+                 # (the address says nothing when certificates are not checked, when somebody else's computer passes the download on, or
+                 # when the command is one that the script made itself)
+                 r'validationcallback|webproxy|https?_proxy|all_proxy|drivers\\etc|(?:set|new)-alias|\bdoskey\b|'
+                 r'\bfunction\s{1,5}(?:global:)?(?:iwr|irm|curl|wget|invoke-)', t):
         return False
     found = list(re.finditer(_DL_ANY, t))
     for m in found:
@@ -11142,6 +11146,64 @@ READ_CAPS = {'script': SCRIPT_READ, 'urlfile': SCRIPT_READ, 'class': 4 * MB, 'ln
              'chm': 64 * MB, 'ole': OLE_READ, 'onenote': ONE_READ, 'access': 64 * MB, 'rtf': RTF_READ, 'eml': MAIL_READ}
 
 
+# What stands in front of a remark that fills a line, by the ending of the script
+_REMARK = {**dict.fromkeys(('ps1', 'psm1', 'py', 'pyw', 'rb', 'pl', 'sh', 'bash'), r'#(?![>!])'), 'bat': r'@?(?:rem\b|::)', 'cmd': r'@?(?:rem\b|::)', 'vbs': "(?:'|rem\\b)",
+           **dict.fromkeys(('js', 'mjs', 'cjs', 'jse', 'ts', 'mts', 'cts'), '//'), 'php': '(?://|#)', 'lua': '--', 'ahk': ';', 'au3': ';', **dict.fromkeys(('wsf', 'hta', 'html', 'htm', 'xhtml', 'xht', 'shtml', 'svg'), '')}
+_LONG, _PIECE, _SHARED = 250 * KB, 200 * KB, 16 * KB      # some rules look at the whole of a short script only, or at its first 20,000 lines
+_FAR_ON = 7 * MB                                          # and of a whole program in one file at the first 8 MB
+
+
+def without_filler(text, ext):
+    """A script without empty lines, lines that are only a remark, lines that come again and again, and long runs of spaces."""
+    text = re.sub(r'[ \t]{200,}', ' ', text.replace('\r\n', '\n').replace('\r', '\n'))
+    mark = _REMARK[ext]
+    text = re.sub(r'(?mi)^[ \t]*+(?:' + (mark + r'[^\n]*+' if mark else '') + r')?(?:\n|\Z)', '', text)
+    seen, out = {}, []
+    for line in text.split('\n'):
+        if len(line) >= 20:
+            seen[line] = n = seen.get(line, 0) + 1
+            if n > 3:
+                continue
+        out.append(line)
+    return '\n'.join(out)
+
+
+def behind_filler(r, data, name, ctx, depth, kind):
+    """Rates a long script once more, without what only fills it or piece by piece, as some rules stop after so many letters or lines.
+    Counts only when one piece is High by itself: what is spread over a large program says little."""
+    ext = ext_of(name)
+    if ext not in _REMARK or ctx.get('piece') or len(data) < 20_000 or (len(data) < _LONG and bytes(data).count(b'\n') < 10_000) or \
+            r['known_malware'] or sum(x[0] for x in r['reasons'] if x[0] > 0) >= 75:
+        return
+    text = get_text(data, 32 * MB, True)
+    core = without_filler(text, ext)
+    if len(core) < 0.7 * len(text):
+        text, start = core, 0
+    elif len(text) < _LONG:
+        return
+    else:
+        start = _FAR_ON if big_program(ext, text.lower()) else 0
+    best, step = None, _PIECE if start == 0 else 4 * MB
+    for i in range(start, max(len(text) - _SHARED, start + 1), step - _SHARED):
+        part = text[i:i + step]
+        if not part.strip():
+            continue
+        if out_of_time(ctx):
+            incomplete(r, 'not all of the script code in this file was checked (time limit)')
+            break
+        sub = new_result(r['path'])
+        analyze_blob(sub, name, part.encode('utf-8', 'surrogatepass'), {**ctx, 'piece': True}, depth, kind=kind)
+        finalize(sub)
+        if sub['score'] >= 45 and (not best or sub['score'] > best['score']):
+            best = sub
+    if best:
+        have = {x[1] for x in r['reasons']}
+        for pts, why, hard in best['reasons']:
+            if pts > 0 and why not in have:
+                add(r, pts, why, hard)
+        r['known_malware'] = r['known_malware'] or best['known_malware']
+
+
 FAR_PIECE, FAR_MAX = 64 * KB, 8 * MB
 _FAR_WORDS = tuple(x.encode() for x in 'new-object invoke- frombase64 add-type'.split())
 _FAR_WEB = tuple(x.encode() for x in '<script createobjecturl mssave http-equiv javascript:'.split())
@@ -11378,6 +11440,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         import unixcode
         if unixcode.is_script(ext, data):
             unix_script(r, data, name, ctx)
+    if kind in ('other', 'web', 'script'):
+        behind_filler(r, data, name, ctx, depth, kind)
     # Windows runs a script by its extension whatever its first bytes are, so a script that starts like a PDF or an
     # archive is still read as a script.
     if ext in DRESSED_EXT and kind not in ('script', 'urlfile', 'web'):

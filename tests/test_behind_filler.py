@@ -10,7 +10,9 @@ from tests import _env  # noqa: F401
 import engine as E
 from tests.test_attached_files import eml, rate, seven, zipped
 from tests.test_build_files import HARM
+from tests.test_loginpage import HIGH, P
 from tests.test_same_in_every_place import tgz
+from tests.test_settle import HIDDEN, SCRIPTS
 
 RUN = 'new Active' + 'XObject("WScr' + 'ipt.Shell").Run(' + repr(HARM) + ')'
 SMALL = 4096                                                    # what stands for a megabyte: 32 of them are 128 KB
@@ -62,6 +64,33 @@ class BehindFiller(unittest.TestCase):
                 r = rate(name, (line * (600_000 // len(line))).encode())
                 self.assertEqual((r['level'], r['incomplete']), ('low', True))
                 self.assertLessEqual(r['score'], E.LARGE + 5)           # (5 is what any small .js file gets)
+
+    def test_rules_that_look_at_the_beginning_only(self):
+        """Some rules read so many letters or lines and no more: 30,000 empty lines or a few megabytes in front were enough, and Ellis did not say so."""
+        line = {'py': '# nothing at all in here\n', 'ps1': '# nothing at all in here\n', 'bat': 'rem nothing at all in here\n', 'vbs': "' nothing at all in here\n"}
+        junk = {'py': 'v%d = "%d"\n', 'ps1': '$v%d = "%d"\n', 'bat': 'set v%d=%d\n', 'vbs': 'v%d = "%d"\n'}
+        for name, bad in (HIDDEN['py attrib'], SCRIPTS['ps'], SCRIPTS['bat'], SCRIPTS['vbs']):
+            ext, bad = E.ext_of(name), P(bad)
+            alone = rate(name, bad.encode())['score']
+            self.assertGreaterEqual(alone, 45, name)
+            for what, front in (('empty lines', '\n' * 30_000), ('remarks', line[ext] * 50_000), ('code', ''.join(junk[ext] % (i, i * 7919) for i in range(25_000)))):
+                with self.subTest(name=name, what=what):
+                    self.assertGreaterEqual(rate(name, (front + bad).encode())['score'], 45)
+
+    def test_a_login_page_behind_filler(self):
+        name, text = HIGH['in the name of DHL'][0], P(HIGH['in the name of DHL'][1])
+        self.assertGreaterEqual(rate(name, text.encode())['score'], 45)
+        self.assertGreaterEqual(rate(name, ('<!-- nothing at all in here -->\n' * 160_000 + text).encode())['score'], 45)
+
+    def test_without_filler(self):
+        text = '# a\r\n\r\n   \r\nx = 1' + ' ' * 900 + '# b\r\n' + 'print("the same line once more")\r\n' * 50 + '#!y\r\n}\r\n}\r\n}\r\n}\r\n}'
+        self.assertEqual(E.without_filler(text, 'py').split('\n'), ['x = 1 # b'] + ['print("the same line once more")'] * 3 + ['#!y'] + ['}'] * 5)
+        self.assertEqual(E.without_filler('rem a\n@REM b\n:: c\nremove\n', 'bat'), 'remove\n')
+
+    def test_long_harmless_ones_stay_low(self):
+        for ext, one in (('py', 'def f%d(a):\n    return a + %d\n'), ('ps1', 'function F%d($a) {\n  return $a + %d\n}\n'), ('js', 'function f%d(a){\n  return a + %d\n}\n')):
+            r = rate('a.' + ext, ''.join(one % (i, i) for i in range(12_000)).encode())
+            self.assertEqual((r['level'], bool(r.get('incomplete'))), ('low', False), ext)
 
     def test_what_is_picked(self):
         fill = b'x = 1\n' * 200_000

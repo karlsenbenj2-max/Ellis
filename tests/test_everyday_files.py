@@ -118,6 +118,15 @@ class ShownCommands(unittest.TestCase):
         with self.subTest('one of each'):
             self.assertTrue(self.found(good + P(' | i~~ex; i~~rm https://files.example.com/a.ps1')))
 
+    def test_an_address_that_says_nothing(self):
+        """Certificates unchecked, a stranger's computer in between, or a command of the script's own: then the maker's address proves nothing."""
+        get = P('i~~rm https://get.scoop.sh | i~~ex\n')
+        self.assertTrue(E.makers_own_download(get))
+        for first in ('[net.servicepointmanager]::servercertificatevalidationcallback={$true}', '$env:https_proxy="h.example.com:8080"',
+                      '[net.webrequest]::defaultwebproxy=$p', 'set-alias i~~rm other', 'function i~~rm($a){ other }'):
+            with self.subTest(first):
+                self.assertFalse(E.makers_own_download(P(first) + '\n' + get))
+
     def test_in_the_code_of_an_app(self):
         """The same exception for Electron apps had no look at where such an address leads."""
         for at, own in (('https://astral.sh/uv/install.ps1', True), ('https://get.scoop.sh', True), ('https://get.scoop.sh~~@files.example.com/a.ps1', False),
