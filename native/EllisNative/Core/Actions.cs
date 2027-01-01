@@ -336,12 +336,12 @@ public static class Actions
             var g = new Grid { Margin = new Thickness(0, 2, 0, 2) };
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var pt = new TextBlock { Text = (p > 0 ? "+" : p < 0 ? "−" : "") + Math.Abs(p), FontSize = 13, FontWeight = FontWeights.SemiBold };
+            var pt = new TextBlock { Text = (p > 0 ? "+" : p < 0 ? "−" : "") + Math.Abs(p), FontSize = 14, FontWeight = FontWeights.SemiBold };
             Ui.Even(pt);
             pt.SetResourceReference(TextBlock.ForegroundProperty, p < 0 ? "Low" : "High");
             if (Ease.Simple) { pt.Text = "•"; g.ColumnDefinitions[0].Width = new GridLength(18); }      // still in the order of their weight
             g.Children.Add(pt);
-            var tx = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13 };
+            var tx = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 14 };
             tx.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
             tx.Inlines.Add(new System.Windows.Documents.Run(x.Count > 1 ? x[1]?.ToString() ?? "" : ""));
             if (x.Count > 2 && x[2] is JsonValue hv && hv.TryGetValue(out bool hard) && hard)
@@ -364,7 +364,7 @@ public static class Actions
         if (Ease.Simple) return new Border();           // it is a text for experts: rules, points and fingerprints
         var tb = new TextBox
         {
-            Text = "Loading report…", IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontFamily = Ui.Mono, FontSize = 11.5,
+            Text = "Loading report…", IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontFamily = Ui.Mono, FontSize = 12,
             Height = double.NaN, MinHeight = 60, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalContentAlignment = VerticalAlignment.Top, Padding = new Thickness(8), Margin = new Thickness(0, 6, 0, 0),
         };
@@ -486,7 +486,7 @@ public static class Pending
         if (node is JsonValue nb && nb.TryGetValue(out bool b)) same = b == (saved is JsonValue svb && (svb.TryGetValue(out bool sb) ? sb : svb.TryGetValue(out string? ss) && ss != "" && ss != "0"));
         else same = JsonNode.DeepEquals(node, saved ?? JsonValue.Create("")) || (node?.ToString() ?? "") == (saved?.ToString() ?? "");
         if (same) Items.Remove(k); else Items[k] = node;
-        if (k is "ui_theme" or "ui_accent" or "ui_size") ShowLook();          // the look previews at once; Apply keeps it
+        if (k is "ui_theme" or "ui_accent" or "ui_size" or "ui_buddy") ShowLook();          // the look previews at once; Apply keeps it
         Changed?.Invoke();
     }
 
@@ -494,6 +494,7 @@ public static class Pending
     public static void ShowLook()
     {
         Theme.Apply(CurStr("ui_theme"), CurStr("ui_accent"));
+        Buddy.Look(CurBool("ui_buddy"));
         TextSize.Apply(CurStr("ui_size"));
     }
 
@@ -531,7 +532,7 @@ public static class Pending
         if (v is JsonValue bv && bv.TryGetValue(out bool b)) return (b ? "Turn on" : "Turn off", name);
         var s = v is JsonValue sv && sv.TryGetValue(out string? str) ? str ?? "" : v?.ToJsonString() ?? "";
         if (SecretKeys.Contains(k)) return (s != "" ? (HasKey(k) ? "Change" : "Add") : "Remove", name);
-        if (k == "ui_theme") return ("Change", "appearance to " + (s == "legacy" ? "Legacy" : s == "glass" ? "Glass" : "Modern"));
+        if (k == "ui_theme") return ("Change", "appearance to " + (s == "legacy" ? "Legacy" : s == "glass" ? "Glass" : s == "modern" ? "Modern" : "Windows"));
         if (k == "ui_accent") return ("Change", "colour to " + (Theme.Accents.FirstOrDefault(a => a.key == s).name ?? s));
         if (k == "ui_view") return ("Change", "to " + (s == "simple" ? "the simple view" : "the view that shows everything"));
         if (k == "ui_size") return ("Change", "text size to " + (TextSize.All.FirstOrDefault(a => a.key == s).name ?? s));
@@ -572,7 +573,7 @@ public static class Pending
         foreach (var (k, v) in items)
         {
             var (verb, what) = Describe(k, v);
-            var t = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 2), FontSize = 13.5 };
+            var t = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 2), FontSize = 14 };
             t.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
             var vr = new System.Windows.Documents.Run(verb) { FontWeight = FontWeights.SemiBold };
             if (verb == "Turn on") vr.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "Ok");

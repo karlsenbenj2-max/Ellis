@@ -23,6 +23,12 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **New look: Windows.** Ellis now looks and behaves like Windows 11's own apps: flat, in Windows' text sizes and colours, light or dark as Windows is set. An Ellis with the usual look of before gets it once and says so; Glass, Modern and Legacy stay in Settings, Appearance.
+- **New Home:** one card with the state of the protection, then what needs attention, then a list of how things stand, each line leading to its page.
+- **New scan page:** the scans stand in one list with what each of them checks. A running scan shows its progress, time, items and detections in plain cards, and "New scan" stands above the results.
+- **New menu:** Settings stands at the foot, next to the state of the protection. The simple view has a line "Show all pages".
+- **Changed:** Akari is in the window only when switched on: Settings, Appearance, Show Akari.
+- **Improved:** in all looks, a clear frame shows which button or line has the keyboard.
 - **Fixed:** one short, specially made line in an installer script (.nsi) could keep a scan busy for good, and several other small files for up to a minute.
 - **Improved:** scripts that call the same command under another name, or keep the address and the data in a table, are recognised as well.
 - **Improved:** the whole window can be used with the keyboard: a list is one stop for the Tab key, Enter opens pages and tabs, Escape leaves the details, and the keyboard stays where it was when a page is drawn again. Screen readers get names and results they missed.

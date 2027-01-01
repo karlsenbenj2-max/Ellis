@@ -16,8 +16,8 @@ using Ellis.Views;
 namespace Ellis;
 
 /// <summary>
-/// The Ellis window: the sidebar (logo, sections, Akari, the real-time line and the version), the notices and the page
-/// for the open section.
+/// The Ellis window: the menu (the sections, the state of the protection and, at the foot, Settings), the notices and the page
+/// for the open section. The name and the logo are in the title bar, as in Windows' own apps.
 /// </summary>
 public sealed class MainWindow : Window
 {
@@ -34,15 +34,14 @@ public sealed class MainWindow : Window
     IInputElement? _before;
     /// <summary>Was a key used last, and not the mouse?</summary>
     bool _byKeys;
-    readonly Akari _buddy = new() { Width = 112, Height = 112, Cursor = Cursors.Hand, HorizontalAlignment = HorizontalAlignment.Left };
+    readonly Akari _buddy = new() { Width = 112, Height = 112, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
     readonly TranslateTransform _hop = new();
-    readonly TextBlock _say = new() { FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
-    readonly Ellipse _watchDot = new() { Width = 8, Height = 8, Margin = new Thickness(0, 5, 8, 0), VerticalAlignment = VerticalAlignment.Top };
-    readonly TextBlock _watch = new() { FontSize = 12.5, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+    readonly TextBlock _say = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
+    readonly Ellipse _watchDot = new() { Width = 8, Height = 8, Margin = new Thickness(4, 5, 12, 0), VerticalAlignment = VerticalAlignment.Top };
+    readonly TextBlock _watch = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
     Button _ease = null!;
     readonly Grid _marker = new() { VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, Visibility = Visibility.Collapsed, RenderTransform = new TranslateTransform() };
-    StackPanel _menu = null!;
-    readonly TextBlock _ver = new() { FontSize = 12, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap };
+    Grid _menu = null!;
     TrayIcon? _ni;
     bool _quitting;
 
@@ -59,7 +58,7 @@ public sealed class MainWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Icon = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Resources/ellis.ico"));
         FontFamily = (FontFamily)Application.Current.Resources["FText"];
-        FontSize = 13.5;
+        FontSize = 14;
         SetResourceReference(BackgroundProperty, "Ground");
         SetResourceReference(ForegroundProperty, "Ink");
         UseLayoutRounding = true;
@@ -99,14 +98,19 @@ public sealed class MainWindow : Window
         var root = new Grid();
         root.SetResourceReference(Panel.BackgroundProperty, "Ground");
         root.SetResourceReference(TextElement.ForegroundProperty, "Ink");
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(226) });
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(MenuWidth) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         root.PreviewKeyDown += (_, _) => _byKeys = true;
         root.PreviewMouseDown += (_, _) => _byKeys = false;
         var side = BuildSide();
         root.Children.Add(side);
         var main = new Grid();
-        main.Children.Add(_host);
+        var page = new Border { Child = _host };
+        page.SetResourceReference(Border.BackgroundProperty, "Page");
+        page.SetResourceReference(Border.BorderBrushProperty, "Line");
+        page.SetResourceReference(Border.BorderThicknessProperty, "BPage");
+        page.SetResourceReference(Border.CornerRadiusProperty, "RPage");
+        main.Children.Add(page);
         Grid.SetColumn(main, 1);
         root.Children.Add(main);
         _below = new[] { side, main };
@@ -122,24 +126,27 @@ public sealed class MainWindow : Window
         return root;
     }
 
+    const double MenuWidth = 248;
+
     UIElement BuildSide()
     {
-        var side = new Border { BorderThickness = new Thickness(0, 0, 1, 0) };
+        var side = new Border();
         side.SetResourceReference(Border.BackgroundProperty, "Side");
-        side.SetResourceReference(Border.BorderBrushProperty, "Line2");
-        var g = new Grid();
-        g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var upper = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
+        var lower = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
 
-        var brand = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(20, 20, 12, 18) };
-        brand.Children.Add(new Mark { Width = 24, Height = 24, Margin = new Thickness(0, 0, 10, 0) });
-        var bn = Ui.T("Ellis", "H2", wrap: false);
-        bn.VerticalAlignment = VerticalAlignment.Center;
-        brand.Children.Add(bn);
-        g.Children.Add(brand);
-
-        var nav = _menu = new StackPanel();
+        FrameworkElement Face(string sign, string label, Border? end)
+        {
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var t = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(t, 1);
+            row.Children.Add(Ui.Icon(sign, 16, "Ink")); row.Children.Add(t);
+            if (end != null) { Grid.SetColumn(end, 2); row.Children.Add(end); }
+            return row;
+        }
         (string key, string sign, string label)[] items =
         {
             ("overview", "\uE80F", "Home"), ("scan", "\uE721", "Scan"), ("check", "\uE9D5", "System check"), ("realtime", "\uEA18", "Real-time protection"),
@@ -148,73 +155,79 @@ public sealed class MainWindow : Window
         };
         foreach (var (key, sign, label) in items)
         {
-            var row = new Grid();
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var n = Ui.Icon(sign);
-            var t = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-            var c = Ui.Even(new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold });
-            var pill = new Border { Child = c, CornerRadius = new CornerRadius(9), Padding = new Thickness(7, 0, 7, 1), Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
-            Grid.SetColumn(t, 1); Grid.SetColumn(pill, 2);
-            row.Children.Add(n); row.Children.Add(t); row.Children.Add(pill);
-            var rb = new RadioButton { Style = Ui.S("NavButton"), Content = row, Tag = key };
+            var c = Ui.Even(new TextBlock { FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+            var badge = new Border { Child = c, CornerRadius = new CornerRadius(8), MinWidth = 16, Height = 16, Padding = new Thickness(5, 0, 5, 1), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+            var rb = new RadioButton { Style = Ui.S("NavButton"), Content = Face(sign, label, badge), Tag = key };
             AutomationName(rb, label);
-            rb.Checked += (_, _) => { n.SetResourceReference(TextBlock.ForegroundProperty, "Rust"); if (S.View != key) Go(key); };
-            rb.Unchecked += (_, _) => n.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
-            if (key == "other") rb.Margin = new Thickness(0, 14, 0, 0);
+            rb.Checked += (_, _) => { if (S.View != key) Go(key); };
             _nav[key] = rb; _navN[key] = c;
-            nav.Children.Add(rb);
+            if (key == "settings") continue;
+            if (key == "other") upper.Children.Add(Rule());
+            upper.Children.Add(rb);
         }
-        // the open page's line in the menu has one marker, which glides to the next line
-        var face = new Border { Margin = new Thickness(10, 1, 10, 1) };
-        face.SetResourceReference(Border.BackgroundProperty, "Raised2");
-        face.SetResourceReference(Border.CornerRadiusProperty, "RNav");
-        var bar = new Border { Width = 3, Height = 16, CornerRadius = new CornerRadius(1.5), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
-        bar.SetResourceReference(Border.BackgroundProperty, "Rust");
-        _marker.Children.Add(face); _marker.Children.Add(bar);
-        var menu = new Grid();
-        menu.Children.Add(_marker); menu.Children.Add(nav);
-        nav.SizeChanged += (_, _) => PlaceMarker(false);
-        var navScroll = new ScrollViewer { Content = menu, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
-        Grid.SetRow(navScroll, 1);
-        g.Children.Add(navScroll);
 
-        var foot = new StackPanel { Margin = new Thickness(20, 8, 16, 18) };
+        // at the foot: what the protection is doing, the way to the pages that the simple view leaves out, and Settings
         _buddy.RenderTransform = _hop;
+        _buddy.Margin = new Thickness(16, 8, 0, 0);
         _buddy.MouseLeftButtonUp += (_, _) => Buddy.Review(Buddy.ReviewMs);       // click Akari: she has a think
         _buddy.ToolTip = "Akari";
-        foot.Children.Add(_buddy);
+        lower.Children.Add(_buddy);
+        _say.Margin = new Thickness(16, 6, 12, 0);
         _say.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
-        foot.Children.Add(_say);
-        var wl = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+        lower.Children.Add(_say);
+        var wl = new DockPanel { Margin = new Thickness(16, 8, 12, 8) };
         DockPanel.SetDock(_watchDot, Dock.Left);
         wl.Children.Add(_watchDot);
         wl.Children.Add(_watch);
         Ui.Live(_watch, urgent: true);
-        foot.Children.Add(wl);
-        _ver.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
-        foot.Children.Add(_ver);
-        _ease = Ui.Link("", () => _ = Ease.Set(!Ease.Simple));
-        _ease.FontSize = 12;
-        _ease.HorizontalAlignment = HorizontalAlignment.Left;
-        _ease.Margin = new Thickness(0, 4, 0, 0);
-        foot.Children.Add(_ease);
+        lower.Children.Add(wl);
+        lower.Children.Add(Rule());
+        _ease = new Button { Style = Ui.S("NavLine"), Content = Face("\uE712", "Show all pages", null), ToolTip = "Adds two pages, points, fingerprints and more settings. Settings, Appearance changes it back." };
+        AutomationName(_ease, "Show all pages");
+        _ease.Click += (_, _) => _ = Ease.Set(false);
+        lower.Children.Add(_ease);
+        lower.Children.Add(_nav["settings"]);
         Ease.Changed += ShowMenu;
-        Grid.SetRow(foot, 2);
-        g.Children.Add(foot);
-        // In a low window (a laptop at 150%) Akari gets smaller, so that the whole menu fits, and goes when too little is left of her.
-        void MakeRoom(object? o, SizeChangedEventArgs e)
+
+        // the open page's line in the menu has one marker, which glides to the next line
+        var face = new Border { Margin = new Thickness(4, 2, 4, 2) };
+        face.SetResourceReference(Border.BackgroundProperty, "Raised2");
+        face.SetResourceReference(Border.CornerRadiusProperty, "RNav");
+        var bar = new Border { Width = 3, Height = 16, CornerRadius = new CornerRadius(1.5), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
+        bar.SetResourceReference(Border.BackgroundProperty, "Rust");
+        _marker.Children.Add(face); _marker.Children.Add(bar);
+        var menu = _menu = new Grid();
+        menu.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        menu.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRowSpan(_marker, 2);
+        Grid.SetRow(lower, 1);
+        menu.Children.Add(_marker); menu.Children.Add(upper); menu.Children.Add(lower);
+        menu.SizeChanged += (_, _) => PlaceMarker(false);
+        upper.SizeChanged += (_, _) => PlaceMarker(false);
+        lower.SizeChanged += (_, _) => PlaceMarker(false);
+        // as high as the window, so that the foot is at its foot; in a low window the whole menu scrolls
+        var scroll = new ScrollViewer { Content = menu, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, Margin = new Thickness(0, 4, 0, 4) };
+        // Akari takes the room that is left, up to her size, and goes when that is too little
+        void MakeRoom()
         {
-            var others = brand.DesiredSize.Height + nav.DesiredSize.Height + foot.DesiredSize.Height - _buddy.DesiredSize.Height;
-            var size = Math.Clamp(Math.Floor(g.ActualHeight - others), 0, 112);
-            _buddy.Visibility = size < 48 ? Visibility.Collapsed : Visibility.Visible;
+            menu.MinHeight = scroll.ActualHeight;
+            double others = upper.DesiredSize.Height + lower.DesiredSize.Height - (_buddy.Visibility == Visibility.Visible ? _buddy.DesiredSize.Height : 0);
+            var size = Math.Clamp(Math.Floor(scroll.ActualHeight - others - 8), 0, 112);
+            _buddy.Visibility = Buddy.Shown && size >= 48 ? Visibility.Visible : Visibility.Collapsed;
             if (size >= 48) _buddy.Width = _buddy.Height = size;
         }
-        foreach (var x in new FrameworkElement[] { g, nav, foot }) x.SizeChanged += MakeRoom;
-        side.Child = g;
+        foreach (var x in new FrameworkElement[] { scroll, upper, lower }) x.SizeChanged += (_, _) => MakeRoom();
+        Buddy.ShownChanged += () => { MakeRoom(); OnBuddy(); };
+        side.Child = scroll;
         Buddy.Changed += OnBuddy;
         return side;
+
+        static Border Rule()
+        {
+            var b = new Border { Height = 1, Margin = new Thickness(0, 4, 0, 4) };
+            b.SetResourceReference(Border.BackgroundProperty, "Line");
+            return b;
+        }
     }
 
     static void AutomationName(DependencyObject d, string name) => System.Windows.Automation.AutomationProperties.SetName(d, name);
@@ -237,7 +250,7 @@ public sealed class MainWindow : Window
         S.Flushed += OnFlush;
         S.NoticeRaised += (l, t, s) => Notice(l, t, s);
         S.GoRequested += v => Go(v);
-        Akari.Preload();
+        if (Buddy.Shown) Akari.Preload();
 #if DEBUG
         if (Environment.GetCommandLineArgs().Contains("--snap"))
         {
@@ -686,7 +699,7 @@ public sealed class MainWindow : Window
 
     void PlayIntro()
     {
-        if (Buddy.ReducedMotion) return;
+        if (Buddy.ReducedMotion || !Buddy.Shown) return;
         var intro = new Grid { IsHitTestVisible = false };
         intro.SetResourceReference(Panel.BackgroundProperty, "Ground");
         var sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
@@ -785,9 +798,8 @@ public sealed class MainWindow : Window
         var line = lost ? "Ellis is not answering" : (on ? "Real-time protection on" : "Real-time protection off") + (on && quiet ? " · quiet mode" : "");
         // (on Home the large line above the buttons is read out)
         if (S.View == "overview" || _watch.Text == "") _watch.Text = line; else Ui.Say(_watch, line);
-        _watch.SetResourceReference(TextBlock.ForegroundProperty, on || lost ? "Ink" : "Critical");
+        _watch.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         _watch.ToolTip = lost || on && problem != null ? problem : on && quiet ? "A full-screen app is running, so notifications are held until it closes." : null;
-        _ver.Text = "Version " + J.Str(st, "version", Setup.Inst.Version) + (J.Bool(st, "is_admin") ? " · administrator" : "");
         if (Buddy.SayKey is "watch" or "off" or "") Buddy.IdleSay();
     }
 
@@ -795,8 +807,7 @@ public sealed class MainWindow : Window
     /// that is open, because a button led to it, is in the menu too.</summary>
     void ShowMenu()
     {
-        _ease.Content = Ease.Simple ? "Show everything" : "Simple view";
-        _ease.ToolTip = Ease.Simple ? "Adds points, fingerprints, more settings and two pages of the menu" : "Leaves out what needs some knowledge";
+        _ease.Visibility = Ease.Simple ? Visibility.Visible : Visibility.Collapsed;
         _nav["harden"].Visibility = Ease.Simple && S.View != "harden" ? Visibility.Collapsed : Visibility.Visible;
         _nav["blocked"].Visibility = Ease.Simple && S.View != "blocked" && S.GateHeld + S.GateLocked == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -820,11 +831,11 @@ public sealed class MainWindow : Window
     void NavCount(string key, string text, bool hot)
     {
         var t = _navN[key];
-        var pill = (Border)t.Parent;
+        var badge = (Border)t.Parent;
         t.Text = text;
-        t.SetResourceReference(TextBlock.ForegroundProperty, hot ? "Rust" : "Ink2");
-        pill.SetResourceReference(Border.BackgroundProperty, hot ? "RustSoft" : "Raised");
-        pill.Visibility = text == "" ? Visibility.Collapsed : Visibility.Visible;
+        t.SetResourceReference(TextBlock.ForegroundProperty, hot ? "OnRust" : "Ink2");
+        badge.SetResourceReference(Border.BackgroundProperty, hot ? "Rust" : "Raised2");
+        badge.Visibility = text == "" ? Visibility.Collapsed : Visibility.Visible;
         // a screen reader says the name of the line and not the number in it
         System.Windows.Automation.AutomationProperties.SetHelpText(_nav[key], text == "" ? "" : key switch
         {
@@ -839,7 +850,7 @@ public sealed class MainWindow : Window
         _hop.Y = Buddy.Hopping ? -5 : 0;
         _say.Text = Buddy.SayText;
         // on her own she would only repeat the line about real-time protection right below her
-        _say.Visibility = Buddy.SayKey is "watch" or "off" or "" ? Visibility.Collapsed : Visibility.Visible;
+        _say.Visibility = _buddy.Visibility != Visibility.Visible || Buddy.SayKey is "watch" or "off" or "" ? Visibility.Collapsed : Visibility.Visible;
     }
 
     // ================================================================= notices
@@ -847,31 +858,38 @@ public sealed class MainWindow : Window
     public Border Notice(string level, string text, bool sticky)
     {
         var l = (level ?? "info").ToLowerInvariant();
-        var card = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 10, 10, 10), Margin = new Thickness(0, 0, 0, 8) };
+        var card = new Border { BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 8) };
         card.SetResourceReference(Border.BackgroundProperty, "Float");
+        card.SetResourceReference(Border.CornerRadiusProperty, "RSheet");
         var key = l switch { "critical" or "error" => "Critical", "high" or "warning" => "High", "medium" => "Medium", "ok" or "low" => "Ok", _ => "Info" };
         card.SetResourceReference(Border.BorderBrushProperty, "Line3");
-        card.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 14, ShadowDepth = 3, Opacity = 0.35 };
+        card.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 16, ShadowDepth = 4, Opacity = 0.2, Direction = 270 };
+        var tint = new Border { Padding = new Thickness(14, 8, 8, 8) };
+        tint.SetResourceReference(Border.BackgroundProperty, key == "Info" ? "Raised" : key + "Soft");
+        tint.SetResourceReference(Border.CornerRadiusProperty, "RSheet");
+        card.Child = tint;
         var dp = new DockPanel();
-        var x = new Button { Content = "Dismiss", Style = Ui.S("BtnSmall"), Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top };
+        var x = new Button { Content = Ui.Icon("\uE711", 12), Style = Ui.S("BtnBare"), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top, ToolTip = "Dismiss" };
+        System.Windows.Automation.AutomationProperties.SetName(x, "Dismiss");
         IInputElement? before = null;
         x.GotKeyboardFocus += (_, e) => { if (e.OldFocus is not Button { Tag: Border }) before = e.OldFocus; };
         x.Tag = card;
         x.Click += (_, _) => { if (x.IsKeyboardFocused) KeyboardBack(before); Feel.Leave(card, _notices); };
         DockPanel.SetDock(x, Dock.Right);
         dp.Children.Add(x);
-        var dot = new Ellipse { Width = 8, Height = 8, Margin = new Thickness(0, 10, 10, 0), VerticalAlignment = VerticalAlignment.Top };
-        dot.SetResourceReference(Shape.FillProperty, key);
-        DockPanel.SetDock(dot, Dock.Left);
-        dp.Children.Add(dot);
+        var sign = Ui.LevelSign(key == "Ok" ? "low" : key.ToLowerInvariant());
+        sign.Margin = new Thickness(0, 8, 12, 0);
+        sign.VerticalAlignment = VerticalAlignment.Top;
+        DockPanel.SetDock(sign, Dock.Left);
+        dp.Children.Add(sign);
         var t = Ui.T(text ?? "", "Body");
-        t.Margin = new Thickness(0, 4, 0, 4);
+        t.Margin = new Thickness(0, 6, 0, 6);
         Ui.Live(t, urgent: l is "critical" or "high" or "error" or "warning");
         var copy = new MenuItem { Header = "Copy" };
         copy.Click += (_, _) => { try { Clipboard.SetText(text ?? ""); } catch { } };
         t.ContextMenu = new ContextMenu { Items = { copy } };
         dp.Children.Add(t);
-        card.Child = dp;
+        tint.Child = dp;
         _notices.Children.Add(card);
         if (_notices.IsVisible) Feel.Enter(card, 36, 0);
         Ui.Announce(t);

@@ -65,7 +65,7 @@ public sealed class AgreeView : UserControl
         doc.HorizontalAlignment = HorizontalAlignment.Left;
         page.Children.Add(doc);
 
-        _err = new TextBlock { FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 14, 0, 0), Visibility = Visibility.Collapsed, FontSize = 13.5 };
+        _err = new TextBlock { FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 14, 0, 0), Visibility = Visibility.Collapsed, FontSize = 14 };
         _err.SetResourceReference(TextBlock.ForegroundProperty, "Rust");
         Ui.Live(_err, urgent: true);
         page.Children.Add(_err);

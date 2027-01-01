@@ -24,8 +24,8 @@ public sealed class ScanView : ViewBase
 {
     public override string Key => "scan";
 
-    readonly Button _stop;
-    readonly UniformGrid _pick;
+    readonly Button _stop, _new;
+    readonly Border _pick;
     readonly List<Button> _pickBtns = new();
     readonly ScanAnimation _sv;
     readonly StackPanel _prog;
@@ -47,6 +47,7 @@ public sealed class ScanView : ViewBase
     readonly ScrollViewer _outer;
     string _filterText = "";
     bool _svOn;
+    bool _choose;               // "New scan" was pressed: the choices stand above the results of the last one
     bool _settingClean;
     readonly DispatcherTimer _filterT = new() { Interval = TimeSpan.FromMilliseconds(120) };
 
@@ -60,16 +61,22 @@ public sealed class ScanView : ViewBase
             var r = await S.Call("stop_scan");
             if (J.IsErr(r)) S.Notice("high", "Could not stop the scan: " + J.ErrText(r));
         };
-        var head = Header("Scan", null, _stop);
+        _new = Ui.Btn("New scan", () => { _choose = true; RenderProgress(); _pickBtns[0].Focus(); }, "BtnPrimary");
+        _new.Visibility = Visibility.Collapsed;
+        var head = Header("Scan", null, _new, _stop);
 
-        // ---- the four scan choices (.scan-pick)
-        _pick = new UniformGrid { Columns = 4, Margin = new Thickness(24, 0, 12, 8) };
-        _pick.Children.Add(PickCard("threat", "Threat scan", "Running programs and start-up items first, then Downloads, Desktop and start-up folders.", true));
-        _pick.Children.Add(PickCard("quick", "Quick scan", "Only Downloads, Desktop and start-up folders, where most malware lands.", false));
-        _pick.Children.Add(PickCard("full", "Full scan", "Every internal and USB drive of this PC, checking the file types malware uses. Can take a while.", false,
-            "Not discs, mounted ISO images or network drives. Checked are programs, scripts, shortcuts, archives, documents and web pages, and any program or shortcut saved under another ending."));
-        _pick.Children.Add(CustomCard());
-        _pick.SizeChanged += (_, e) => { int c = e.NewSize.Width < 720 ? 2 : 4; if (_pick.Columns != c) _pick.Columns = c; };
+        // ---- the scan choices
+        _pick = Ui.Lines(
+            PickLine("threat", "\uEA18", "Threat scan", "Recommended. Running programs and start-up items first, then Downloads, Desktop and start-up folders.", true),
+            PickLine("quick", "\uE945", "Quick scan", "Only Downloads, Desktop and start-up folders, where most malware lands.", false),
+            PickLine("full", "\uEDA2", "Full scan", "Every internal and USB drive of this PC, checking the file types malware uses. Can take a while.", false,
+                "Not discs, mounted ISO images or network drives. Checked are programs, scripts, shortcuts, archives, documents and web pages, and any program or shortcut saved under another ending."),
+            CustomLine());
+        _pick.MaxWidth = 1000;
+        _pick.HorizontalAlignment = HorizontalAlignment.Left;
+        var pick = new Grid { Margin = new Thickness(24, 0, 24, 12) };
+        pick.Children.Add(_pick);
+        pick.SizeChanged += (_, e) => _pick.Width = Math.Min(1000, e.NewSize.Width);
 
         // ---- the threat scan screen
         _sv = new ScanAnimation(n => S.Call(n)) { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 8) };
@@ -77,10 +84,10 @@ public sealed class ScanView : ViewBase
         _sv.Closed += () => SvShow(false);
 
         // ---- progress (.progress)
-        _status = Ui.T("Pick a scan above. Only files that need a look are listed.", size: 13, brush: "Ink2");
+        _status = Ui.T("Only files that need a look are listed.", size: 14, brush: "Ink2");
         Ui.Live(_status);
         _bar = new ProgressBar { Style = Ui.S("Bar"), Minimum = 0, Maximum = 100, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
-        _pathCnt = new TextBlock { FontSize = 12.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 8, 0) };
+        _pathCnt = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 8, 0) };
         _pathCnt.SetResourceReference(TextBlock.ForegroundProperty, "Rust");
         DockPanel.SetDock(_pathCnt, Dock.Left);
         _pathText = Ui.Mid("", true);
@@ -125,7 +132,7 @@ public sealed class ScanView : ViewBase
 
         // ---- results grid
         _grid = new ScGrid("Scan results", "result",
-            "No results yet. Start a scan above; only risky files and files that could not be fully checked are listed.",
+            "No results yet. Only risky files and files that could not be fully checked are listed.",
             "Ctrl/Shift+click selects several · Enter opens · Delete quarantines",
             new[]
             {
@@ -171,7 +178,7 @@ public sealed class ScanView : ViewBase
 
         _top = new StackPanel();
         _top.Children.Add(head);
-        _top.Children.Add(_pick);
+        _top.Children.Add(pick);
         _top.Children.Add(_sv);
         _top.Children.Add(_prog);
 
@@ -205,68 +212,34 @@ public sealed class ScanView : ViewBase
 
     // ------------------------------------------------------------------ building blocks
 
-    static TextBlock Sign(string icon)
+    Border PickLine(string kind, string sign, string title, string text, bool rec, string? more = null)
     {
-        var t = Ui.Icon(icon, 17, "Rust");
-        t.Margin = new Thickness(0, 1, 9, 0);
-        t.VerticalAlignment = VerticalAlignment.Center;
-        return t;
-    }
-
-    Button PickCard(string kind, string title, string text, bool rec, string? more = null)
-    {
-        var sp = new StackPanel();
-        var head = new WrapPanel();
-        head.Children.Add(Sign(kind switch { "threat" => "\uEA18", "quick" => "\uE945", _ => "\uEDA2" }));
-        var name = Ui.T(title, size: 14, wrap: false, weight: FontWeights.SemiBold);
-        name.Margin = new Thickness(0, 0, 8, 0);
-        name.VerticalAlignment = VerticalAlignment.Center;
-        head.Children.Add(name);
-        sp.Children.Add(head);
-        var t = Ui.T(text, size: 12.5, brush: "Ink2", weight: FontWeights.Normal);
-        t.Margin = new Thickness(0, 6, 0, 0);
-        t.LineHeight = 18;
-        sp.Children.Add(t);
-        if (rec)
-        {
-            var pill = Ui.Pill("Recommended", "Rust");
-            pill.HorizontalAlignment = HorizontalAlignment.Left;
-            pill.Margin = new Thickness(0, 9, 0, 0);
-            sp.Children.Add(pill);
-        }
-        var b = ScHelp.CardButton(sp, rec);
-        System.Windows.Automation.AutomationProperties.SetName(b, title);
-        System.Windows.Automation.AutomationProperties.SetHelpText(b, (rec ? "Recommended. " : "") + text + (more == null ? "" : " " + more));
+        var b = Ui.Btn(title, () => Actions.AskScan(kind), rec ? "BtnPrimary" : "Btn");
+        b.Content = "Scan now";
+        b.MinWidth = 100;
+        System.Windows.Automation.AutomationProperties.SetName(b, "Scan now: " + title);
+        System.Windows.Automation.AutomationProperties.SetHelpText(b, text + (more == null ? "" : " " + more));
         b.ToolTip = more;
-        b.Click += (_, _) => Actions.AskScan(kind);
         _pickBtns.Add(b);
-        return b;
+        return PickRow(sign, title, text, b);
     }
 
-    FrameworkElement CustomCard()
+    static Border PickRow(string sign, string title, string text, UIElement right)
     {
-        var sp = new DockPanel { LastChildFill = false };
-        var top = new StackPanel();
-        var name = Ui.T("Choose what to scan", size: 14, weight: FontWeights.SemiBold);
-        name.VerticalAlignment = VerticalAlignment.Center;
-        var head = new DockPanel();
-        head.Children.Add(Sign("\uE8B7")); head.Children.Add(name);
-        top.Children.Add(head);
-        var t = Ui.T("Pick files or a folder. Or right-click anything in File Explorer and choose Scan with Ellis.", size: 12.5, brush: "Ink2");
-        t.Margin = new Thickness(0, 6, 0, 0);
-        t.LineHeight = 18;
-        top.Children.Add(t);
-        DockPanel.SetDock(top, Dock.Top);
-        sp.Children.Add(top);
-        var files = Ui.Btn("Files…", () => Actions.AskScan("files"), "BtnSmall");
-        var folder = Ui.Btn("Folder…", () => Actions.AskScan("folder"), "BtnSmall");
-        files.Margin = new Thickness(0, 0, 6, 0);
+        var small = Ui.T(text, "Hint");
+        small.Margin = new Thickness(0);
+        return new Border { Child = Ui.Line(Ui.Icon(sign, 20, "Ink"), title, small, right), Padding = new Thickness(16, 14, 16, 14) };
+    }
+
+    Border CustomLine()
+    {
+        var files = Ui.Btn("Files…", () => Actions.AskScan("files"));
+        var folder = Ui.Btn("Folder…", () => Actions.AskScan("folder"));
+        folder.Margin = new Thickness(8, 0, 0, 0);
         _pickBtns.Add(files); _pickBtns.Add(folder);
-        var btns = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
-        btns.Children.Add(files); btns.Children.Add(folder);
-        DockPanel.SetDock(btns, Dock.Bottom);
-        sp.Children.Add(btns);
-        return Ui.Card(sp, new Thickness(16, 14, 16, 14), new Thickness(0, 0, 12, 12));
+        var both = new StackPanel { Orientation = Orientation.Horizontal };
+        both.Children.Add(files); both.Children.Add(folder);
+        return PickRow("\uE8B7", "Choose what to scan", "Pick files or a folder. Or right-click anything in File Explorer and choose Scan with Ellis.", both);
     }
 
     async void CleanChanged()
@@ -294,7 +267,7 @@ public sealed class ScanView : ViewBase
         _sv.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         _stop.Visibility = on || !S.Scanning ? Visibility.Collapsed : Visibility.Visible;
         _prog.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
-        _split.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+        RenderProgress();
         if (on) _sv.ShowView(); else _sv.HideView();
         Fit();
     }
@@ -315,6 +288,7 @@ public sealed class ScanView : ViewBase
         {
             case "scan_start":
             {
+                _choose = false;
                 _grid.Clear();
                 ScanDetail(new List<JsonObject>());
                 long total = J.Long(ev, "total");
@@ -358,15 +332,15 @@ public sealed class ScanView : ViewBase
                 if (c[k] > 0) _tally.Children.Add(TallyItem(Ui.Risk(k, Fmt.Num(c[k]) + " " + k)));
             bool failed = !S.Scanning && S.ScanDone != null && J.Bool(S.ScanDone, "failed");
             if (c["critical"] == 0 && c["high"] == 0 && c["medium"] == 0)
-                _tally.Children.Add(TallyItem(Ui.T(S.Scanning ? "Nothing risky so far" : Fmt.ScanNothing(S.ScanDone), size: 13, brush: "Ink2", wrap: false)));
+                _tally.Children.Add(TallyItem(Ui.T(S.Scanning ? "Nothing risky so far" : Fmt.ScanNothing(S.ScanDone), size: 14, brush: "Ink2", wrap: false)));
             if (failed) _tally.Children.Add(TallyItem(Ui.Risk("high", "scan did not finish")));
             long errN = Math.Max(err, !S.Scanning && S.ScanDone != null ? J.Long(S.ScanDone, "errors") : 0);
-            if (errN > 0) _tally.Children.Add(TallyItem(Ui.T(Fmt.Num(errN) + " could not be scanned", size: 13, brush: "Ink2", wrap: false)));
+            if (errN > 0) _tally.Children.Add(TallyItem(Ui.T(Fmt.Num(errN) + " could not be scanned", size: 14, brush: "Ink2", wrap: false)));
             long closed = !S.Scanning ? J.Long(S.ScanDone, "folders_unread") : 0;
-            if (closed > 0) _tally.Children.Add(TallyItem(Ui.T(Fmt.Plural(closed, "folder") + " could not be opened", size: 13, brush: "Ink2", wrap: false)));
-            if (q > 0) _tally.Children.Add(TallyItem(Ui.T(Fmt.Num(q) + " quarantined", size: 13, brush: "Ink2", wrap: false)));
+            if (closed > 0) _tally.Children.Add(TallyItem(Ui.T(Fmt.Plural(closed, "folder") + " could not be opened", size: 14, brush: "Ink2", wrap: false)));
+            if (q > 0) _tally.Children.Add(TallyItem(Ui.T(Fmt.Num(q) + " quarantined", size: 14, brush: "Ink2", wrap: false)));
         }
-        else _tally.Children.Add(TallyItem(Ui.T("Results", size: 13, brush: "Ink2", wrap: false)));
+        else _tally.Children.Add(TallyItem(Ui.T("Results", size: 14, brush: "Ink2", wrap: false)));
         _grid.Sync(S.Results);
     }
 
@@ -384,7 +358,11 @@ public sealed class ScanView : ViewBase
         foreach (var b in _pickBtns) b.IsEnabled = !busy;
         _stop.IsEnabled = busy;
         _stop.Visibility = !busy || _svOn ? Visibility.Collapsed : Visibility.Visible;
-        _pick.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
+        // the choices while there is nothing else to show; with results, "New scan" brings them back
+        bool results = S.Results.Count > 0 || S.ScanDone != null;
+        _pick.Visibility = busy || _svOn || results && !_choose ? Visibility.Collapsed : Visibility.Visible;
+        _new.Visibility = !busy && !_svOn && results && _pick.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+        _split.Visibility = _svOn || !busy && !results ? Visibility.Collapsed : Visibility.Visible;
         if (busy && p != null)
         {
             _bar.Visibility = Visibility.Visible;
@@ -445,10 +423,10 @@ public sealed class ScanView : ViewBase
         pane.Children.Add(ScHelp.PathText(J.Str(it, "path")));
         var vrow = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
         var risk = Ui.Risk(J.Str(it, "level")); risk.Margin = new Thickness(0, 0, 12, 4); vrow.Children.Add(risk);
-        var score = new TextBlock { Text = Fmt.Num(J.Num(it, "score") ?? 0) + " / 100", FontSize = 13, Margin = new Thickness(0, 0, 12, 4), VerticalAlignment = VerticalAlignment.Center };
+        var score = new TextBlock { Text = Fmt.Num(J.Num(it, "score") ?? 0) + " / 100", FontSize = 14, Margin = new Thickness(0, 0, 12, 4), VerticalAlignment = VerticalAlignment.Center };
         score.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         if (!Ease.Simple) vrow.Children.Add(score);
-        var vt = Ui.T(J.Str(it, "verdict"), size: 13); vt.VerticalAlignment = VerticalAlignment.Center; vt.Margin = new Thickness(0, 0, 0, 4);
+        var vt = Ui.T(J.Str(it, "verdict"), size: 14); vt.VerticalAlignment = VerticalAlignment.Center; vt.Margin = new Thickness(0, 0, 0, 4);
         vrow.Children.Add(vt);
         pane.Children.Add(vrow);
 
@@ -542,7 +520,20 @@ internal static class ScHelp
         var bar = Ui.Splitter();
         Grid.SetColumn(bar, 1); g.Children.Add(bar);
         Grid.SetColumn(detail, 2); g.Children.Add(detail);
+        Share(g);
         return g;
+    }
+
+    /// <summary>In a narrow window the details take less, so that the list beside them stays readable. A width that was drawn by hand stays.</summary>
+    internal static void Share(Grid g)
+    {
+        double usual = 340;
+        g.SizeChanged += (_, e) =>
+        {
+            var want = e.NewSize.Width < 760 ? 240.0 : 340.0;
+            if (want == usual || Math.Abs(g.ColumnDefinitions[2].Width.Value - usual) > 0.5) return;
+            g.ColumnDefinitions[2].Width = new GridLength(usual = want);
+        };
     }
 
     public static ScrollViewer DetailPane(StackPanel content)
@@ -577,7 +568,7 @@ internal static class ScHelp
 
     public static TextBlock Empty(string text)
     {
-        var t = Ui.T(text, size: 13, brush: "Ink2");
+        var t = Ui.T(text, size: 14, brush: "Ink2");
         t.Margin = new Thickness(0, 4, 0, 4);
         return t;
     }
@@ -625,7 +616,7 @@ internal static class ScHelp
 
     public static TextBlock DText(string text)
     {
-        var t = Ui.T(text, size: 13);
+        var t = Ui.T(text, size: 14);
         t.TextWrapping = TextWrapping.Wrap;
         return t;
     }
@@ -654,52 +645,11 @@ internal static class ScHelp
             var r = Ui.Risk(level); r.Margin = new Thickness(0, 0, 8, 0); r.Width = 84;
             DockPanel.SetDock(r, Dock.Left);
             row.Children.Add(r);
-            var t = Ui.Mid(name); t.ToolTip = string.IsNullOrEmpty(tip) ? name : tip; t.FontSize = 13;
+            var t = Ui.Mid(name); t.ToolTip = string.IsNullOrEmpty(tip) ? name : tip; t.FontSize = 14;
             row.Children.Add(t);
             sp.Children.Add(row);
         }
         return sp;
-    }
-
-    /// <summary>A .sp scan choice: a big button with a title and a line of text.</summary>
-    public static Button CardButton(UIElement content, bool rec, Thickness? pad = null, VerticalAlignment stands = VerticalAlignment.Top)
-    {
-        var tpl = new ControlTemplate(typeof(Button));
-        var p = pad ?? new Thickness(16, 14, 16, 14);
-        var bd = new FrameworkElementFactory(typeof(Ellis.Controls.GlowCard));
-        bd.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
-        bd.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
-        bd.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
-        bd.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
-        bd.SetResourceReference(Border.CornerRadiusProperty, "RCard");
-        var cp = new FrameworkElementFactory(typeof(ContentPresenter));
-        cp.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
-        cp.SetValue(FrameworkElement.VerticalAlignmentProperty, stands);
-        bd.AppendChild(cp);
-        tpl.VisualTree = bd;
-        var b = new Button
-        {
-            Template = tpl, Content = content, Padding = p, Height = double.NaN, BorderThickness = new Thickness(1),
-            Margin = new Thickness(0, 0, 12, 12), HorizontalContentAlignment = HorizontalAlignment.Stretch, Cursor = Cursors.Hand,
-            FocusVisualStyle = null,
-        };
-        string idleLine = rec ? "Rust" : "Rim";
-        b.SetResourceReference(Control.BackgroundProperty, rec ? "RustSoft" : "Surface");
-        b.SetResourceReference(Control.BorderBrushProperty, idleLine);
-        void Look()
-        {
-            bool hot = b.IsEnabled && (b.IsMouseOver || b.IsKeyboardFocused);
-            b.SetResourceReference(Control.BorderBrushProperty, hot && !rec ? "Ink3" : idleLine);
-            b.BorderThickness = new Thickness(b.IsKeyboardFocused ? 2 : 1);
-            b.Padding = b.IsKeyboardFocused ? new Thickness(p.Left - 1, p.Top - 1, p.Right - 1, p.Bottom - 1) : p;
-            b.Opacity = b.IsEnabled ? 1 : 0.5;
-        }
-        b.MouseEnter += (_, _) => Look();
-        b.MouseLeave += (_, _) => Look();
-        b.GotKeyboardFocus += (_, _) => Look();
-        b.LostKeyboardFocus += (_, _) => Look();
-        b.IsEnabledChanged += (_, _) => Look();
-        return b;
     }
 }
 
@@ -992,7 +942,7 @@ internal sealed class ScGrid : DockPanel
         SetDock(foot, Dock.Bottom);
         Children.Add(foot);
 
-        _empty = Ui.T(empty, size: 13, brush: "Ink2");
+        _empty = Ui.T(empty, size: 14, brush: "Ink2");
         _empty.Margin = new Thickness(24, 48, 24, 0);
         _empty.HorizontalAlignment = HorizontalAlignment.Center;
         _empty.TextAlignment = TextAlignment.Center;

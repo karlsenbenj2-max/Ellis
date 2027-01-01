@@ -43,7 +43,7 @@ public sealed class HardenView : ViewBase
         page.Children.Add(_list);
 
         var foot = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
-        _status = Ui.T("", wrap: true, size: 13, brush: "Ink2");
+        _status = Ui.T("", wrap: true, size: 14, brush: "Ink2");
         _status.Margin = new Thickness(0, 0, 16, 4);
         _status.VerticalAlignment = VerticalAlignment.Center;
         foot.Children.Add(_status);
@@ -114,7 +114,7 @@ public sealed class HardenView : ViewBase
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.Children.Add(cb);
-        var label = Ui.T(J.Str(x, "label"), size: 13);
+        var label = Ui.T(J.Str(x, "label"), size: 14);
         label.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(label, 1); g.Children.Add(label);
         var row = new Border { Child = g, Padding = new Thickness(12, 9, 12, 9), CornerRadius = new CornerRadius(6), Background = System.Windows.Media.Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Hand };
@@ -163,7 +163,7 @@ public sealed class HardenView : ViewBase
         var body = new List<object?>();
         if (J.Bool(_hs, "managed"))
         {
-            var t = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13.5, Margin = new Thickness(0, 0, 0, 8) };
+            var t = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 14, Margin = new Thickness(0, 0, 0, 8) };
             t.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
             t.Inlines.Add(new Run("This PC is managed by an organisation. ") { FontWeight = FontWeights.SemiBold });
             t.Inlines.Add(new Run("Its IT staff may set these settings themselves, and changing them could break something they rely on. Ask them before you continue."));

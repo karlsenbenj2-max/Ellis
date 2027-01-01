@@ -14,10 +14,9 @@ using Path = System.Windows.Shapes.Path;
 namespace Ellis.Views;
 
 /// <summary>
-/// The "Threat scan in progress" screen (scanview.js / scanview.css), rebuilt natively: Akari at her laptop in front
-/// of green 0/1 rain, the scan's stats, the stage checklist (or a single progress line), the summary when it ends,
-/// and Pause/Resume, Cancel, View results and Close. Driven by the same events (scan_start, scan_stage,
-/// scan_progress, scan_paused, scan_done). With Windows animations off it shows a still version.
+/// The screen of a running threat scan: how far it is, the time, the items and the detections, the steps (or a single progress
+/// line), the summary when it ends, and Pause/Resume, Cancel, View results and Close. Akari sits beside the heading for who has
+/// her switched on. Driven by the engine's events (scan_start, scan_stage, scan_progress, scan_paused, scan_done).
 /// </summary>
 public sealed class ScanAnimation : UserControl
 {
@@ -44,16 +43,11 @@ public sealed class ScanAnimation : UserControl
     DateTime _burstUntil = DateTime.MinValue;
 
     // ---- elements
-    readonly Grid _root;
-    readonly StackPanel _left, _right;
-    readonly Border _well;
-    readonly SvRain _rain;
+    readonly StackPanel _root;
     readonly Akari _akari;
     readonly TextBlock _dur, _scannedT, _detT;
-    readonly Ellipse _detSq;
-    readonly Border _led;
-    readonly TextBlock _labelT, _title, _pathT, _farT;
-    readonly Ring _far = new() { Width = 76, Height = 76, Thickness = 6 };
+    readonly TextBlock _title, _pathT, _farT;
+    readonly Ring _far = new() { Width = 64, Height = 64, Thickness = 5 };
     readonly Path _seal;
     readonly Grid _dial;
     string _sealed = "";
@@ -67,7 +61,6 @@ public sealed class ScanAnimation : UserControl
     readonly Button _pause, _cancel, _results, _close;
     readonly DispatcherTimer _clock = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
     readonly DispatcherTimer _akTimer = new(DispatcherPriority.Background);
-    bool _ledPulsing, _glow;
 
     static bool Reduced => Buddy.ReducedMotion;
 
@@ -76,67 +69,38 @@ public sealed class ScanAnimation : UserControl
         _call = call;
         System.Windows.Automation.AutomationProperties.SetName(this, "Threat scan");
 
-        // ================================================= left column: the screen and the stats
-        _rain = new SvRain();
-        _akari = new Akari { Width = 180, Height = 180, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, -2), IsHitTestVisible = false };
-        _akari.Effect = new DropShadowEffect { BlurRadius = 10, ShadowDepth = 0, Color = Color.FromRgb(0x0a, 0x0c, 0x0e), Opacity = 0.9 };
-        System.Windows.Automation.AutomationProperties.SetName(_akari, "Akari, Ellis's buddy, at her laptop");
-        var screen = new Grid { Width = 260, Height = 190, ClipToBounds = false };
-        screen.Children.Add(_rain);
-        screen.Children.Add(_akari);
-        _well = new Border { Width = 292, Padding = new Thickness(15), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Child = screen };
-        var scan = new Rectangle { Margin = new Thickness(1), RadiusX = 9, RadiusY = 9, IsHitTestVisible = false, Fill = Scanlines() };
-        var figure = new Grid { HorizontalAlignment = HorizontalAlignment.Left };
-        figure.Children.Add(_well);
-        figure.Children.Add(scan);
+        _akari = new Akari { Width = 112, Height = 112, Margin = new Thickness(16, -24, 0, 0), VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
+        System.Windows.Automation.AutomationProperties.SetName(_akari, "Akari");
         _dur = StatValue("0:00:00");
         _scannedT = StatValue("0");
         _detT = StatValue("0");
-        _detSq = new Ellipse { Width = 8, Height = 8, Margin = new Thickness(0, 0, 8, 1), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
-        _detSq.SetResourceReference(Shape.FillProperty, "Critical");
-        var detVal = new StackPanel { Orientation = Orientation.Horizontal };
-        detVal.Children.Add(_detSq); detVal.Children.Add(_detT);
-        var stats = new StackPanel();
-        stats.Children.Add(Stat("Scan duration", _dur, false));
-        stats.Children.Add(Stat("Items scanned", _scannedT, true));
-        stats.Children.Add(Stat("Detections", detVal, true));
-        var statsBox = Ui.Card(stats, new Thickness(0), new Thickness(0, 16, 0, 0));
-        statsBox.Width = 292;
-        statsBox.HorizontalAlignment = HorizontalAlignment.Left;
+        var stats = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3 };
+        stats.Children.Add(Stat("Time", _dur));
+        stats.Children.Add(Stat("Items scanned", _scannedT));
+        stats.Children.Add(Stat("Detections", _detT));
 
-        _left = new StackPanel();
-        _left.Children.Add(figure);
-        _left.Children.Add(statsBox);
-
-        // ================================================= right column
-        _led = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center };
-        _labelT = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        _labelT.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
-        var eyebrow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-        eyebrow.Children.Add(_led); eyebrow.Children.Add(_labelT);
-
-        _title = new TextBlock { FontFamily = (FontFamily)Application.Current.Resources["FDisplay"], FontSize = 26, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+        _title = new TextBlock { FontFamily = (FontFamily)Application.Current.Resources["FDisplay"], FontSize = 20, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
         _title.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
         Ui.Live(_title);
-        _pathT = new TextBlock { FontFamily = Ui.Mono, FontSize = 12, Margin = new Thickness(0, 8, 0, 22), MinHeight = 17, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
+        _pathT = new TextBlock { FontFamily = Ui.Mono, FontSize = 12, Margin = new Thickness(0, 4, 0, 0), MinHeight = 17, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
         _pathT.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
 
         // the ring: how many steps are done; at the end the sign of how it went
-        _farT = Ui.Even(new TextBlock { FontSize = 17, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+        _farT = Ui.Even(new TextBlock { FontSize = 14, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
         _farT.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
         _seal = new Path { Width = 24, Height = 24, StrokeThickness = 2, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
-        var sealBox = new Viewbox { Child = _seal, Width = 44, Height = 44 };
+        var sealBox = new Viewbox { Child = _seal, Width = 36, Height = 36 };
         _far.SetResourceReference(Ring.TrackProperty, "Raised2");
-        _dial = new Grid { Width = 76, Height = 76, Margin = new Thickness(0, 0, 20, 0), VerticalAlignment = VerticalAlignment.Top };
+        _dial = new Grid { Width = 64, Height = 64, Margin = new Thickness(0, 0, 20, 0) };
         _dial.Children.Add(_far); _dial.Children.Add(_farT); _dial.Children.Add(sealBox);
 
         _stagesList = new StackPanel();
-        _stagesBox = Ui.Card(_stagesList, new Thickness(5));
+        _stagesBox = Ui.Card(_stagesList, new Thickness(0));
         _stagesBox.Visibility = Visibility.Collapsed;
 
         _progLabel = new TextBlock { FontWeight = FontWeights.SemiBold, FontSize = 14 };
         _progLabel.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
-        _progCount = new TextBlock { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Bottom };
+        _progCount = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Bottom };
         _progCount.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         var progRow = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
         DockPanel.SetDock(_progCount, Dock.Right);
@@ -147,95 +111,61 @@ public sealed class ScanAnimation : UserControl
         _prog = Ui.Card(progSp);
         _prog.Visibility = Visibility.Collapsed;
 
-        _summary = new TextBlock { FontSize = 14, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 18, 0, 0), MaxWidth = 560, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
-        _note_ = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0), Visibility = Visibility.Collapsed };
+        _summary = new TextBlock { FontSize = 14, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
+        _note_ = new TextBlock { FontSize = 14, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0), Visibility = Visibility.Collapsed };
         _note_.SetResourceReference(TextBlock.ForegroundProperty, "Critical");
 
         _pause = SvBtn("Pause", "Btn"); _pause.Click += (_, _) => TogglePause();
         _cancel = SvBtn("Cancel", "Btn"); _cancel.Click += (_, _) => CancelScan();
         _results = SvBtn("View results", "BtnPrimary"); _results.Click += (_, _) => ViewResults?.Invoke();
         _close = SvBtn("Close", "Btn"); _close.Click += (_, _) => Closed?.Invoke();
-        var actions = new WrapPanel { Margin = new Thickness(0, 22, 0, 0) };
+        var actions = new WrapPanel { Margin = new Thickness(0, 16, 0, 0) };
         foreach (var b in new[] { _pause, _cancel, _results, _close }) actions.Children.Add(b);
 
-        _right = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
-        var words = new StackPanel();
-        words.Children.Add(eyebrow);
+        var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         words.Children.Add(_title);
         words.Children.Add(_pathT);
+        words.Children.Add(_summary);
         var heading = new DockPanel();
         DockPanel.SetDock(_dial, Dock.Left);
-        heading.Children.Add(_dial); heading.Children.Add(words);
-        _right.Children.Add(heading);
-        _right.Children.Add(_stagesBox);
-        _right.Children.Add(_prog);
-        _right.Children.Add(_summary);
-        _right.Children.Add(_note_);
-        _right.Children.Add(actions);
-
-        _root = new Grid { MaxWidth = 960, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(28, 28, 28, 32) };
-        _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(292) });
-        _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
-        _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _root.Children.Add(_left);
-        _root.Children.Add(_right);
-        Layout(false);
-        Content = _root;
-
-        // narrow windows: stack (the @media (max-width: 760px) rule)
-        SizeChanged += (_, e) => Layout(e.NewSize.Width < 760);
+        DockPanel.SetDock(_akari, Dock.Right);
+        heading.Children.Add(_dial); heading.Children.Add(_akari); heading.Children.Add(words);
+        _root = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left };
+        _root.Children.Add(Ui.Card(heading, new Thickness(20, 16, 20, 16), new Thickness(0, 0, 0, 8)));
+        _root.Children.Add(Ui.Card(stats, new Thickness(0), new Thickness(0, 0, 0, 8)));
+        _root.Children.Add(_stagesBox);
+        _root.Children.Add(_prog);
+        _root.Children.Add(_note_);
+        _root.Children.Add(actions);
+        var page = new Grid { Margin = new Thickness(24, 0, 24, 24) };
+        page.Children.Add(_root);
+        page.SizeChanged += (_, e) => _root.Width = Math.Min(1000, e.NewSize.Width);
+        Content = page;
 
         _clock.Tick += (_, _) => TickClock();
         _akTimer.Tick += (_, _) => { _akTimer.Stop(); AkariScene(); };
-        IsVisibleChanged += (_, _) => { _rain.Kick(); TickClock(); LedLook(); AkariScene(); };
-        Theme.Changed += WellLook;
-        WellLook();
+        IsVisibleChanged += (_, _) => { TickClock(); AkariScene(); };
+        Buddy.ShownChanged += AkariScene;
+        AkariScene();
         Paint();
-    }
-
-    bool _narrow = true;
-    void Layout(bool narrow)
-    {
-        if (narrow == _narrow) return;
-        _narrow = narrow;
-        if (narrow)
-        {
-            _root.HorizontalAlignment = HorizontalAlignment.Stretch;
-            Grid.SetColumn(_left, 0); Grid.SetColumnSpan(_left, 3); Grid.SetRow(_left, 0);
-            Grid.SetColumn(_right, 0); Grid.SetColumnSpan(_right, 3); Grid.SetRow(_right, 1);
-            _right.Margin = new Thickness(0, 24, 0, 0);
-        }
-        else
-        {
-            _root.HorizontalAlignment = HorizontalAlignment.Stretch;
-            Grid.SetColumn(_left, 0); Grid.SetColumnSpan(_left, 1); Grid.SetRow(_left, 0);
-            Grid.SetColumn(_right, 2); Grid.SetColumnSpan(_right, 1); Grid.SetRow(_right, 0);
-            _right.Margin = new Thickness(0, 4, 0, 0);
-        }
     }
 
     // ------------------------------------------------------------------ building blocks
 
     static TextBlock StatValue(string text)
     {
-        var t = new TextBlock { Text = text, FontSize = 16, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        var t = new TextBlock { Text = text, FontSize = 20, FontWeight = FontWeights.SemiBold, FontFamily = (FontFamily)Application.Current.Resources["FDisplay"] };
         t.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
         return Ui.Even(t);
     }
 
-    static FrameworkElement Stat(string label, FrameworkElement value, bool rule)
+    static FrameworkElement Stat(string label, TextBlock value)
     {
-        var dp = new DockPanel();
-        DockPanel.SetDock(value, Dock.Right);
-        dp.Children.Add(value);
-        var l = new TextBlock { Text = label, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
-        l.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
-        dp.Children.Add(l);
-        var b = new Border { Padding = new Thickness(18, 11, 18, 11), Child = dp, BorderThickness = new Thickness(0, rule ? 1 : 0, 0, 0) };
-        b.SetResourceReference(Border.BorderBrushProperty, "Line2");
-        return b;
+        var l = Ui.T(label, "Hint");
+        l.Margin = new Thickness(0);
+        var sp = new StackPanel { Margin = new Thickness(20, 12, 8, 12) };
+        sp.Children.Add(l); sp.Children.Add(value);
+        return sp;
     }
 
     static Button SvBtn(string text, string style)
@@ -244,46 +174,19 @@ public sealed class ScanAnimation : UserControl
         return b;
     }
 
-    /// <summary>The faint scanlines over the well (under 3% white).</summary>
-    static Brush Scanlines()
-    {
-        var g = new GeometryDrawing(new SolidColorBrush(Color.FromArgb(6, 255, 255, 255)), null, new RectangleGeometry(new Rect(0, 0, 4, 1)));
-        var clear = new GeometryDrawing(Brushes.Transparent, null, new RectangleGeometry(new Rect(0, 0, 4, 3)));
-        var grp = new DrawingGroup();
-        grp.Children.Add(clear); grp.Children.Add(g);
-        var b = new DrawingBrush(grp) { TileMode = TileMode.Tile, Viewport = new Rect(0, 0, 4, 3), ViewportUnits = BrushMappingMode.Absolute, Stretch = Stretch.None };
-        b.Freeze();
-        return b;
-    }
-
-    /// <summary>The code screen is a dark well in both looks.</summary>
-    void WellLook()
-    {
-        bool legacy = !Theme.IsModern;
-        _well.Background = new SolidColorBrush(legacy ? Color.FromRgb(0x1d, 0x1d, 0x1b) : Color.FromRgb(0x0a, 0x0c, 0x0e));
-        _well.BorderBrush = new SolidColorBrush(legacy ? Color.FromRgb(0x1d, 0x1d, 0x1b) : Color.FromRgb(0x26, 0x2c, 0x31));
-    }
-
     // ------------------------------------------------------------------ show / hide
 
     public void ShowView()
     {
         _shown = true;
-        _rain.Shown = true;
-        _rain.InvalidateVisual();
-        _rain.Kick();
         TickClock();
         AkariScene();
-        LedLook();
     }
 
     public void HideView()
     {
         _shown = false;
-        _rain.Shown = false;
-        _rain.Kick();
         TickClock();
-        LedLook();
     }
 
     /// <summary>A threat scan was asked for here: show it as starting before the engine's first event.</summary>
@@ -302,7 +205,6 @@ public sealed class ScanAnimation : UserControl
         _finalSecs = 0;
         _stages = null;
         _stagesList.Children.Clear(); _rows.Clear();
-        _rain.SetScene("idle", 0);
         AkariScene();
         Paint();
     }
@@ -323,8 +225,7 @@ public sealed class ScanAnimation : UserControl
         _busyPause = false; _stopping = false; _note = "";
         _burstUntil = DateTime.MinValue;
         _stagesList.Children.Clear(); _rows.Clear();
-        _rain.InitDrops();
-        SetScene("run", 0);
+        AkariScene();
     }
 
     static readonly Dictionary<string, string> StateWord = new() { ["done"] = "done", ["run"] = "running", ["wait"] = "waiting", ["skip"] = "skipped" };
@@ -375,7 +276,6 @@ public sealed class ScanAnimation : UserControl
                     if (det > _det) AkariBurst();      // something new turned up
                     _det = (long)det;
                 }
-                if (_det > 0 && _rain.Tint != 1) SetScene(null, 1);
                 break;
             }
 
@@ -412,7 +312,7 @@ public sealed class ScanAnimation : UserControl
                 _busyPause = false; _stopping = false;
                 bool alert = _det > 0;
                 if (alert && !stopped && _phase == "done" && _burstUntil == DateTime.MinValue) AkariBurst();
-                SetScene(stopped ? "stopped" : alert ? "settled" : "sweep", alert ? 1 : 0);
+                AkariScene();
                 break;
             }
             default:
@@ -427,12 +327,6 @@ public sealed class ScanAnimation : UserControl
         if (p) _pausedAt ??= DateTime.UtcNow;
         else if (_pausedAt is DateTime at) { _t0 += DateTime.UtcNow - at; _pausedAt = null; }
         _phase = p ? "paused" : "running";
-        SetScene(p ? "paused" : "run", null);
-    }
-
-    void SetScene(string? mode, int? tint)
-    {
-        _rain.SetScene(mode, tint);
         AkariScene();
     }
 
@@ -441,6 +335,8 @@ public sealed class ScanAnimation : UserControl
     void AkariScene()
     {
         _akTimer.Stop();
+        _akari.Visibility = Buddy.Shown ? Visibility.Visible : Visibility.Collapsed;
+        if (!Buddy.Shown) return;
         var now = DateTime.UtcNow;
         string clip;
         if (Reduced || _phase is "paused" or "stopped" or "failed" or "idle") clip = "still";
@@ -544,36 +440,6 @@ public sealed class ScanAnimation : UserControl
         return "No threats found. " + items + " scanned in " + dur + "." + missed;
     }
 
-    void LedLook()
-    {
-        bool alert = _det > 0;
-        string accent = alert ? "Critical" : "Rust";
-        if (_phase == "paused")
-        {
-            _led.Background = Brushes.Transparent;
-            _led.BorderThickness = new Thickness(1.5);
-            _led.SetResourceReference(Border.BorderBrushProperty, accent);
-        }
-        else
-        {
-            _led.BorderThickness = new Thickness(0);
-            _led.SetResourceReference(Border.BackgroundProperty, alert ? "Critical" : _phase == "running" ? "Rust" : _phase == "done" ? "Ok" : _phase == "failed" ? "High" : "Ink3");
-        }
-        bool pulse = _phase == "running" && !Reduced && _shown && IsVisible;
-        if (pulse && !_ledPulsing)
-        {
-            var a = new DoubleAnimation(1, 0.35, TimeSpan.FromSeconds(0.8)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } };
-            Motion.Loop(_led, OpacityProperty, a, _led);
-            _ledPulsing = true;
-        }
-        else if (!pulse && _ledPulsing)
-        {
-            _led.BeginAnimation(OpacityProperty, null);
-            _led.Opacity = 1;
-            _ledPulsing = false;
-        }
-    }
-
     void Dial(string ph, bool active, bool alert)
     {
         double part = _total > 0 ? Math.Min(1, (double)_done / _total) : 0;
@@ -595,8 +461,6 @@ public sealed class ScanAnimation : UserControl
         string ph = _phase;
         bool active = ph is "running" or "paused";
         bool alert = _det > 0;
-        LedLook();
-        _labelT.Text = _label.Length > 0 ? _label : "Threat scan";
         Ui.Say(_title, ph == "paused" ? "Paused"
             : ph == "done" ? "Threat scan complete"
             : ph == "stopped" ? "Scan stopped"
@@ -606,17 +470,12 @@ public sealed class ScanAnimation : UserControl
         bool showPath = active && _path.Length > 0;
         _pathT.Text = showPath ? ShortPath(_path, 78) : active ? "Preparing…" : "";
         _pathT.ToolTip = showPath ? _path : null;
+        _pathT.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
 
         Dial(ph, active, alert);
         Feel.Count(_scannedT, _scanned, 300);
         _detT.Text = Fmt.Num(_det);
         _detT.SetResourceReference(TextBlock.ForegroundProperty, alert ? "Critical" : "Ink");
-        _detSq.Visibility = alert ? Visibility.Visible : Visibility.Collapsed;
-        if (alert != _glow)
-        {
-            _glow = alert;
-            _akari.Effect = new DropShadowEffect { BlurRadius = alert ? 16 : 10, ShadowDepth = 0, Color = alert ? Color.FromRgb(0x3a, 0x22, 0x0e) : Color.FromRgb(0x0a, 0x0c, 0x0e), Opacity = 0.9 };
-        }
         TickClock();
 
         // stage checklist, or the old single progress line when the backend sends no scan_stage
@@ -680,7 +539,7 @@ internal sealed class SvStageRow
     public readonly Grid Root;
     readonly TextBlock _label, _state;
     readonly ContentControl _icon;
-    readonly Border _back = new() { CornerRadius = new CornerRadius(6) };
+    readonly Border _back = new();
     readonly SvSlide _hair;
     string _iconKey = "";
 
@@ -688,7 +547,7 @@ internal sealed class SvStageRow
     {
         Root = new Grid { MinHeight = 44 };
         Root.Children.Add(_back);
-        var body = new Grid { Margin = new Thickness(13, 0, 13, 0) };
+        var body = new Grid { Margin = new Thickness(20, 0, 20, 0) };
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -696,7 +555,7 @@ internal sealed class SvStageRow
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _icon = new ContentControl { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center, Focusable = false, IsTabStop = false };
         _label = new TextBlock { FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        _state = new TextBlock { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
+        _state = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(_label, 2); Grid.SetColumn(_state, 4);
         body.Children.Add(_icon); body.Children.Add(_label); body.Children.Add(_state);
         if (ruleAbove)
@@ -706,7 +565,7 @@ internal sealed class SvStageRow
             Root.Children.Add(top);
         }
         Root.Children.Add(body);
-        _hair = new SvSlide(2, null, 0.75) { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(6, 0, 6, 0), Visibility = Visibility.Collapsed };
+        _hair = new SvSlide(2, null, 0.75) { VerticalAlignment = VerticalAlignment.Bottom, Visibility = Visibility.Collapsed };
         Root.Children.Add(_hair);
     }
 
@@ -718,7 +577,6 @@ internal sealed class SvStageRow
         if (run) _back.SetResourceReference(Border.BackgroundProperty, "Raised"); else _back.Background = Brushes.Transparent;
         _label.SetResourceReference(TextBlock.ForegroundProperty, s.State is "done" or "run" ? "Ink" : s.State is "wait" or "skip" ? "Ink3" : "Ink2");
         _label.FontWeight = run ? FontWeights.SemiBold : FontWeights.Normal;
-        _label.TextDecorations = s.State == "skip" ? TextDecorations.Strikethrough : null;
         _state.SetResourceReference(TextBlock.ForegroundProperty, run ? "Ink2" : "Ink3");
         _hair.Visibility = run ? Visibility.Visible : Visibility.Collapsed;
         if (run) _hair.Set(frac, held, reduced);
@@ -854,217 +712,5 @@ internal sealed class SvSlide : Grid
         _tt.BeginAnimation(TranslateTransform.XProperty, null);
         _tt.X = keepPlace ? x : 0;
         _animW = -1;
-    }
-}
-
-/// <summary>
-/// The code rain (scanview.js `cv`): a 260×190 field of 0/1 glyphs in 9 px cells. Drops fall while the scan runs,
-/// dimmed while paused; a bright band sweeps down after a clean finish; amber once there is a detection. 30 frames a
-/// second, only while shown; a still field with reduced motion.
-/// </summary>
-internal sealed class SvRain : FrameworkElement
-{
-    const int Wd = 260, Ht = 190, Cell = 9, Steps = 40;
-    const double FontPx = 10.5, RainA = 0.5, FieldA = 0.1, SweepS = 1.1;
-    static readonly Color[,] Colors =
-    {
-        { Color.FromRgb(0x3f, 0xd6, 0x8a), Color.FromRgb(0xb6, 0xff, 0xd6) },
-        { Color.FromRgb(0xff, 0x9b, 0x3d), Color.FromRgb(0xff, 0xe2, 0xc4) },
-    };
-
-    sealed class RainDrop { public int C; public double Y, V; public int Len, Row; }
-
-    readonly int _cols = Wd / Cell, _rows = Ht / Cell;
-    readonly byte[] _bits;
-    readonly float[] _inten;
-    readonly byte[] _head;
-    readonly List<RainDrop> _drops = new();
-    readonly Random _rnd = new();
-    bool _hasRain;
-    public string Mode { get; private set; } = "idle";
-    public int Tint { get; private set; }
-    double _sweepT;
-    DateTime? _sweepStart;
-    int _sweepRow = -1;
-    readonly DispatcherTimer _timer = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(1000.0 / 30) };
-    readonly Stopwatch _sw = new();
-    double _last = -1;
-    public bool Shown;
-    readonly Dictionary<int, FormattedText> _glyphs = new();
-    double _ppd = 1;
-
-    public SvRain()
-    {
-        Width = Wd; Height = Ht;
-        IsHitTestVisible = false;
-        _bits = new byte[_cols * _rows];
-        for (int i = 0; i < _bits.Length; i++) _bits[i] = (byte)(_rnd.NextDouble() < 0.5 ? 1 : 0);
-        _inten = new float[_cols * _rows];
-        _head = new byte[_cols * _rows];
-        InitDrops();
-        _timer.Tick += (_, _) => Frame();
-        IsVisibleChanged += (_, _) => Kick();
-        Unloaded += (_, _) => { Motion.Changed -= Kick; _timer.Stop(); };
-        Loaded += (_, _) => { Motion.Changed -= Kick; Motion.Changed += Kick; Kick(); };
-    }
-
-    double Rand(double a, double b) => a + _rnd.NextDouble() * (b - a);
-
-    RainDrop NewDrop(int c, bool initial) => new()
-    {
-        C = c,
-        Y = initial ? Rand(-_rows * 0.8, _rows) : -Rand(0, _rows * 0.7),     // negative start = a pause before it falls
-        V = Rand(4.5, 13),                                                    // rows per second
-        Len = (int)Math.Round(Rand(4, 11)),
-        Row = -999,
-    };
-
-    public void InitDrops()
-    {
-        _drops.Clear();
-        for (int c = 0; c < _cols; c++) _drops.Add(NewDrop(c, true));
-    }
-
-    public void SetScene(string? mode, int? tint)
-    {
-        if (tint != null) Tint = tint.Value;
-        if (mode != null && mode != Mode)
-        {
-            Mode = mode;
-            if (mode == "sweep") { _sweepT = 0; _sweepStart = null; _sweepRow = -1; }
-        }
-        InvalidateVisual();
-        Kick();
-    }
-
-    bool WantLoop => Shown && IsVisible && Motion.Seen && !Buddy.ReducedMotion && (Mode == "run" || Mode == "sweep");
-
-    public void Kick()
-    {
-        if (WantLoop)
-        {
-            if (!_timer.IsEnabled) { _last = -1; _sw.Restart(); _timer.Start(); }
-        }
-        else _timer.Stop();
-    }
-
-    void Frame()
-    {
-        if (!WantLoop) { _timer.Stop(); return; }
-        double now = _sw.Elapsed.TotalSeconds;
-        double dt = _last < 0 ? 1.0 / 30 : Math.Min(0.1, now - _last);
-        _last = now;
-        if (Mode == "run") StepRain(dt);
-        else if (Mode == "sweep") StepSweep();
-        InvalidateVisual();
-        if (!WantLoop) _timer.Stop();
-    }
-
-    void StepRain(double dt)
-    {
-        Array.Clear(_inten); Array.Clear(_head);
-        for (int n = 0; n < _drops.Count; n++)
-        {
-            var d = _drops[n];
-            d.Y += d.V * dt;
-            if (d.Y - d.Len > _rows) { d = NewDrop(d.C, false); _drops[n] = d; }
-            int hr = (int)Math.Floor(d.Y);
-            if (hr != d.Row) { d.Row = hr; if (hr >= 0 && hr < _rows) _bits[hr * _cols + d.C] = (byte)(_rnd.NextDouble() < 0.5 ? 1 : 0); }
-            for (int k = 0; k < d.Len; k++)
-            {
-                int r = hr - k;
-                if (r < 0) break;
-                if (r >= _rows) continue;
-                int i = r * _cols + d.C;
-                float v = 1 - (float)k / d.Len;
-                if (v > _inten[i]) _inten[i] = v;
-                if (k == 0) _head[i] = 1;
-            }
-        }
-        Flip(0.012);
-        _hasRain = true;
-    }
-
-    void Flip(double frac)
-    {
-        int n = (int)Math.Ceiling(_bits.Length * frac);
-        for (int k = 0; k < n; k++) _bits[_rnd.Next(_bits.Length)] ^= 1;
-    }
-
-    void StepSweep()                                   // wall-clock timed, so slow frames can't stretch it
-    {
-        var now = DateTime.UtcNow;
-        _sweepStart ??= now;
-        _sweepT = Math.Min(SweepS, (now - _sweepStart.Value).TotalSeconds);
-        int hr = (int)Math.Floor(_sweepT / SweepS * (_rows + 5));
-        while (_sweepRow < hr)                         // glyphs re-roll as the sweep head crosses them
-        {
-            _sweepRow++;
-            if (_sweepRow >= 0 && _sweepRow < _rows)
-                for (int c = 0; c < _cols; c++) _bits[_sweepRow * _cols + c] = (byte)(_rnd.NextDouble() < 0.5 ? 1 : 0);
-        }
-        if (_sweepT >= SweepS) Mode = "settled";
-    }
-
-    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
-    {
-        _glyphs.Clear();
-        base.OnDpiChanged(oldDpi, newDpi);
-    }
-
-    FormattedText Glyph(int tint, int hd, int bit, int step)
-    {
-        int key = ((tint * 2 + hd) * 2 + bit) * 64 + step;
-        if (_glyphs.TryGetValue(key, out var ft)) return ft;
-        var col = Colors[tint, hd];
-        col.A = (byte)Math.Round(255.0 * step / Steps);
-        var br = new SolidColorBrush(col); br.Freeze();
-        ft = new FormattedText(bit == 1 ? "1" : "0", CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-            new Typeface(Ui.Mono, FontStyles.Normal, FontWeights.Medium, FontStretches.Normal), FontPx, br, _ppd);
-        _glyphs[key] = ft;
-        return ft;
-    }
-
-    protected override void OnRender(DrawingContext dc)
-    {
-        var ppd = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        if (Math.Abs(ppd - _ppd) > 0.001) { _ppd = ppd; _glyphs.Clear(); }
-        bool motion = !Buddy.ReducedMotion;
-        string kind = "static"; double staticA = FieldA, dim = 1;
-        switch (Mode)
-        {
-            case "run": if (motion) kind = "rain"; else staticA = FieldA * 1.6; break;
-            case "paused": if (motion && _hasRain) { kind = "rain"; dim = 0.45; } break;
-            case "sweep": if (motion) kind = "sweep"; else staticA = FieldA * 1.8; break;
-            case "settled": staticA = FieldA * 1.8; break;
-            case "stopped": staticA = FieldA * 0.7; break;
-        }
-        double gx = (Wd - _cols * Cell) / 2.0, gy = (Ht - _rows * Cell) / 2.0;
-        double sweepH = kind == "sweep" ? _sweepT / SweepS * (_rows + 5) : 0;
-        for (int r = 0; r < _rows; r++)
-        {
-            double y = gy + r * Cell;
-            for (int c = 0; c < _cols; c++)
-            {
-                int i = r * _cols + c;
-                double a = staticA; int hd = 0;
-                if (kind == "rain")
-                {
-                    a = Math.Max(FieldA * 0.6, RainA * _inten[i]) * dim; hd = _head[i];
-                }
-                else if (kind == "sweep")                 // a bright band falls; the field above it is a little brighter
-                {
-                    double d = sweepH - r;
-                    if (d < 0) a = FieldA;
-                    else if (d < 5) { a = FieldA + (RainA + 0.3 - FieldA) * (1 - d / 5); hd = d < 1.2 ? 1 : 0; }
-                    else a = FieldA * 1.8;
-                }
-                int step = (int)Math.Round(Math.Clamp(a, 0, 1) * Steps);
-                if (step <= 0) continue;
-                var ft = Glyph(Tint, hd, _bits[i], step);
-                double x = gx + c * Cell;
-                dc.DrawText(ft, new Point(x + (Cell - ft.WidthIncludingTrailingWhitespace) / 2, y + (Cell - ft.Height) / 2 + 0.5));
-            }
-        }
     }
 }

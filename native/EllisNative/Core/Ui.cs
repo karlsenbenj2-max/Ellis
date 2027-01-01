@@ -79,22 +79,78 @@ public static class Ui
 
     /// <summary>A rounded box on the page. Lists go in without padding, their rows bring their own.</summary>
     public static Border Card(UIElement child, Thickness? padding = null, Thickness? margin = null) =>
-        new Ellis.Controls.GlowCard { Style = S("Panel"), Child = child, Padding = padding ?? new Thickness(18, 16, 18, 16), Margin = margin ?? default };
+        new Ellis.Controls.GlowCard { Style = S("Panel"), Child = child, Padding = padding ?? new Thickness(16), Margin = margin ?? default };
 
     /// <summary>One row of a list in a Card, with a line above it unless it is the first.</summary>
     public static Border CardRow(UIElement child, bool first)
     {
-        var b = new Border { Child = child, Padding = new Thickness(18, 13, 18, 13), BorderThickness = new Thickness(0, first ? 0 : 1, 0, 0) };
+        var b = new Border { Child = child, Padding = new Thickness(16, 12, 16, 12), BorderThickness = new Thickness(0, first ? 0 : 1, 0, 0) };
         b.SetResourceReference(Border.BorderBrushProperty, "Line2");
         return b;
+    }
+
+    /// <summary>The line of a card as in Windows' Settings: a sign, a name with a small text under it, and at the right what belongs to it.</summary>
+    public static Grid Line(UIElement? sign, string name, TextBlock? small, UIElement? right = null)
+    {
+        var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        words.Children.Add(T(name, "Body"));
+        if (small != null) words.Children.Add(small);
+        return Line(sign, words, right);
+    }
+
+    public static Grid Line(UIElement? sign, FrameworkElement words, UIElement? right = null)
+    {
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = sign == null ? new GridLength(0) : new GridLength(36) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        if (sign != null)
+        {
+            if (sign is FrameworkElement s) { s.HorizontalAlignment = HorizontalAlignment.Left; s.VerticalAlignment = VerticalAlignment.Center; }
+            g.Children.Add(sign);
+        }
+        words.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(words, 1); g.Children.Add(words);
+        if (right != null)
+        {
+            if (right is FrameworkElement r) { r.Margin = new Thickness(16, 0, 0, 0); r.VerticalAlignment = VerticalAlignment.Center; }
+            Grid.SetColumn(right, 2); g.Children.Add(right);
+        }
+        return g;
+    }
+
+    /// <summary>A line of a card that leads somewhere: all of it can be pressed, and an arrow at its end says so.</summary>
+    public static Button LineButton(string sign, string name, TextBlock small, TextBlock? value, Action open)
+    {
+        var end = new StackPanel { Orientation = Orientation.Horizontal };
+        if (value != null) { value.Margin = new Thickness(0, 0, 16, 0); value.VerticalAlignment = VerticalAlignment.Center; end.Children.Add(value); }
+        end.Children.Add(Icon("\uE76C", 12));
+        var b = new Button { Style = S("LineBtn"), Content = Line(Icon(sign, 20, "Ink"), name, small, end) };
+        AutomationProperties.SetName(b, name);
+        b.Click += (_, _) => open();
+        return b;
+    }
+
+    /// <summary>A card of several lines, one under the other with a thin rule between them. A line that is hidden takes its rule along.</summary>
+    public static Border Lines(params FrameworkElement[] lines)
+    {
+        var all = new StackPanel();
+        for (int i = 0; i < lines.Length; i++)
+        {
+            var row = new Border { Child = lines[i], BorderThickness = new Thickness(0, i == 0 ? 0 : 1, 0, 0) };
+            row.SetResourceReference(Border.BorderBrushProperty, "Line2");
+            row.SetBinding(UIElement.VisibilityProperty, new System.Windows.Data.Binding(nameof(UIElement.Visibility)) { Source = lines[i] });
+            all.Children.Add(row);
+        }
+        return Card(all, new Thickness(0));
     }
 
     /// <summary>A short word on a tint of its colour ("Installed", "Not run yet today"). key: Ok, Medium, High, Critical, Info or Rust.</summary>
     public static Border Pill(string text, string key)
     {
-        var t = new TextBlock { Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold, LineHeight = double.NaN, VerticalAlignment = VerticalAlignment.Center };
+        var t = new TextBlock { Text = text, FontSize = 12, LineHeight = double.NaN, VerticalAlignment = VerticalAlignment.Center };
         t.SetResourceReference(TextBlock.ForegroundProperty, key);
-        var b = new Border { CornerRadius = new CornerRadius(9), Padding = new Thickness(9, 1, 9, 2), MinHeight = 19, Child = t, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+        var b = new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 2, 8, 3), Child = t, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
         b.SetResourceReference(Border.BackgroundProperty, key + "Soft");
         return b;
     }
@@ -124,6 +180,13 @@ public static class Ui
         };
     }
 
+    /// <summary>The sign of a level, filled, as Windows has it in its bars for messages.</summary>
+    public static TextBlock LevelSign(string? level, double size = 16)
+    {
+        var l = Fmt.Lvl((level ?? "").ToLowerInvariant());
+        return Icon(l switch { "critical" => "\uEB90", "high" or "medium" => "\uE814", "low" => "\uEC61", _ => "\uF167" }, size, Fmt.LevelKey(l));
+    }
+
     /// <summary>riskEl(): a coloured dot and the name of the level.</summary>
     public static FrameworkElement Risk(string? level, string? label = null)
     {
@@ -135,11 +198,10 @@ public static class Ui
         sp.Children.Add(dot);
         var t = new TextBlock
         {
-            Text = label ?? Fmt.Label(name), FontSize = 13,
-            FontWeight = l is "critical" or "high" ? FontWeights.SemiBold : FontWeights.Medium,
+            Text = label ?? Fmt.Label(name), FontSize = 14,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        t.SetResourceReference(TextBlock.ForegroundProperty, Fmt.LevelKey(l));
+        t.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
         sp.Children.Add(t);
         return sp;
     }
@@ -253,7 +315,7 @@ public static class Ui
             UIElement v = value switch
             {
                 UIElement e => e,
-                _ => new TextBlock { Text = value?.ToString() ?? "", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 3), FontSize = 13 },
+                _ => new TextBlock { Text = value?.ToString() ?? "", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 3), FontSize = 14 },
             };
             if (v is TextBlock vt && vt.ReadLocalValue(TextBlock.ForegroundProperty) == DependencyProperty.UnsetValue)
                 vt.SetResourceReference(TextBlock.ForegroundProperty, "Ink");

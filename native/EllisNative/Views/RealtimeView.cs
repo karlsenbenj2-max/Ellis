@@ -79,7 +79,7 @@ public sealed class RealtimeView : ViewBase
         foreach (var (k, label) in Pending.RtOpts)
         {
             if (i % 2 == 0) opts.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var cb = new CheckBox { Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, FontSize = 13 }, Margin = new Thickness(0, 5, 0, 5) };
+            var cb = new CheckBox { Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, FontSize = 14 }, Margin = new Thickness(0, 5, 0, 5) };
             string key = k;
             cb.Checked += (_, _) => { if (!_syncing) Pending.Stage(key, true); };
             cb.Unchecked += (_, _) => { if (!_syncing) Pending.Stage(key, false); };
@@ -122,7 +122,7 @@ public sealed class RealtimeView : ViewBase
         _grid.OnOpen = () => _detailScroll?.Focus();
         _grid.OnDelete = DeleteEvents;
 
-        _limit = Ui.T("", size: 12.5, brush: "Ink2");
+        _limit = Ui.T("", size: 12, brush: "Ink2");
         _tally = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         var exportCsv = Ui.Btn("Export CSV…", () => ExportHistory("csv"), "BtnSmall", "Save the last 30 days as a spreadsheet file");
         var exportHtml = Ui.Btn("Export HTML…", () => ExportHistory("html"), "BtnSmall", "Save the last 30 days as a web page");
@@ -167,7 +167,7 @@ public sealed class RealtimeView : ViewBase
         _tabProtect = Ui.Tab("Protection", "realtime-tab", true);
         _tabLog = Ui.Tab("Event log", "realtime-tab", false);
         _tabLogText = (TextBlock)_tabLog.Content;
-        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(24, 0, 24, 8) };
+        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 0, 24, 8) };
         tabs.Children.Add(_tabProtect);
         tabs.Children.Add(_tabLog);
         _tabProtect.Checked += (_, _) => ShowTab();
@@ -292,7 +292,7 @@ public sealed class RealtimeView : ViewBase
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(176) });
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var name = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13.5, VerticalAlignment = VerticalAlignment.Center };
+            var name = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 14, VerticalAlignment = VerticalAlignment.Center };
             name.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
             name.Inlines.Add(new Run(J.Str(l, Ease.Simple ? "role" : "name")) { FontWeight = FontWeights.SemiBold });
             var role = new Run(" " + J.Str(l, "role"));
@@ -302,7 +302,7 @@ public sealed class RealtimeView : ViewBase
             var chip = Ui.Pill(word, cls == "ok" ? "Ok" : cls == "warn" ? "Medium" : "Info");
             chip.Margin = new Thickness(12, 0, 0, 0);
             Grid.SetColumn(chip, 1); g.Children.Add(chip);
-            var can = Ui.T(LayerCan.TryGetValue(J.Str(l, "can"), out var c) ? c : J.Str(l, "can"), size: 12.5, brush: "Ink2");
+            var can = Ui.T(LayerCan.TryGetValue(J.Str(l, "can"), out var c) ? c : J.Str(l, "can"), size: 12, brush: "Ink2");
             can.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(can, 2); g.Children.Add(can);
             var what = Ui.T(J.Str(l, "what"), "Hint");
@@ -553,7 +553,7 @@ internal sealed class ListGridA : Grid
         left.Children.Add(_footN); left.Children.Add(_footSel);
         DockPanel.SetDock(left, Dock.Left);
         foot.Children.Add(left);
-        var k = Ui.T(keys, wrap: false, size: 11.5, brush: "Ink3");
+        var k = Ui.T(keys, wrap: false, size: 12, brush: "Ink3");
         k.TextTrimming = TextTrimming.CharacterEllipsis;
         k.Margin = new Thickness(16, 0, 0, 0);
         k.TextAlignment = TextAlignment.Right;
@@ -729,6 +729,7 @@ internal static class DetailA
         var s = Ui.Splitter();
         Grid.SetColumn(s, 1); g.Children.Add(s);
         Grid.SetColumn(detail, 2); g.Children.Add(detail);
+        ScHelp.Share(g);
         return g;
     }
 
@@ -754,7 +755,7 @@ internal static class DetailA
         {
             if (p == null) continue;
             FrameworkElement e = p as FrameworkElement ?? Ui.T(p.ToString() ?? "", "Body", wrap: false);
-            if (p is string) { ((TextBlock)e).SetResourceReference(TextBlock.ForegroundProperty, "Ink2"); ((TextBlock)e).FontSize = 13; }
+            if (p is string) { ((TextBlock)e).SetResourceReference(TextBlock.ForegroundProperty, "Ink2"); ((TextBlock)e).FontSize = 14; }
             e.Margin = new Thickness(0, 0, 14, 2);
             e.VerticalAlignment = VerticalAlignment.Center;
             w.Children.Add(e);

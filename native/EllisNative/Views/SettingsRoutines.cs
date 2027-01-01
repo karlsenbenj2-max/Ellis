@@ -55,7 +55,7 @@ public sealed partial class SettingsView
         _dailyStatus = Status();
         _dailyStatus.Margin = new Thickness(0, 8, 0, 8);
         ctl.Children.Add(_dailyStatus);
-        var legend = Ui.T("What it runs", size: 13, weight: FontWeights.SemiBold);
+        var legend = Ui.T("What it runs", size: 14, weight: FontWeights.SemiBold);
         legend.Margin = new Thickness(0, 4, 0, 6);
         ctl.Children.Add(legend);
         var tasks = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
@@ -118,7 +118,7 @@ public sealed partial class SettingsView
         int i = 0;
         foreach (var (name, sub) in WeeklySteps)
         {
-            var t = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13, Margin = new Thickness(0, 2, 0, 2) };
+            var t = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 14, Margin = new Thickness(0, 2, 0, 2) };
             t.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
             t.Inlines.Add(new Run((++i) + ".  " + name));
             t.Inlines.Add(Colored("  " + sub, "Ink2"));
@@ -433,7 +433,7 @@ public sealed partial class SettingsView
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(124) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var when = Ui.Even(Ui.T(DayTime(r["when"], true), size: 12.5, wrap: false));
+            var when = Ui.Even(Ui.T(DayTime(r["when"], true), size: 12, wrap: false));
             when.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
             g.Children.Add(when);
             var lines = string.Join(" · ", J.Arr(r, "lines").Select(x => x?.ToString() ?? ""));
@@ -441,7 +441,7 @@ public sealed partial class SettingsView
             what.Margin = new Thickness(10, 0, 10, 0);
             Grid.SetColumn(what, 1);
             g.Children.Add(what);
-            var took = Ui.Even(Ui.T(Secs(J.Num(r, "seconds") ?? 0), size: 12.5, wrap: false));
+            var took = Ui.Even(Ui.T(Secs(J.Num(r, "seconds") ?? 0), size: 12, wrap: false));
             took.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
             Grid.SetColumn(took, 2);
             g.Children.Add(took);

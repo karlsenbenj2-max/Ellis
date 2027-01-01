@@ -21,34 +21,38 @@ class Looks(unittest.TestCase):
     def test_the_engine_takes_what_the_window_offers(self):
         block = read('native', 'EllisNative', 'Core', 'Theme.cs').split('Accents =', 1)[1].split('};', 1)[0]
         self.assertEqual(tuple(re.findall(r'^\s*\("(\w+)", "', block, re.M)), P.CHOICES['ui_accent'])
-        offered = re.search(r'foreach \(var \(key, name\) in new\[\] \{ (\("glass".*?) \}\)', read('native', 'EllisNative', 'Views', 'SettingsExtras.cs')).group(1)
+        offered = re.search(r'foreach \(var \(key, name\) in new\[\] \{ (\("windows".*?) \}\)', read('native', 'EllisNative', 'Views', 'SettingsExtras.cs')).group(1)
         self.assertEqual(tuple(re.findall(r'\("(\w+)", "', offered)), P.CHOICES['ui_theme'])
 
-    def test_a_new_ellis_starts_with_glass(self):
-        self.assertEqual((P.DEFAULTS['ui_theme'], P.DEFAULTS['ui_accent']), ('glass', 'ember'))
-        self.assertIn('const string Usual = "glass"', read('native', 'EllisNative', 'Core', 'Theme.cs'))
+    def test_a_new_ellis_starts_with_the_windows_look(self):
+        self.assertEqual((P.DEFAULTS['ui_theme'], P.DEFAULTS['ui_accent'], P.DEFAULTS['ui_buddy']), ('windows', 'ember', False))
+        self.assertIn('const string Usual = "windows"', read('native', 'EllisNative', 'Core', 'Theme.cs'))
 
     def start(self, state, unread=False, **settings):
         """One start of Ellis with this state and these settings."""
         core = mock.Mock(state=state, settings=dict(P.DEFAULTS, **settings), state_unread=unread)
-        A.switch_to_glass(core)
+        A.switch_to_windows_look(core)
         return core
 
-    def test_an_ellis_from_before_glass_gets_it_once(self):
-        c = self.start({'last_scan': 1}, ui_theme='modern')
-        self.assertEqual((c.settings['ui_theme'], c._save_settings.call_count, c._save_state.call_count, c.notice.call_count), ('glass', 1, 1, 1))
-        again = self.start(c.state, ui_theme='modern')          # Modern, chosen after that
-        self.assertEqual((again.settings['ui_theme'], again._save_settings.call_count, again.notice.call_count), ('modern', 0, 0))
+    def test_an_ellis_with_the_usual_look_of_its_time_gets_the_new_one_once(self):
+        for state, old in (({'glass_offered': True}, 'glass'), ({'last_scan': 1}, 'glass'), ({'last_scan': 1}, 'modern')):
+            c = self.start(state, ui_theme=old)
+            self.assertEqual((c.settings['ui_theme'], c._save_settings.call_count, c._save_state.call_count, c.notice.call_count), ('windows', 1, 1, 1))
+            self.assertIn(old.capitalize(), c.notice.call_args[0][1])       # where the old one is
+            again = self.start(c.state, ui_theme=old)           # chosen after that
+            self.assertEqual((again.settings['ui_theme'], again._save_settings.call_count, again.notice.call_count), (old, 0, 0))
 
     def test_a_look_that_was_chosen_stays(self):
-        for chosen in ({'ui_theme': 'legacy'}, {'ui_theme': 'modern', 'ui_accent': 'sakura'}, {'ui_theme': 'glass', 'ui_accent': 'ocean'}):
+        for chosen in ({'ui_theme': 'legacy'}, {'ui_theme': 'modern', 'ui_accent': 'sakura'}, {'ui_theme': 'glass', 'ui_accent': 'ocean'}, {'ui_theme': 'windows'}):
             c = self.start({'last_scan': 1}, **chosen)
             self.assertEqual({k: c.settings[k] for k in chosen}, chosen)
             c._save_settings.assert_not_called()
             c.notice.assert_not_called()
+        back = self.start({'glass_offered': True}, ui_theme='modern')       # put back to Modern after the change to Glass
+        self.assertEqual((back.settings['ui_theme'], back.notice.call_count), ('modern', 0))
 
     def test_an_ellis_that_was_hardly_used_gets_it_too(self):
-        self.assertEqual(self.start({}, ui_theme='modern').settings['ui_theme'], 'glass')           # nothing scanned: no state yet
+        self.assertEqual(self.start({}, ui_theme='modern').settings['ui_theme'], 'windows')           # nothing scanned: no state yet
 
     def test_nothing_is_switched_when_a_file_cannot_be_read(self):
         c = self.start({}, unread=True, ui_theme='modern')
@@ -59,13 +63,13 @@ class Looks(unittest.TestCase):
     def test_a_switch_that_could_not_be_saved_is_tried_again(self):
         core = mock.Mock(state={'last_scan': 1}, settings=dict(P.DEFAULTS, ui_theme='modern'), state_unread=False)
         core._save_settings.side_effect = OSError
-        A.switch_to_glass(core)
+        A.switch_to_windows_look(core)
         self.assertEqual((core.settings['ui_theme'], core.state), ('modern', {'last_scan': 1}))
         core.notice.assert_not_called()
 
     def test_the_engine_does_it_before_the_window_asks(self):
         host = read('native', 'engine', 'engine_host.py')
-        self.assertLess(host.index('A.switch_to_glass(core)'), host.index('A.start_checks(core)'))
+        self.assertLess(host.index('A.switch_to_windows_look(core)'), host.index('A.start_checks(core)'))
 
     def test_loading_alone_changes_no_look(self):
         """Up to 1.8.8 the file held every setting, so also "modern" for those who never chose."""
@@ -80,7 +84,7 @@ class Looks(unittest.TestCase):
         P.save_settings(s)
         self.addCleanup(lambda: os.path.exists(P.SETTINGS_FILE) and os.remove(P.SETTINGS_FILE))
         r = P.load_settings()
-        self.assertEqual((r['ui_theme'], r['ui_accent'], r['notify']), ('glass', 'ember', False))
+        self.assertEqual((r['ui_theme'], r['ui_accent'], r['notify']), ('windows', 'ember', False))
 
     def test_a_choice_is_kept(self):
         P.save_settings(dict(P.DEFAULTS, ui_theme='modern', ui_accent='sakura'))

@@ -7,22 +7,45 @@ using Microsoft.Win32;
 namespace Ellis.Core;
 
 /// <summary>
-/// The looks as brush resources: Glass (see-through cards over a soft light; the default), Modern (dark, compact) and Legacy (the
-/// paper look, light or dark following Windows). Modern and Glass come in the colours of Accents; Legacy keeps its own. XAML uses
-/// {DynamicResource Ink} etc., so switching repaints everything.
-/// What lies under what: Ground (windows and whole pages), Side and Surface on it, Raised on those. Float and Sheet are for what
+/// The looks as brush resources: Windows (flat, as Windows 11's own apps, light or dark following Windows; the default), Glass
+/// (see-through cards over a soft light), Modern (dark, compact) and Legacy (the paper look, light or dark following Windows). All but
+/// Legacy come in the colours of Accents. XAML uses {DynamicResource Ink} etc., so switching repaints everything.
+/// What lies under what: Ground (windows and whole pages), Side and Paper (the menu and the page beside it) on it, Surface (cards) on
+/// those and Raised on that. Edge is the rim of what can be pressed, Foot the lower edge of a field, Stroke the outline of a box to
+/// tick. Float and Sheet are for what
 /// covers other text (lists that drop down, notices, questions): never see-through. Bare is for what only needs a colour of its own
 /// where the ground has none.
 /// </summary>
 public static class Theme
 {
     /// <summary>The look of a new Ellis and of Setup, and of settings that name none (protect.DEFAULTS says the same).</summary>
-    public const string Usual = "glass";
+    public const string Usual = "windows";
     public static string Current { get; private set; } = "";
     public static string Accent { get; private set; } = "";
     public static bool IsModern => Current != "legacy";
     public static event Action? Changed;
 
+    // the colours of Windows 11's own controls (WinUI): grey grounds, white or slightly lighter cards, one colour
+    static readonly Dictionary<string, string> WinLight = new()
+    {
+        ["Side"] = "#f3f3f3", ["Paper"] = "#f9f9f9", ["Surface"] = "#ffffff", ["Raised"] = "#0a000000", ["Raised2"] = "#10000000",
+        ["Ink"] = "#1b1b1b", ["Ink2"] = "#5c5c5c", ["Ink3"] = "#696969",
+        ["Line"] = "#e5e5e5", ["Line2"] = "#ebebeb", ["Line3"] = "#d0d0d0",
+        ["Hover"] = "#0a000000", ["Sel"] = "#12000000", ["Backdrop"] = "#4d000000",
+        ["Ok"] = "#0f7b0f", ["Critical"] = "#c42b1c", ["High"] = "#9f4a00", ["Medium"] = "#7a5d00", ["Low"] = "#0f7b0f", ["Info"] = "#5c5c5c",
+        ["Logo"] = "#d9532c", ["Float"] = "#fbfbfb", ["Sheet"] = "#ffffff", ["Bare"] = "#00ffffff", ["Ground"] = "#f3f3f3", ["Caption"] = "#f3f3f3",
+        ["Rim"] = "#e5e5e5", ["Page"] = "#f9f9f9", ["Face"] = "#fdfdfd", ["Edge"] = "#d4d4d4", ["Field"] = "#ffffff", ["Foot"] = "#868686", ["Stroke"] = "#868686",
+    };
+    static readonly Dictionary<string, string> WinDark = new()
+    {
+        ["Side"] = "#202020", ["Paper"] = "#272727", ["Surface"] = "#323232", ["Raised"] = "#0cffffff", ["Raised2"] = "#14ffffff",
+        ["Ink"] = "#ffffff", ["Ink2"] = "#cfcfcf", ["Ink3"] = "#a8a8a8",
+        ["Line"] = "#1d1d1d", ["Line2"] = "#3d3d3d", ["Line3"] = "#4a4a4a",
+        ["Hover"] = "#0cffffff", ["Sel"] = "#16ffffff", ["Backdrop"] = "#80000000",
+        ["Ok"] = "#6ccb5f", ["Critical"] = "#ff99a4", ["High"] = "#ffb066", ["Medium"] = "#f4cf5d", ["Low"] = "#6ccb5f", ["Info"] = "#c0c0c0",
+        ["Logo"] = "#d9532c", ["Float"] = "#2c2c2c", ["Sheet"] = "#2b2b2b", ["Bare"] = "#00000000", ["Ground"] = "#202020", ["Caption"] = "#202020",
+        ["Rim"] = "#1d1d1d", ["Page"] = "#272727", ["Face"] = "#3b3b3b", ["Edge"] = "#474747", ["Field"] = "#2d2d2d", ["Foot"] = "#9a9a9a", ["Stroke"] = "#9a9a9a",
+    };
     static readonly Dictionary<string, string> Modern = new()
     {
         ["Side"] = "#0d0f11", ["Paper"] = "#131518", ["Surface"] = "#1a1d21", ["Raised"] = "#23272c", ["Raised2"] = "#2c3137",
@@ -51,6 +74,12 @@ public static class Theme
         ("ocean", "Ocean", "#4ea6ff", "#7cbdff", "#04101f", "#1fb5c9"),
         ("violet", "Violet", "#ac91ff", "#c2aeff", "#120a26", "#3f6bff"),
         ("sakura", "Sakura", "#ff8cc6", "#ffa9d4", "#240a18", "#7a5cff"),
+    };
+
+    /// <summary>The same colours for a light ground: dark enough for white text on them, and for links.</summary>
+    static readonly Dictionary<string, (string rust, string hover)> OnLight = new()
+    {
+        ["ember"] = ("#b84600", "#a33e00"), ["ocean"] = ("#005fb8", "#0053a0"), ["violet"] = ("#6547bd", "#573ba8"), ["sakura"] = ("#ad2e68", "#97265a"),
     };
 
     static readonly Dictionary<string, string> LegacyLight = new()
@@ -95,38 +124,49 @@ public static class Theme
     {
         Apply(J.Str(settings, "ui_theme"), J.Str(settings, "ui_accent"));
         TextSize.Apply(J.Str(settings, "ui_size"));
+        Buddy.Look(J.Bool(settings, "ui_buddy"));
     }
 
-#if DEBUG
+    /// <summary>As if Windows were set so: for the pictures and the tests. Null: as it is set.</summary>
     public static bool? DarkForPictures;
+
+#if DEBUG
     /// <summary>--snap-look glass-ocean: the pictures show this look, whatever the settings say (the Legacy ones stay Legacy).</summary>
     static readonly string[]? LookForPictures = Environment.GetCommandLineArgs().SkipWhile(x => x != "--snap-look").Skip(1).FirstOrDefault()?.Split('-');
+    /// <summary>--snap-light and --snap-dark: as if Windows were set so.</summary>
+    static readonly bool? LightOrDark = Environment.GetCommandLineArgs().Contains("--snap-dark") ? true : Environment.GetCommandLineArgs().Contains("--snap-light") ? false : null;
 #endif
     public static void Apply(string? t, string? accent = null)
     {
 #if DEBUG
         if (LookForPictures is { Length: 2 } l && t != "legacy") (t, accent) = (l[0], l[1]);
 #endif
-        var v = t is "legacy" or "modern" ? t : Usual;
+        var v = t is "legacy" or "modern" or "glass" ? t : Usual;
         var a = Accents.FirstOrDefault(x => x.key == accent);
         if (a.key == null) a = Accents[0];
 #if DEBUG
-        bool dark = DarkForPictures ?? WindowsDark();
+        bool dark = DarkForPictures ?? LightOrDark ?? WindowsDark();
 #else
-        bool dark = WindowsDark();
+        bool dark = DarkForPictures ?? WindowsDark();
 #endif
-        var key = v + (v != "legacy" ? "-" + a.key : dark ? "-dark" : "");
+        bool flat = v == "windows";
+        var key = v + (v != "legacy" ? "-" + a.key : "") + (dark && (flat || v == "legacy") ? "-dark" : "");
         if (key == _appliedKey) return;
         _appliedKey = key;
         Current = v; Accent = a.key;
-        var pal = new Dictionary<string, string>(v == "modern" ? Modern : v == "glass" ? Glass : dark ? LegacyDark : LegacyLight);
-        if (v == "glass" || v == "modern" && a.key != Accents[0].key)
+        var pal = new Dictionary<string, string>(flat ? dark ? WinDark : WinLight : v == "modern" ? Modern : v == "glass" ? Glass : dark ? LegacyDark : LegacyLight);
+        if (flat)
+        {
+            (pal["Rust"], pal["RustHover"], pal["OnRust"]) = dark ? (a.rust, a.hover, a.on) : (OnLight[a.key].rust, OnLight[a.key].hover, "#ffffff");
+            pal["SelLine"] = "#66" + pal["Rust"][1..];
+        }
+        else if (v == "glass" || v == "modern" && a.key != Accents[0].key)
         {
             (pal["Rust"], pal["RustHover"], pal["OnRust"]) = (a.rust, a.hover, a.on);
             pal["Sel"] = v == "glass" ? "#2a" + a.rust[1..] : Mix(pal["Paper"], a.rust, 0.14);
             pal["SelLine"] = v == "glass" ? "#70" + a.rust[1..] : Mix(pal["Paper"], a.rust, 0.32);
         }
-        foreach (var (k, same) in new[] { ("Float", "Raised"), ("Sheet", "Surface"), ("Bare", "Paper"), ("Caption", "Side"), ("Rim", "Line"), ("Face", "Raised"), ("Main", "Rust"), ("MainRim", "Rust"), ("Ground", "Paper") })
+        foreach (var (k, same) in new[] { ("Float", "Raised"), ("Sheet", "Surface"), ("Bare", "Paper"), ("Caption", "Side"), ("Rim", "Line"), ("Face", "Raised"), ("Main", "Rust"), ("MainRim", "Rust"), ("Ground", "Paper"), ("Page", "Bare"), ("Edge", "Rim"), ("Field", "Paper"), ("Foot", "Line3"), ("Stroke", "Ink3") })
             pal.TryAdd(k, pal[same]);
         var res = Application.Current.Resources;
         foreach (var (k, hex) in pal)
@@ -142,15 +182,19 @@ public static class Theme
             // it calms the light behind it, so that text can be read on its brightest spot too (Readable in MoreWindow.cs)
             res["Ground"] = Light(a.rust, a.light);
             res["Surface"] = Fall("#80222731", "#8c14171d");
-            res["Rim"] = Fall("#59ffffff", "#17ffffff", true);
+            res["Rim"] = res["Edge"] = Fall("#59ffffff", "#17ffffff", true);
             res["Face"] = Fall("#26ffffff", "#0fffffff");
             res["Main"] = Fall(Mix(a.rust, "#ffffff", 0.22), a.rust);
             res["MainRim"] = Fall(Mix(a.rust, "#ffffff", 0.65), a.rust);
         }
-        foreach (var (k, usual, round) in new[] { ("RCard", 10, 18), ("RBtn", 6, 16), ("RNav", 7, 14), ("RField", 6, 11), ("RSheet", 12, 22) })
-            res[k] = new CornerRadius(v == "glass" ? round : usual);
+        // (Windows 11: 4 for what can be pressed and the cards of a page, 8 for what lies over the page)
+        foreach (var (k, win, usual, round) in new[] { ("RCard", 4, 10, 18), ("RBtn", 4, 6, 16), ("RNav", 4, 7, 14), ("RField", 4, 6, 11), ("RSheet", 8, 12, 22) })
+            res[k] = new CornerRadius(flat ? win : v == "glass" ? round : usual);
+        // the page beside the menu: in the Windows look a sheet of its own, with a rounded corner under the title bar
+        res["RPage"] = new CornerRadius(flat ? 8 : 0, 0, 0, 0);
+        res["BPage"] = flat ? new Thickness(1, 1, 0, 0) : new Thickness(1, 0, 0, 0);
         // tints used for hovers and badges
-        byte soft = (byte)(v == "glass" ? 0x1c : 0x22);
+        byte soft = (byte)(flat ? 0x0d : v == "glass" ? 0x1c : 0x22);
         Tint(res, "RustSoft", pal["Rust"], (byte)(v == "glass" ? 0x15 : soft));
         foreach (var k in new[] { "Critical", "High", "Medium", "Ok", "Info" }) Tint(res, k + "Soft", pal[k], soft);
         Changed?.Invoke();
@@ -249,6 +293,6 @@ public static class Theme
         catch { return false; }
     }
 
-    /// <summary>Call when Windows switches light/dark (Legacy follows it).</summary>
+    /// <summary>Call when Windows switches light/dark (the Windows look and Legacy follow it).</summary>
     public static void Reapply() { _appliedKey = ""; Apply(Current, Accent); }
 }

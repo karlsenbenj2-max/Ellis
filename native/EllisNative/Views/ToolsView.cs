@@ -86,7 +86,7 @@ public sealed class ToolsView : ViewBase
         var page = new StackPanel { Margin = new Thickness(24, 0, 24, 32) };
 
         // ---------------------------------------------------- check a link
-        _linkIn = new TextBox { Tag = "Paste a link, for example https://example.com/invoice", FontFamily = Ui.Mono, FontSize = 13 };
+        _linkIn = new TextBox { Tag = "Paste a link, for example https://example.com/invoice", FontFamily = Ui.Mono, FontSize = 14 };
         System.Windows.Automation.AutomationProperties.SetName(_linkIn, "Web address");
         _linkIn.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) { e.Handled = true; CheckLink(); } };
         _linkGo = Ui.Btn("Check link", CheckLink, "BtnPrimary");
@@ -107,7 +107,7 @@ public sealed class ToolsView : ViewBase
         // ---------------------------------------------------- recommended add-ons
         _picksBtn = Ui.Btn("Check again", () => _ = LoadPicks());
         _picksExt = DevList(); _picksApps = DevList();
-        var pkNote = Ui.T("Keep one antivirus with real-time protection: Microsoft Defender (with Ellis as a second opinion) is enough. The free Malwarebytes app only scans when you ask, so it doesn't clash with Defender.", size: 13, brush: "Ink2");
+        var pkNote = Ui.T("Keep one antivirus with real-time protection: Microsoft Defender (with Ellis as a second opinion) is enough. The free Malwarebytes app only scans when you ask, so it doesn't clash with Defender.", size: 14, brush: "Ink2");
         pkNote.Margin = new Thickness(0, 12, 0, 0); pkNote.MaxWidth = 640; pkNote.HorizontalAlignment = HorizontalAlignment.Left;
         page.Children.Add(Section("Recommended add-ons",
             "Free extensions and apps that cover what an antivirus can't: scam sites, phishing and reused passwords. Each button opens the official store or download page in your browser. Ellis doesn't install anything itself, isn't connected with the makers of these products, and nobody pays for a place here.",
@@ -117,7 +117,7 @@ public sealed class ToolsView : ViewBase
         _updCheck = Ui.Btn("Check for updates", () => _ = UpdScan(), "BtnPrimary");
         _updNoWinget = new Border { Style = Ui.S("Callout"), Margin = new Thickness(0, 0, 0, 12), Visibility = Visibility.Collapsed };
         _updNoWinget.Child = Ui.Rich("**winget is not on this PC.** Ellis uses winget, the Windows Package Manager, to update apps. Get “App Installer” from the Microsoft Store (it is free and from Microsoft), then press Check again.", "Body");
-        _updStatus = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        _updStatus = new TextBlock { FontSize = 14, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
         _updStatus.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         Ui.Live(_updStatus);
         _updSelBtn = Ui.Btn("Update selected", () => _ = UpdInstallFlow(_updSel.ToList()));
@@ -250,7 +250,7 @@ public sealed class ToolsView : ViewBase
     {
         var t = new StackPanel();
         t.Children.Add(Ui.T(title, "HSec", size: 15));
-        var l = Ui.T(lede, size: 13, brush: "Ink2");
+        var l = Ui.T(lede, size: 14, brush: "Ink2");
         l.Margin = new Thickness(0, -3, 0, 0); l.MaxWidth = 640; l.HorizontalAlignment = HorizontalAlignment.Left;
         t.Children.Add(l);
         return t;
@@ -302,7 +302,7 @@ public sealed class ToolsView : ViewBase
 
     static TextBlock PkH(string text, double top)
     {
-        var t = Ui.T(text, size: 13, brush: "Ink2", weight: FontWeights.SemiBold);
+        var t = Ui.T(text, size: 14, brush: "Ink2", weight: FontWeights.SemiBold);
         t.Margin = new Thickness(0, top, 0, 6);
         return t;
     }
@@ -320,7 +320,7 @@ public sealed class ToolsView : ViewBase
 
     static TextBlock Sub(string text)
     {
-        var t = Ui.T(text, size: 13, brush: "Ink2");
+        var t = Ui.T(text, size: 14, brush: "Ink2");
         t.Margin = new Thickness(0, 2, 0, 0);
         return t;
     }
@@ -349,7 +349,7 @@ public sealed class ToolsView : ViewBase
 
     static TextBlock NoneRow(string text)
     {
-        var t = Ui.T(text, size: 13, brush: "Ink2");
+        var t = Ui.T(text, size: 14, brush: "Ink2");
         t.Margin = new Thickness(0, 9, 0, 9);
         return t;
     }
@@ -374,8 +374,8 @@ public sealed class ToolsView : ViewBase
     static StackPanel What(string strong, string? small, string? where = null)
     {
         var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        sp.Children.Add(Ui.T(strong, size: 13.5, weight: FontWeights.SemiBold));
-        if (!string.IsNullOrEmpty(small)) sp.Children.Add(Ui.T(small, size: 13, brush: "Ink2"));
+        sp.Children.Add(Ui.T(strong, size: 14, weight: FontWeights.SemiBold));
+        if (!string.IsNullOrEmpty(small)) sp.Children.Add(Ui.T(small, size: 14, brush: "Ink2"));
         if (!string.IsNullOrEmpty(where)) { var w = Ui.T(where, size: 12, brush: "Ink"); w.Margin = new Thickness(0, 3, 0, 0); sp.Children.Add(w); }
         return sp;
     }
@@ -384,7 +384,7 @@ public sealed class ToolsView : ViewBase
 
     static TextBlock Para(params (string text, bool bold)[] parts)
     {
-        var t = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13 };
+        var t = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 14 };
         t.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         Fill(t, parts);
         return t;
@@ -428,7 +428,7 @@ public sealed class ToolsView : ViewBase
     {
         _linkOut.Children.Clear();
         _linkOut.Visibility = Visibility.Visible;
-        if (J.IsErr(r)) { _linkOut.Children.Add(Ui.T(ErrOf(r), size: 13, brush: "High")); Tell(_linkOut, true); return; }
+        if (J.IsErr(r)) { _linkOut.Children.Add(Ui.T(ErrOf(r), size: 14, brush: "High")); Tell(_linkOut, true); return; }
         var lvl = J.Str(r, "level");
         bool bad = lvl is "high" or "critical";
         bool mid = lvl == "medium";
@@ -436,7 +436,7 @@ public sealed class ToolsView : ViewBase
         var verdict = new WrapPanel();
         var chip = ChipEl(cls, word); chip.Margin = new Thickness(0, 0, 10, 0);
         verdict.Children.Add(chip);
-        var host = new TextBlock { Text = J.Str(r, "host"), FontFamily = Ui.Mono, FontSize = 13, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        var host = new TextBlock { Text = J.Str(r, "host"), FontFamily = Ui.Mono, FontSize = 14, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
         host.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         verdict.Children.Add(host);
         _linkOut.Children.Add(verdict);
@@ -447,9 +447,9 @@ public sealed class ToolsView : ViewBase
             if (p > 0) reasons.Add(x.DeepClone());
         }
         if (reasons.Count > 0) { var rl = Actions.ReasonList(reasons); rl.Margin = new Thickness(0, 8, 0, 0); _linkOut.Children.Add(rl); }
-        if (!bad && !mid) { var m = Ui.T("That does not prove it is safe: new scam sites appear every day. Be wary of any message that rushes you.", size: 13, brush: "Ink2"); m.Margin = new Thickness(0, 8, 0, 0); _linkOut.Children.Add(m); }
+        if (!bad && !mid) { var m = Ui.T("That does not prove it is safe: new scam sites appear every day. Be wary of any message that rushes you.", size: 14, brush: "Ink2"); m.Margin = new Thickness(0, 8, 0, 0); _linkOut.Children.Add(m); }
         var lists = J.Obj(r, "lists");
-        if (!J.Bool(lists, "urls")) { var m = Ui.T("Tip: add your free abuse.ch key in Settings to also check links against the URLhaus list of malware sites.", size: 13, brush: "Ink2"); m.Margin = new Thickness(0, 8, 0, 0); _linkOut.Children.Add(m); _linkOut.Children.Add(Ui.Link("Open the setting", () => Actions.OpenSetting?.Invoke("abuse.ch Auth-Key"))); }
+        if (!J.Bool(lists, "urls")) { var m = Ui.T("Tip: add your free abuse.ch key in Settings to also check links against the URLhaus list of malware sites.", size: 14, brush: "Ink2"); m.Margin = new Thickness(0, 8, 0, 0); _linkOut.Children.Add(m); _linkOut.Children.Add(Ui.Link("Open the setting", () => Actions.OpenSetting?.Invoke("abuse.ch Auth-Key"))); }
         Tell(_linkOut, bad);
     }
 
@@ -634,7 +634,7 @@ public sealed class ToolsView : ViewBase
         string[] hs = { "App", "Installed", "Available", "Source", "Status" };
         for (int i = 0; i < hs.Length; i++)
         {
-            var t = new TextBlock { Text = hs[i], FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
+            var t = new TextBlock { Text = hs[i], FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
             t.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
             Put(head, t, i + 1);
         }
@@ -666,18 +666,18 @@ public sealed class ToolsView : ViewBase
             };
             Put(g, cb, 0);
             var app = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 6, 8, 6), ToolTip = it.Name + "\n" + it.Id };
-            app.Children.Add(Ui.T(it.Name, size: 13, wrap: false));
+            app.Children.Add(Ui.T(it.Name, size: 14, wrap: false));
             var idt = new TextBlock { Text = it.Id, FontFamily = Ui.Mono, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis };
             idt.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
             app.Children.Add(idt);
             Put(g, app, 1);
-            var cur = new TextBlock { Text = it.Current != "" ? it.Current : "Unknown", FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = it.Current, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
+            var cur = new TextBlock { Text = it.Current != "" ? it.Current : "Unknown", FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = it.Current, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
             cur.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
             Put(g, cur, 2);
-            var av = new TextBlock { Text = it.Available, FontSize = 13, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = it.Available, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
+            var av = new TextBlock { Text = it.Available, FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = it.Available, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
             av.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
             Put(g, av, 3);
-            var src = new TextBlock { Text = it.Source, FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
+            var src = new TextBlock { Text = it.Source, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
             src.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
             Put(g, src, 4);
             var st = new ContentControl { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0), Focusable = false };
@@ -718,7 +718,7 @@ public sealed class ToolsView : ViewBase
                 _ => "Failed" + (p.Message != "" ? ": " + p.Message : ""),
             };
             if (p.State == "running") sp.Children.Add(UBar());
-            var t = new TextBlock { Text = text, FontSize = 12.5, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            var t = new TextBlock { Text = text, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
             t.SetResourceReference(TextBlock.ForegroundProperty, p.State switch { "running" => "Ink", "done" => "Low", "failed" => "Critical", _ => "Ink2" });
             if (p.State is "done" or "failed") t.FontWeight = FontWeights.SemiBold;
             sp.Children.Add(t);
@@ -790,17 +790,17 @@ public sealed class ToolsView : ViewBase
         foreach (var it in list.Take(8))
         {
             var dp = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
-            var vv = new TextBlock { Text = (it.Current != "" ? it.Current : "?") + " → " + it.Available, FontSize = 13, Margin = new Thickness(8, 0, 0, 0) };
+            var vv = new TextBlock { Text = (it.Current != "" ? it.Current : "?") + " → " + it.Available, FontSize = 14, Margin = new Thickness(8, 0, 0, 0) };
             vv.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
             DockPanel.SetDock(vv, Dock.Right);
             dp.Children.Add(vv);
-            var an = Ui.T(it.Name, size: 13, wrap: false); an.ToolTip = it.Id;
+            var an = Ui.T(it.Name, size: 14, wrap: false); an.ToolTip = it.Id;
             dp.Children.Add(an);
             var li = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Child = dp };
             li.SetResourceReference(Border.BorderBrushProperty, "Line2");
             ul.Children.Add(li);
         }
-        if (list.Count > 8) { var m = Ui.T("and " + Fmt.Num(list.Count - 8) + " more", size: 13, brush: "Ink2"); m.Margin = new Thickness(0, 4, 0, 4); ul.Children.Add(m); }
+        if (list.Count > 8) { var m = Ui.T("and " + Fmt.Num(list.Count - 8) + " more", size: 14, brush: "Ink2"); m.Margin = new Thickness(0, 4, 0, 4); ul.Children.Add(m); }
         var warn = Ui.Rich("**Some updates show a Windows administrator prompt.** Approve it to let that update continue. If you decline, that app is skipped.", "Body");
         warn.Margin = new Thickness(0, 0, 0, 8);
         var ok = await Ui.Confirm(one ? "Update " + list[0].Name + "?" : "Update " + Fmt.Plural(list.Count, "app") + "?",

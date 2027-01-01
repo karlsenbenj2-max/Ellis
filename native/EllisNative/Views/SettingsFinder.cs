@@ -94,7 +94,7 @@ public sealed partial class SettingsView
         AutomationProperties.SetName(_find, "Search settings");
         _find.TextChanged += (_, _) => { Sift(); _scroll.ScrollToTop(); };
         _find.PreviewKeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape && _find.Text != "") { _find.Text = ""; e.Handled = true; } };
-        var dp = new DockPanel { Margin = new Thickness(24, 0, 24, 6), LastChildFill = false };
+        var dp = new DockPanel { Margin = new Thickness(12, 0, 24, 6), LastChildFill = false };
         DockPanel.SetDock(_find, Dock.Right);
         dp.Children.Add(_find);
         dp.Children.Add(_tabRow);
@@ -109,7 +109,7 @@ public sealed partial class SettingsView
         Ui.Live(_none);
         _page.Children.Add(_none);
         _hidden = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 22, 0, 0) };
-        var t = Ui.T("The simple view leaves some settings out.", size: 13, brush: "Ink2", wrap: false);
+        var t = Ui.T("The simple view leaves some settings out.", size: 14, brush: "Ink2", wrap: false);
         t.Margin = new Thickness(0, 0, 8, 0);
         _hidden.Children.Add(t);
         _hidden.Children.Add(Ui.Link("Show everything", () => _ = Ease.Set(false)));

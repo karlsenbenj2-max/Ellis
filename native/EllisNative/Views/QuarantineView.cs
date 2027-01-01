@@ -36,7 +36,7 @@ public sealed class QuarantineView : ViewBase
             m => J.Str(m, "id"),
             new[]
             {
-                new ListGridA.Col("Date", 150, -1, m => J.Str(m, "quarantined_at") is { Length: > 0 } q ? q : J.Str(m, "id"),
+                new ListGridA.Col("Date", 138, -1, m => J.Str(m, "quarantined_at") is { Length: > 0 } q ? q : J.Str(m, "id"),
                     m => { var t = Ui.T(Fmt.Short(m["quarantined_at"]), wrap: false, brush: "Ink2"); return Ui.Even(t); }),
                 new ListGridA.Col("Risk", 100, -1, m => Fmt.Rank(J.Str(m, "level")) * 1000 + (J.Num(m, "score") ?? 0), m => Ui.Risk(J.Str(m, "level"))),
                 new ListGridA.Col("Name", null, 1, m => J.Str(m, "name"), m => Ui.Mid(J.Str(m, "name"))),
@@ -151,14 +151,14 @@ public sealed class QuarantineView : ViewBase
 
     static TextBlock Quiet(string text)
     {
-        var t = new TextBlock { Text = text, FontSize = 13 };
+        var t = new TextBlock { Text = text, FontSize = 14 };
         t.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         return t;
     }
 
     static TextBlock Bullet(string text)
     {
-        var t = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13, Margin = new Thickness(0, 1, 0, 3) };
+        var t = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 14, Margin = new Thickness(0, 1, 0, 3) };
         t.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
         t.Inlines.Add(new Run("•  "));
         t.Inlines.Add(new Run(text));
@@ -211,10 +211,10 @@ public sealed class QuarantineView : ViewBase
                 }
             }
             if (risky.Count > 4) body.Add("and " + Fmt.Num(risky.Count - 4) + " more.");
-            var last = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13.5, Margin = new Thickness(0, 0, 0, 8) };
+            var last = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 14, Margin = new Thickness(0, 0, 0, 8) };
             last.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
             last.Inlines.Add(new Run(items.Count == 1 ? "It goes back to " : "They go back to their original folders, e.g. "));
-            last.Inlines.Add(new Run(Fmt.ParentOf(J.Str(items[0], "original_path"))) { FontFamily = Ui.Mono, FontSize = 12.5 });
+            last.Inlines.Add(new Run(Fmt.ParentOf(J.Str(items[0], "original_path"))) { FontFamily = Ui.Mono, FontSize = 12 });
             last.Inlines.Add(new Run(". " + SafeNote(items)));
             body.Add(last);
             var ok = await Ui.Confirm(items.Count == 1 ? "Restore " + J.Str(items[0], "name") + "?" : "Restore " + Fmt.Plural(items.Count, "item") + "?",

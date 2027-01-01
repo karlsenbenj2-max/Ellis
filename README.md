@@ -6,7 +6,7 @@
 
 Ellis is a free, open-source security scanner for Windows 10 and 11. It looks through your files and your Windows settings, and when something looks wrong it tells you, in plain words, what it found and why. No account, no ads, no telemetry.
 
-It works alongside Microsoft Defender, not instead of it. **Microsoft Defender remains your antivirus**; Ellis is the friend who double-checks and explains. Akari, at her laptop in the corner, keeps watch and reacts to what Ellis is doing.
+It works alongside Microsoft Defender, not instead of it. **Microsoft Defender remains your antivirus**; Ellis is the friend who double-checks and explains.
 
 ![Scan results in Ellis: each flagged file has a risk level, a score and the reasons behind it](docs/screenshots/results.png)
 

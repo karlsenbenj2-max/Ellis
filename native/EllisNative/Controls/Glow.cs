@@ -10,7 +10,7 @@ namespace Ellis.Controls;
 
 /// <summary>
 /// A card that catches the light where the pointer is: a soft spot on its face and a brighter one on its edge, as on real glass.
-/// It is drawn only while the pointer moves over it. Not in the Legacy look, which is paper.
+/// It is drawn only while the pointer moves over it, and only in the Glass look.
 /// </summary>
 public class GlowCard : Border
 {
@@ -34,7 +34,7 @@ public class GlowCard : Border
     protected override void OnRender(DrawingContext dc)
     {
         base.OnRender(dc);
-        if (!Theme.IsModern || ActualWidth < 4 || ActualHeight < 4) return;
+        if (Theme.Current != "glass" || ActualWidth < 4 || ActualHeight < 4) return;
         double r = Math.Max(0, CornerRadius.TopLeft - 0.5);
         dc.DrawRoundedRectangle(_face, _rim, new Rect(0.5, 0.5, ActualWidth - 1, ActualHeight - 1), r, r);
     }

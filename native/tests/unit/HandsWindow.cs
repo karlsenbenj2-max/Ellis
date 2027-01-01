@@ -77,7 +77,8 @@ static class HandsWindow
     {
         var root = (FrameworkElement)w.Content;
         w.Content = null;
-        _shell = new Border { Child = root, Width = wide, Height = high, UseLayoutRounding = true };
+        _shell = new Border { Child = new System.Windows.Documents.AdornerDecorator { Child = root },       // (as a real window has)
+            Width = wide, Height = high, UseLayoutRounding = true };
         TextElement.SetFontFamily(_shell, w.FontFamily);
         TextElement.SetFontSize(_shell, w.FontSize);
         KeyboardNavigation.SetTabNavigation(_shell, KeyboardNavigationMode.Cycle);
@@ -281,7 +282,7 @@ static class HandsWindow
     static byte[] Look(FrameworkElement e)
     {
         _shell.UpdateLayout();
-        var at = e.TransformToAncestor(_shell).TransformBounds(new Rect(e.RenderSize));
+        var at = e.TransformToAncestor(_shell).TransformBounds(new Rect(-4, -4, e.RenderSize.Width + 8, e.RenderSize.Height + 8));      // (the frame is drawn round it)
         var b = new System.Windows.Media.Imaging.RenderTargetBitmap((int)_shell.ActualWidth, (int)_shell.ActualHeight, 96, 96, PixelFormats.Pbgra32);
         b.Render(_shell);
         var r = Rect.Intersect(at, new Rect(0, 0, b.PixelWidth, b.PixelHeight));
@@ -294,6 +295,11 @@ static class HandsWindow
     /// <summary>Whoever has no mouse sees where the keyboard is.</summary>
     static void Marked()
     {
+        // WPF draws the frame only after a key was pressed; here every control gets the keyboard without one
+        var always = typeof(KeyboardNavigation).GetProperty("AlwaysShowFocusVisual", Any);
+        Check("WPF can be asked to show where the keyboard is", always != null);
+        always?.SetValue(null, true);
+        Keyboard.ClearFocus();
         foreach (var k in Pages())
         {
             var bad = new List<string>();

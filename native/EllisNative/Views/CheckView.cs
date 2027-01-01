@@ -50,7 +50,7 @@ public sealed class CheckView : ViewBase
         var head = Header("System check", null, _run);
 
         // ---- what to check (fieldset.seg)
-        var seg = new WrapPanel { Margin = new Thickness(24, 0, 24, 12) };
+        var seg = new WrapPanel { Margin = new Thickness(12, 0, 24, 12) };      // (the words of the first tab stand at the page's edge)
         System.Windows.Automation.AutomationProperties.SetName(seg, "What to check");
         foreach (var (k, label) in Areas)
         {
@@ -62,7 +62,7 @@ public sealed class CheckView : ViewBase
         }
 
         // ---- progress
-        _status = Ui.T("Looks for weak Windows settings and for suspicious things that start with Windows or run in the background. Nothing is changed.", size: 13, brush: "Ink2");
+        _status = Ui.T("Looks for weak Windows settings and for suspicious things that start with Windows or run in the background. Nothing is changed.", size: 14, brush: "Ink2");
         Ui.Live(_status);
         _bar = new ProgressBar { Style = Ui.S("Bar"), Minimum = 0, Maximum = 100, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
         var prog = new StackPanel { Margin = new Thickness(24, 0, 24, 12) };
@@ -202,10 +202,10 @@ public sealed class CheckView : ViewBase
         {
             foreach (var k in new[] { "critical", "high", "medium", "low" })
                 if (Get(k) > 0) _tally.Children.Add(TallyItem(Ui.Risk(k, Fmt.Num(Get(k)) + " " + k)));
-            if (q > 0) _tally.Children.Add(TallyItem(Ui.T(Fmt.Num(q) + " quarantined", size: 13, brush: "Ink2", wrap: false)));
-            if (Get("ok") + Get("info") > 0) _tally.Children.Add(TallyItem(Ui.T(Fmt.Num(Get("ok") + Get("info")) + " passed or info", size: 13, brush: "Ink2", wrap: false)));
+            if (q > 0) _tally.Children.Add(TallyItem(Ui.T(Fmt.Num(q) + " quarantined", size: 14, brush: "Ink2", wrap: false)));
+            if (Get("ok") + Get("info") > 0) _tally.Children.Add(TallyItem(Ui.T(Fmt.Num(Get("ok") + Get("info")) + " passed or info", size: 14, brush: "Ink2", wrap: false)));
         }
-        else _tally.Children.Add(TallyItem(Ui.T(S.Checking ? "Checking…" : "Findings", size: 13, brush: "Ink2", wrap: false)));
+        else _tally.Children.Add(TallyItem(Ui.T(S.Checking ? "Checking…" : "Findings", size: 14, brush: "Ink2", wrap: false)));
         _grid.Sync(S.Findings);
         _run.IsEnabled = !S.Checking;
         foreach (var r in _radios) r.IsEnabled = !S.Checking;
@@ -262,7 +262,7 @@ public sealed class CheckView : ViewBase
         pane.Children.Add(ScHelp.Title(J.Str(it, "title")));
         var vrow = new WrapPanel { Margin = new Thickness(0, 4, 0, 8) };
         var risk = Ui.Risk(J.Str(it, "level")); risk.Margin = new Thickness(0, 0, 12, 4); vrow.Children.Add(risk);
-        var area = new TextBlock { Text = J.Str(it, "area"), FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 4) };
+        var area = new TextBlock { Text = J.Str(it, "area"), FontSize = 14, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 4) };
         area.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         vrow.Children.Add(area);
         pane.Children.Add(vrow);

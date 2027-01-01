@@ -18,7 +18,7 @@ public sealed class UninstallWindow : WizardShell
     readonly CheckBox _oData, _oQuar, _oHard;
     readonly StackPanel _tasks = new() { Margin = new Thickness(0, 14, 0, 0) };
     readonly StackPanel _summary = new() { Margin = new Thickness(0, 10, 0, 0) };
-    readonly TextBlock _errText = Ui.T("", size: 13.5), _errLog = Ui.T("", size: 12.5, brush: "Ink3");
+    readonly TextBlock _errText = Ui.T("", size: 14), _errLog = Ui.T("", size: 12, brush: "Ink3");
     readonly DispatcherTimer _poll = new() { Interval = TimeSpan.FromMilliseconds(150) };
     readonly JsonObject? _hard;
 
@@ -40,7 +40,7 @@ public sealed class UninstallWindow : WizardShell
         if (qn > 0) c.Children.Add(_oQuar);
         if (hard != null)
         {
-            var t = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13 };
+            var t = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 14 };
             bool unknown = J.Bool(hard, "unknown");
             t.Inlines.Add(new System.Windows.Documents.Bold(new System.Windows.Documents.Run(unknown ? "Windows hardening could not be checked. " : "Windows hardening stays in place. ")));
             t.Inlines.Add(unknown ? "If you used the Harden Windows page, undo it there before you remove Ellis: removing Ellis does not change those settings back."
@@ -48,7 +48,7 @@ public sealed class UninstallWindow : WizardShell
             c.Children.Add(Msg("warn", t));
             if (J.Bool(hard, "script")) { _oHard.Margin = new Thickness(0, 12, 0, 0); c.Children.Add(_oHard); }
         }
-        if (running > 0) c.Children.Add(Msg("note", Ui.T("Ellis is running. Uninstall will close it first.", size: 13)));
+        if (running > 0) c.Children.Add(Msg("note", Ui.T("Ellis is running. Uninstall will close it first.", size: 14)));
         _views["confirm"] = c;
 
         var r = new StackPanel();
@@ -67,7 +67,7 @@ public sealed class UninstallWindow : WizardShell
         e.Children.Add(H1("Uninstall couldn't finish"));
         _errText.Margin = new Thickness(0, 8, 0, 10);
         e.Children.Add(_errText);
-        e.Children.Add(Ui.T("A log of what happened is in", size: 12.5, brush: "Ink2"));
+        e.Children.Add(Ui.T("A log of what happened is in", size: 12, brush: "Ink2"));
         e.Children.Add(_errLog);
         _views["error"] = e;
 

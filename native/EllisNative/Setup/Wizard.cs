@@ -22,7 +22,7 @@ public class WizardShell : Window
 {
     protected readonly StackPanel Steps = new() { Margin = new Thickness(0, 18, 0, 0) };
     protected readonly ContentControl Page = new() { Focusable = false };
-    protected readonly TextBlock Status = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, FontSize = 12.5 };
+    protected readonly TextBlock Status = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, FontSize = 12 };
     protected readonly Button BackBtn, NextBtn, CancelBtn;
     readonly StackPanel _navBtns, _askBtns;
     readonly TextBlock _askText = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold };
@@ -64,13 +64,13 @@ public class WizardShell : Window
         brand.Children.Add(new Mark { Width = 26, Height = 26, Margin = new Thickness(0, 0, 10, 0) });
         var bt = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         bt.Children.Add(Ui.T(product, size: 14, weight: FontWeights.SemiBold, wrap: false));
-        bt.Children.Add(Ui.T(Inst.Version, size: 11.5, brush: "Ink3", wrap: false));
+        bt.Children.Add(Ui.T(Inst.Version, size: 12, brush: "Ink3", wrap: false));
         brand.Children.Add(bt);
         DockPanel.SetDock(brand, Dock.Top);
         rail.Children.Add(brand);
         DockPanel.SetDock(Steps, Dock.Top);
         rail.Children.Add(Steps);
-        var note = Ui.T(railNote, size: 11.5, brush: "Ink3");
+        var note = Ui.T(railNote, size: 12, brush: "Ink3");
         DockPanel.SetDock(note, Dock.Bottom);
         rail.Children.Add(note);
         Buddy.Margin = new Thickness(-6, 0, 0, 8);
@@ -133,7 +133,7 @@ public class WizardShell : Window
             var dot = new Border { Width = 18, Height = 18, CornerRadius = new CornerRadius(9), Margin = new Thickness(0, 0, 10, 0), BorderThickness = new Thickness(1.5) };
             var num = new TextBlock { Text = i < doneBefore ? "✓" : (i + 1).ToString(CultureInfo.InvariantCulture), FontSize = 10, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             dot.Child = num;
-            var t = Ui.T(l, size: 13, wrap: false);
+            var t = Ui.T(l, size: 14, wrap: false);
             if (i == now)
             {
                 dot.SetResourceReference(Border.BackgroundProperty, "Rust"); dot.SetResourceReference(Border.BorderBrushProperty, "Rust");
@@ -202,7 +202,7 @@ public class WizardShell : Window
 
     protected static TextBlock Lede(string text)
     {
-        var t = Ui.T(text, size: 13.5, brush: "Ink2");
+        var t = Ui.T(text, size: 14, brush: "Ink2");
         t.Margin = new Thickness(0, 6, 0, 16);
         t.LineHeight = 20;
         return t;
@@ -228,8 +228,8 @@ public class WizardShell : Window
         foreach (var (l, t) in rows)
         {
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var lt = Ui.T(l, size: 12.5, brush: "Ink3"); lt.Margin = new Thickness(0, 5, 10, 5);
-            var tt = Ui.T(t, size: 13); tt.Margin = new Thickness(0, 5, 0, 5); tt.LineHeight = 19;
+            var lt = Ui.T(l, size: 12, brush: "Ink3"); lt.Margin = new Thickness(0, 5, 10, 5);
+            var tt = Ui.T(t, size: 14); tt.Margin = new Thickness(0, 5, 0, 5); tt.LineHeight = 19;
             Grid.SetRow(lt, r); Grid.SetRow(tt, r); Grid.SetColumn(tt, 1);
             g.Children.Add(lt); g.Children.Add(tt);
             r++;
@@ -241,8 +241,8 @@ public class WizardShell : Window
     protected static CheckBox Option(string title, string hint, bool on)
     {
         var sp = new StackPanel();
-        sp.Children.Add(Ui.T(title, size: 13.5, weight: FontWeights.SemiBold));
-        var h = Ui.T(hint, size: 12.5, brush: "Ink2"); h.Margin = new Thickness(0, 2, 0, 0);
+        sp.Children.Add(Ui.T(title, size: 14, weight: FontWeights.SemiBold));
+        var h = Ui.T(hint, size: 12, brush: "Ink2"); h.Margin = new Thickness(0, 2, 0, 0);
         sp.Children.Add(h);
         return new CheckBox { Content = sp, IsChecked = on, Margin = new Thickness(0, 0, 0, 14), VerticalContentAlignment = VerticalAlignment.Top };
     }
@@ -259,7 +259,7 @@ public class WizardShell : Window
             w.SetResourceReference(TextBlock.ForegroundProperty, t.State switch { "ok" => "Ok", "bad" => "Critical", "run" => "Rust", _ => "Ink3" });
             DockPanel.SetDock(w, Dock.Right);
             d.Children.Add(w);
-            var l = Ui.T((t.State == "ok" ? "✓  " : t.State == "bad" ? "✕  " : t.State == "run" ? "›  " : "·  ") + t.Label, size: 13);
+            var l = Ui.T((t.State == "ok" ? "✓  " : t.State == "bad" ? "✕  " : t.State == "run" ? "›  " : "·  ") + t.Label, size: 14);
             if (t.State == "wait" || t.State == "skip") l.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
             d.Children.Add(l);
             host.Children.Add(d);
@@ -286,9 +286,9 @@ public sealed class SetupWindow : WizardShell
     bool _finished;
     readonly Dictionary<string, FrameworkElement> _views = new();
     // location
-    readonly TextBox _dir = new() { FontSize = 13 };
+    readonly TextBox _dir = new() { FontSize = 14 };
     readonly StackPanel _dirMsg = new();
-    readonly TextBlock _dirFacts = Ui.T("", size: 12.5, brush: "Ink2");
+    readonly TextBlock _dirFacts = Ui.T("", size: 12, brush: "Ink2");
     CheckResult? _check;
     int _checkSeq;
     readonly DispatcherTimer _vTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
@@ -296,14 +296,14 @@ public sealed class SetupWindow : WizardShell
     CheckBox _accept = null!, _oStart = null!, _oDesktop = null!, _oAuto = null!, _oLaunch = null!;
     // install
     readonly ProgressBar _meter = new() { Style = Ui.S("Bar"), Minimum = 0, Maximum = 100, Margin = new Thickness(0, 14, 0, 6) };
-    readonly TextBlock _hInstall = H1("Installing"), _cntFiles = Ui.T("", size: 12.5, brush: "Ink2"), _cntBytes = Ui.T("", size: 12.5, brush: "Ink2");
-    readonly TextBlock _toDir = Ui.T("", size: 13, brush: "Ink2");
+    readonly TextBlock _hInstall = H1("Installing"), _cntFiles = Ui.T("", size: 12, brush: "Ink2"), _cntBytes = Ui.T("", size: 12, brush: "Ink2");
+    readonly TextBlock _toDir = Ui.T("", size: 14, brush: "Ink2");
     readonly StackPanel _tasks = new() { Margin = new Thickness(0, 14, 0, 0) };
     readonly DispatcherTimer _poll = new() { Interval = TimeSpan.FromMilliseconds(120) };
     // finish and error
-    readonly TextBlock _hFinish = H1("Ellis is installed"), _finDir = Ui.T("", size: 13.5, brush: "Ink2");
-    readonly TextBlock _errText = Ui.T("", size: 13.5), _errLog = Ui.T("", size: 12.5, brush: "Ink3");
-    readonly TextBlock _errState = Ui.T("", size: 12.5, brush: "Ink2");
+    readonly TextBlock _hFinish = H1("Ellis is installed"), _finDir = Ui.T("", size: 14, brush: "Ink2");
+    readonly TextBlock _errText = Ui.T("", size: 14), _errLog = Ui.T("", size: 12, brush: "Ink3");
+    readonly TextBlock _errState = Ui.T("", size: 12, brush: "Ink2");
     readonly StackPanel _finNotes = new();
     string _installedTo = "";
     bool _again, _starting;
@@ -347,7 +347,7 @@ public sealed class SetupWindow : WizardShell
         var w = new StackPanel();
         w.Children.Add(H1("Ellis Setup " + Inst.Version));
         w.Children.Add(Lede("Ellis checks files for signs of risk, looks over Windows for weak settings and suspicious start-up entries, and can keep watch on your Downloads and start-up folders while you work."));
-        w.Children.Add(Msg("note", Ui.T("It is a second opinion. Keep Microsoft Defender, or the antivirus you already use, switched on.", size: 13)));
+        w.Children.Add(Msg("note", Ui.T("It is a second opinion. Keep Microsoft Defender, or the antivirus you already use, switched on.", size: 14)));
         var wf = Facts(("Installs to", _info.Dir), ("Space needed", "about " + Inst.FmtSize(_inst.Total + Installer.EngineSize())),
             ("Who it's for", "Only this Windows account. Other people on this PC won't see it."),
             ("Takes", "Under a minute. You can remove it any time from Settings, Apps."));
@@ -375,24 +375,24 @@ public sealed class SetupWindow : WizardShell
         foreach (var r in Rules.List)
         {
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 7) };
-            var num = Ui.T(n++ + ".", size: 13, weight: FontWeights.Bold, wrap: false);
+            var num = Ui.T(n++ + ".", size: 14, weight: FontWeights.Bold, wrap: false);
             num.SetResourceReference(TextBlock.ForegroundProperty, "Rust");
             num.Width = 22;
             row.Children.Add(num);
-            row.Children.Add(Ui.T(r, size: 13));
+            row.Children.Add(Ui.T(r, size: 14));
             t.Children.Add(row);
         }
         var termsBox = new TextBox
         {
             Text = Rules.Loaded ? Rules.TermsText : "The terms of use could not be loaded, so Ellis can't be installed from this copy of Setup. Download Setup again from the Releases page of Ellis on GitHub.",
             IsReadOnly = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Height = 150, FontFamily = Ui.Mono, FontSize = 11.5, Margin = new Thickness(0, 8, 0, 12), AcceptsReturn = true,
+            Height = 150, FontFamily = Ui.Mono, FontSize = 12, Margin = new Thickness(0, 8, 0, 12), AcceptsReturn = true,
         };
         AutomationName(termsBox, "Terms of use");
         t.Children.Add(termsBox);
         _accept = new CheckBox
         {
-            Content = Ui.T(Rules.Confirm, size: 13),
+            Content = Ui.T(Rules.Confirm, size: 14),
             IsEnabled = Rules.Loaded,
         };
         _accept.Checked += (_, _) => Nav();
@@ -404,7 +404,7 @@ public sealed class SetupWindow : WizardShell
         var l = new StackPanel();
         l.Children.Add(H1("Where to install"));
         l.Children.Add(Lede("The default folder is yours alone and needs no administrator permission. Most people keep it."));
-        l.Children.Add(Ui.T("Folder", size: 12.5, brush: "Ink2"));
+        l.Children.Add(Ui.T("Folder", size: 12, brush: "Ink2"));
         var row2 = new DockPanel { Margin = new Thickness(0, 4, 0, 6) };
         var browse = Ui.Btn("Browse…", Browse);
         browse.Margin = new Thickness(8, 0, 0, 0);
@@ -431,7 +431,7 @@ public sealed class SetupWindow : WizardShell
         // install
         var i = new StackPanel();
         i.Children.Add(_hInstall);
-        var to = new TextBlock { Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap, FontSize = 13 };
+        var to = new TextBlock { Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap, FontSize = 14 };
         to.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         to.Inlines.Add("Copying program files to ");
         _toDir.Margin = new Thickness(0);
@@ -453,8 +453,8 @@ public sealed class SetupWindow : WizardShell
         f.Children.Add(_finNotes);
         _oLaunch = Option("Open Ellis now", "It opens with a short welcome sheet where you pick real-time watch, start-up and the tripwire.", true);
         f.Children.Add(_oLaunch);
-        f.Children.Add(Ui.T("To remove it later: Settings, Apps, Installed apps, Ellis, Uninstall.", size: 12.5, brush: "Ink2"));
-        var gpl = Ui.T("Ellis is free software (GNU GPL v3 or later) and comes with no warranty. It is a second opinion: keep Microsoft Defender on.", size: 12.5, brush: "Ink3");
+        f.Children.Add(Ui.T("To remove it later: Settings, Apps, Installed apps, Ellis, Uninstall.", size: 12, brush: "Ink2"));
+        var gpl = Ui.T("Ellis is free software (GNU GPL v3 or later) and comes with no warranty. It is a second opinion: keep Microsoft Defender on.", size: 12, brush: "Ink3");
         gpl.Margin = new Thickness(0, 10, 0, 0);
         f.Children.Add(gpl);
         _views["finish"] = f;
@@ -528,7 +528,7 @@ public sealed class SetupWindow : WizardShell
             _dirFacts.Inlines.Add(new System.Windows.Documents.Bold(new System.Windows.Documents.Run(r.Free)));
             _dirFacts.Inlines.Add(" free on drive " + r.Drive.Replace(":", "") + ".");
         }
-        if (!r.Ok) _dirMsg.Children.Add(Msg("err", Ui.T(r.Error, size: 13, weight: FontWeights.SemiBold)));
+        if (!r.Ok) _dirMsg.Children.Add(Msg("err", Ui.T(r.Error, size: 14, weight: FontWeights.SemiBold)));
         else if (r.Mode != "install" || r.Other != null)
         {
             var here = r.Newer ?? r.ExistingVersion ?? r.OtherVersion;
@@ -539,13 +539,13 @@ public sealed class SetupWindow : WizardShell
                     ? $"Ellis {r.ExistingVersion} is already here. Setup will repair it: the program files are replaced, your settings and quarantine are kept."
                     : r.Mode == "downgrade" ? $"A newer Ellis is installed: {ver.Trim()}. This Setup would replace it with the older {Inst.Version}, without the detections and fixes added since. Your settings and quarantine are kept."
                     : r.ExistingVersion == null ? $"Ellis {ver}is installed in another folder. Setup will move it here. Your settings and quarantine are kept."
-                    : $"Ellis {ver}is already here. Setup will upgrade it to {Inst.Version}. Your settings and quarantine are kept.", size: 13),
+                    : $"Ellis {ver}is already here. Setup will upgrade it to {Inst.Version}. Your settings and quarantine are kept.", size: 14),
             };
-            if (r.Other != null) kids.Add(Ui.T($"The program files in {r.Other} will be removed.", size: 13));
+            if (r.Other != null) kids.Add(Ui.T($"The program files in {r.Other} will be removed.", size: 14));
             if (r.Running > 0)
             {
                 var act = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-                act.Children.Add(Ui.T("Ellis is running and has to close first. ", size: 13, wrap: false));
+                act.Children.Add(Ui.T("Ellis is running and has to close first. ", size: 14, wrap: false));
                 act.Children.Add(Ui.Link("Close Ellis", () => _ = CloseRunning()));
                 kids.Add(act);
             }
@@ -633,7 +633,7 @@ public sealed class SetupWindow : WizardShell
             _hFinish.Text = Mode switch { "upgrade" => "Ellis is upgraded", "repair" => "Ellis is repaired", "downgrade" => $"Ellis {Inst.Version} is installed", _ => "Ellis is installed" };
             _finDir.Text = "It's in " + _installedTo + ".";
             _finNotes.Children.Clear();
-            foreach (var n in p.Notes) { var m = Msg("warn", Ui.T(n, size: 13)); m.Margin = new Thickness(0, 0, 0, 14); _finNotes.Children.Add(m); }
+            foreach (var n in p.Notes) { var m = Msg("warn", Ui.T(n, size: 14)); m.Margin = new Thickness(0, 0, 0, 14); _finNotes.Children.Add(m); }
             var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
             t.Tick += (_, _) => { t.Stop(); Show("finish"); };
             t.Start();

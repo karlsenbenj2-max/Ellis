@@ -216,11 +216,15 @@ static class MoreWindow
             var by = all.Select(c => Over(low, c)).OrderBy(Lum).ToList();
             return darkest ? by[0] : by[^1];
         }
-        foreach (var look in new[] { "modern", "glass" })
+        var night = typeof(Theme).GetField("DarkForPictures", Any);
+        Check("the Windows look can be tried in light and in dark", night != null);
+        foreach (var look in new[] { "windows light", "windows dark", "modern", "glass" })
             foreach (var a in Theme.Accents)
             {
-                Theme.Apply(look, a.key);
+                night?.SetValue(null, look.EndsWith("dark"));
+                Theme.Apply(look.Split(' ')[0], a.key);
                 var ground = On(Colors.Black, "Ground");
+                var page = On(ground, "Page");
                 var card = On(ground, "Surface");
                 var bad = new List<string>();
                 void Need(string text, Color on, string where)
@@ -230,14 +234,19 @@ static class MoreWindow
                 }
                 foreach (var t in new[] { "Ink", "Ink2", "Ink3", "Rust", "Critical", "High", "Medium", "Ok", "Info" })
                 {
-                    Need(t, ground, "the ground"); Need(t, card, "a card"); Need(t, Over(card, Color.FromArgb((byte)Math.Ceiling(255 * Ellis.Controls.GlowCard.Brightest), 255, 255, 255)), "a card with light on it"); Need(t, On(ground, "Side"), "the menu");
+                    Need(t, ground, "the ground"); Need(t, page, "the page"); Need(t, card, "a card"); Need(t, Over(card, Color.FromArgb((byte)Math.Ceiling(255 * (look == "glass" ? Ellis.Controls.GlowCard.Brightest : 0)), 255, 255, 255)), "a card with light on it"); Need(t, On(ground, "Side"), "the menu");
                     foreach (var f in new[] { "Float", "Sheet" }) if (t != "Ink3" || f != "Float") Need(t, On(ground, f), f);
                 }
-                foreach (var f in new[] { "Raised", "Raised2", "Face", "Sel" }) { Need("Ink", On(card, f), f); Need("Ink2", On(card, f), f); }
+                foreach (var f in new[] { "Raised", "Raised2", "Face", "Sel", "Hover", "Field" }) { Need("Ink", On(card, f), f); Need("Ink2", On(card, f), f); }
                 foreach (var t in new[] { "Rust", "Critical", "High", "Medium", "Ok" }) Need(t, On(card, t + "Soft"), "its own badge");
                 Need("OnRust", On(card, "Main"), "the main button"); Need("OnRust", On(card, "Main", true), "the main button's foot"); Need("OnRust", Theme.Color("RustHover"), "the main button under the mouse");
                 Check($"{look} in {a.name} can be read", bad.Count == 0, string.Join(", ", bad));
             }
+        // the Windows look follows Windows' light and dark mode
+        night?.SetValue(null, false); Theme.Apply("windows"); var day = Theme.Color("Surface");
+        night?.SetValue(null, true); Theme.Apply("windows");
+        Check("the Windows look is light by day and dark by night", day.R > 200 && Theme.Color("Surface").R < 80, day + " " + Theme.Color("Surface"));
+        night?.SetValue(null, null);
     }
 
     static void Tray(Ellis.MainWindow w)
@@ -283,11 +292,15 @@ static class MoreWindow
             if (m == null) Check("the window tells the store whether it is on screen", false); else m.Invoke(w, new object[] { on });
             Motion.Set(on);         // as Motion.Watch does for a window that is really there
         }
+        // she is there only for who switched her on
+        Check("Akari is not in the menu by herself", !Buddy.Shown && ((FrameworkElement)Field(w, "_buddy")).Visibility == Visibility.Collapsed);
+        Pending.Stage("ui_buddy", true);
+        Check("... and comes as soon as she is switched on", Buddy.Shown);
         // a low window: Akari gets smaller so that the whole menu fits; in a very low one she goes, and the menu scrolls to the open page
         var all = (FrameworkElement)w.Content;
         var akari = (FrameworkElement)Field(w, "_buddy");
         var here = ((Dictionary<string, RadioButton>)Field(w, "_nav"))["settings"];
-        foreach (var high in new[] { 780, 580, 565, 420, 565, 780 })
+        foreach (var high in new[] { 780, 530, 505, 400, 505, 780 })
         {
             w.Go("overview"); Pump(50);
             for (var i = 0; i < 2; i++) { all.Measure(new Size(960, high)); all.Arrange(new Rect(0, 0, 960, high)); all.UpdateLayout(); }
@@ -297,9 +310,11 @@ static class MoreWindow
             var menu = up as ScrollViewer;
             double end = menu == null ? 0 : here.TranslatePoint(new Point(0, here.ActualHeight), menu).Y, size = akari.Visibility == Visibility.Visible ? akari.Height : 0;
             Check("the open page can be seen in the menu of a window " + high + " high", menu != null && end <= menu.ActualHeight + 1, end + " of " + menu?.ActualHeight);
-            Check("... which scrolls only when it is very low", menu?.ScrollableHeight > 0 == high < 500, menu?.ScrollableHeight);
-            Check("... and Akari takes what is left", high > 700 ? size == 112 : high > 500 ? size is >= 48 and < 112 : size == 0, size);
+            Check("... which scrolls only when it is very low", menu?.ScrollableHeight > 0 == high < 450, menu?.ScrollableHeight);
+            Check("... and Akari takes what is left", high > 700 ? size == 112 : high > 450 ? size is >= 48 and < 112 : size == 0, size);
         }
+        Pending.Discard();
+        Check("... and goes when that is taken back", !Buddy.Shown && akari.Visibility == Visibility.Collapsed);
         var log = (RadioButton)Field(v, "_tabLog");
         w.Go("realtime");
         Check("going to the page clears the count", S.UnseenAlerts == 0, S.UnseenAlerts);
@@ -766,11 +781,11 @@ static class MoreWindow
         bool moves = SystemParameters.ClientAreaAnimation;
         orb.Set("armed", false); Pump(900);
         var tick = Sign();
-        Check("the shield is green when Ellis watches", Ink() == Theme.Color("Ok") && Seen("_waves") == moves, Ink());
+        Check("the shield is green when Ellis watches", Ink() == Theme.Color("Ok") && !Seen("_sweep"), Ink());
         orb.Set("armed", true);
-        Check("... a light goes round it during a scan", Seen("_sweep") == moves && !Seen("_waves"));
+        Check("... a light goes round it during a scan", Seen("_sweep") == moves);
         orb.Set("off", false); Pump(900);
-        Check("... and it is red and still when protection is off", Ink() == Theme.Color("Critical") && !Seen("_waves") && !Seen("_sweep") && Sign() != tick, Ink());
+        Check("... and it is red and still when protection is off", Ink() == Theme.Color("Critical") && !Seen("_sweep") && Sign() != tick, Ink());
         orb.Set("checking", false); Pump(900);
         Check("... and no tick is shown before anything is known", Ink() == Theme.Color("Info") && Sign() != tick);
 
@@ -797,7 +812,7 @@ static class MoreWindow
         var nav = (Dictionary<string, RadioButton>)Field(w, "_nav");
         var mark = (FrameworkElement)Field(w, "_marker");
         var menu = (FrameworkElement)Field(w, "_menu");
-        menu.Measure(new Size(226, 2000)); menu.Arrange(new Rect(0, 0, 226, menu.DesiredSize.Height));
+        menu.Measure(new Size(248, 2000)); menu.Arrange(new Rect(0, 0, 248, menu.DesiredSize.Height));
         foreach (var k in new[] { "settings", "overview", "realtime" })
         {
             Method(w, "Go").Invoke(w, new object[] { k }); Pump(700);
@@ -821,7 +836,7 @@ static class MoreWindow
             var orb = (Ellis.Controls.Orb)Field(home, "_orb");
             bool Seen(string f) => ((FrameworkElement)Field(orb, f)).Visibility == Visibility.Visible;
             orb.Set("armed", false);
-            Check("... the shield has its colour at once and no rings", ((SolidColorBrush)Field(orb, "_ink")).Color == Theme.Color("Ok") && !Seen("_waves"));
+            Check("... the shield has its colour at once", ((SolidColorBrush)Field(orb, "_ink")).Color == Theme.Color("Ok"));
             orb.Set("armed", true);
             Check("... and no light goes round it", !Seen("_sweep"));
             var ring = new Ellis.Controls.Ring();

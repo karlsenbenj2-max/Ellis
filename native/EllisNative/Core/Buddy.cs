@@ -6,7 +6,7 @@ using System.Windows.Threading;
 namespace Ellis.Core;
 
 /// <summary>
-/// Akari, the sidebar buddy: which animation plays and the one-line label under her. Port of B, buddyTick, buddySay
+/// Akari, the figure for who wants her in the window: which animation plays and the one-line label under her. Port of B, buddyTick, buddySay
 /// and buddyIdleSay. Order: an alarm beats a running job, a running job beats "something to look at", and that
 /// beats resting. With Windows animations turned off she shows her still frame.
 /// </summary>
@@ -22,6 +22,18 @@ public static class Buddy
     static DateTime _lastProgSay;
 
     public static event Action? Changed;
+
+    /// <summary>Whether she is to be seen: in the menu, on the scan screen and in the opening. Off unless somebody switches her on.</summary>
+    public static bool Shown { get; private set; }
+    public static event Action? ShownChanged;
+
+    /// <summary>Follows the setting, also while it waits to be applied.</summary>
+    public static void Look(bool shown)
+    {
+        if (shown == Shown) return;
+        Shown = shown;
+        ShownChanged?.Invoke();
+    }
 
     public static bool ReducedMotion => !SystemParameters.ClientAreaAnimation;
 

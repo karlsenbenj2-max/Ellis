@@ -138,19 +138,19 @@ public sealed class BlockedView : ViewBase
         sp.Children.Add(p);
         var verdict = J.Str(m, "verdict");
         var line = Ui.T((verdict != "" ? "Rated " + verdict + " · " : "") + when
-            + (J.Bool(m, "missing") ? " · not found there now: it was moved, or is on a drive that is not connected" : ""), null, 12.5, "Ink2");
+            + (J.Bool(m, "missing") ? " · not found there now: it was moved, or is on a drive that is not connected" : ""), null, 12, "Ink2");
         line.Margin = new Thickness(0, 2, 0, 0);
         sp.Children.Add(line);
 
         var reasons = J.Arr(m, "reasons").Select(t => t?.ToString() ?? "").Where(t => t != "").ToList();
         if (reasons.Count > 0)
         {
-            var h = Ui.T(whyHeading, null, 12.5, "Ink2", weight: FontWeights.SemiBold);
+            var h = Ui.T(whyHeading, null, 12, "Ink2", weight: FontWeights.SemiBold);
             h.Margin = new Thickness(0, 8, 0, 2);
             sp.Children.Add(h);
             foreach (var t in reasons)
             {
-                var b = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13, Margin = new Thickness(0, 1, 0, 2) };
+                var b = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 14, Margin = new Thickness(0, 1, 0, 2) };
                 b.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
                 b.Inlines.Add(new Run("•  "));
                 b.Inlines.Add(new Run(t));

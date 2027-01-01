@@ -35,7 +35,7 @@ public sealed partial class SettingsView
     {
         var g = new Grid();
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var name = Ui.T(text, null, 13, wrap: false);
+        var name = Ui.T(text, null, 14, wrap: false);
         name.ToolTip = path;
         name.VerticalAlignment = VerticalAlignment.Center;
         g.Children.Add(name);
@@ -285,7 +285,7 @@ public sealed partial class SettingsView
         var box = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 10, 0, 0), Child = new ScrollViewer { Content = _updNotesText, MaxHeight = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
         box.SetResourceReference(Border.BackgroundProperty, "Paper");
         box.SetResourceReference(Border.BorderBrushProperty, "Line");
-        _updNotes = new Expander { Header = Ui.T("What's new", null, 13, "Rust"), Content = box, Margin = new Thickness(0, 12, 0, 4), Visibility = Visibility.Collapsed };
+        _updNotes = new Expander { Header = Ui.T("What's new", null, 14, "Rust"), Content = box, Margin = new Thickness(0, 12, 0, 4), Visibility = Visibility.Collapsed };
         f.Children.Add(_updNotes);
     }
 
@@ -593,7 +593,7 @@ public sealed partial class SettingsView
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var kind = new TextBlock { Text = J.Str(x, "kind") == "folder" ? "Folder" : "File", FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), MinWidth = 48 };
+            var kind = new TextBlock { Text = J.Str(x, "kind") == "folder" ? "Folder" : "File", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), MinWidth = 48 };
             kind.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
             g.Children.Add(kind);
             var path = J.Str(x, "path");
@@ -640,7 +640,7 @@ public sealed partial class SettingsView
     {
         var f = Section("Appearance");
         var pick = new WrapPanel();
-        foreach (var (key, name) in new[] { ("glass", "Glass"), ("modern", "Modern"), ("legacy", "Legacy") })
+        foreach (var (key, name) in new[] { ("windows", "Windows"), ("glass", "Glass"), ("modern", "Modern"), ("legacy", "Legacy") })
         {
             var rb = ThemeRadio(key, name);
             rb.Margin = new Thickness(0, 0, 16, 8);
@@ -650,7 +650,7 @@ public sealed partial class SettingsView
         AutomationProperties.SetName(pick, "Look");
         WideRow(f, "Look", new[]
         {
-            "Glass lays see-through cards over a soft light. Modern is plain, dark and compact. Legacy is the original paper look, which follows Windows light or dark mode. You see it straight away; **Apply changes** keeps it.",
+            "Windows looks like Windows 11's own apps and follows its light or dark mode. Glass lays see-through cards over a soft light, Modern is dark and compact, Legacy is the original paper look. You see it straight away; **Apply changes** keeps it.",
         }, pick);
         var colours = new WrapPanel { MaxWidth = 280, HorizontalAlignment = HorizontalAlignment.Left };
         foreach (var a in Theme.Accents)
@@ -666,12 +666,13 @@ public sealed partial class SettingsView
         }, Sel("ui_view", "What Ellis shows", ("simple", "Simple view"), ("full", "Everything")));
         _accentRow = Row(f, "Colour", new[]
         {
-            "For Glass and Modern: the main button, the open page and links. Red, orange, yellow and green beside a result always mean its risk.",
+            "The main button, the open page and links. Red, orange, yellow and green beside a result always mean its risk.",
         }, colours);
         Row(f, "Text size", new[]
         {
             "Makes the text, and everything around it, larger. You see it straight away; **Apply changes** keeps it. On a small screen, Ellis grows only as far as its pages still fit.",
         }, Sel("ui_size", "Text size", TextSize.All.Select(x => (x.key, x.name)).ToArray()));
+        Row(f, "Show Akari", new[] { "Ellis's figure, at the foot of the menu, on the scan screen and in the opening. She shows what Ellis is doing and changes nothing." }, Chk("ui_buddy", "Show Akari"));
     }
 
     /// <summary>Scrolls to the looks.</summary>
@@ -693,7 +694,7 @@ public sealed partial class SettingsView
     {
         var sp = new StackPanel();
         sp.Children.Add(ThemePreview(value));
-        var t = Ui.T(name, null, 13, "Ink2");
+        var t = Ui.T(name, null, 14, "Ink2");
         t.Margin = new Thickness(1, 6, 0, 0);
         sp.Children.Add(t);
         var rb = new RadioButton { Content = sp, GroupName = "settings-ui-theme", Tag = value };
@@ -710,7 +711,7 @@ public sealed partial class SettingsView
     /// <summary>The little drawings of each look (.tp-modern / .tp-legacy). Fixed colours: they show the other look too.</summary>
     static FrameworkElement ThemePreview(string look)
     {
-        bool modern = look == "modern";
+        bool modern = look == "modern", windows = look == "windows";
         static SolidColorBrush B(string hex) => (SolidColorBrush)new BrushConverter().ConvertFromString(hex)!;
         var c = new Canvas { Width = 126, Height = 70, ClipToBounds = true };
         void R(double l, double t, double w, double h, string fill, double round = 0)
@@ -718,7 +719,18 @@ public sealed partial class SettingsView
             var r = new System.Windows.Shapes.Rectangle { Width = w, Height = h, RadiusX = round, RadiusY = round, Fill = B(fill) };
             Canvas.SetLeft(r, l); Canvas.SetTop(r, t); c.Children.Add(r);
         }
-        if (modern)
+        if (windows)
+        {
+            // the left half as in light, the right half as in dark mode
+            c.Background = B("#f3f3f3");
+            R(20, 6, 43, 64, "#f9f9f9"); R(63, 0, 63, 70, "#202020"); R(63, 6, 63, 64, "#272727");
+            R(4, 12, 12, 7, "#e2e2e2", 1); R(4, 13, 1.5, 5, "#b84600"); R(6, 25, 9, 2, "#9a9a9a"); R(6, 33, 9, 2, "#9a9a9a"); R(6, 41, 9, 2, "#9a9a9a");
+            R(27, 14, 36, 20, "#ffffff"); R(63, 14, 56, 20, "#323232"); R(32, 20, 8, 8, "#0f7b0f", 4); R(44, 19, 19, 3, "#1b1b1b"); R(44, 25, 19, 2, "#9a9a9a");
+            R(63, 19, 12, 3, "#ffffff"); R(63, 25, 8, 2, "#a8a8a8"); R(94, 20, 20, 8, "#ff7a2f", 1.5);
+            R(27, 40, 36, 11, "#ffffff"); R(63, 40, 56, 11, "#323232"); R(32, 44.5, 24, 2, "#9a9a9a"); R(104, 44.5, 10, 2, "#a8a8a8");
+            R(27, 52, 36, 11, "#ffffff"); R(63, 52, 56, 11, "#323232"); R(32, 56.5, 18, 2, "#9a9a9a"); R(104, 56.5, 10, 2, "#a8a8a8");
+        }
+        else if (modern)
         {
             c.Background = B("#131518");
             R(0, 0, 28, 70, "#0d0f11"); R(4, 12, 20, 7, "#23272c", 2); R(7, 24, 14, 2, "#424a53"); R(7, 31, 14, 2, "#424a53"); R(7, 38, 14, 2, "#424a53");
@@ -744,7 +756,7 @@ public sealed partial class SettingsView
             R(34, 40, 82, 1, "#dcd8cf"); R(34, 48, 82, 1, "#dcd8cf");
             R(34, 58, 50, 2, "#b4471f");
         }
-        return new Border { BorderThickness = new Thickness(1), BorderBrush = B(modern ? "#2b3036" : look == "glass" ? "#6a5a70" : "#dcd8cf"), Child = c, ClipToBounds = true };
+        return new Border { BorderThickness = new Thickness(1), BorderBrush = B(windows ? "#b0b0b0" : modern ? "#2b3036" : look == "glass" ? "#6a5a70" : "#dcd8cf"), Child = c, ClipToBounds = true };
     }
 
     void RenderThemePick()
@@ -842,7 +854,7 @@ public sealed partial class SettingsView
         var list = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
         foreach (var c in changes.Take(40))
         {
-            var t = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13, Margin = new Thickness(0, 1, 0, 1) };
+            var t = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 14, Margin = new Thickness(0, 1, 0, 1) };
             t.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
             t.Inlines.Add(new Run(c.Count > 0 ? c[0]?.ToString() ?? "" : "") { FontFamily = Ui.Mono, FontSize = 12 });
             t.Inlines.Add(new Run(" " + SettingWord(c.Count > 1 ? c[1] : null) + " → " + SettingWord(c.Count > 2 ? c[2] : null)));
@@ -889,7 +901,7 @@ public sealed partial class SettingsView
         var docs = Ui.Row(Small("Terms of use", () => OpenDoc("terms")), Small("Privacy", () => OpenDoc("privacy")), Small("How ratings work", () => OpenDoc("detections")), Small("Licence texts", () => OpenDoc("licence-texts")));
         docs.Margin = new Thickness(0, 0, 0, 14);
         page.Children.Add(docs);
-        page.Children.Add(Indep("The buddy in the sidebar, on the scan screen and in the opening animation is Akari, a character made for Ellis by its author with ChatGPT image generation. The tick logo is original too."));
+        page.Children.Add(Indep("Akari, whom you can switch on under Appearance, is a character made for Ellis by its author with ChatGPT image generation. The tick logo is original too."));
         page.Children.Add(Indep("Ellis is named after James Ellis, the British engineer who worked out public-key encryption in secret in 1970, years before it was reinvented in public. The app has no connection to him or his family."));
         _licences = new TextBox
         {
@@ -897,7 +909,7 @@ public sealed partial class SettingsView
             TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalContentAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 10, 0, 0),
         };
         AutomationProperties.SetName(_licences, "Licences");
-        var lic = new Expander { Header = Ui.T("Licences", null, 13, "Rust"), Content = _licences, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var lic = new Expander { Header = Ui.T("Licences", null, 14, "Rust"), Content = _licences, HorizontalAlignment = HorizontalAlignment.Stretch };
         page.Children.Add(lic);
     }
 

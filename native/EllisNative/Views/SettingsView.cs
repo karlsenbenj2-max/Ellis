@@ -197,7 +197,7 @@ public sealed partial class SettingsView : ViewBase
     static StackPanel RowText(string label, IEnumerable<string> hints)
     {
         var sp = new StackPanel();
-        sp.Children.Add(Ui.T(label, "Body", weight: FontWeights.SemiBold));
+        sp.Children.Add(Ui.T(label, "Body"));
         foreach (var h in hints) { var t = Hint(h); t.MaxWidth = 720; t.HorizontalAlignment = HorizontalAlignment.Left; sp.Children.Add(t); }
         return sp;
     }
@@ -279,7 +279,7 @@ public sealed partial class SettingsView : ViewBase
     /// <summary>A status line (.daily-status): a TextBlock built from inlines.</summary>
     static TextBlock Status()
     {
-        var t = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13, LineHeight = 22 };
+        var t = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 14, LineHeight = 22 };
         t.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
         return t;
     }

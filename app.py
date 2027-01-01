@@ -3778,21 +3778,24 @@ def tell_outside_changes(core):
             log_crash('notification')
 
 
-def switch_to_glass(core):
-    """Once per PC: an Ellis from before Glass gets it too. Up to 1.8.8 the settings file held "modern" also for those who never
-    chose a look. Legacy, and Modern in another colour, were chosen and stay; so does Modern when it is chosen after this."""
-    if core.state.get('glass_offered') or core.state_unread or P._unread['settings']:
+def switch_to_windows_look(core):
+    """Once per PC: an Ellis from before the Windows look gets it too. The settings file holds the usual look of its time (Modern up to
+    1.8.8, then Glass) also for those who never chose one. Legacy, and another colour than the usual one, were chosen and stay; so
+    does any look that is chosen after this."""
+    if core.state.get('windows_look_offered') or core.state_unread or P._unread['settings']:
         return
     s = core.settings
-    if s.get('ui_theme') == 'modern' and s.get('ui_accent') == P.DEFAULTS['ui_accent']:
-        s['ui_theme'] = 'glass'
+    old = s.get('ui_theme')
+    # an Ellis that had its change to Glass and shows Modern was put back to Modern by hand
+    if s.get('ui_accent') == P.DEFAULTS['ui_accent'] and (old == 'glass' or old == 'modern' and not core.state.get('glass_offered')):
+        s['ui_theme'] = 'windows'
         try:
             core._save_settings()
         except OSError:                         # not saved: as it was, and tried again at the next start
-            s['ui_theme'] = 'modern'
+            s['ui_theme'] = old
             return
-        core.notice('info', 'Ellis has a new look, Glass. The one from before is still there: Settings, Appearance, Modern.')
-    core.state['glass_offered'] = True
+        core.notice('info', f'Ellis has a new look. The one from before is still there: Settings, Appearance, {old.capitalize()}.')
+    core.state['windows_look_offered'] = True
     core._save_state()
 
 

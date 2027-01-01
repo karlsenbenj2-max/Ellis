@@ -78,7 +78,7 @@ public sealed class WelcomeView : UserControl
         // ---- 1: welcome and the three basics
         _rt = Choice("Turn on real-time protection", "Recommended. You can switch it off any time.", true);
         _sww = Choice("Start with Windows", "Keeps the watch running after a restart. Starts in the notification area.", true);
-        _full = Choice("Show everything", "For people who know computers well: points, fingerprints, more settings and two more pages. You can switch at any time, below the menu.", false);
+        _full = Choice("Show everything", "For people who know computers well: points, fingerprints, more settings and two more pages. You can change it at any time under Settings, Appearance.", false);
         _trip = Choice("Ransomware tripwire", "Places hidden bait files in Documents, Desktop and Pictures, and alerts you if anything changes them.", false);
         AddPage("Welcome to Ellis",
             "A file scanner, system check and real-time protection for this PC. This short setup picks the recommended settings with you. Nothing is saved until you press Finish on the last page, or Skip setup, which saves only what is ticked under The basics on this page.",
@@ -298,7 +298,7 @@ public sealed class WelcomeView : UserControl
 
     static TextBlock Note(string text)
     {
-        var t = Ui.T(text, size: 13, brush: "Ink2");
+        var t = Ui.T(text, size: 14, brush: "Ink2");
         t.Margin = new Thickness(0, 0, 0, 0);
         return t;
     }
@@ -315,10 +315,10 @@ public sealed class WelcomeView : UserControl
         var g = new Grid { Margin = new Thickness(0, 0, 0, 10) };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var dot = new TextBlock { Text = "•", FontSize = 13 };
+        var dot = new TextBlock { Text = "•", FontSize = 14 };
         dot.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         g.Children.Add(dot);
-        var t = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13 };
+        var t = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 14 };
         t.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         var b = new Run(bold) { FontWeight = FontWeights.SemiBold };
         b.SetResourceReference(TextElement.ForegroundProperty, "Ink");
@@ -332,7 +332,7 @@ public sealed class WelcomeView : UserControl
     {
         var sp = new StackPanel();
         sp.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-        var sm = new TextBlock { Text = sub, FontSize = 13, TextWrapping = TextWrapping.Wrap, Tag = "sub" };
+        var sm = new TextBlock { Text = sub, FontSize = 14, TextWrapping = TextWrapping.Wrap, Tag = "sub" };
         sm.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         sp.Children.Add(sm);
         return sp;
@@ -418,7 +418,7 @@ public sealed class WelcomeView : UserControl
             var body = new StackPanel();
             body.Children.Add(new TextBlock { Text = items[i].h, FontSize = 14, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 2) });
             ((TextBlock)body.Children[0]).SetResourceReference(TextBlock.ForegroundProperty, "Ink");
-            body.Children.Add(Ui.T(items[i].p, size: 13, brush: "Ink2"));
+            body.Children.Add(Ui.T(items[i].p, size: 14, brush: "Ink2"));
             Grid.SetColumn(body, 1);
             row.Children.Add(body);
             var cell = new Border { BorderThickness = new Thickness(0, r0(i, cols) ? 1 : 0, 0, 1), Padding = new Thickness(0, 14, 0, 14), Child = row };
@@ -459,7 +459,7 @@ public sealed class WelcomeView : UserControl
             System.Windows.Automation.AutomationProperties.SetName(Pw, label);
             System.Windows.Automation.AutomationProperties.SetName(Tx, label);
             Tx.Tag = placeholder;
-            Ph = new TextBlock { Text = placeholder, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(9, 0, 0, 0), FontSize = 13 };
+            Ph = new TextBlock { Text = placeholder, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(9, 0, 0, 0), FontSize = 14 };
             Ph.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
             Host.Children.Add(Pw); Host.Children.Add(Tx); Host.Children.Add(Ph);
             Host.HorizontalAlignment = HorizontalAlignment.Left;
@@ -498,9 +498,9 @@ public sealed class WelcomeView : UserControl
     FrameworkElement KeyBlock(string label, string sub, KeyField f, string keylink)
     {
         var sp = new StackPanel { Margin = new Thickness(0, 0, 0, 22) };
-        sp.Children.Add(new TextBlock { Text = label, FontWeight = FontWeights.SemiBold, FontSize = 13.5 });
+        sp.Children.Add(new TextBlock { Text = label, FontWeight = FontWeights.SemiBold, FontSize = 14 });
         ((TextBlock)sp.Children[0]).SetResourceReference(TextBlock.ForegroundProperty, "Ink");
-        var s = Ui.T(sub, size: 13, brush: "Ink2");
+        var s = Ui.T(sub, size: 14, brush: "Ink2");
         s.Margin = new Thickness(0, 2, 0, 8); s.MaxWidth = 620; s.HorizontalAlignment = HorizontalAlignment.Left;
         sp.Children.Add(s);
         var link = Ui.Link("Get a free key", async () =>
@@ -687,8 +687,8 @@ public sealed class WelcomeView : UserControl
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            g.Children.Add(Ui.T(k, size: 13, brush: "Ink2"));
-            var vt2 = Ui.T(v, size: 13, brush: off ? "Ink2" : "Ink");
+            g.Children.Add(Ui.T(k, size: 14, brush: "Ink2"));
+            var vt2 = Ui.T(v, size: 14, brush: off ? "Ink2" : "Ink");
             Grid.SetColumn(vt2, 2);
             g.Children.Add(vt2);
             var b = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 10, 0, 10), Child = g };
