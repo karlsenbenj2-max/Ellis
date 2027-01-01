@@ -6,6 +6,7 @@ that send the keys of a programmer away. Nothing is run and nothing is fetched: 
 What was fetched is followed by its names, from the call that fetches to the call that runs: `const {data} = await axios.get(u)`, `.then(r =>`,
 `s.on('data', c => d += c)`. Both must be there, close together, and tied by a name. An ordinary program that fetches data, or one that uses
 eval for something else, gets nothing."""
+import itertools
 import re
 import time
 
@@ -158,6 +159,9 @@ def _where(arg, text, at):
 
 _ALIAS = re.compile(r'^[ \t]*import[ \t]+(requests|httpx|cloudscraper|urllib\.request|subprocess|marshal|os)[ \t]+as[ \t]+(\w{1,40})', re.M)
 _TAKEN = re.compile(r'^[ \t]*from[ \t]+(requests|httpx|cloudscraper)[ \t]+import[ \t]+(get|post)(?:[ \t]+as[ \t]+(\w{1,40}))?', re.M)
+_BACKTICKS = re.compile(r'(\b(?:require|import)\(\s{0,3})`([\w:@/.-]{1,60})`')
+_FROM = re.compile(r'^[ \t]*from[ \t]+(subprocess|os)[ \t]+import[ \t]+(\([^()]{1,1000}\)|[^\n(]{1,500})', re.M)
+_CALLS_OF = {'subprocess': frozenset('run Popen call check_call check_output getoutput getstatusoutput'.split()), 'os': frozenset(('sys' 'tem', 'popen', 'start' 'file'))}
 _BY_INDEX = re.compile(r'(?<=[\w$)\]])\[\s{0,3}(["\'])([A-Za-z_$][\w$]{1,40})\1\s{0,3}\]')
 
 
@@ -168,8 +172,17 @@ _INLINE_AS = re.compile(r'(?<![\w.])(\w{1,40})\s{0,3}=\s{0,3}(requests|httpx|clo
 def _plain_names(ext, text):
     """The text with the usual names: import requests as r -> requests, axios["get"] -> axios.get"""
     if ext in NODE:
+        text = _BACKTICKS.sub(r"\1'\2'", text) if '(`' in text else text
         return _BY_INDEX.sub(r'.\2', text) if '["' in text or "['" in text else text
     more = set()
+    taken = set()
+    for m in itertools.islice(_FROM.finditer(text), 20):           # from subprocess import run, PIPE as P -> subprocess.run(
+        for x in re.sub(r'#[^\n]*', '', m[2]).strip('()').split(','):
+            call, _, own = (y.strip() for y in x.strip().partition(' as '))
+            taken |= {(m[1], y, own or y) for y in (_CALLS_OF[m[1]] if call == '*' else {call} & _CALLS_OF[m[1]])}
+    for of, call, own in sorted(taken)[:40]:
+        if not re.search(r'\bdef[ \t]{1,5}' + re.escape(own) + r'\s{0,3}\(', text):      # (not a function of the program itself)
+            text = re.sub(r'(?<![\w.])' + re.escape(own) + r'(?=\s{0,3}\()', of + '.' + call, text)
     if '__import__' in text or 'import_module' in text:            # __import__('requests').get(u), r = __import__('requests')
         text = _INLINE.sub(lambda m: m[1] or m[2], text)
         more = {(m[2], m[1]) for m in _INLINE_AS.finditer(text)}
@@ -500,7 +513,11 @@ def _shells(text):
         else:
             whole.append(r'(?<![\w$.])' + re.escape(x))
     calls = '(?:' + '|'.join(whole[:10]) + r')\.(?:ex' + r'ec|sp' + r'awn)(?:Sync)?'
-    return re.compile('(?:' + '|'.join([calls] + [r'(?<![\w$.])' + re.escape(x) for x in single[:10] if x]) + r')\s{0,3}\(')
+    # (under one more name: const run = cp.exec, const run = promisify(exec))
+    again = re.compile(r'(?<![\w$.])(' + _NAME + r')\s{0,3}=\s{0,3}(?:(?:[\w$.]{1,40}|require\(["\'](?:node:)?util["\']\))\.)?(?:promisify\s{0,3}\(\s{0,3})?(?:'
+                       + '|'.join([calls] + [re.escape(x) for x in single[:10] if x]) + r')\s{0,3}\)?\s{0,3}(?=[;,\n]|$)')
+    single = single[:10] + [m[1] for m in itertools.islice(again.finditer(text), 10)]
+    return re.compile('(?:' + '|'.join([calls] + [r'(?<![\w$.])' + re.escape(x) for x in single if x]) + r')\s{0,3}\(')
 
 
 def _obeys(text, js, until):
@@ -558,7 +575,7 @@ def may(data):
 def signs(ext, text, line=False):
     """[(points, reason)] for a program in one of the languages known here. line: it stands on the command line of Node.js."""
     text = _JOINED.sub('', text[:MOST])
-    if ext in PYTHON or ext in NODE and any(x in text for x in _JS_WORDS):
+    if ext in PYTHON or ext in NODE and ('child_' + 'process' in text or any(x in text for x in _JS_WORDS)):
         text = _plain_names(ext, text)
     until = time.monotonic() + SECONDS
     if ext in _ONE_LINE:

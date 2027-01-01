@@ -207,7 +207,7 @@ def _looks(text, js, until):
         call = F._call(text, m.end(), 600)
         end = m.end() + len(call)
         got = {x for x in F._files(call) if x[0] == '"'}            # shot(output='m.png')
-        line = max(text.rfind('\n', 0, m.start()), text.rfind(';', 0, m.start())) + 1
+        line = max(text.rfind('\n', 0, m.start()) + 1, text.rfind(';', 0, m.start()) + 1, m.start() - 3000)      # (a whole program can stand in one line)
         near, at = text[line:end + 2500], m.start() - line
         if x := re.match(r'\)?\s{0,3}\.save\(', text[end:end + 20]):
             got |= F._files(F._first(F._call(text, end + x.end(), 300)))
@@ -253,5 +253,6 @@ def signs(ext, text):
     if not js and ext not in F.PYTHON:
         return []
     text, until = text[:F.MOST], time.monotonic() + F.SECONDS
+    text = F._plain_names(ext, text) if not js or 'child_' + 'process' in text else text
     out = [(_chat(text, js, until), CHAT), (_swaps(text, js, until), SWAPS), (_looks(text, js, until), LOOKS)] + ([(_keys(text, until), KEYS)] if js else [])
     return [x for x in out if x[0]]

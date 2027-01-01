@@ -5,6 +5,7 @@
 A large program has every word somewhere. What counts here is what one class brings together: a command that it starts, sign-ins that it reads and an
 address that it talks to. Only the table of constants at the start of a class is read; nothing is loaded or run."""
 import base64
+import itertools
 import re
 import struct
 
@@ -57,15 +58,18 @@ def table(data):
     except (KeyError, IndexError, struct.error):
         pass                                        # (damaged: what was read so far still counts)
 
-    def word(k):
-        return words.get(k, b'').decode('utf-8', 'replace')
-    return {word(classes.get(c)) + '.' + word(pairs.get(p)) for c, p in calls}, [word(k) for k in texts]
+    # (each word once: 65,000 constants may all point to one and the same long word. No name that is looked for has 300 letters.)
+    short = {k: words.get(k, b'')[:300].decode('utf-8', 'replace') for k in {*classes.values(), *pairs.values()}}
+    known = {k: words.get(k, b'').decode('utf-8', 'replace') for k in set(texts)}
+    return {short.get(classes.get(c), '') + '.' + short.get(pairs.get(p), '') for c, p in set(calls)}, [known[k] for k in texts]
 
 
 def _commands(texts):
     """The commands that this class can start: a text that names a program of Windows, with the texts that follow it in the class."""
+    seen = set()
     for i, x in enumerate(texts):
-        if len(x) < 20_000 and _PROGRAM.match(x):
+        if len(x) < 20_000 and (key := tuple(map(id, texts[i:i + 8]))) not in seen and _PROGRAM.match(x):
+            seen.add(key)
             yield x.replace('\x01', ' ')
             yield ' '.join(y.replace('\x01', ' ') for y in texts[i:i + 8] if len(y) < 20_000)
 
@@ -96,7 +100,7 @@ def signs(data, ctx=None):
         if 'java/net/Socket.<init>' in calls and {'java/lang/Process.getInputStream', 'java/lang/Process.getOutputStream'} <= calls \
                 and any(re.fullmatch(r'(?:.{0,40}[\\/])?(?:cmd(?:\.exe)?|power' r'shell(?:\.exe)?|(?:ba|z)?sh)', x, re.I) for x in texts):
             out[REMOTE] = 60
-        for x in list(dict.fromkeys(_commands(texts)))[:40]:
+        for x in dict.fromkeys(itertools.islice(_commands(texts), 80)):
             r = E.new_result('')
             E.analyze_command(r, x)
             E.finalize(r)
@@ -104,6 +108,7 @@ def signs(data, ctx=None):
                 worst = max(r['reasons'], key=lambda y: y[0])[1]
                 out[COMMAND + worst[:120]] = min(r['score'], 60)
                 break
+    texts = list(dict.fromkeys(texts))
     hidden = [y for y in _decoded(texts) if _ADDRESS.match(y)] if starts or loads or opens else []
     if starts and opens or loads:
         for x in texts + hidden:

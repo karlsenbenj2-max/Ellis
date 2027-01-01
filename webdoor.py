@@ -27,7 +27,8 @@ _KIND = {**dict.fromkeys(PHP, 'php'), **dict.fromkeys(ASP, 'asp'), **dict.fromke
 EXTS = frozenset(_KIND)
 # What a visitor sent
 _SENT = {
-    'php': r'\$_(?:GET|POST|REQUEST|COOKIE)\b|\$_SERVER\s?\[\s?["\']HTTP_\w{1,60}["\']|\$HTTP_(?:GET|POST)_VARS|\$HTTP_RAW_POST_DATA|\bfile_get_contents\(\s?["\']php://input["\']|\bgetallheaders\(',
+    'php': r'\$_(?:GET|POST|REQUEST|COOKIE)\b|\$_SERVER\s?\[\s?["\']HTTP_\w{1,60}["\']|\$HTTP_(?:GET|POST)_VARS|\$HTTP_RAW_POST_DATA|\bfile_get_contents\(\s?["\']php://input["\']|\bgetallheaders\('
+           r'|\bfilter_input\(\s?INPUT_(?:GET|POST|COOKIE)\s?,\s?["\'][^"\'\n]{1,60}["\']\s?\)',      # (with a filter behind it, it is checked)
     'asp': r'(?<![\w.])(?:\w{1,30}\.)?Request(?:\.(?:Item|Form|QueryString|Headers|Params|Cookies|ServerVariables))?\s?[\[(]|\bRequest\.BinaryRead\s?\(',
     'jsp': r'\brequest\.get(?:Parameter|Header|InputStream|Reader|QueryString)\s?\(|\$\{\s?param\.',
     'pl': r'(?:\$\w{1,40}\s?->\s?|\b)param\s?\(|\$ENV\{\s?["\']?(?:QUERY_STRING|HTTP_\w{1,40})',
@@ -67,6 +68,8 @@ _PIECE = re.compile(r'(["\'])((?:(?!\1)[^\\\n]){0,400})\1')
 _CALLS_BACK = _p(r'\b(?:call_user_func(?:_array)?|array_map|array_walk|array_filter|usort|uasort|uksort|register_shutdown_func~~tion|array_reduce|iterator_apply)\s?\(([^;\n]{1,400})')
 _REMARK = re.compile(r'(?<=[\s;{}])(?://|#(?!\{))|/\*')
 _GUARDED = re.compile(r'\b(?:in_array|escapeshell(?:arg|cmd)|intval|is_numeric|ctype_\w+|array_key_exists|method_exists|basename|md5|sha1|hash|shlex\.quote|quotemeta|whitelist|allowed\w*)\b|\(int\)', re.I)
+_ASKED_FIRST = re.compile(r'\b(?:in_array|array_key_exists)\s?\(\s?(\$\w{1,60})(?=\s?,)')
+_OR_ENDS = re.compile(r'\s?,[^;{\n]{1,200}\)\s?\)?\s?\{?[^;\n]{0,120}\b(?:die|exit|return|wp_die|http_response_code|throw)\b')
 _ANY = {k: _p(v) for k, v in _SENT.items()}
 
 
@@ -127,7 +130,8 @@ def _theirs(kind, text):
         if len(out) == before:
             break
     if kind == 'php':
-        out = {v for v in out if not re.search(r'\b(?:in_array|array_key_exists)\s?\(\s?' + re.escape(v) + r'\s?,[^;{\n]{1,200}\)\s?\)?\s?\{?[^;\n]{0,120}\b(?:die|exit|return|wp_die|http_response_code|throw)\b', text)}
+        asked = (m for m in _ASKED_FIRST.finditer(text) if m[1] in out)
+        out -= {m[1] for _, m in zip(range(SETS), asked) if _OR_ENDS.match(text, m.end())}
         names = {var for var, value in sets if _KNOWN.match(_folded(value))}
     return out, names
 
@@ -145,7 +149,7 @@ def _php_calls(text, theirs, names):
         first, _, rest = m[1].partition(',')
         took = _TAKES['php'].match(first.strip())
         picks = took and (took['sent'] or took['var'] in theirs)
-        if (picks or _KNOWN.match(_folded(first)) or first.strip() in names) and (sent.search(rest) or any(re.search(re.escape(v) + r'\b', rest) for v in list(theirs)[:50])):
+        if (picks or _KNOWN.match(_folded(first)) or first.strip() in names) and (sent.search(rest) or not theirs.isdisjoint(re.findall(r'\$\w{1,60}', rest))):
             return True
     return False
 
@@ -159,10 +163,16 @@ def signs(ext, text):
     theirs, names = _theirs(kind, text)
     out = []
     for rx in (_FIRST[kind], _FIRST_CMD[kind]):
+        at = ticks = 0
         for m in rx.finditer(text):
             # An opening ` is one with an even number of them before it on its line
-            if m['run'] == '`' and text.count('`', text.rfind('\n', 0, m.start()) + 1, m.start()) % 2:
-                continue
+            if m['run'] == '`':
+                if (line := text.rfind('\n', at, m.start())) >= 0:
+                    at, ticks = line + 1, 0
+                ticks += text.count('`', at, m.start())
+                at = m.start()
+                if ticks % 2:
+                    continue
             if m['run'] == '`' and re.search(r'\b(?:from|into|update|table|join|describe|columns|index|by|where|and|set)\s{1,5}$', text[max(0, m.start() - 20):m.start()], re.I):
                 continue
             if kind == 'asp' and '.run' in m['run'].lower() and not re.search(r'wscript|shell', text, re.I):

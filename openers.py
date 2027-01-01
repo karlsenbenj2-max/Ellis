@@ -6,6 +6,7 @@ it, or when its packages are installed. Nothing is run and nothing is fetched; t
 A stranger's project with such a file is a common trap ("please try our coding task"): opening the folder is enough. The files themselves
 are ordinary, and nearly every one that people have is harmless. So a command counts only if it is one that would be suspicious anyway, or if
 it does something that no project needs to do unasked: fetch code and run it at once, or run a picture or a font as a program."""
+import itertools
 import json
 import re
 
@@ -63,7 +64,7 @@ def wanted(name, data):
     return _WORTH.search(data) is not None if kind == 'package' else _WORTH_IN.get(kind, b'') in data
 
 
-_NOTES = re.compile(r'"(?:\\.|[^"\\\n]){0,100000}+"|//[^\n]*|/\*[\s\S]*?\*/|,(?=\s{0,2000}[}\]])')
+_NOTES = re.compile(r'"(?:\\.|[^"\\\n]){0,100000}+"|//[^\n]*|/\*(?:[^*]++|\*(?!/))*+(?:\*/|\Z)|,(?=\s{0,2000}[}\]])')
 
 
 def _json(text):
@@ -132,9 +133,27 @@ def _strings(x):
 
 _GIT_LINE = re.compile(r'^[ \t]*(fsmonitor|sshcommand|gitproxy|pager|editor|askpass|clean|smudge|process|textconv|command|driver|helper|program|external|cmd|path)'
                        r'[ \t]*=[ \t]*([^\n]{3,8000})', re.I | re.M)
-_GYP = re.compile(r'<!@?\(([^\n]{3,8000}?)\)["\']')
-_VIM = re.compile(r'(?:^|[|:\s])(?:silent!?[ \t]{1,5})?!([^\n]{4,8000})|\bsystem(?:list)?\([ \t]*(["\'])([^\n]{4,8000}?)\2[ \t]*\)', re.M)
+_GYP, _GYP_END = re.compile(r'<!@?\('), re.compile(r'\)["\']')
+_VIM = re.compile(r'(?:^|[|:\s])(?:silent!?[ \t]{1,5})?!([^\n]{4,8000})', re.M)
+_VIM_CALL, _VIM_END = re.compile(r'\bsystem(?:list)?\([ \t]*(["\'])'), {x: re.compile(x + r'[ \t]*\)') for x in '"\''}
 _DEBUG = re.compile(r'^[ \t]*(?:platform[ \t]{1,5})?(?:shell|!)[ \t]{0,5}([^\n]{4,8000})', re.M)
+
+
+def _between(text, opens, ends, least):
+    """What stands between a beginning and the next end on the same line, 8000 letters at most. ends: by the quote that is the group of `opens`, if it has
+    one. Where the next end is is looked up once, not again for each beginning in front of it."""
+    at, next_ = 0, {}
+    for m in opens.finditer(text):
+        quote = m[1] if opens.groups else ''
+        if m.start() < at:
+            continue
+        if next_.get(quote, (0,))[0] < m.end() + least:
+            x = ends[quote].search(text, m.end() + least)
+            next_[quote] = x.span() if x else (len(text) + 9000, 0)
+        start, end = next_[quote]
+        if start - m.end() <= 8000 and '\n' not in text[m.end():start]:
+            yield text[m.end():start]
+            at = end
 
 
 def _unquoted(x):
@@ -166,9 +185,9 @@ def started(name, text):
     elif kind == 'git':
         when, out = GIT, (_unquoted(m[2]) for m in _GIT_LINE.finditer(text))
     elif kind == 'gyp':
-        when, out = INSTALL, (m[1] for m in _GYP.finditer(text))
+        when, out = INSTALL, _between(text, _GYP, {'': _GYP_END}, 3)
     elif kind == 'vim':
-        when, out = ENTER, (m[1] or m[3] for m in _VIM.finditer(text))
+        when, out = ENTER, itertools.chain((m[1] for m in _VIM.finditer(text)), _between(text, _VIM_CALL, _VIM_END, 4))
     elif kind == 'debug':
         when, out = ENTER, (m[1] for m in _DEBUG.finditer(text))
     else:
@@ -184,7 +203,8 @@ def started(name, text):
 
 _FETCH = r'(?<![\w.-])(?:cu~~rl|wg~~et|i~~wr|i~~rm|inv~~oke-(?:web~~request|rest~~method))(?:\.exe)?\b'
 _SHELL = r'c~~md|po~~wer~~shell|p~~wsh|no~~de|pyt~~hon3?|bun|deno|i~~ex|invoke-exp~~ression|osa~~script|ph~~p|per~~l|ru~~by'
-_RUNS = [_p(_FETCH + r'[^\n|]{0,4000}(?:\|[^\n|]{0,2000}){0,4}\|\s{0,500}(?:su~~do\s{1,5}(?:-\w\s{1,5}){0,3})?(?:(?:' + _SHELL + r')(?:\.exe)?(?=$|[\s;&|"\')])(?!\s{1,5}-(?:c|e|m|p|pe|ne|pi|lne|ane)\b)'
+# (up to the last call that fetches in front of the |: what holds for an earlier one holds for it)
+_RUNS = [_p(_FETCH + r'(?:(?!' + _FETCH + r')[^\n|]){0,4000}(?:\|[^\n|]{0,2000}){0,4}\|\s{0,500}(?:su~~do\s{1,5}(?:-\w\s{1,5}){0,3})?(?:(?:' + _SHELL + r')(?:\.exe)?(?=$|[\s;&|"\')])(?!\s{1,5}-(?:c|e|m|p|pe|ne|pi|lne|ane)\b)'
             # ("bash -e" only stops at the first error; what is fetched is run all the same)
             r'|(?:/\S{1,40}/)?(?:env\s{1,3})?(?:ba|z|k|da)?sh(?:\.exe)?(?=$|[\s;&|"\')])(?!\s{1,5}(?:-\w{1,5}\s{1,5}){0,3}-\w{0,4}c\b))'),
          _p(r'\b(?:ba|z|k|da)?sh\s{1,5}(?:-c\s{1,5}["\']?\s{0,5}\$|<)\(\s{0,5}' + _FETCH),
@@ -197,7 +217,7 @@ _GAP = re.compile(r'\S[ \t\u00a0\u2000-\u200b\u3000]{120,}\S')
 
 
 # Fetched into a file and started in the same command: "... -o a.exe && a.exe"
-_KEPT = _p(_FETCH + r'[^\n&;|]{0,2000}?\s(?:-o|--output|-outf\w{0,3}|>)\s{0,5}(["\']?)([^\s"\'&;|]{1,300})\1([^\n]{0,2000})')
+_KEPT = _p(_FETCH + r'(?:(?!' + _FETCH + r')[^\n&;|]){0,2000}?\s(?:-o|--output|-outf\w{0,3}|>)\s{0,5}(["\']?)([^\s"\'&;|]{1,300})\1([^\n]{0,2000})')
 _NEXT = r'(?:&&?|;|\|\||\n)\s{0,5}(?:(?:start|call|sh|bash|sudo|start-process|pyt' + r'hon3?|node|cmd(?:\.exe)?\s{1,3}/c|po' + r'wershell[^&;|\n]{0,200}?-f\w{0,3}|&)\s{1,5}(?:"[^"\n]{0,40}"\s{1,3})?){0,3}["\']?(?:\.[\\/])?'
 
 

@@ -67,15 +67,32 @@ def _what(line):
     return ''
 
 
+_TABLE = re.compile(r'@\{[^{}]{0,4000}\}')
+_KEPT_TABLE = re.compile(r'^\s{0,40}\$(\w{1,60})\s{0,3}=\s{0,3}@\{([^{}]{0,4000})\}')
+_GIVEN_TABLE = re.compile(r'(?<=[\s(])@(\w{1,60})(?![\w{(])')
+
+
+def _statements(line):
+    """The line cut at each ; that stands outside of double quotes: an even number of them follows."""
+    out, parts = [''], line.split('"')
+    for i, part in enumerate(parts):
+        first, *more = part.split(';') if (len(parts) - 1 - i) % 2 == 0 else [part]
+        out[-1] += ('"' if i else '') + first
+        out += more
+    return out
+
+
 def _lines(kind, text):
     """The commands of the script, one by one; what goes on in the next line belongs together."""
     text = re.sub(r'[`^]\r?\n\s{0,40}', ' ', text) if kind in ('ps', 'bat') else text
     text = re.sub(r'\|\s{0,5}\r?\n\s{0,40}', '| ', text)
+    if kind == 'ps' and '@{' in text:                            # (a table belongs together, whether it stands in one line or in many)
+        text = _TABLE.sub(lambda m: re.sub(r'[;\r\n]{1,200}', ' ', m[0]), text)
     remark = re.compile(r'\s{0,40}#' if kind == 'ps' else r'\s{0,40}@?(?:rem\b|::)', re.I)
     for line in text.split('\n')[:LINES]:
         if remark.match(line):
             continue
-        yield from (x for x in (re.split(r';(?=(?:[^"\n]{0,2000}"[^"\n]{0,2000}")*[^"\n]{0,2000}$)', line) if kind == 'ps' and len(line) < 4000 else re.split(r'\s&&?\s', line) if kind == 'bat' and len(line) < 4000 else [line]) if x.strip())
+        yield from (x for x in (_statements(line) if kind == 'ps' and len(line) < 4000 else re.split(r'\s&&?\s', line) if kind == 'bat' and len(line) < 4000 else [line]) if x.strip())
 
 
 def _target(line):
@@ -88,6 +105,7 @@ def _target(line):
     return '' if name in _EVERYDAY or re.fullmatch(r'\$\w+|%\w+%', name) else name
 
 
+_ASSIGNED = re.compile(r'(?:\$|\bset\s{1,3}"?)(\w{1,60})\s{0,3}=\s{0,3}(?=([^\n]{1,400}))', re.I)
 # By mail: there is no address to look at. (Something has to be attached: a mail that says "backup done" is ordinary.)
 _MAILS = _p(r'(?<![\w.-])send-mail~~message\b[^\n]{0,600}?\s-at~~tachments?\b|\.attachments\.add\s{0,3}\(', re.I)
 _FTP = re.compile(r'\bftps?://', re.I)
@@ -117,12 +135,17 @@ def _helpers(text, until):
 def _taken(kind, text, until, holds=None, helpers=()):
     out, holds, files = {}, dict(holds or {}), {}
     text = _ITS_KEY.sub('its_key_', text) if kind == 'ps' and _for_itself(text) else text
+    sets, tables = None, {}
     call = re.compile(r'(?<![\w$.-])(?:' + '|'.join(map(re.escape, sorted(helpers))) + r')(?![\w-])', re.I) if helpers else None
     for line in _lines(kind, text):
         if time.monotonic() > until:
             break
         if len(line) > 20_000:
             continue
+        if kind == 'ps' and (m := _KEPT_TABLE.match(line)):
+            tables[m[1].lower()] = re.sub(r'(?<![\w$.])["\']?(\w{1,40})["\']?\s{0,3}=\s{0,3}', r' -\1 ', m[2])
+        elif tables and (m := _GIVEN_TABLE.search(line)):                   # irm @p, with $p = @{ Uri = ...; Body = ... }
+            line += ' ' + tables.get(m[1].lower(), '')
         why = _what(line) or (L.LOOKS if _CLIPPED.search(line) else '')
         variables = {x.lower() for x in _VARIABLE[kind].findall(line)}
         given = _GIVEN[kind].match(line) or kind == 'ps' and '{' in line and _GIVEN[kind].match(line.rpartition('{')[2])      # while(1){$x=...
@@ -142,11 +165,12 @@ def _taken(kind, text, until, holds=None, helpers=()):
             address = F._ADDRESS.search(line)
             arg = line[m.start():]
             if not address:                             # -Uri $u, with $u = "https://..." before
-                for x in _VARIABLE[kind].findall(line):
-                    if y := re.search(r'(?:\$|\bset\s{1,3}"?)' + re.escape(x) + r'\s{0,3}=\s{0,3}([^\n]{1,400})', text, re.I):
-                        if F._where(y[1], '', 0):
-                            arg = y[1]
-                            break
+                if sets is None:
+                    sets = {}
+                    for y in _ASSIGNED.finditer(text):
+                        if len(had := sets.setdefault(y[1].lower(), [])) < 5:
+                            had.append(y[2])
+                arg = next((y for x in _VARIABLE[kind].findall(line) for y in sets.get(x.lower(), ()) if F._where(y, '', 0)), arg)
             if (place := F._where(arg, '', 0)) in ('hidden', 'bare', 'open'):
                 if why != L.LOOKS:
                     out[why] = 50 if why != F.SENDS_ENV else 45
@@ -281,15 +305,16 @@ def _ordered(kind, text):
 
 HOSTS = {'js', 'jse', 'wsf', 'wsc', 'sct', 'hta'}
 _JSCRIPT = _p(r'\bactive~~xobject\b|\bwscript\.', re.I)
-_PIECES = re.compile(r'"(?:[^"\\\n]|\\.){0,4000}"|\'(?:[^\'\\\n]|\\.){0,4000}\'|//[^\n]*|/\*(?:[^*]|\*(?!/)){0,20000}\*/|[;{}]|[^"\';{}/]+|.', re.S)
+_PIECES = re.compile(r'"(?:[^"\\\n]|\\.){0,4000}"|\'(?:[^\'\\\n]|\\.){0,4000}\'|//[^\n]*|/\*(?:[^*]++|\*(?!/))*+\*/|[;{}]|[^"\';{}/]+|.', re.S)
+_PIECES_ = re.compile(_PIECES.pattern.replace(r'/\*(?:[^*]++|\*(?!/))*+\*/|', ''), re.S)
 _SCRIPT = re.compile(r'<script\b([^<>]{0,400})>', re.I)
 
 
 def _plain(text):
     """JScript for the script host, written as VBScript would be: one statement in a line, strings in double quotes."""
-    out = []
-    for m in _PIECES.finditer(text):
-        x = m[0]
+    out, at, last = [], 0, text.rfind('*/')                 # (behind the last end of a remark none is looked for: each open one would be read to the end)
+    while m := (_PIECES if at < last else _PIECES_).match(text, at):
+        x, at = m[0], m.end()
         if x[0] in '"\'' and len(x) > 1:
             out.append('"' + re.sub(r'\\(.)', r'\1', x[1:-1], flags=re.S).replace('"', "'").replace('\n', ' ') + '"')
         elif x in (';', '{', '}'):
@@ -338,7 +363,7 @@ def signs(ext, text):
                     re.findall(r'\.open\s{0,3}\(?\s{0,3}"\w{3,7}"\s{0,3},([^\n]{1,400})', text, re.I)[:20])
         for m in _VBS_RUN.finditer(text) if given else ():
             arg = (m[1] or m[2]).lower()
-            if any(re.search(r'\b' + re.escape(x) + r'\.response', arg) for x in names) or any(re.search(r'(?<![\w."])' + re.escape(x) + r'(?![\w"])', arg) for x in kept):
+            if not names.isdisjoint(re.findall(r'\b(\w{1,60})\.response', arg)) or not kept.isdisjoint(re.findall(r'(?<![\w."])(\w{1,60})(?![\w"])', arg)):
                 out[RUNS] = 50
                 break
     if kind != 'bat':

@@ -189,7 +189,9 @@ def may(data):
 
 def signs(ext, text):
     """[(points, reason)] for one program."""
-    text, until = F.own_tables(text[:F.MOST]), time.monotonic() + F.SECONDS
+    text = text[:F.MOST]
+    text = F._plain_names(ext, text) if ext in F.PYTHON or ext in F.NODE and 'child_' + 'process' in text else text
+    text, until = F.own_tables(text), time.monotonic() + F.SECONDS
     if ext in F.PYTHON:
         out = _python(text, until)
     elif ext in F.NODE:

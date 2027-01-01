@@ -27,7 +27,6 @@ NEAR = 2500
 _WORDS = ('cookies', 'cookie', 'localStorage', 'key', 'password', 'FormData', 'setData(', 'writeText(', '.write', '.proxy.', 'requestBody', 'requestHeaders', 'captureVis', '.history.', '.management.')
 _SEND = re.compile(r'(?<![\w$])(?:fetch|GM_xmlhttpRequest|GM\.xmlHttpRequest|sendBeacon|(?:axios|\$|jQuery)\.(?:post|get|ajax)|axios|new\s{1,3}WebSocket|\w{1,30}\.send)\s{0,3}\(')
 _COOKIES = re.compile(r'\b(?:chrome|browser)\.cookies\.getAll\s{0,3}\(\s{0,3}(?!\{\s{0,3}(?:url|name|domain)\s{0,3}:\s{0,3}(?!["\']))')
-_USERSCRIPT = re.compile(r'==UserScript==[\s\S]{0,20000}?==/UserScript==')
 _COOKIE = re.compile(r'\bdocument\.coo' r'kie\b(?!\s{0,3}=(?!=))')
 _NAMED = re.compile(r'(?<![\w$.])([A-Za-z_$][\w$]{0,60})\s{0,3}=\s{0,3}$')
 _TOKEN = re.compile(r'\blocalStorage(?:\.to' r'ken\b|\.getItem\(\s{0,3}["\'][^"\'\n]{0,40}(?:to' r'ken|session|auth)[^"\'\n]{0,40}["\']\s{0,3}\))', re.I)
@@ -59,6 +58,16 @@ _NEEDS = {_COOKIES: '.cookies.getAll', _ONE_COOKIE: '.cookies.get', _HISTORY: '.
 _COPYING = re.compile(r'readText|readSync|getSelection|clipboardData|["\'](?:copy|cut|paste)["\']|\bon(?:copy|cut|paste)\b|\.replace(?:All)?\(')
 
 
+def _is_userscript(text):
+    """Does it have the head of a userscript (at most 20,000 letters)? Found with plain words, as a pattern would start anew at every beginning."""
+    at = text.find('==UserScript==')
+    while at >= 0 and (end := text.find('==/UserScript==', at)) >= 0:
+        if end - text.rfind('==UserScript==', at, end) <= 20_020:
+            return True
+        at = text.find('==UserScript==', end)
+    return False
+
+
 def _open_address(call, text, at):
     return F._where(call, text, at) in ('hidden', 'bare', 'open')
 
@@ -86,10 +95,12 @@ _USED = re.compile(r'\s{0,3}\+=|\.(?:push|pop|join|slice)\(|\.length\b(?!\s{0,3}
 _ARGUMENT = re.compile(r'\)(?!\s{0,20}(?:\{|=>))')
 
 
-def _without_counts(text, names):
+def _without_counts(text, names, until):
     """The text without x.length, where x holds the keys: how many there are says nothing about them (a typing test sends that). Only when x can be
     nothing but a list or a string made here: declared once and empty, and never mentioned in a way that could make it something else."""
     for name in names:
+        if time.monotonic() > until:
+            break
         if re.search(r'\beval\b|\bFunction\b', text) or len(re.findall(r'\b(?:let|const)\s{1,3}' + re.escape(name) + _IS, text)) != 1:
             continue
         n = re.compile(r'(?<![\w$])' + re.escape(name) + r'(?![\w$])')
@@ -148,7 +159,7 @@ def signs(text):
             break
     for rx, why in ((_COOKIE, COOKIE), (_TOKEN, TOKEN)):
         # (the cookies of a page: only in a userscript, as the pages themselves send their own. What keeps one signed in: only to a chat)
-        if not ('==UserScript==' in text and _USERSCRIPT.search(text) if why == COOKIE else 'localStorage' in text and ('/api/' in text or '/bot' in text) and _CHAT.search(text)):
+        if not (_is_userscript(text) if why == COOKIE else 'localStorage' in text and ('/api/' in text or '/bot' in text) and _CHAT.search(text)):
             continue
         for m in each(rx):
             name = _NAMED.search(text, max(m.start() - 80, 0), m.start())
@@ -163,7 +174,7 @@ def signs(text):
             if names:
                 names |= {x[1] for _, x in zip(range(20), re.finditer(r'(?<![\w$.])([\w$]{1,60})\s{0,3}=\s{0,3}(?:[\w$.]{1,40}\(\s{0,3}|\{\s{0,3}(?:[\w$]{1,40}\s{0,3}:\s{0,3})?)?(?:'
                                                                    + '|'.join(map(re.escape, sorted(names))) + r')(?![\w$])(?:\.(?:join|slice|concat|toString|splice|trim|map|reverse)\(|\s{0,3}[;,\n)}])', part))}
-        if names and _goes_out(text, m.start(), names, _TYPED) and _goes_out(_without_counts(text, names), m.start(), names, _TYPED):
+        if names and _goes_out(text, m.start(), names, _TYPED) and _goes_out(_without_counts(text, names, until), m.start(), names, _TYPED):
             out[KEYS] = 50
             break
     for m in each(_PASSWORDS):

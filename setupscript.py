@@ -25,7 +25,8 @@ _ISS_TEXT = r"'((?:[^'\r\n]|''){0,20000})'"
 _ISS_CALL = re.compile(r"\b(shell~~exec|ex~~ec|execasoriginaluser|shellexecasoriginaluser|execandcaptureoutput|download~~temporaryfile|idpadd~~file|regwrite\w{5,20})[ \t]{0,9}\("
                        .replace('~~', ''), re.I)
 _ISS_STOP = re.compile(r"'[^'\r\n]{0,20000}'|[();]")
-_NSI_WORD = re.compile(r'"((?:[^"$\r\n]|\$\\.|\$){0,20000})"|\'((?:[^\'$\r\n]|\$\\.|\$){0,20000})\'|`((?:[^`$\r\n]|\$\\.|\$){0,20000})`|([^\s"\'`]{1,2000})')
+# ($\ and a letter belong together: if each could also be read as a $ by itself, a line of 60 letters would take years)
+_NSI_WORD = re.compile(r'"((?:[^"$\r\n]|\$\\.|\$(?!\\.)){0,20000})"|\'((?:[^\'$\r\n]|\$\\.|\$(?!\\.)){0,20000})\'|`((?:[^`$\r\n]|\$\\.|\$(?!\\.)){0,20000})`|([^\s"\'`]{1,2000})')
 _RUN = re.compile(r'\\currentversion\\run(?:once)?$', re.I)
 _PROGRAM = re.compile(r'"?[^"]{0,300}\\(?!powershell|pwsh|cmd|mshta|[wc]script|rundll32|regsvr32)[^"\\]{1,100}\.exe\b', re.I)
 _IP = re.compile(r'https?://(?:[^/@\s]{1,100}@)?(\d{1,3}(?:\.\d{1,3}){3})(?=[:/])', re.I)

@@ -4,6 +4,7 @@
 
 pypack.py reads the tables out of the compiled form; nothing is loaded or run. A program of some size has every word somewhere, so what counts is what
 one module brings together, and for a shell or for fetched code even one and the same function."""
+import itertools
 import re
 
 import javacode as J
@@ -54,7 +55,7 @@ def signs(parts):
             and names & {'RtlMoveMemory', 'WriteProcessMemory', 'memmove', 'from_buffer'}:
         out[MACHINE] = 50
     if names & _START:
-        for x in list(dict.fromkeys(J._commands([x for x in texts if len(x) < 8000])))[:30]:
+        for x in dict.fromkeys(itertools.islice(J._commands([x for x in texts if len(x) < 8000]), 60)):
             r = E.new_result('')
             E.analyze_command(r, x)
             E.finalize(r)

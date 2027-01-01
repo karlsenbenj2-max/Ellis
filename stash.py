@@ -5,6 +5,7 @@ that cannot be seen, and run it.
 
 The script alone shows nothing harmful then, and the picture is a real picture. What gives it away is that something read from there is run
 as code: no ordinary program does that. The value is followed by its name from where it is read to where it is run. Nothing is run here."""
+import bisect
 import re
 
 PICTURE = 'runs code that is hidden in a picture, a font or another file that holds no code'
@@ -46,9 +47,10 @@ _REMOVES = re.compile(r'uninstallstring|pschildname|msiexec|modifypath', re.I)  
 def _unseen(text, runs):
     if not ('E0100' in text or 'e0100' in text or '917760' in text):       # (far quicker than the pattern)
         return False
-    for m in _UNSEEN.finditer(text):
-        near = text[max(m.start() - 1500, 0):m.end() + 1500]
-        if _UNSEEN2.search(near) and runs.search(near):
+    both = [[m.span() for m in rx.finditer(text)] for rx in (_UNSEEN2, runs)]
+    for m in _UNSEEN.finditer(text) if all(both) else ():
+        near = [x[(i := bisect.bisect_left(x, (m.start() - 1500, 0))):i + 1] for x in both]
+        if all(x and x[0][1] <= m.end() + 1500 for x in near):
             return True
     return False
 

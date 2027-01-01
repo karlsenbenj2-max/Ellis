@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.168
+
+- Script checks: a short line in an installer script can no longer keep a scan busy for good; calls under another name, settings kept in a table and filtered input are followed.
+
 ## 2027-01-01.167
 
 - Heaps of harmless things in front of the one that counts no longer hide it: in old Excel files, Office documents, help files, installers, the resources of programs and add-ins, .NET programs, scripts for games and AutoHotkey, mails, and the rarer kinds of file. Where a limit is still reached, the result says so.
