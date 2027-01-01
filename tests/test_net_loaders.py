@@ -118,6 +118,34 @@ class Loaders(unittest.TestCase):
                 self.assertEqual(r['level'], 'low', r['reasons'])
 
 
+def turn(what):
+    """A loop over an array of bytes that mixes each with a number. what: how the array is got (only its look, the loop never runs)."""
+    return ('code', b'\x16\x13\x05', ('at', 'top'), what, b'\x11\x05', what, b'\x11\x05\x91\x1b\x61\xd2\x9c\x11\x05\x17\x58\x13\x05\x11\x05', what, b'\x8e\x69', ('go', 0x3F, 'top'))
+
+
+class OwnWay(unittest.TestCase):
+    """Made readable by a loop of its own instead of by a cipher that Windows brings along."""
+    TURN = [turn(b'\x0e\x00'), ('return', ('a', 0))]
+
+    def test_loaded_and_started(self):
+        for name, methods in {
+                'a method of its own': {'Turn': self.TURN, 'Main': [('let', 0, ('o', 'Turn', OBJ)), LOAD, RUN]},
+                'a method that gives nothing back': {'Turn': self.TURN[:1], 'Main': [('let', 0, RES), ('o', 'Turn', ('var', 0)), LOAD, RUN]},
+                'on the spot': {'Main': [('let', 0, RES), turn(b'\x11\x00'), LOAD, RUN]},
+                'out of an array': {'Turn': self.TURN, 'Main': [('let', 0, ('o', 'Turn', ('data', 'Byte', b'abcdefgh' * 40))), LOAD, RUN]}}.items():
+            with self.subTest(name):
+                self.assertIn(rate(methods)['level'], ('high', 'critical'))
+
+    def test_not_what_is_loaded(self):
+        for name, methods in {
+                'not started': {'Turn': self.TURN, 'Main': [('let', 0, ('o', 'Turn', OBJ)), LOAD]},
+                'something else, later': {'Turn': self.TURN, 'Main': [('let', 0, OBJ), LOAD, RUN, ('o', 'Turn', OBJ)]},
+                'something else, elsewhere': {'Turn': self.TURN, 'Main': [('let', 0, OBJ), LOAD, RUN], 'B': [('o', 'Turn', OBJ)]},
+                'no loop': {'Main': [('let', 0, OBJ), ('code', b'\x11\x00\x16\x17\x1b\x61\xd2\x9c'), LOAD, RUN]}}.items():
+            with self.subTest(name):
+                self.assertEqual(rate(methods)['level'], 'low')
+
+
 class Hidden(unittest.TestCase):
     def test_a_program_inside_is_found(self):
         for way, f in {**WAYS, **ODD}.items():

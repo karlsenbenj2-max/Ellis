@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.164
+
+- .NET programs that make a hidden program readable with a loop of their own, load it into memory and start it are High, like those that use a
+  cipher of Windows. 2,661 real .NET programs that can load others: no new warning.
+
 ## 2027-01-01.163
 
 - Scripts in PowerShell, batch, VBScript, AutoHotkey, AutoIt, Python and JavaScript that take the sign-ins Windows has saved and send them

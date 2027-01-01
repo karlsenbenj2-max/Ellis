@@ -239,6 +239,7 @@ _RUNS = {'methodbase.invoke', 'type.invokemember', 'activator.createinstance', '
          'delegate.createdelegate', 'delegate.dynamicinvoke'}
 _DECRYPTS = {'symmetricalgorithm.createdecryptor', 'aes.createdecryptor', 'rijndaelmanaged.createdecryptor', 'aesmanaged.createdecryptor', 'tripledes.createdecryptor', 'des.createdecryptor'}
 _OWN = {'assembly.getmanifestresourcestream', 'resourcemanager.getobject', 'resourcemanager.getstream'}
+_MADE_ANEW = 'bytes changed one by one'     # (no name of a call: what the steps of a method do, see go)
 _FETCHED = {'webclient.downloaddata', 'webclient.downloaddatataskasync', 'httpclient.getbytearrayasync'}
 _CHAIN = _LOADS | _ASKS | _RUNS | _DECRYPTS | _OWN | _FETCHED | {'convert.frombase64string'}
 # Shortcuts are made through a part of Windows that scripts use as well. Its calls carry their names as texts, or belong to a type of its own
@@ -752,7 +753,7 @@ class Program:
         t = self.trace
         at = next((k for k, x in enumerate(t) if x in _LOADS), -1)
         if at >= 0 and _ASKS.intersection(t[at:]) and _RUNS.intersection(t[at:]):
-            found = [word for word, them in (('decrypted', _DECRYPTS), ('fetched', _FETCHED), ('text', {'convert.frombase64string'}), ('own file', _OWN)) if them.intersection(t[:at])]
+            found = [word for word, them in (('decrypted', _DECRYPTS), ('fetched', _FETCHED), ('text', {'convert.frombase64string'}), ('own way', {_MADE_ANEW}), ('own file', _OWN)) if them.intersection(t[:at])]
             if found:
                 self.shown['loads_and_starts("' + '", "'.join(found) + '")'] = True
 
@@ -790,6 +791,7 @@ class Program:
         start, stack, places, after, back, sure = o, [], {}, {}, UNKNOWN, True
         given = given or []
         made = []
+        mixed = -99
 
         def pop(n):
             if not n:
@@ -812,6 +814,10 @@ class Program:
                 o += 1
             if c not in _CODES:
                 break
+            if c == 0x61:
+                mixed = self.steps
+            elif (c == 0x9C or c == 0x52) and self.steps - mixed < 8 and self.live is None and _MADE_ANEW not in self.trace and self.turns_back(i):
+                self.trace.append(_MADE_ANEW)                           # (a number mixed with another and put into an array of bytes, in a loop)
             form, takes, gives = _CODES[c]
             v = _follows(m, o, form, c)
             if form == 's':
