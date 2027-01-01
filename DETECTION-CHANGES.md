@@ -4,6 +4,15 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.118
+
+- New `regfile.py`: registry files (`.reg`) are read entry by entry, also values that stand there as numbers or are cut into lines, and each entry is rated with the
+  rules for the command that does the same. Before, only a few words were looked for. Entries that only start an ordinary program with Windows or
+  register a part of one now count 5 instead of 30.
+- New rules for commands, scripts and registry files: the password kept in memory (45), ordinary files opened by a program in an open folder, macros without
+  asking, a hidden user, the protection of a browser off (25 each), and more places to start with Windows.
+- Only for registry files: a library added to the sign-in (35), a list on the internet that leads the traffic, a root certificate (25 each).
+
 ## 2027-01-01.117
 
 - New `wrapping.py`, for how a zip file is put together: nothing but a script with the name of a document (25), a shortcut next to hidden programs (45),

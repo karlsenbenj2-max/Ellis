@@ -289,7 +289,8 @@ RULES = [
     (25, 'makes a hidden script, or a program in a folder that any program can write to, start with Windows', near(300, RUNKEY, WRITE, POOR) + near(300, RUNKEY, WRITE, ASKED_FOLDER) + (
         N(r'createshort~~cut\(', L, r'start menu\\programs\\start~~up\\|\bstart~~up\b', (600, 'any'), r'\.(?:target~~path|arg~~uments)\s{0,5}=', L, SCRIPTED + r'|' + E._LOOSE + r'\.(?:exe|dll|scr|bat|cmd|ps1|vbs|js|hta)\b', first=1),
         N(r'>\s{0,5}["\']?[^\n"\'<>|]{0,200}start menu\\programs\\start~~up\\[^"\'\n]{1,100}\.(?:vbs|vbe|js|jse|bat|cmd|ps1|hta)\b'),
-        N(WRITE, L, r'\bscrn~~save\.exe\b|\buserinitmpr~~logonscript\b|\\command processor\b[^\n]{0,80}?\bauto~~run\b|\bstub~~path\b|\\silentprocess~~exit\\|\\print\\moni~~tors\\', L, POOR, first=1),
+        N(WRITE, L, r'\bscrn~~save\.exe\b|\buserinitmpr~~logonscript\b|\\command processor\b[^\n]{0,80}?\bauto~~run\b|\bstub~~path\b|\\silentprocess~~exit\\|\\print\\moni~~tors\\|'
+          r'\\policies\\explorer\\ru~~n\b|\\microsoft\\net~~sh["\'\\]|\\services\\[^\n\\]{1,80}[^\n]{0,40}?\bimage~~path\b', L, POOR, first=1),
         N(WRITE, L, r'\\(?:user )?shell fol~~ders\b(?![^\n]{0,300}start menu\\)', (120, 'line'), r'\bstart~~up\b', first=1),
         N(r'\bsetx\b|setenvironment~~variable|' + WRITE, L, r'\bcor(?:eclr)?_pro~~filer_path(?:_32|_64)?\b', L, LOOSE, first=1),
         N(r'\bnetsh(?:\.exe)?\s+add\s+hel~~per\b', LINE, LOOSE),
@@ -314,8 +315,15 @@ RULES = [
         N(r'\b(?:copy|copy-item|cp|move|move-item|ren|xcopy)\b', LINE, r'\b(?:cmd|power~~shell)\.exe\b', LINE, r'\\' + AT_SIGN_IN, first=2))),
     (45, 'keeps a security program from starting', (
         N(IFEO + AVP, L, r'debug~~ger'), N(r'\\policies\\explorer\\disallow~~run', L, AVP))),
-    (45, 'has a library loaded into every program', N(WRITE, L, r'\bappinit_~~dlls\b', L, LOOSE, first=1)),
-    (25, 'has a library loaded into every program', N(WRITE, L, r'\bappinit_~~dlls\b', L, r'\.dll\b', first=1)),
+    (45, 'has a library loaded into every program', N(WRITE, L, r'\bappinit_~~dlls\b|\\session manager\\appcert~~dlls\b', L, LOOSE, first=1)),
+    (45, 'keeps your Windows password readable in memory', N(WRITE, L, r'\\securityproviders\\wdi~~gest\b', L, r'\buselogon~~credential\b[^\n]{0,60}?\b(?:1|0x0*1)\b', first=2)),
+    (25, 'opens ordinary files with a program in a folder that any program can write to', N(
+        WRITE, L, r'(?:\\classes|\bhkcr:?|hkey_classes_root)\\(?:(?:exe|bat|cmd|txt|html?|jpe?g|png|pdf|zip|vbs|js|reg|lnk|inf)file|directory|folder|drive|\*|https?)\\shell\\\w{1,20}\\comm~~and\b', L, LOOSE, first=1)),
+    (25, 'lets macros in Office run without asking', N(WRITE, L, r'\\office\\', L, r'\bvba~~warnings\b[^\n]{0,60}?\b(?:1|0x0*1)\b', first=2)),
+    (25, 'hides a user account from the sign-in screen', N(WRITE, L, r'\\special~~accounts\\userlist\b', L, r'(?<=\s)["\']?0(?:x0+)?\b', first=1)),
+    (25, 'switches off the protection of a browser or of Windows against dangerous sites and downloads', N(
+        WRITE, L, r'\b(?:safebrowsing~~protectionlevel|safebrowsing~~enabled|enable~~smartscreen|enableweb~~contentevaluation)\b[^\n]{0,40}?\b0(?:x0+)?\b', first=1)),
+    (25, 'has a library loaded into every program', N(WRITE, L, r'\bappinit_~~dlls\b|\\session manager\\appcert~~dlls\b', L, r'\.dll\b', first=1)),
     (45, 'puts a library into the sign-in of Windows', (
         N(WRITE, L, r'\\control\\l~~sa\b', L, r'\b(?:security|notification|authentication) pack~~ages\b', L, r'\.dll\b', first=2),
         N(WRITE, L, r'\\win~~logon\\{1,2}notify\\|\\control\\networkprovider\\order', L, r'\.dll\b', first=1))),

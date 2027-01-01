@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.117'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.118'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4948,9 +4948,27 @@ def analyze_script(r, data, name, ctx=None):
     if ext == 'appinstaller' and re.search(r'uri\s*=\s*["\']https?:', t):
         add(r, 15, 'installs an app straight from a website (App Installer abuse)')
     if ext == 'reg':
-        if re.search(r'(\\run\]|\\runonce\]|image file execution options|\\winlogon\]|\\windows defender|'
-                     r'\\policies\\microsoft\\windows defender|inprocserver32|appinit_dlls)', t):
+        import regfile
+        every = regfile.entries(get_text(data, 4 * MB, True))
+        found = regfile.unusual(every)
+        rated = new_result('')
+        lines = regfile.commands(found)
+        for k in range(0, len(lines), 2000):
+            if k and ctx and ctx_expired(ctx):
+                incomplete(r, 'not all of the entries in this file were checked (time limit)')
+                break
+            rate_code(rated, '\n'.join(lines[k:k + 2000]), ctx=ctx)
+        if len(found) < len(every) and not any(x[1] == regfile.AROUND for x in rated['reasons']):
+            r['reasons'] = [x for x in r['reasons'] if x[1] != regfile.AROUND]         # (the text names such a place, but writes back what Windows has there)
+        have = {x[1] for x in r['reasons']}
+        for pts, why in dict.fromkeys([(x[0], x[1]) for x in rated['reasons']] + regfile.signs(found)):
+            if why not in have:
+                have.add(why)
+                add(r, pts, why)
+        if regfile.touches(found) or re.search(r'\[-[^\]\n]{0,300}(?:\\image file execution options|\\winlogon|\\windows defender)', t):
             add(r, 30, 'registry file that changes start-up, Winlogon, Defender or COM settings')
+        elif re.search(r'(\\run\]|\\runonce\]|inprocserver32)', t):
+            add(r, 5, 'registry file that has a program start with Windows, or registers a part of one')
     if ext == 'hta':
         add(r, 15, 'HTML application (.hta) - runs with full access, rarely used by legitimate software')
     if ext == 'js' and browser_extension(r['path'], full):
