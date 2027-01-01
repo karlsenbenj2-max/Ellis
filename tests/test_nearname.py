@@ -17,6 +17,17 @@ class NearNames(unittest.TestCase):
             with self.subTest(ascii(name)):
                 self.assertEqual(N.taken_for('C:\\a\\' + name), real + '.exe')
 
+    def test_names_that_look_the_same(self):
+        for name in ('Isass.exe', 'rundII32.exe', 'dIIhost.exe', 'srnss.exe', 'ctfrnon.exe', 'vvinlogon.exe', 'lsass\u200b.exe', 'lsass .exe', 'svch0st.exe.'):
+            with self.subTest(ascii(name)):
+                self.assertTrue(N.taken_for(name))
+
+    def test_programs_of_others(self):
+        for name in ('Ssms.exe', 'iExplorer.exe', 'Service1.exe', 'service5.exe', 'ServiceX.exe', 'eServices.exe', 'WinUnit.exe', 'QExplorer.exe', 'AudioDB.exe', 'wininst.exe',
+                     'explore2.exe', 'taskhost1.exe', 'Xplorer.exe'):
+            with self.subTest(name):
+                self.assertEqual(N.taken_for(name), '')
+
     def test_honest_names(self):
         for name in ('svchost.exe', 'explorer.exe', 'service.exe', 'explore.exe', 'notepad2.exe', 'notepads.exe', 'notepad++.exe', 'cscript.exe', 'wscript.exe', 'chromium.exe',
                      'chrome2.exe', 'powershell7.exe', 'powershell_ise.exe', 'glass.exe', 'lasso.exe', 'class.exe', 'smsc.exe', 'sms.exe', 'host.exe', 'ghost.exe', 'explorer2.exe',

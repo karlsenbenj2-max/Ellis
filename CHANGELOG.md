@@ -23,6 +23,8 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Fixed:** programs with an honest name close to one of Windows (Ssms.exe, Service1.exe) or with two endings (PortableGit.7z.exe) are not called disguised,
+  and the name of a program in an archive no longer counts twice.
 - **Fixed:** one file that Rewind could not save (too large for the room left on the disk) kept all files after it from being saved, unnoticed.
 - **Fixed:** after a restore that failed because the file was open, Rewind no longer set your current version aside for good.
 - **Fixed:** Gatekeeper lets a paused program continue at once when its check cannot start because the PC is out of memory.

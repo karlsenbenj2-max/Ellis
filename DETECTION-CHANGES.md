@@ -4,6 +4,14 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.146
+
+- Honest names are no longer taken for imitations of Windows programs: Ssms.exe, Service1.exe, iExplorer.exe, WinUnit.exe; nor for disguised documents:
+  PortableGit-64-bit.7z.exe, Company.Product.Json.exe, Concert.MKV.iso.
+- The name of a program in an archive gives its points once, not a second time through the program itself.
+- Found as well: names with signs that are not seen or letters of other alphabets in front of the ending, dots at the end, a second download
+  (invoice.pdf (1).exe), names that only look the same (Isass.exe with a capital i), and more endings.
+
 ## 2027-01-01.145
 
 - The commands in the project files nx.json, workspace.json and Jenkinsfile are read, as those in 30 others are.

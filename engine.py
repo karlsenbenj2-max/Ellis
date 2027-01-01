@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.145'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.146'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2037,14 +2037,18 @@ _LIKE_A_DOT = str.maketrans(dict.fromkeys('\u2024\uff0e\ufe52\ua4f8\u0701\u0702\
 _TO_STARTUP = re.compile(r'(?:^|/)start menu/(?:programs/)?startup/[^/]', re.I)
 
 
-_MEDIA = r'webp|heic|heif|tiff?|bmp|mkv|webm|wmv|wav|flac|m4[av]|epub|mobi|psd|od[tsp]|xls[mb]|docm|pub|ics|vcf|torrent|srt|dwg'
+_MEDIA = r'webp|heic|heif|tiff?|bmp|mkv|webm|wmv|wav|flac|m4[av]|epub|mobi|psd|od[tsp]|xls[mb]|docm|pub|ics|vcf|torrent|srt|dwg|hwpx?|wps|pps[xm]?|pptm|dotm|xps|jfif|avif|ogg|opus|aac|wma|mpe?g|flv|3gp|vob|mht|p7m'
 _PAPERS = r'pdf|docx?|xlsx?|pptx?|txt|rtf|jpe?g|png|gif|mp[34]|mov|avi|html?'
 # More names with two endings. Left out is what honest people make: data.json.js, notes.csv.py, paper.pdf.url (a link that was dragged to the
 # desktop), photo.webp.lnk. Among 2.5 million real names none was of this kind.
 _DISGUISED = re.compile(rf'\.(?:(?:{_MEDIA})[\s_.\-]*\.(?:exe|scr|com|pif|bat|cmd|jse|vbs|vbe|wsf|hta|msi|ps1|cpl|jar)'
-                        r'|(?:csv|xml|json|log|svg|eml|msg|7z)[\s_.\-]*\.(?:exe|scr|com|pif|hta|vbe|jse|cpl)'
-                        rf'|(?:{_PAPERS}|{_MEDIA})[\s_.\-]*\.(?:wsh|msix|appx|jar|msc|library-ms|search-ms|settingcontent-ms|application|appref-ms|xll))$', re.I)
-_DISGUISED_DISC = re.compile(rf'\.(?:{_PAPERS}|{_MEDIA}|csv|eml|msg)[\s_.\-]*\.(?:iso|img|vhdx?)$', re.I)
+                        r'|(?:csv|xml|json|log|svg|eml|msg)[\s_.\-]*\.(?:exe|scr|com|pif|hta|vbe|jse|cpl)'
+                        rf'|(?:{_PAPERS}|{_MEDIA})[\s_.\-]*\.(?:wsh|msix|appx|jar|msc|library-ms|search-ms|settingcontent-ms|application|appref-ms|xll'
+                        r'|msixbundle|appxbundle|appinstaller|rdp|pyw|wsc|sct|diagcab|jnlp|searchconnector-ms|xlam|wll|iqy|slk|scf|msp))$', re.I)
+_PARTS = re.compile(r'\.(?:Json|Xml|Csv|Log|Svg|Msg)\.exe$')             # (Company.Product.Json.exe: how .NET programs are named)
+_SECOND = re.compile(r'\s?(?:\(\d{1,3}\)|\[\d{1,3}\])$')                 # invoice.pdf (1).exe: what a browser calls the second download
+# (not sound and film: Discography.FLAC.iso is a disc of those)
+_DISGUISED_DISC = re.compile(r'\.(?:pdf|docx?|docm|xls[xmb]?|pptx?|txt|rtf|jpe?g|png|gif|html?|webp|hei[cf]|tiff?|bmp|epub|od[tsp]|csv|eml|msg)[\s_.\-]*\.(?:iso|img|vhdx?)$', re.I)
 
 
 def name_checks(r, name, prefix=''):
@@ -2055,19 +2059,21 @@ def name_checks(r, name, prefix=''):
     if re.fullmatch(r'www\.[\w-]{2,60}(?:\.[\w-]{2,60}){0,3}\.com', base, re.I):
         add(r, 25, prefix + 'program that has the name of a website: a file that ends in .com is started, not opened in the browser')
     import nearname
+    stem, dot, end = base.rstrip('. ').rpartition('.')                    # (Windows leaves out dots and blanks at the very end)
+    looks = _SECOND.sub('', nearname.plain(stem)) + dot + end
     real = nearname.taken_for(base)
     if real:
         add(r, 30, prefix + f'its name is made to be taken for {real}, a program of Windows')
     if '\u202e' in base or '\u202d' in base:
         add(r, 40, prefix + 'name hides its real extension with an invisible right-to-left character', True)
     if re.search(r'\.(pdf|docx?|xlsx?|pptx?|txt|rtf|jpe?g|png|gif|mp[34]|mov|avi|zip|rar|html?)[\s_.\-]*(?:\.(?:exe|scr|com|pif|bat|cmd)){0,2}\.'
-                 r'(exe|scr|com|pif|bat|cmd|js|jse|vbs|vbe|wsf|hta|lnk|msi|ps1|cpl)$', base, re.I) and not (
+                 r'(exe|scr|com|pif|bat|cmd|js|jse|vbs|vbe|wsf|hta|lnk|msi|ps1|cpl)$', looks, re.I) and not (
             # (Iterator.zip.js: code is named after the function it holds. Nobody opens a file in there by a double click)
             base.endswith('.js') and re.search(r'[/!]node_modules/[^/]+/', '!' + (name if re.search(r'[/\\]', name) else r['path']).replace('\\', '/'))):
         add(r, 35, prefix + f'double extension "{base}": looks like a document or picture but is a program')
-    elif _DISGUISED.search(base):
+    elif _DISGUISED.search(looks) and not _PARTS.search(base):
         add(r, 35, prefix + f'double extension "{base}": looks like a document or picture but is a program')
-    elif _DISGUISED_DISC.search(base):
+    elif _DISGUISED_DISC.search(looks):
         add(r, 35, prefix + f'double extension "{base}": looks like a document or picture but is a disc image, which can hold a program')
     if ext_of(base) in SCRIPT_COMPILED and '__pycache__/' not in name.replace('\\', '/'):
         unread_code(r, base)                    # (Python imports a file from __pycache__ only next to its readable source)
@@ -7366,6 +7372,12 @@ def _counting(members):
     return [m for k, m in enumerate(members) if id(m) in full or k < 3 and (m['score'] < 20 or _shares(m))]
 
 
+def _name_said(r, m):
+    """The points a member got for its name alone, when the archive has them already for the same name."""
+    said = {t for p, t, h in r['reasons']}
+    return sum(p for p, t, h in m['reasons'] if t.startswith(('double extension "', 'its name is made to be taken for ')) and 'inside archive: ' + t in said)
+
+
 def merge_members(r, members, app=False):
     members.sort(key=lambda m: -m['score'])
     r['members'] = [{'name': m['path'].split('!', 1)[-1], 'score': m['score'], 'level': m['level'],
@@ -7383,9 +7395,10 @@ def merge_members(r, members, app=False):
     if len(members) <= 3 and sum(1 for m in members if m['score'] >= 20) == 1:
         mild_left = 100
     for m in _counting(members):
-        if m['score'] >= 20:
+        score = m['score'] - _name_said(r, m)
+        if score >= 20:
             why = next((t for p, t, h in sorted(m['reasons'], key=lambda x: -x[0]) if p > 0), '')
-            pts = m['score'] * 0.9
+            pts = score * 0.9
             if _shares(m):
                 if m.get('kind') == 'pe' or app:
                     pts = min(pts, soft_left, 14 if m['score'] < 30 and m.get('kind') == 'pe' else 19)

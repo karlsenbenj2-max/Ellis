@@ -214,7 +214,7 @@ class InTheProgram(Folder):
         self.assertIn(r['level'], ('high', 'critical'), why(r))
         self.assertIn('run.bat', str(r['members']) + why(r))
         r = self.rate('b.exe', with_resources(b'\0' * 64 + mszip([(DISGUISED, b'MZ' + bytes(400))]) + b'\0' * 9))
-        self.assertIn(DISGUISED, why(r))
+        self.assertIn('installer', r['details'])        # (a setup unpacks its files itself: the name alone is odd at most there)
 
     @NEEDS_TAR
     def test_an_ordinary_one_adds_nothing(self):
