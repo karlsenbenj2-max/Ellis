@@ -21,6 +21,9 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Fixed:** false alarms on add-ons that answer other programs on the PC, on notes that install a tool the way its maker says, on donation buttons that copy an address, on PCs that a company sends to its own proxy, on sign-in pages for a server on this PC, and on the copy of Windows kept for Windows Sandbox.
+- **Fixed:** a tiny, specially made file could keep a scan busy for a very long time or take gigabytes of memory (saved Python objects, disk images, Windows images).
+- **Improved:** harmful parts hidden behind hundreds of harmless ones are found in saved Python objects, AI models, Blender scenes, Access databases, disk images, winmail.dat and registry files. What is too much to read is said.
 - **Fixed:** a single odd entry in the registry, which any program can make, ended the whole check of what starts with Windows.
 - **Fixed:** the system check could say that the firewall is off when a security suite brings its own, and that it is on when a policy had switched it off or its service was stopped.
 - **Fixed:** false warnings in the system check: programs with names such as ssms.exe, Windows installed on another drive, Windows' own task that removes old file sharing, current versions of Avast and AVG, and extensions added by a company.

@@ -136,6 +136,8 @@ class Together:
         self.at, self.room = at + 16 + 4 * n, size - 16 - 4 * n
 
     def piece(self, k):
+        if self.im.stop():
+            raise Unread('no time left')
         if self.im.last[0] is self and self.im.last[1] == k:
             return self.im.last[2]
         a, e = self.ends[k - 1] if k else 0, self.ends[k]
@@ -157,8 +159,8 @@ class Together:
 
 
 class Image:
-    def __init__(self, data):
-        self.data = data
+    def __init__(self, data, stop=lambda: False):
+        self.data, self.stop = data, stop
         if bytes(data[:8]) != MARK or len(data) < HEAD:
             raise ValueError('no Windows image')
         self.flags, self.chunk, _, self.part, self.parts, self.images = struct.unpack_from('<II16sHHI', data, 16)
@@ -191,6 +193,8 @@ class Image:
             ends = struct.unpack_from(f'<{min(todo, n - 1)}{"Q" if wide == 8 else "I"}', self.data, at)
             out, got = [], 0
             for k in range(todo):
+                if not k & 31 and self.stop():
+                    raise Unread('no time left')
                 a = ends[k - 1] if k else 0
                 e = ends[k] if k < n - 1 else size - head
                 left = min(self.chunk, full - k * self.chunk)
@@ -250,6 +254,9 @@ def _tree(b, stop, out):
             sha1 = b[at + 64:at + 84]
             name = where + b[at + 102:min(at + 102 + n, at + size)].decode('utf-16-le', 'replace')
             at += size + 7 & ~7
+            steps += streams                            # (many entries can lead to the same long row of them)
+            if steps > MAX_PARTS or streams > 255 and stop():
+                return False
             for _ in range(streams):                    # more contents of the same file, the main one among them perhaps
                 if at + 38 > len(b):
                     whole = False
@@ -265,8 +272,10 @@ def _tree(b, stop, out):
                     out.append((f'{name}:{title}', other, False))
                 at += size + 7 & ~7
             if attr & 0x10:
-                if below and len(where) < 2000:
+                if below and len(where) < 32000:        # (no path in Windows is longer)
                     todo.append((below, name + '/' if name else where))
+                elif below:
+                    whole = False
             elif not attr & 0x400 and sha1 != NOTHING:
                 out.append((name, sha1, bool(attr & 2)))
     return whole
@@ -274,7 +283,7 @@ def _tree(b, stop, out):
 
 def files_in(data, stop=lambda: False):
     """([(name, size, hidden, read)], [what was not checked]). read(limit) gives a file's bytes or raises an error."""
-    im, notes, parts, trees = Image(data), [], {}, []
+    im, notes, parts, trees = Image(data, stop), [], {}, []
     if im.parts > 1:
         notes.append(f'this is part {im.part} of {im.parts} of a Windows image, so not everything in it could be checked')
     try:
@@ -298,6 +307,7 @@ def files_in(data, stop=lambda: False):
                     order[sha1] = i, at
         i = max(run, i + 1)
     names, unread, cut = [], 0, False
+    trees = list(dict.fromkeys(trees))
     for res, sha1 in trees[:50]:
         try:
             if res[3] > MAX_TREE:

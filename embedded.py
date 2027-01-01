@@ -13,7 +13,7 @@ _STARTS = ('ivborw0kggo', 'agfzbqeaaaa')                                # the sa
 _LOW_BLOCK = re.compile(r'(?<![a-z0-9+/])(?:ivborw0kggo|agfzbqeaaaa)[a-z0-9+/]{1000,}+={0,2}')
 # A script that reads the single dots of a picture can keep anything in them
 _READS_DOTS = re.compile(r'getpixel|lockbits|getimagedata|readpixels|image\.open\(|copypixels|pixelreader')
-_MOST = 16 << 20                                                        # bytes of an unpacked picture
+_MOST, _ALL = 16 << 20, 384 << 20                                       # bytes of an unpacked picture, and of all those in one script
 _WINDOW = 4096
 _NOTES = 16 << 10                                                       # bytes of remarks and colour tables in a picture or module
 
@@ -24,8 +24,9 @@ def noise(b, most):
     return any(len(zlib.compress(b[i:i + _WINDOW], 1)) > most * _WINDOW for i in range(0, len(b), _WINDOW))
 
 
-def picture(b):
-    """True for a PNG that is a picture from its first byte to its last."""
+def picture(b, left=None):
+    """True for a PNG that is a picture from its first byte to its last. left: a list with the number of bytes that may still be
+    unpacked. What goes beyond it is not called a picture."""
     n = len(b)
     if b[:8] != b'\x89PNG\r\n\x1a\n' or b[12:16] != b'IHDR' or n < 57:
         return False
@@ -38,8 +39,10 @@ def picture(b):
     for x, y, dx, dy in rows:
         w, h = max(wide - x + dx - 1, 0) // dx, max(high - y + dy - 1, 0) // dy
         want += h * (1 + (w * dots + 7) // 8) if w else 0
-    if not 0 < want <= _MOST:
+    if not 0 < want <= (_MOST if left is None else min(_MOST, left[0])):
         return False
+    if left:
+        left[0] -= want
     i, notes, got, unpack, left = 33, 0, 0, zlib.decompressobj(), b''
     try:
         while i + 12 <= n:
@@ -94,13 +97,16 @@ def without(t, data, modules=True):
     upper and lower case mean different things in base64."""
     if not any(x in t for x in _STARTS) or _READS_DOTS.search(t):
         return t
-    whole = set()
+    whole, left, seen = set(), [_ALL], set()
     for m in _BLOCK.finditer(bytes(data).replace(b'\0', b'')):
+        if m[0] in seen:
+            continue
+        seen.add(m[0])
         x = m[0].rstrip(b'=')
         try:
             b = base64.b64decode(x + b'=' * (-len(x) % 4))
         except ValueError:
             continue
-        if picture(b) or modules and module(b):
+        if picture(b, left) or modules and module(b):
             whole.add(m[0].lower().decode('ascii'))
     return _LOW_BLOCK.sub(lambda m: '' if m[0] in whole else m[0], t) if whole else t

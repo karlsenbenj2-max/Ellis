@@ -42,10 +42,11 @@ def orders(text):
     text, out = text[:MOST], {}
     if _TAGS.search(text) or _BLANKS.search(text):
         out[UNSEEN] = 45
-    runs = [m.start() for _, m in zip(range(50), _RUNS.finditer(text))]
     quiet = [m.start() for _, m in zip(range(200), _QUIET.finditer(text))]
-    if any(abs(a - b) < 600 for a in runs for b in quiet):
-        out[HUSH] = 50
+    if _quietly_run(text):
+        import engine as E                          # (a tool installed word for word as its maker says is nobody else's code)
+        if _quietly_run(E._without_makers_commands(text.encode('utf-8', 'replace')).decode('utf-8', 'replace')):
+            out[HUSH] = 50
     for _, m in zip(range(200), _FILES.finditer(text)):
         a = max(text.rfind('\n', 0, m.start()), text.rfind('. ', 0, m.start()), m.start() - 300, 0)
         b = min(x for x in (text.find('\n', m.end()), text.find('. ', m.end()), m.end() + 300) if x >= 0)
@@ -55,6 +56,11 @@ def orders(text):
             out[GIVES] = 50 if any(abs(m.start() - q) < 600 for q in quiet) else 45
             break
     return [(n, why) for why, n in out.items()]
+
+
+def _quietly_run(text):
+    runs = [m.start() for _, m in zip(range(50), _RUNS.finditer(text))]
+    return bool(runs) and any(abs(a - m.start()) < 600 for _, m in zip(range(200), _QUIET.finditer(text)) for a in runs)
 
 
 def _far(host):

@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-02.169
+
+- Fewer false alarms: an add-on that answers programs on the same PC is no longer taken for a back door on a website; a tool installed the way its maker says, in notes for an AI assistant; a button that copies an address for donations; a company that sends its PCs to its own proxy or name servers; a sign-in page for a server on this PC; and the copy of Windows that Windows keeps for Windows Sandbox and containers.
+- What many harmless parts hid before is rated now: in saved Python objects, AI models, Blender scenes, Access databases, disk images, winmail.dat and registry files.
+- What is too much to be read in one of these files is said in the result.
+
 ## 2027-01-01.168
 
 - Script checks: a short line in an installer script can no longer keep a scan busy for good; calls under another name, settings kept in a table and filtered input are followed.

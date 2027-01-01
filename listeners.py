@@ -162,6 +162,37 @@ def wallet(x):
 _BECH, _BASE58 = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l', '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
 
 
+_BY_HAND = re.compile(r'\b\w{0,12}Button\([^)]{0,300}?\bcommand\s{0,3}=\s{0,3}$')
+_PRESSED = re.compile(r'invoke|getattr|methodcaller|attrgetter|getmembers|get_objects|globals|locals|\bvars\(|(?<!["\'])__(?!name__|file__|version__|author__)\w|\.(?:call|eval|click|emit|trigger|toggle|activate)\b|'
+                      r'\b(?:ex' r'ec|ev' r'al)\(|event_generate|["\']command|cget|_command\b|pyautogui|pynput|keyboard|sendkeys|ctypes|win32|importlib|\.modules\b|'
+                      r'\b(?:class|def|as)\s{1,5}\w{0,12}Button\b|Button\s{0,3}=', re.I)
+
+
+def _by_hand(text, at):
+    """Python: is the address put there by a function that does nothing else, and that only a button calls (Donate: copy the address)? The name of
+    the function may stand nowhere but behind "def" and in that button, and nothing in the file may press buttons by itself."""
+    d = None
+    for d in re.finditer(r'^([ \t]{0,40})def[ \t]{1,5}(\w{1,60})[ \t]{0,3}\([ \t]{0,5}\)[^\n:]{0,40}:', text[max(at - 1500, 0):at], re.M):
+        pass
+    if not d or _PRESSED.search(text):
+        return False
+    start = max(at - 1500, 0) + d.start()
+    if text[:start].rstrip().rpartition('\n')[2].lstrip().startswith('@'):       # (what stands above may start it by itself)
+        return False
+    lines = text[start:start + 3000].split('\n')
+    deep, body = len(d[1].expandtabs()), lines[:1]
+    for line in lines[1:]:
+        if line.strip() and len(line.expandtabs()) - len(line.expandtabs().lstrip()) <= deep:
+            break
+        body.append(line)
+    body = '\n'.join(body)
+    if at >= start + len(body) or _COPIED.search(body) or re.search(r'\b(?:if|while|for|and|or|match|lambda|yield|await)\b', body):
+        return False
+    uses = [m for m in re.finditer(r'\b' + d[2] + r'\b', text) if not re.search(r'\bdef[ \t]{1,5}$', text[max(m.start() - 8, 0):m.start()])]
+    return bool(uses) and len(re.findall(r'\bdef[ \t]{1,5}' + d[2] + r'\b', text)) == 1 and \
+        all(_BY_HAND.search(text[max(m.start() - 400, 0):m.start()]) and not re.match(r'\s{0,3}[(.\[]', text[m.end():m.end() + 8]) for m in uses)
+
+
 def _swaps(text, js, until):
     """Is the clipboard read, and an address that stands in the file put into it?"""
     if not any(x in text for x in _COPY_WORDS) or not (ones := [m for _, m in zip(range(MOST), _ONE.finditer(text)) if wallet(m[0][1:-1])]) \
@@ -182,7 +213,7 @@ def _swaps(text, js, until):
         for x in _SET.finditer(text, max(p.start() - 2000, 0), p.start()):
             if F._uses(x[2], names):
                 names.add(x[1])
-        if any(wallet(x[0][1:-1]) for x in _ONE.finditer(part)) or F._uses(part, names):
+        if (any(wallet(x[0][1:-1]) for x in _ONE.finditer(part)) or F._uses(part, names)) and (js or not _by_hand(text, p.start())):
             return 50
     return 0
 

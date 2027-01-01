@@ -15,7 +15,7 @@ import zlib
 MB = 1024 * 1024
 STEPS_MAX = 3_000_000
 TEXT_MAX = 256 * 1024           # of one text
-CALLS_MAX = 200
+CALLS_MAX = 200                 # of each kind, so that many harmless ones do not use up the room of the others
 AFTER_BREAK = 64 * MB           # joblib puts the bytes of its arrays between the steps: from there on only names are looked for
 NAMES = set('pkl pickle p pk dill sav joblib pt pth ckpt model bin dat'.split())
 
@@ -63,15 +63,27 @@ def kind_of(name):
     return ''
 
 
-def _flat(x, out, depth=0):
-    """The texts and names in the arguments of a call, also of calls within it."""
-    if len(out) >= 60 or depth > 12:
+def _flat(x, out, depth=0, seen=None):
+    """The texts and names in the arguments of a call, also of calls within it. Each list is looked at once: a few bytes can
+    make lists of lists of lists that name the same one sixty times each."""
+    seen = set() if seen is None else seen
+    if len(out) >= 60 or depth > 12 or id(x) in seen:
         return
     if isinstance(x, (str, bytes)):
         out.append(x)
     elif isinstance(x, (tuple, list)):
+        seen.add(id(x))
         for y in x[:60]:
-            _flat(y, out, depth + 1)
+            _flat(y, out, depth + 1, seen)
+
+
+def _room(calls, kind):
+    return sum(1 for x in calls if x[1] == kind) < CALLS_MAX
+
+
+def _made(x):
+    """Is this what a call gives back? (Python saves the name of a function as plain text, always.)"""
+    return type(x) is tuple and len(x) == 2 and isinstance(x[0], Name)
 
 
 class Walk:
@@ -82,7 +94,7 @@ class Walk:
         self.data, self.at, self.names, self.calls = data, start, set(), []
         self.whole, self.steps, self.count, self.stop = False, 0, 0, stop or (lambda: False)
         n = len(data)
-        while self.at < n and self.steps < STEPS_MAX and self.count < 50:
+        while self.at < n and self.steps < STEPS_MAX:
             if self.count and not (data[self.at] == 0x80 and 2 <= data[min(self.at + 1, n - 1)] <= 5):
                 break                               # (only a pickle that says its version can follow another)
             try:
@@ -105,9 +117,10 @@ class Walk:
             texts = []
             if not kind and f.rpartition('.')[2] in _REACH:
                 _flat(args, texts)
-                if any(p in _REACHED for t in texts if type(t) is str for p in t.split('.')):
+                if any(p in _REACHED for t in texts if type(t) is str for p in t.split('.')) or \
+                        isinstance(args, tuple) and len(args) > 1 and _made(args[1]):
                     kind = 'code'
-            if kind and len(self.calls) < CALLS_MAX:
+            if kind and _room(self.calls, kind):
                 texts = []
                 _flat(args, texts)
                 self.calls.append((f, kind, texts))
@@ -181,7 +194,12 @@ class Walk:
                 push(f if op == 0x63 else self._call(f, tuple(cut())))
             elif op == 0x93:
                 name, module = pop(), pop()
-                push(self._name(module, name) if isinstance(name, str) and isinstance(module, str) else self._name('?', '?'))
+                if isinstance(name, str) and isinstance(module, str):
+                    push(self._name(module, name))
+                else:
+                    push(self._name('?', '?'))
+                    if (_made(name) or _made(module)) and _room(self.calls, 'code'):
+                        self.calls.append((Name('a function whose name is only put together while loading'), 'code', []))
             elif op == 0x52:                        # R
                 args, f = pop(), pop()
                 push(self._call(f, args))
@@ -264,7 +282,7 @@ def later(data, at):
     for m in _LATER.finditer(part):
         a, b = (x.decode('latin1') for x in m.groups() if x is not None)
         kind = kind_of(f'{a}.{b}')
-        if kind and len(out) < CALLS_MAX:
+        if kind and _room(out, kind):
             near = part[m.end():m.end() + 4096]
             out.append((Name(f'{a}.{b}'), kind, [x.decode('latin1') for x in re.findall(rb'[\x20-\x7e\t]{6,}', near)[:8]]))
     return out

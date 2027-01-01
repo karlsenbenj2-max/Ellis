@@ -7,10 +7,12 @@ it is taken apart first. Each entry is then said as the command that does the sa
 import re
 
 MOST = 4 * 2 ** 20
-ENTRIES = 20_000
+ENTRIES = 500_000
+SAID = 4 * 2 ** 20              # letters of commands() that are rated of one file
 AROUND = 'gets around the administrator prompt'
-_KEY = re.compile(r'^[ \t]{0,40}\[(-?)([^\]\r\n]{4,1000})\][ \t]{0,40}$')
-_VALUE = re.compile(r'^[ \t]{0,40}(@|"(?:[^"\\]|\\.){0,1000}")[ \t]{0,10}=[ \t]{0,10}(.*)$', re.S)
+_KEY = re.compile(r'^[ \t]{0,40}\[(-?)([^\r\n]{4,1000})\](?:[ \t]{0,40}|[ \t;][^\]\r\n]{0,500})$')      # (what follows the last bracket does not count)
+_VALUE = re.compile(r'^[ \t]{0,40}(@|"(?:[^"\\]|\\.){0,16383}")[ \t]{0,10}=[ \t]{0,10}(.*)$', re.S)
+_NUMBERS = re.compile(r'[ \t]{0,40}(?:@|"(?:[^"\\]|\\.){0,16383}")[ \t]{0,10}=[ \t]{0,10}hex[(:]', re.I)
 _HEX = re.compile(r'hex(?:\(([0-9a-f]{1,8})\))?:([0-9a-f,\s]*)', re.I)
 _ROOTS = {'hkey_local_machine': 'HKLM', 'hkey_current_user': 'HKCU', 'hkey_classes_root': 'HKCR', 'hkey_users': 'HKU', 'hkey_current_config': 'HKCC'}
 _KINDS = {1: 'REG_SZ', 2: 'REG_EXPAND_SZ', 3: 'REG_BINARY', 4: 'REG_DWORD', 7: 'REG_MULTI_SZ', 11: 'REG_QWORD'}
@@ -43,11 +45,34 @@ def _data(raw):
     return _KINDS.get(kind, 'REG_BINARY'), b[:64].hex()
 
 
+def _lines(text):
+    """The lines, with numbers that were cut into several lines put together. Remarks and empty lines may stand between those."""
+    cut = []
+    for line in text.replace('\r\n', '\n').replace('\r', '\n').split('\n'):
+        if cut:
+            x = line.partition(';')[0].strip(' \t')
+            if not x:
+                continue
+            if x[0] not in '["@':
+                cut.append(x.rstrip('\\'))
+                if x[-1] != '\\':
+                    yield ''.join(cut)
+                    cut = []
+                continue
+            yield ''.join(cut)                              # (something new begins: the last numbers are missing)
+            cut = []
+        if '\\' in line[-1:] + line[-540:].partition(';')[0].rstrip(' \t')[-1:] and _NUMBERS.match(line):
+            cut = [line.rpartition('\\')[0]]
+        else:
+            yield line
+    if cut:
+        yield ''.join(cut)
+
+
 def entries(text):
     """[(key, name, kind, data)] of what the file writes. The name is '' for the standard value of a key."""
-    text = re.sub(r'\\[ \t]{0,40}\r?\n[ \t]{0,200}', '', text[:MOST].lstrip('\ufeff'))
     out, key = [], ''
-    for line in text.replace('\r', '\n').split('\n'):
+    for line in _lines(text[:MOST].lstrip('\ufeff')):
         if m := _KEY.match(line):
             root, _, rest = m[2].partition('\\')
             key = '' if m[1] else _ROOTS.get(root.strip().lower(), '') and _ROOTS[root.strip().lower()] + '\\' + rest.strip()
@@ -101,6 +126,20 @@ def commands(found):
         said = data if re.fullmatch(r'[\w.:\\/-]{1,200}', data) else '"' + data.replace('"', '\\"').replace('\n', ' ') + '"'
         out.append('reg add "%s" %s /t %s /d %s /f' % (key, value, kind, said[:20_000]))
     return out
+
+
+def most_telling(found):
+    """(The entries whose commands fit into SAID, are those all?). Numbers and the shortest texts are left out first."""
+    size = sum(len(x[0]) + len(x[1]) + min(len(x[3]), 20_000) + 40 for x in found)
+    if size <= SAID:
+        return found, True
+    out, left = [], SAID
+    for x in sorted(found, key=lambda x: (x[2] in ('REG_DWORD', 'REG_QWORD', 'REG_BINARY'), -len(x[3]))):
+        left -= len(x[0]) + len(x[1]) + min(len(x[3]), 20_000) + 40
+        if left < 0:
+            break
+        out.append(x)
+    return out, False
 
 
 _KNOWN = frozenset('kerberos msv1_0 schannel wdigest tspkg pku2u cloudap livessp negoexts scecli rassfm'.split())

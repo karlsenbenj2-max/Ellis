@@ -5,6 +5,7 @@
 An .iso can hold up to three lists of files, and Windows shows the UDF one when there is one. Every image that Windows' own
 tools write has it. files() gives (name, pieces, size, hidden) for every file, where pieces are (offset in the image, length),
 with offset -1 for a stretch of zeros; read() puts them together."""
+import bisect
 import struct
 
 SECTOR = 2048
@@ -80,7 +81,7 @@ class _Volume:
                 raise Broken('metadata')
             blocks, first = [], 0
             for off, n in pieces:
-                if off >= 0:
+                if off >= 0 and n >= SECTOR:
                     blocks.append((first, n // SECTOR, off // SECTOR))
                 first += n // SECTOR
             self.parts[k] = blocks
@@ -97,9 +98,10 @@ class _Volume:
         return b
 
     def where(self, block, ref):
-        for first, n, at in self.parts.get(ref, ()):
-            if first <= block < first + n:
-                return at + block - first
+        rows = self.parts.get(ref, ())                      # (in order; a partition that is a file can have thousands)
+        i = bisect.bisect_right(rows, block, key=lambda x: x[0]) - 1
+        if i >= 0 and block < rows[i][0] + rows[i][1]:
+            return rows[i][2] + block - rows[i][0]
         raise Broken('address outside')
 
     def entry(self, block, ref):
@@ -143,7 +145,7 @@ class _Volume:
         return out
 
     def files(self):
-        out, todo, seen = [], [(self.root[0], self.root[1], '', 0)], set()
+        out, todo, seen, known = [], [(self.root[0], self.root[1], '', 0)], set(), {}
         while todo:
             block, ref, prefix, depth = todo.pop()
             try:
@@ -177,13 +179,18 @@ class _Volume:
                     else:
                         self.cut = True
                     continue
-                try:
-                    _, pieces, n, _ = self.entry(sub, sub_ref)
-                except Broken:
+                if (sub, sub_ref) not in known:             # (a file can have several names)
+                    try:
+                        _, pieces, n, _ = self.entry(sub, sub_ref)
+                    except Broken:
+                        known[sub, sub_ref] = None
+                    else:
+                        known[sub, sub_ref] = tuple(pieces), n
+                if not known[sub, sub_ref]:
                     self.cut = True
                     continue
-                self.records += len(pieces) // 50           # (a file in very many pieces takes time as well)
-                out.append((prefix + name, tuple(pieces), n, bool(marks & 1)))
+                self.records += len(known[sub, sub_ref][0]) // 4        # (a file in very many pieces takes time as well)
+                out.append((prefix + name, *known[sub, sub_ref], bool(marks & 1)))
         return out
 
 
@@ -207,20 +214,26 @@ def files(data):
         if len(b) < SECTOR or _tag(b) != 2:
             continue
         size, place, size2, place2 = struct.unpack_from('<IIII', b, 16)
+        lost = True
         for n, to in ((size, place), (size2, place2)):      # the second is a spare copy, for when the first is damaged
             if to in volumes:
+                lost = False
                 break
             try:
                 volumes[to] = _Volume(data, to, n)
+                lost = False
                 break
             except (Broken, struct.error, IndexError) as e:
                 error = e
+        whole = whole and not lost                          # (a list that only some programs find, and that cannot be read)
     if not volumes:
         raise Broken(str(error or 'no start'))
     out, have = [], set()
     for v in volumes.values():
         for e in v.files():
-            if e not in have:
+            if len(volumes) == 1:
+                out.append(e)
+            elif e not in have:
                 have.add(e)
                 out.append(e)
         whole = whole and not v.cut

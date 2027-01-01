@@ -19,6 +19,7 @@ MAX_FILES = 5000            # files listed per image
 MAX_STEPS = 3000000         # folder entries, clusters and file records looked at per image
 MAX_MFT = 64 * MB           # of an NTFS file table
 DIR_BYTES = 4 * MB          # of one folder
+GPT_LINES = 1024            # of a table of partitions; Windows makes 128
 
 _GUID = lambda s: uuid.UUID(s).bytes_le
 VHDX_BAT, VHDX_META = _GUID('2dc27766-f623-4200-9d64-115e9bfd4a08'), _GUID('8b7ca206-4790-4b9a-b8fe-575f050f886e')
@@ -245,12 +246,20 @@ def _fs_kind(b):
 
 
 def _volumes(disk, notes):
-    """Where each partition starts, in bytes. A disk formatted without a partition table is one volume at 0."""
-    ss = disk.sector
+    """Where each partition starts, in bytes. A disk formatted without a partition table is one volume at 0. Its first sector can
+    look like both, though, and Windows need not choose the one that this module would: then both are read."""
     b = disk.read(0, 512)
     if _fs_kind(b):
-        return [0]
-    out = []
+        return [0] + [s for s in _partitions(disk, b, []) if s and _fs_kind(disk.read(s, 512))]
+    return _partitions(disk, b, notes)
+
+
+def _partitions(disk, b, notes):
+    ss, out = disk.sector, []
+
+    def more():
+        if NOTE_PARTS not in notes:
+            notes.append(NOTE_PARTS)
 
     def gpt():
         h = disk.read(ss, 512)
@@ -259,7 +268,9 @@ def _volumes(disk, notes):
         size = _u32(h, 84)
         if not 128 <= size <= 1024:
             return True
-        table = disk.read(_u64(h, 72) * ss, min(_u32(h, 80), 128) * size)
+        if _u32(h, 80) > GPT_LINES:
+            more()
+        table = disk.read(_u64(h, 72) * ss, min(_u32(h, 80), GPT_LINES) * size)
         for i in range(0, len(table) - size + 1, size):
             e = table[i:i + size]
             if e[:16] not in (bytes(16), GPT_RESERVED):
@@ -284,6 +295,8 @@ def _volumes(disk, notes):
                 nxt = _u32(x, 462 + 8)
                 if not x[462 + 4] or not nxt:
                     break
+            else:
+                more()
         elif kind:
             out.append(start * ss)
     return out
@@ -502,6 +515,7 @@ def _ntfs_files(disk, base, b, prefix, out, work, notes):
         """Where a file's contents are: runs of clusters, each placed relative to the one before."""
         ext, lcn, p = [], 0, _u16(a, 32)
         while p < len(a) and a[p] and len(ext) < 8192:
+            work.tick()
             nl, no = a[p] & 15, a[p] >> 4
             p += 1
             if not 0 < nl <= 8 or no > 8 or p + nl + no > len(a):
@@ -560,7 +574,8 @@ def _ntfs_files(disk, base, b, prefix, out, work, notes):
                     if a[8] == 0:
                         parts.setdefault(owner, []).append((0, body, None, 0))
                     else:
-                        parts.setdefault(owner, []).append((_u64(a, 16), runs(a), _u64(a, 48), _u16(a, 12)))
+                        # (where it lies is worked out when it is read: a small image can claim millions of pieces)
+                        parts.setdefault(owner, []).append((_u64(a, 16), a, _u64(a, 48), _u16(a, 12)))
             except (struct.error, IndexError, ValueError):
                 parts.setdefault(owner, []).append((0, None, 0, 0))
         if owner == n:
@@ -568,6 +583,13 @@ def _ntfs_files(disk, base, b, prefix, out, work, notes):
                 files[n] = hidden
     for n, only in short.items():
         names.setdefault(n, only)
+
+    def empty(p):
+        """Does this piece of a file have no place on the disk?"""
+        try:
+            return p[1] is not None and p[2] is not None and all(e[0] is None for e in runs(p[1]))
+        except ValueError:
+            return False
 
     def path_of(parent, nm):
         bits, cur = [nm], None
@@ -591,7 +613,9 @@ def _ntfs_files(disk, base, b, prefix, out, work, notes):
                 return bytes(first[1][:want])
             if any(p[3] & 0x40ff for p in pieces):
                 raise Unreadable('compressed or encrypted')
-            ext = [e for p in pieces for e in p[1]]
+            ext = []
+            for p in pieces:
+                ext += runs(p[1])
             if sum(e[1] for e in ext) < want:
                 raise Unreadable('not all of the file could be found')
             return _read_extents(disk, base, ext, want, work)
@@ -606,7 +630,7 @@ def _ntfs_files(disk, base, b, prefix, out, work, notes):
             notes.append(NOTE_DAMAGED)
         # The mark is what makes Windows unpack the side stream. Without it the stream means nothing as long as the file has
         # contents of its own; it only tells why they are missing.
-        gone = n in streams and all(p[1] is not None and p[2] is not None and all(e[0] is None for e in p[1]) for p in pieces)
+        gone = n in streams and all(empty(p) for p in pieces)
         read = read_file(pieces, size, n in packed or gone)     # one for all its names: the caller can tell it is one file
         for parent, nm in dict.fromkeys(names.get(n, ())):
             _add(out, prefix + path_of(parent, nm), size, hidden, read)

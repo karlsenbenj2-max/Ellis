@@ -33,7 +33,8 @@ _SENT = {
     'jsp': r'\brequest\.get(?:Parameter|Header|InputStream|Reader|QueryString)\s?\(|\$\{\s?param\.',
     'pl': r'(?:\$\w{1,40}\s?->\s?|\b)param\s?\(|\$ENV\{\s?["\']?(?:QUERY_STRING|HTTP_\w{1,40})',
     'rb': r'(?<![\w.])params\s?\[|\brequest\.(?:env|body|params|query_string)\b',
-    'py': r'\brequest\.(?:args|form|values|data|json|headers|cookies|GET|POST|body|get_json|get_data)\b|\bself\.get_argument\s?\(',
+    # (GET and POST in capitals: request.get('code') asks a table of a program's own, such as a message from another program on this PC)
+    'py': r'\brequest\.(?:args|form|values|data|json|headers|cookies|(?-i:GET|POST)|body|get_json|get_data)\b|\bself\.get_argument\s?\(',
     'js': r'\breq(?:uest)?\.(?:query|body|params|headers|cookies)\b|\bctx\.(?:query|request\.body)\b'}
 # Functions through which the words stay the visitor's
 _WRAP = (r'(?:(?:@|\(string\)|(?:trim|base64_dec~~ode|urldecode|rawurldecode|stripslashes|hex2bin|gzinflate|gzuncompress|str_rot13|strrev|strval|chop|unescape|String|cstr|await|'

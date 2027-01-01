@@ -14,7 +14,12 @@ MB = 1024 * 1024
 BLOCKS_MAX, TEXT_MAX = 5_000_000, 32 * MB
 _OLD = re.compile(rb'BLENDER([_-])([vV])\d{3}')
 _NEW = re.compile(rb'BLENDER(\d\d)([_-])\d\d([vV])\d{4}')
-_IMPORTS = re.compile(rb'[\x20-\x7e]{0,255}__import__[\x20-\x7e]{1,255}')      # in the formula of a "driver", which is Python as well
+# in the formula of a "driver", which is Python as well. One that brings in such a module is there to run something.
+_BEFORE, _IMPORT = re.compile(rb'[\x20-\x7e]*\Z'), re.compile(rb'__import__[\x20-\x7e]{1,255}')
+_OUTSIDE = re.compile(rb'__import__\s?\(\s?["\'](?:os|subprocess|ctypes|socket|urllib|builtins|importlib|base64|shutil)\b')
+
+
+_NO_TEXT = re.compile(rb'[\0-\x08\x0e-\x1f]')
 
 
 def is_scene(head):
@@ -49,10 +54,13 @@ def scripts(data, stop=lambda: False):
             whole = True
             break
         if mark == b'DATA':
-            if inside and kind == 0 and size and left > 0:             # (the records of the lines have a kind)
+            if inside and size and left > 0:
                 line = bytes(data[at:at + min(size, left)]).partition(b'\0')[0]
-                left -= len(line) + 1
-                lines.append(line)
+                # (The records of the lines have a kind. Blender does not mind a line that claims to have one too. A record begins
+                # with addresses, which are no text.)
+                if kind == 0 or len(line) >= 16 and not _NO_TEXT.search(line):
+                    left -= len(line) + 1
+                    lines.append(line)
         else:
             if lines:
                 out.append(b'\n'.join(lines))
@@ -66,7 +74,15 @@ def scripts(data, stop=lambda: False):
     return out, whole
 
 
-def formulas(data, limit=256 * MB):
-    """Formulas that bring in a module, from anywhere in the scene."""
-    part = data[:limit]
-    return list(dict.fromkeys(m.group().strip() for m in _IMPORTS.finditer(part)))[:50]
+def formulas(data, stop=lambda: False):
+    """Formulas that bring in a module which reaches outside Blender, from anywhere in the scene."""
+    data, out, at, k = data if hasattr(data, 'find') else bytes(data), {}, 0, 0
+    while (i := data.find(b'__import__', at)) >= 0:
+        k += 1
+        if not k & 0xFFF and stop():
+            break
+        m = _IMPORT.match(bytes(data[i:i + 265]))
+        if m and _OUTSIDE.search(m[0]):
+            out[(_BEFORE.search(bytes(data[max(at, i - 255):i]))[0] + m[0]).strip()] = 1
+        at = i + (m.end() if m else 10)
+    return list(out)

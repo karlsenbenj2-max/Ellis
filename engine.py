@@ -1103,6 +1103,18 @@ def user_writable(p):
     return not protected
 
 
+_CONTAINER = re.compile(r'[a-z]:\\programdata\\microsoft\\windows\\containers\\layers\\[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\\files\\windows\\'
+                        r'(?:(?:system32(?:\\drivers)?|syswow64)\\|winsxs\\[^\\/]{1,200}\\(?:[rfn]\\)?)[^\\/:]{1,200}')
+
+
+def of_a_container(path):
+    """Is this one of the programs in the copy of Windows that Windows keeps for Windows Sandbox and containers? Only administrators can write to
+    ProgramData\\Microsoft, and only on the drive of Windows. Left out are the folders in that copy that users may write to (Temp, spool)."""
+    import elevate
+    p = plain(path or '').lower()
+    return IS_WINDOWS and p[:2] == elevate.windows_dir()[:2].lower() and _CONTAINER.fullmatch(p) is not None
+
+
 def entropy(b):
     n = len(b)
     if not n:
@@ -1880,7 +1892,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.168'          # bump whenever detection rules change
+RULES_REV = '2027-01-02.169'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2113,7 +2125,7 @@ def location_checks(r, path):
             add(r, 12, 'program placed loose in the top of ProgramData/AppData (unusual for real apps)')
         if name in BROWSER_SIGNERS:
             add(r, 45, BROWSER_IMPOSTER + f' ({r["name"]}) but is not signed by its maker', True)
-        elif name in SYSTEM_PROC_NAMES:
+        elif name in SYSTEM_PROC_NAMES and not of_a_container(path):
             add(r, 45, SYSTEM_IMPOSTER + f' ({r["name"]}) but lives outside Windows', True)
         base = os.path.splitext(name)[0]
         if ext_of(path) == 'dll' and (base in SIDELOAD_NAMES or base in COMMON_LIBRARIES):
@@ -2775,7 +2787,7 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
             pass
     if driver and packed_in:                    # every hardware maker's download has one: that is where drivers come from
         add(r, 5, 'is a kernel driver: once installed, it has full control of Windows')
-    elif driver and user_writable(r['path']):
+    elif driver and user_writable(r['path']) and not of_a_container(r['path']):
         add(r, 25, 'kernel driver stored in a user folder (real drivers live in Windows\\System32\\drivers)')
     # sections
     packed, wx, hi, hi_res = set(), [], [], []
@@ -4978,11 +4990,14 @@ def analyze_scene(r, data, name, ctx, depth):
     if found:
         r['details']['scripts in the scene'] = str(len(found))
     code = b'\n'.join(found)[:32 * MB]
-    # Formulas move things by numbers. One that brings in such a module is there to run something.
-    odd = [x for x in blendfile.formulas(data) if x not in code]
-    if any(re.search(rb'__import__\s?\(\s?["\'](?:os|subprocess|ctypes|socket|urllib|builtins|importlib|base64|shutil)\b', x) for x in odd):
+    # Formulas move things by numbers. One that brings in such a module is there to run something. (Those that are only a line of a
+    # script are rated with it. Looking for that takes long, so many of them are looked for as whole lines only.)
+    have = set(blendfile.formulas(code))
+    odd = [x for x in blendfile.formulas(data, lambda: ctx_expired(ctx)) if x not in have]
+    odd = [x for k, x in enumerate(odd) if k >= 50 or x not in code]
+    if odd:
         add(r, 45, 'a formula in this Blender scene runs Python code that reaches outside Blender', True)
-        code += b'\n' + b'\n'.join(odd)
+        code += b'\n' + b'\n'.join(odd)[:4 * MB]
     if code.strip():
         carried_files(r, code, name + '.py', analyze_script(r, code, name + '.py', ctx), ctx, depth)
 
@@ -5188,8 +5203,11 @@ def analyze_script(r, data, name, ctx=None):
         import regfile
         every = regfile.entries(get_text(data, 4 * MB, True))
         found = regfile.unusual(every)
+        telling, all_of_it = regfile.most_telling(found)
+        if not all_of_it:
+            incomplete(r, f'this registry file is so long that only {len(telling):,} of its {len(found):,} entries were checked')
         rated = new_result('')
-        lines = regfile.commands(found)
+        lines = regfile.commands(telling)
         for k in range(0, len(lines), 2000):
             if k and ctx and ctx_expired(ctx):
                 incomplete(r, 'not all of the entries in this file were checked (time limit)')
@@ -5612,7 +5630,8 @@ def analyze_web(r, data, name, ctx=None, depth=0):
                 break
     if ext_of(name) == 'svg' and re.search(r'<script|onload\s*=|javascript:', _EMPTY_SCRIPT.sub('', t)):
         add(r, 20, 'picture (.svg) that contains script code')
-    if '<input' in t and re.search(r'type\s*=\s*["\']?password', t) and re.search(r'action\s*=\s*["\']https?:', t):
+    # (not to a server on this very PC, as on the page of somebody who is writing one; the address has to end there, so not with an @ and another name behind it)
+    if '<input' in t and re.search(r'type\s*=\s*["\']?password', t) and re.search(r'action\s*=\s*(["\'])https?:(?!//(?:localhost|127\.0\.0\.1)(?::\d{1,5})?(?:[/?#]|\1))', t):
         add(r, 20, 'local web page with a password form that sends to a website (phishing)')
     if '<input' in t and re.search(r'type\s*=\s*["\']?password', t) and _TO_A_CHAT.search(t):
         add(r, 45, 'page that asks for a password and sends it to somebody\'s chat (phishing)')
@@ -6461,13 +6480,35 @@ _DB_COMMAND = re.compile(r'(?:^|[\0-\x1f"=\u201c])[ \t]{0,20}((?:"?[a-z]:\\[^\0-
                          r'rundll32|regsvr32|certutil|bitsadmin|msiexec|schtasks|curl)(?:\.exe)?"?[ \t][^\0-\x1f]{8,8000})', re.I)
 
 
+# (one of these names as it stands in a long value, with one or two bytes for each letter)
+_DB_TOOL = re.compile('|'.join('\0?'.join(x) for x in ('cmd', 'powershell', 'pwsh', 'mshta', 'wscript', 'cscript', 'rundll32', 'regsvr32', 'certutil', 'bitsadmin', 'msiexec', 'schtasks', 'curl')).encode(), re.I)
+
+
+def _db_texts(v):
+    """(What a long value says, with one and with two bytes for each letter, is that all?). Of a very long one only what stands around
+    the names of these tools."""
+    import jetfile
+    if len(v) <= 64 * 1024:
+        return (jetfile.text_of(v), v.decode('latin-1')), True
+    out, at = [], 0
+    while m := _DB_TOOL.search(v, at):
+        if len(out) >= 600:
+            return out, False
+        near = v[max(0, m.start() - 800):m.end() + 17000]
+        out += [near.decode('latin-1')] + [near[k:].decode('utf-16-le', 'replace') for k in (0, 1)]
+        at = m.end() + 16400
+    return out, True
+
+
 def analyze_access(r, data, ctx, truncated=False):
     """An Access database: its macros (VBA), commands that its other macros or fields hold, and documents inside it."""
     import jetfile
     try:
         db = jetfile.Database(data, lambda: ctx_expired(ctx))
-        whole = list(itertools.islice(db.project(), 4))
-        code, names, objects, commands, total = [], [], 0, {}, 0
+        whole = list(itertools.islice(db.project(), 51))
+        if len(whole) > 50:
+            incomplete(r, 'this Access database holds more macro projects than Ellis reads')
+        code, names, objects, commands, total, many = [], [], 0, {}, 0, False
         for v in db.values():
             total += len(v)
             if v[:2] == b'\xcc\x61' and v[4:5] == b'\0' and len(v) >= 100:      # the list of names in the macro project
@@ -6478,15 +6519,23 @@ def analyze_access(r, data, ctx, truncated=False):
                 objects += 1
             elif s := vba_text(v):
                 code.append(s)
-            elif len(v) <= 64 * 1024 and len(commands) < 200:
-                for t in dict.fromkeys((jetfile.text_of(v), v.decode('latin-1'))):
-                    commands.update(dict.fromkeys(m[1] for m in itertools.islice(_DB_COMMAND.finditer(t), 20)))
+            else:
+                texts, all_of_it = _db_texts(v)
+                many = many or not all_of_it
+                for t in dict.fromkeys(texts):
+                    for m in _DB_COMMAND.finditer(t):
+                        if len(commands) >= 2000:
+                            many = True
+                            break
+                        commands[m[1]] = 1
     except Exception:
         incomplete(r, 'this Access database could not be read, so its macros were not checked')
         return
     ctx['budget'] -= total
     for text in dict.fromkeys(db.notes):
         incomplete(r, text)
+    if many:
+        incomplete(r, 'this Access database holds more commands than Ellis reads')
     if objects > 20:
         incomplete(r, f'{objects - 20:,} more documents in this Access database were not looked at (limit of 20)')
     if truncated:
@@ -6503,7 +6552,10 @@ def analyze_access(r, data, ctx, truncated=False):
         hidden_code(r, as_is, 'vbs', ctx)
     elif names or whole and 'macro code' not in r['details'] and any(u16_variant(b'_VBA_PROJECT') in b for b in whole):
         incomplete(r, 'the macros of this Access database are only there in compiled form, which Ellis cannot read')
-    for c in commands:
+    for k, c in enumerate(commands):
+        if not k % 50 and ctx_expired(ctx):
+            incomplete(r, 'not every command in this Access database was checked (time limit)')
+            break
         analyze_command(r, c)
 
 

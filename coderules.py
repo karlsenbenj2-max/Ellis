@@ -126,6 +126,9 @@ CLOUD_KEYS = r'[\\/]?\.a~~ws[\\/]{1,2}(?:creden~~tials|con~~fig)\b|["\'\\/]\.a~~
 OTHER_KEYS = r'\bid_(?:~~rsa|~~ed25519)\b(?!\.pub\b)|["\'\\/]\.ss~~h["\']|\.git-creden~~tials\b|\.np~~mrc\b|\.pyp~~irc\b|\.kube[\\/]{1,2}con~~fig\b|\.docker[\\/]{1,2}con~~fig\b'
 # An address on the internet that is only a number, and not the PC itself or one at home
 PUBLIC_IP = (r'(?<![\d.])(?!(?:0|10|127|255)\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.)\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}(?![\d.])')
+# What stands here is an address of this PC or of the own network, written out to its end (not one with an @ and another name behind it)
+OWN_NET = (r'(?:(?:10|127)(?:\.\d{1,3}){3}|(?:192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d{1,3}){2}|localhost|(?:[\w-]{1,60}\.){1,6}(?:local|lan|internal))'
+           r'(?::\d{1,5})?(?=[/"\'\s;,]|$)')
 ITSELF = r'%~?[a-z]{0,6}0\b|\$pscommand~~path|\$myinvocation\.mycommand\.(?:path|definition)|scriptfull~~name'
 IFEO = r'image file exec~~ution options\\{1,2}'
 AT_SIGN_IN = r'(?:set~~hc|util~~man|osk|magnify|narrator|displayswitch|atbroker)\.exe'      # what the buttons of the sign-in screen start
@@ -440,8 +443,11 @@ RULES = [
         r'\.(?:com|io|net)(?![\w.-])')),
     (25, 'makes encrypted connections readable for others (own root certificate, rerouted traffic)', Every(
         r'-addstore\s[^\n]{0,40}?\b(?:auth)?root\b|import-cert~~ificate\b[^\n]{0,200}?\\(?:auth)?root\b|x509~~store\([^\n]{0,60}?\broot\b',
-        r'\b(?:proxy~~server|autoconfig~~url)\b(?![^\n]{0,80}(?:127\.0\.0\.1|localhost))[^\n]{0,40}?["\'\s=](?:https?://|\w[\w.-]{2,80}:\d)|\bwinhttp\s+set\s+proxy\b(?!\s[^\n]{0,40}(?:127\.0\.0\.1|localhost))'
-        r'|\bset\s+dns(?:servers?)?\b(?![^\n]{0,80}\b(?:127\.0\.0\.1|dhcp))|\bset-dns~~clientserveraddress\b(?![^\n]{0,120}(?:127\.0\.0\.1|-reset))')),
+        # (not where a company sends its own PCs: to a server in its own network)
+        r'\b(?:proxy~~server|autoconfig~~url)\b(?![^\n]{0,80}(?:127\.0\.0\.1|localhost))[^\n]{0,40}?["\'\s=](?:https?://(?!' + OWN_NET + r')|(?!' + OWN_NET + r')\w[\w.-]{2,80}:\d)'
+        r'|\bwinhttp\s+set\s+proxy\b(?!\s[^\n]{0,40}(?:127\.0\.0\.1|localhost))'
+        r'|\bset\s+dns(?:servers?)?\b(?![^\n]{0,80}\b(?:127\.0\.0\.1|dhcp))|\bset-dns~~clientserveraddress\b(?![^\n]{0,120}(?:127\.0\.0\.1|-reset))'
+        r'(?![^\n#]{0,120}?-serveraddresses\s{1,5}["\'(@\s]{0,6}' + OWN_NET + r'["\']?(?:\s{0,3},\s{0,3}["\']?' + OWN_NET + r'["\']?){0,5}\s{0,3}\)?\s{0,3}(?:[\n;}]|$))')),
     (25, 'sends your internet traffic through a computer on the internet', N(r'\bproxy~~server\b|\bautoconfig~~url\b|\bset~~\s+proxy\b', (120, 'line'), PUBLIC_IP)),
     (25, 'makes Windows trust a certificate out of a folder that any program can write to', (
         N(r'\bcert~~util(?:\.exe)?["\']?\s[^\n]{0,60}-add~~store\b', LINE, r'\b(?:ro~~ot|authroot)\b', LINE, E._LOOSE + r'\.(?:cer|crt|der|pem|p7b)\b'),
