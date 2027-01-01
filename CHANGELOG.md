@@ -23,7 +23,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
-- **Fixed:** the event log forgot things: the window kept only the newest 3,000 entries and the saved history 5,000 instead of the promised 30 days, and the oldest went first, even when they said that malware was found. Now it is up to 50,000 entries of the last 30 days (20,000 of them in the window), and when it is full the least important go first. It never takes more than 80 MB.
+- **Fixed:** the event log forgot things: the window kept only the newest 3,000 entries and the saved history 5,000 instead of the promised 30 days, and the oldest went first, even when they said that malware was found. Now it is up to 50,000 entries of the last 30 days (20,000 of them in the window), and when it is full the least important go first. It never takes more than 100 MB. The Event log page names the limit.
 - **Fixed:** the two lists of Ellis's own errors can no longer grow without end.
 - **Improved:** finds .NET programs that unscramble a hidden program with a method of their own and start it from memory.
 - **Improved:** Home with the keyboard and with a screen reader: the tiles say what stands on them, a change of the protection is read out, and a button under "Needs attention" keeps the focus when Home is updated.

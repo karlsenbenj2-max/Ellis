@@ -28,6 +28,8 @@ public sealed class RealtimeView : ViewBase
     readonly StackPanel _layers;
     readonly Dictionary<string, CheckBox> _opts = new();
     readonly WrapPanel _tally;
+    /// <summary>How much Ellis keeps: always there to read, in another colour when the list is full.</summary>
+    readonly TextBlock _limit;
     readonly ListGridA _grid;
     readonly StackPanel _detail;
     readonly ScrollViewer _detailScroll;
@@ -120,6 +122,7 @@ public sealed class RealtimeView : ViewBase
         _grid.OnOpen = () => _detailScroll?.Focus();
         _grid.OnDelete = DeleteEvents;
 
+        _limit = Ui.T("", size: 12.5, brush: "Ink2");
         _tally = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         var exportCsv = Ui.Btn("Export CSV…", () => ExportHistory("csv"), "BtnSmall", "Save the last 30 days as a spreadsheet file");
         var exportHtml = Ui.Btn("Export HTML…", () => ExportHistory("html"), "BtnSmall", "Save the last 30 days as a web page");
@@ -148,6 +151,9 @@ public sealed class RealtimeView : ViewBase
         var main = new DockPanel();
         DockPanel.SetDock(toolbar, Dock.Top);
         main.Children.Add(toolbar);
+        _limit.Margin = new Thickness(24, 0, 12, 8);
+        DockPanel.SetDock(_limit, Dock.Top);
+        main.Children.Add(_limit);
         main.Children.Add(_grid);
 
         (_detailScroll, _detail) = DetailA.Pane("Details");
@@ -340,6 +346,10 @@ public sealed class RealtimeView : ViewBase
     void RenderTally()
     {
         _tally.Children.Clear();
+        bool full = S.Events.Count >= Store.MostEvents;
+        _limit.Text = "Ellis keeps events for 30 days, " + Fmt.Num(Store.KeptEvents) + " at most. After that old events are deleted, the least important first."
+            + (full ? " This list is full: it shows the " + Fmt.Num(Store.MostEvents) + " that matter most. An export has all that are kept." : "");
+        _limit.SetResourceReference(TextBlock.ForegroundProperty, full ? "High" : "Ink2");
         if (_tabLogText != null) _tabLogText.Text = S.Events.Count == 0 ? "Event log" : "Event log (" + Fmt.Num(S.Events.Count) + ")";
         if (S.Events.Count == 0) return;
         var c = new Dictionary<string, int>();
@@ -350,12 +360,6 @@ public sealed class RealtimeView : ViewBase
             var r = Ui.Risk(k, Fmt.Num(n) + " " + k);
             r.Margin = new Thickness(0, 0, 16, 0);
             _tally.Children.Add(r);
-        }
-        if (S.Events.Count >= Store.MostEvents)
-        {
-            var more = Ui.T("Not all are shown. An export has more.", size: 12.5, brush: "Ink2");
-            more.ToolTip = "This list holds " + Fmt.Num(Store.MostEvents) + " events. What is left out is the oldest of the least important.";
-            _tally.Children.Add(more);
         }
     }
 

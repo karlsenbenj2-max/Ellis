@@ -864,7 +864,10 @@ static class MoreWindow
             for (int i = 0; i < 5; i++) { S.Events.Add(One(-i - 1, "info")); S.Events[^1]["_seq"] = i + 1; draw.Invoke(view, null); }
             Check("... and a new one is shown quickly in a full list", clock.ElapsedMilliseconds < 800, clock.ElapsedMilliseconds + " ms for 5");
             string Said(DependencyObject o) => o is TextBlock t ? t.Text : string.Join(" ", LogicalTreeHelper.GetChildren(o).OfType<DependencyObject>().Select(Said));
-            Check("... which says that it does not show all", Said((DependencyObject)Field(view, "_tally")).Contains("Not all are shown"));
+            Check("... which says that it is full", Said((DependencyObject)Field(view, "_limit")).Contains("50,000 at most") && Said((DependencyObject)Field(view, "_limit")).Contains("This list is full"));
+            S.Events.RemoveRange(9, S.Events.Count - 9);
+            draw.Invoke(view, null);
+            Check("... and the limit is always named", Said((DependencyObject)Field(view, "_limit")).Contains("50,000 at most") && !Said((DependencyObject)Field(view, "_limit")).Contains("full"));
         }
         finally { S.Events.Clear(); S.Events.AddRange(kept); S.UnseenAlerts = 0; Method(view, "RenderRtLog").Invoke(view, null); }
     }

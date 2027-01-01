@@ -327,7 +327,7 @@ def log_event(level, text):
 
 # ----------------------------------------------------------------------------- protection history (30 days, on disk)
 HISTORY_FILE = os.path.join(E.APP_DIR, 'history.jsonl')
-HISTORY_DAYS, HISTORY_MAX, HISTORY_BYTES = 30, 50_000, 40 << 20
+HISTORY_DAYS, HISTORY_MAX, HISTORY_BYTES = 30, 50_000, 80 << 20
 HISTORY_SHOWN = 20_000                          # so many go to the window; an export has them all
 _HISTORY_RANK = {'critical': 3, 'high': 2, 'warning': 2, 'error': 2, 'medium': 1}
 _hist_lock = threading.Lock()
@@ -360,7 +360,7 @@ def history_add(level, title, detail='', path='', source=''):
                 size = f.tell()
         except (OSError, ValueError):
             pass
-    if size > 2 * HISTORY_BYTES:                # (a flood between two of the daily clean-ups)
+    if size > HISTORY_BYTES * 1.25:                # (a flood between two of the daily clean-ups)
         history_prune()
 
 

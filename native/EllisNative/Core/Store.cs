@@ -39,6 +39,8 @@ public sealed class Store
     public readonly List<JsonObject> Events = new();
     /// <summary>So many the event log holds (protect.py, HISTORY_SHOWN).</summary>
     public const int MostEvents = 20_000;
+    /// <summary>... and so many are kept on the disk (HISTORY_MAX).</summary>
+    public const int KeptEvents = 50_000;
 
     /// <summary>Too many events: the least important go first, the oldest of them before the newer. A flood of ordinary entries must
     /// not push out the one that says that malware was found. It waits until there are some more, so that not each new one costs this.</summary>

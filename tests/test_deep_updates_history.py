@@ -91,13 +91,19 @@ class History(Base):
         with open(p, encoding='utf-8') as f:
             self.assertEqual(f.read().count('\n'), 1000)
 
+    def test_the_window_names_the_same_limits(self):
+        with open(os.path.join(os.path.dirname(P.__file__), 'native', 'EllisNative', 'Core', 'Store.cs'), encoding='utf-8') as f:
+            text = f.read()
+        self.assertIn(f'KeptEvents = {P.HISTORY_MAX:_};', text)
+        self.assertIn(f'MostEvents = {P.HISTORY_SHOWN:_};', text)
+
     def test_the_history_does_not_fill_the_disk(self):
         p = self.history()
         self.patch(P, 'HISTORY_BYTES', 40_000)
         P.history_add('critical', 'found')
         for i in range(200):
             P.history_add('info', str(i), 'x' * 900)
-        self.assertLessEqual(os.path.getsize(p), 82_000)
+        self.assertLessEqual(os.path.getsize(p), 52_000)
         P.history_prune()
         self.assertLessEqual(os.path.getsize(p), 40_000)
         titles = [e['title'] for e in P.history_read()]
