@@ -25,12 +25,12 @@ def old(names=0x60, size=2000, sign=b'NE'):
     return bytes(b)
 
 
-def package(publisher='CN=A', manifest=True):
+def package(publisher='CN=A', manifest=True, inside='a.exe'):
     b = io.BytesIO()
     with zipfile.ZipFile(b, 'w') as z:
         if manifest:
             z.writestr('AppxManifest.xml', '<Package><Identity Name="A" Publisher="%s" Version="1.0.0.0"/></Package>' % publisher)
-        z.writestr('a.txt', 'text')
+        z.writestr(inside, 'text')
     return b.getvalue()
 
 
@@ -59,6 +59,20 @@ class EveryType(unittest.TestCase):
         self.assertIn(UNSIGNED, rate('a.msix', package())[1])
         self.assertGreaterEqual(rate('a.msix', package('CN=A, OID.2.25.311729368913984317654407730594956997722=1'))[0], 20)
         self.assertGreaterEqual(rate('a.msix', package(manifest=False))[0], 20)
+
+    def test_a_web_app_of_office(self):
+        self.assertLess(rate('a.msix', package('CN=outlook.office.com, OID.2.25.311729368913984317654407730594956997722=1', inside='Images/a.png'))[0], 20)
+
+    def test_an_entry_that_is_the_folder_itself(self):
+        def made(name):
+            b = io.BytesIO()
+            with zipfile.ZipFile(b, 'w') as z:
+                z.writestr(zipfile.ZipInfo(name), '')
+                z.writestr('a.js', 'var a = 1;')
+            return b.getvalue()
+        self.assertNotIn('outside', rate('login.spa', made('/'))[1])
+        for way_out in ('/a.js', '../a.js', 'C:/a.js'):
+            self.assertIn('outside', rate('login.spa', made(way_out))[1])
 
     def test_search_rules(self):
         rules = P('rule Loader {\n  strings:\n    $a = "power~~shell" nocase\n    $b = "Down~~loadString" nocase\n    $c = "IE~~X" nocase\n  condition:\n    all of them\n}\n').encode()

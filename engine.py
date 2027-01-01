@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.130'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.131'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -7060,7 +7060,7 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
         r['details']['type'] = 'Java archive / Minecraft mod'
         check_jar_classes(r, zf, infos, ctx)
     if ext in ('msix', 'appx', 'msixbundle', 'appxbundle') and not any('appxsignature.p7x' in x for x in names_low):
-        add(r, 20 if installs_unsigned(zf) else 10, 'app package without a signature')       # (Windows installs none, but for that mark)
+        add(r, 20 if any(ext_of(x) in DANGEROUS for x in names_low) and installs_unsigned(zf) else 10, 'app package without a signature')       # (Windows installs none, but for that mark)
     # 1. the central directory only (nothing decompressed): traversal, names, passwords, padding, what to open
     enc, enc_exec, todo, rest = 0, 0, [], []
     members = unlisted_files(r, src, infos, spans, zf.start_dir, name, ctx, depth) if n <= 60000 else []
@@ -7071,7 +7071,7 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
         mname = zi.filename.rstrip('/') if zi.file_size else zi.filename       # a "folder" with contents is a file
         mext = ext_of(mname)
         parts = mname.replace('\\', '/').split('/')
-        if '..' in parts or mname.startswith(('/', '\\')) or re.match(r'^[a-zA-Z]:', mname):
+        if '..' in parts or mname.startswith(('/', '\\')) and mname.strip('/\\') or re.match(r'^[a-zA-Z]:', mname):       # ("/" alone is the folder itself)
             add(r, 20, f'entry "{mname[:60]}" would be written outside the extraction folder (path traversal)')
         if zi.is_dir() and not zi.file_size:
             continue

@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.131
+
+- An entry "/" in a zip file is the folder itself and not a way out of it. An app package without a signature and without a program in it (the web apps of Office)
+  gets 10 points, whatever its publisher's name says.
+
 ## 2027-01-01.130
 
 - Fewer false alarms, found with one file of every type on a real PC: fonts and programs of 16-bit Windows are not "damaged", files with search rules for YARA are
