@@ -38,7 +38,7 @@ public sealed class AgreeView : UserControl
 
         // top: the mark and "Before you start"
         var top = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 20) };
-        top.Children.Add(new Mark { Width = 52, Height = 52, Margin = new Thickness(0, 0, 16, 0) });
+        top.Children.Add(new Mark { Width = 40, Height = 40, Margin = new Thickness(0, 0, 16, 0) });
         top.Children.Add(WelcomeView.StepText("Before you start"));
 
         var page = new StackPanel { Margin = new Thickness(0, 0, 0, 32) };
@@ -52,10 +52,10 @@ public sealed class AgreeView : UserControl
         for (int i = 0; i < Rules.Length; i++)
         {
             rules.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var n = new TextBlock { Text = (i + 1) + ".", FontWeight = FontWeights.SemiBold, FontSize = 15, Margin = new Thickness(0, 0, 0, 10) };
-            n.SetResourceReference(TextBlock.ForegroundProperty, "Rust");
+            var n = new TextBlock { Text = (i + 1) + ".", FontSize = 14, LineHeight = 20, Margin = new Thickness(0, 0, 0, 10) };
+            n.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
             Grid.SetRow(n, i); rules.Children.Add(n);
-            var t = new TextBlock { Text = Rules[i], FontSize = 15, LineHeight = 22, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) };
+            var t = new TextBlock { Text = Rules[i], FontSize = 14, LineHeight = 20, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) };
             t.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
             Grid.SetRow(t, i); Grid.SetColumn(t, 1); rules.Children.Add(t);
         }
@@ -66,13 +66,15 @@ public sealed class AgreeView : UserControl
         page.Children.Add(doc);
 
         _err = new TextBlock { FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 14, 0, 0), Visibility = Visibility.Collapsed, FontSize = 14 };
-        _err.SetResourceReference(TextBlock.ForegroundProperty, "Rust");
+        _err.SetResourceReference(TextBlock.ForegroundProperty, "Critical");
         Ui.Live(_err, urgent: true);
         page.Children.Add(_err);
 
         _tick = new CheckBox { Content = new TextBlock { Text = "I have read this. The computer is mine or I am allowed to manage it, and I want to use Ellis, including what point 3 says it does by itself.", FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap } };
-        var tickBox = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 12, 14, 12), Margin = new Thickness(0, 18, 0, 0), MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left, Child = _tick };
-        tickBox.SetResourceReference(Border.BorderBrushProperty, "Line");
+        var tickBox = new Border { BorderThickness = new Thickness(1), Padding = new Thickness(16, 12, 16, 12), Margin = new Thickness(0, 18, 0, 0), MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left, Child = _tick };
+        tickBox.SetResourceReference(Border.BorderBrushProperty, "Rim");
+        tickBox.SetResourceReference(Border.BackgroundProperty, "Surface");
+        tickBox.SetResourceReference(Border.CornerRadiusProperty, "RCard");
         tickBox.MouseLeftButtonUp += (_, e) => { if (e.OriginalSource == tickBox) _tick.IsChecked = _tick.IsChecked != true; };
         page.Children.Add(tickBox);
 

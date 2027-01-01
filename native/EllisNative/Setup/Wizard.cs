@@ -14,8 +14,8 @@ using System.Text;
 namespace Ellis.Setup;
 
 /// <summary>
-/// The frame Setup and the uninstaller share (installer/wizard/wizard.css): a fixed-size window with the step list and
-/// Akari on the left, the page on the right, and a bar of buttons at the bottom that can turn into a yes/no question.
+/// The frame Setup and the uninstaller share (installer/wizard/wizard.css): a fixed-size window with the step list
+/// on the left, the page on the right, and a bar of buttons at the bottom that can turn into a yes/no question.
 /// It follows Windows' light or dark setting, as the web wizard did.
 /// </summary>
 public class WizardShell : Window
@@ -28,7 +28,6 @@ public class WizardShell : Window
     readonly TextBlock _askText = new() { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold };
     readonly Button _askYes, _askNo;
     Action? _onYes;
-    protected readonly Akari Buddy = new() { Width = 120, Height = 120, HorizontalAlignment = HorizontalAlignment.Left };
     public bool Busy;                                            // no closing mid-copy
 
     protected WizardShell(string title, string product, double w, double h, string railNote)
@@ -73,13 +72,12 @@ public class WizardShell : Window
         var note = Ui.T(railNote, size: 12, brush: "Ink3");
         DockPanel.SetDock(note, Dock.Bottom);
         rail.Children.Add(note);
-        Buddy.Margin = new Thickness(-6, 0, 0, 8);
-        Buddy.VerticalAlignment = VerticalAlignment.Bottom;
-        rail.Children.Add(Buddy);
+        rail.Children.Add(new Border());                 // (the last one fills what is left)
         root.Children.Add(railBg);
 
         // ---- page and bar
         var right = new Grid();
+        right.SetResourceReference(Panel.BackgroundProperty, "Page");
         right.RowDefinitions.Add(new RowDefinition());
         right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var scroll = new ScrollViewer { Content = Page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(30, 26, 30, 12), Focusable = false };
@@ -87,6 +85,7 @@ public class WizardShell : Window
         var bar = new DockPanel { Margin = new Thickness(30, 10, 22, 14), LastChildFill = true };
         var barBg = new Border { Child = bar, BorderThickness = new Thickness(0, 1, 0, 0) };
         barBg.SetResourceReference(Border.BorderBrushProperty, "Line");
+        barBg.SetResourceReference(Border.BackgroundProperty, "Side");
         Grid.SetRow(barBg, 1);
         right.Children.Add(barBg);
         BackBtn = Ui.Btn("Back", () => OnBack());
@@ -120,7 +119,7 @@ public class WizardShell : Window
             else if (e.Key == Key.Enter && e.OriginalSource is not Button && e.OriginalSource is not CheckBox && !_askBtns.IsVisible) { e.Handled = true; OnNext(); }
         };
         Closing += (_, e) => { if (Busy) e.Cancel = true; };
-        SourceInitialized += (_, _) => DarkTitle();
+        SourceInitialized += (_, _) => Theme.TitleBar(this);
     }
 
     protected void SetSteps(IEnumerable<string> labels, int now, int doneBefore)
@@ -130,25 +129,12 @@ public class WizardShell : Window
         foreach (var l in labels)
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 9) };
-            var dot = new Border { Width = 18, Height = 18, CornerRadius = new CornerRadius(9), Margin = new Thickness(0, 0, 10, 0), BorderThickness = new Thickness(1.5) };
-            var num = new TextBlock { Text = i < doneBefore ? "✓" : (i + 1).ToString(CultureInfo.InvariantCulture), FontSize = 10, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            dot.Child = num;
+            var bar = new Border { Width = 3, Height = 16, CornerRadius = new CornerRadius(1.5), Margin = new Thickness(0, 0, 11, 0), VerticalAlignment = VerticalAlignment.Center };
+            if (i == now) bar.SetResourceReference(Border.BackgroundProperty, "Rust");
             var t = Ui.T(l, size: 14, wrap: false);
-            if (i == now)
-            {
-                dot.SetResourceReference(Border.BackgroundProperty, "Rust"); dot.SetResourceReference(Border.BorderBrushProperty, "Rust");
-                num.Foreground = Brushes.White; t.FontWeight = FontWeights.SemiBold;
-            }
-            else if (i < doneBefore)
-            {
-                dot.SetResourceReference(Border.BorderBrushProperty, "Rust"); num.SetResourceReference(TextBlock.ForegroundProperty, "Rust");
-            }
-            else
-            {
-                dot.SetResourceReference(Border.BorderBrushProperty, "Line2"); num.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
-                t.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
-            }
-            row.Children.Add(dot); row.Children.Add(t);
+            if (i == now) t.FontWeight = FontWeights.SemiBold;
+            else t.SetResourceReference(TextBlock.ForegroundProperty, i < doneBefore ? "Ink" : "Ink3");
+            row.Children.Add(bar); row.Children.Add(t);
             Steps.Children.Add(row);
             i++;
         }
@@ -198,7 +184,7 @@ public class WizardShell : Window
     protected virtual void OnCancel() { }
 
     // ------------------------------------------------------------------ page parts
-    protected static TextBlock H1(string text) => Ui.T(text, size: 22, weight: FontWeights.SemiBold);
+    protected static TextBlock H1(string text) => Ui.T(text, "H2");
 
     protected static TextBlock Lede(string text)
     {
@@ -213,8 +199,8 @@ public class WizardShell : Window
     {
         var sp = new StackPanel();
         foreach (var k in kids) sp.Children.Add(k);
-        var b = new Border { Child = sp, Padding = new Thickness(14, 10, 14, 10), CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 10, 0, 0) };
-        b.SetResourceReference(Border.BackgroundProperty, kind switch { "err" => "CriticalSoft", "warn" => "HighSoft", _ => "RustSoft" });
+        var b = new Border { Child = sp, Padding = new Thickness(14, 10, 14, 10), CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 10, 0, 0) };
+        b.SetResourceReference(Border.BackgroundProperty, kind switch { "err" => "CriticalSoft", "warn" => "HighSoft", _ => "Raised" });
         return b;
     }
 
@@ -264,15 +250,6 @@ public class WizardShell : Window
             d.Children.Add(l);
             host.Children.Add(d);
         }
-    }
-
-    // ------------------------------------------------------------------ dark title bar on a dark Windows theme
-    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int val, int size);
-
-    void DarkTitle()
-    {
-        if (!Theme.WindowsDark()) return;
-        try { int v = 1; DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 20, ref v, 4); } catch { }
     }
 }
 
@@ -375,8 +352,8 @@ public sealed class SetupWindow : WizardShell
         foreach (var r in Rules.List)
         {
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 7) };
-            var num = Ui.T(n++ + ".", size: 14, weight: FontWeights.Bold, wrap: false);
-            num.SetResourceReference(TextBlock.ForegroundProperty, "Rust");
+            var num = Ui.T(n++ + ".", size: 14, wrap: false);
+            num.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
             num.Width = 22;
             row.Children.Add(num);
             row.Children.Add(Ui.T(r, size: 14));
@@ -483,7 +460,6 @@ public sealed class SetupWindow : WizardShell
         SetSteps(Labels, name == "error" ? Array.IndexOf(Pages, "install") : idx, idx >= 0 ? idx : Array.IndexOf(Pages, "install"));
         Nav();
         Status.Text = "";
-        Buddy.Clip = name is "welcome" or "finish" ? "focus" : name == "install" ? "scan" : "still";
         if (name == "location") { _ = Validate(); _dir.Focus(); _dir.CaretIndex = _dir.Text.Length; }
         else NextBtn.Focus();
     }

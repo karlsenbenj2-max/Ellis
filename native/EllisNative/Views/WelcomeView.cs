@@ -29,7 +29,6 @@ public sealed class WelcomeView : UserControl
     readonly List<TextBlock> _heads = new();
     readonly TextBlock _stepText, _skipHint;
     readonly Button _back, _next, _skip;
-    readonly StackPanel _dots;
     readonly ScrollViewer _scroll;
 
     // step 1
@@ -62,7 +61,7 @@ public sealed class WelcomeView : UserControl
 
         // ---- top: mark, step, skip
         var top = new DockPanel { Margin = new Thickness(0, 0, 0, 20), LastChildFill = false };
-        var mark = new Mark { Width = 52, Height = 52, Margin = new Thickness(0, 0, 16, 0) };
+        var mark = new Mark { Width = 40, Height = 40, Margin = new Thickness(0, 0, 16, 0) };
         DockPanel.SetDock(mark, Dock.Left); top.Children.Add(mark);
         _stepText = StepText("");
         DockPanel.SetDock(_stepText, Dock.Left); top.Children.Add(_stepText);
@@ -229,12 +228,11 @@ public sealed class WelcomeView : UserControl
 
         // ---- nav
         _back = Ui.Btn("Back", () => { if (Place > 0) Go(_flow[Place - 1]); });
-        _dots = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         _next = Ui.Btn("Next", NextClick, "BtnBig");
 
         var pageHost = new Grid();
         foreach (var p in _pages) pageHost.Children.Add(p);
-        Content = Frame(top, pageHost, Nav(_back, _dots, _next), out _scroll);
+        Content = Frame(top, pageHost, Nav(_back, null, _next), out _scroll);
         Go(1);
     }
 
@@ -395,7 +393,7 @@ public sealed class WelcomeView : UserControl
         return b;
     }
 
-    /// <summary>.w-points: numbered rows, each a heading and a line of text; two columns for step 7.</summary>
+    /// <summary>.w-points: rows, each a heading and a line of text; two columns for step 7.</summary>
     static FrameworkElement Points(bool two, params (string h, string p)[] items)
     {
         var g = new Grid { MaxWidth = two ? double.PositiveInfinity : 760, HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -409,26 +407,16 @@ public sealed class WelcomeView : UserControl
         for (int r = 0; r < rows; r++) g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         for (int i = 0; i < items.Length; i++)
         {
-            var row = new Grid();
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var n = new TextBlock { Text = (i + 1).ToString(), FontSize = 14, FontWeight = FontWeights.SemiBold };
-            n.SetResourceReference(TextBlock.ForegroundProperty, "Rust");
-            row.Children.Add(n);
             var body = new StackPanel();
             body.Children.Add(new TextBlock { Text = items[i].h, FontSize = 14, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 2) });
             ((TextBlock)body.Children[0]).SetResourceReference(TextBlock.ForegroundProperty, "Ink");
             body.Children.Add(Ui.T(items[i].p, size: 14, brush: "Ink2"));
-            Grid.SetColumn(body, 1);
-            row.Children.Add(body);
-            var cell = new Border { BorderThickness = new Thickness(0, r0(i, cols) ? 1 : 0, 0, 1), Padding = new Thickness(0, 14, 0, 14), Child = row };
-            cell.SetResourceReference(Border.BorderBrushProperty, "Line");
+            var cell = new Border { Padding = new Thickness(0, 0, 0, 20), Child = body };
             Grid.SetRow(cell, i / cols);
             Grid.SetColumn(cell, (i % cols) * 2);
             g.Children.Add(cell);
         }
         return g;
-        static bool r0(int i, int cols) => i < cols;
     }
 
     void AddPage(string title, string lede, params UIElement[] body)
@@ -531,11 +519,8 @@ public sealed class WelcomeView : UserControl
         for (int i = 0; i < _pages.Count; i++) _pages[i].Visibility = i + 1 == n ? Visibility.Visible : Visibility.Collapsed;
         _stepText.Text = "Step " + (Place + 1) + " of " + _flow.Length;
         _moreBox.Visibility = _flow == Short ? Visibility.Visible : Visibility.Collapsed;
-        while (_dots.Children.Count < _flow.Length) _dots.Children.Add(new Ellipse { Width = 7, Height = 7, Margin = new Thickness(0, 0, 6, 0) });
         _back.Visibility = n == 1 ? Visibility.Hidden : Visibility.Visible;
         _next.Content = n == N ? "Finish setup" : "Next";
-        for (int i = 0; i < _dots.Children.Count; i++)
-            ((Ellipse)_dots.Children[i]).SetResourceReference(Shape.FillProperty, i == Place ? "Rust" : i < Place ? "Ink3" : "Line3");
         if (n == 4) { DailyNote(); _ = Tz(); }
         if (n == 5) _ = LoadHarden();
         if (n == N) Summary();

@@ -145,8 +145,10 @@
     </Setter>
   </Style>
   <Style x:Key="BtnDanger" TargetType="Button" BasedOn="{StaticResource BtnPrimary}">
-    <Setter Property="Background" Value="{DynamicResource Critical}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource Critical}"/>
+    <!-- the same red in light and dark: in dark, Critical is a pale colour for text -->
+    <Setter Property="Background" Value="#c42b1c"/>
+    <Setter Property="BorderBrush" Value="#c42b1c"/>
+    <Setter Property="Foreground" Value="#ffffff"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">

@@ -117,7 +117,7 @@ public sealed class HardenView : ViewBase
         var label = Ui.T(J.Str(x, "label"), size: 14);
         label.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(label, 1); g.Children.Add(label);
-        var row = new Border { Child = g, Padding = new Thickness(12, 9, 12, 9), CornerRadius = new CornerRadius(6), Background = System.Windows.Media.Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Hand };
+        var row = new Border { Child = g, Padding = new Thickness(12, 9, 12, 9), CornerRadius = new CornerRadius(4), Background = System.Windows.Media.Brushes.Transparent };
         row.MouseEnter += (_, _) => row.SetResourceReference(Border.BackgroundProperty, "Raised");
         row.MouseLeave += (_, _) => row.Background = System.Windows.Media.Brushes.Transparent;
         // the whole row is the label: a click anywhere toggles the box

@@ -97,7 +97,6 @@ public sealed class UninstallWindow : WizardShell
         NextBtn.Style = Ui.S(name == "confirm" ? "BtnDanger" : "BtnPrimary");
         NextBtn.IsEnabled = name != "remove";
         CancelBtn.Visibility = name == "confirm" ? Visibility.Visible : Visibility.Collapsed;
-        Buddy.Clip = name == "remove" ? "scan" : name == "done" ? "focus" : "still";
         NextBtn.Focus();
     }
 

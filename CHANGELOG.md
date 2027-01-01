@@ -23,6 +23,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Improved:** Setup, the uninstaller and the first-run pages have the same new look as the window.
 - **New look: Windows.** Ellis now looks and behaves like Windows 11's own apps: flat, in Windows' text sizes and colours, light or dark as Windows is set. An Ellis with the usual look of before gets it once and says so; Glass, Modern and Legacy stay in Settings, Appearance.
 - **New Home:** one card with the state of the protection, then what needs attention, then a list of how things stand, each line leading to its page.
 - **New scan page:** the scans stand in one list with what each of them checks. A running scan shows its progress, time, items and detections in plain cards, and "New scan" stands above the results.

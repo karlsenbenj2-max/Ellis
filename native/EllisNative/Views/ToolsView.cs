@@ -354,18 +354,16 @@ public sealed class ToolsView : ViewBase
         return t;
     }
 
-    /// <summary>A row of the .dev list: chip | what | actions, with a line above.</summary>
-    static Border DevRow(FrameworkElement chip, FrameworkElement what, FrameworkElement? acts, double chipCol)
+    /// <summary>A row of the .dev list: what | chip | actions, with a line above.</summary>
+    static Border DevRow(FrameworkElement? chip, FrameworkElement what, FrameworkElement? acts)
     {
         var g = new Grid();
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(chipCol) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        chip.Margin = new Thickness(0, 0, 12, 0);
-        g.Children.Add(chip);
-        Grid.SetColumn(what, 1);
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.Children.Add(what);
-        if (acts != null) { acts.Margin = new Thickness(12, 0, 0, 0); acts.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(acts, 2); g.Children.Add(acts); }
+        if (chip != null) { chip.Margin = new Thickness(16, 0, 0, 0); chip.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(chip, 1); g.Children.Add(chip); }
+        if (acts != null) { acts.Margin = new Thickness(16, 0, 0, 0); acts.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(acts, 2); g.Children.Add(acts); }
         var b = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 11, 0, 11), Child = g };
         b.SetResourceReference(Border.BorderBrushProperty, "Line2");
         return b;
@@ -374,9 +372,9 @@ public sealed class ToolsView : ViewBase
     static StackPanel What(string strong, string? small, string? where = null)
     {
         var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        sp.Children.Add(Ui.T(strong, size: 14, weight: FontWeights.SemiBold));
-        if (!string.IsNullOrEmpty(small)) sp.Children.Add(Ui.T(small, size: 14, brush: "Ink2"));
-        if (!string.IsNullOrEmpty(where)) { var w = Ui.T(where, size: 12, brush: "Ink"); w.Margin = new Thickness(0, 3, 0, 0); sp.Children.Add(w); }
+        sp.Children.Add(Ui.T(strong, "Body"));
+        if (!string.IsNullOrEmpty(small)) sp.Children.Add(Ui.T(small, "Hint"));
+        if (!string.IsNullOrEmpty(where)) { var w = Ui.T(where, "Hint"); sp.Children.Add(w); }
         return sp;
     }
 
@@ -501,22 +499,22 @@ public sealed class ToolsView : ViewBase
                 if (!StoreNames.ContainsKey(st)) continue;
                 var forList = StoreBrowsers[st].Where(have.Contains).Concat(have.Count > 0 ? Array.Empty<string>() : StoreBrowsers[st]).ToList();
                 var key = J.Str(e, "key"); var store = st;
-                var b = Ui.Link(StoreNames[st], () => OpenPick(key, store));
+                var b = Ui.Btn(StoreNames[st], () => OpenPick(key, store));
                 b.ToolTip = "For " + ListWords(forList);
-                b.Margin = new Thickness(14, 0, 0, 0);
+                b.Margin = new Thickness(8, 2, 0, 2);
                 System.Windows.Automation.AutomationProperties.SetName(b, "Open " + name + " in the " + StoreNames[st]);
                 acts.Children.Add(b);
             }
-            _picksExt.Children.Add(DevRow(inn.Count > 0 ? ChipEl("ok", "Added") : ChipEl("unknown", "Not added"), What(name, J.Str(e, "what"), where), acts, 112));
+            _picksExt.Children.Add(DevRow(inn.Count > 0 ? ChipEl("ok", "Added") : null, What(name, J.Str(e, "what"), where), acts));
         }
         foreach (var a in J.Arr(p, "apps").OfType<JsonObject>())
         {
             var inst = a["installed"] is JsonValue iv && iv.TryGetValue(out bool ib) ? ib : (bool?)null;
-            var chip = inst == true ? ChipEl("ok", "Installed") : inst == false ? ChipEl("unknown", "Not installed") : ChipEl("unknown", "Unknown");
+            var chip = inst == true ? ChipEl("ok", "Installed") : inst == false ? null : ChipEl("unknown", "Unknown");
             var key = J.Str(a, "key"); var name = J.Str(a, "name");
-            var b = Ui.Link(inst == true ? "Website" : "Download page", () => OpenPick(key, null));
+            var b = Ui.Btn(inst == true ? "Website" : "Download page", () => OpenPick(key, null));
             System.Windows.Automation.AutomationProperties.SetName(b, "Open the " + name + " download page");
-            _picksApps.Children.Add(DevRow(chip, What(name, J.Str(a, "what")), b, 112));
+            _picksApps.Children.Add(DevRow(chip, What(name, J.Str(a, "what")), b));
         }
     }
 
@@ -643,7 +641,7 @@ public sealed class ToolsView : ViewBase
         var sp = new StackPanel();
         sp.Children.Add(hb);
         sp.Children.Add(_updBody);
-        var wrap = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Child = sp };
+        var wrap = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Child = sp };
         wrap.SetResourceReference(Border.BorderBrushProperty, "Line");
         return wrap;
     }
@@ -876,7 +874,7 @@ public sealed class ToolsView : ViewBase
             var page = DevPage(it);
             var b = Ui.Link("Open settings", () => OpenSettings(page));
             System.Windows.Automation.AutomationProperties.SetName(b, "Open settings for " + label);
-            _devList.Children.Add(DevRow(ChipEl(J.Str(it, "state", "unknown").ToLowerInvariant()), What(label, J.Str(it, "detail")), b, 96));
+            _devList.Children.Add(DevRow(ChipEl(J.Str(it, "state", "unknown").ToLowerInvariant()), What(label, J.Str(it, "detail")), b));
         }
     }
 
