@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.127'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.128'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -8120,6 +8120,9 @@ def python_code(raw, version, name, ctx):
         add(sub, 25, 'unpacks hidden code and runs it')
     if prog and words & _PY_FETCH and (words & _PY_START or 'subprocess' in words and words & {'run', 'call'}):
         add(sub, 20, 'downloads a program and starts it')
+    import pycode
+    for pts, why in pycode.signs(parts):
+        add(sub, pts, why)
     if '__pyarmor__' in words:
         add(sub, 5, 'its code is encrypted (PyArmor), so it could not be checked')
         _incomplete(sub, 'its code is encrypted')
@@ -10679,6 +10682,15 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         carried_files(r, data, name, analyze_script(r, data, name, ctx), ctx, depth)
         if ext == 'lua' and bytes(data[:3]) in (b'\x1bLu', b'\x1bLJ'):       # Lua's and LuaJIT's compiled form
             unread_code(r, name)
+    elif ext == 'pyc' and kind not in ('pe', 'zip') and bytes(data[2:4]) == b'\r\n':
+        import pypack                                   # (its names and texts can be read, what it does with them cannot: it stays "compiled")
+        try:
+            found = python_code(bytes(data[:pypack.CODE_MAX]), 313, name, ctx)[0]
+            if sum(x[0] for x in found) >= 45:          # (a library and its tests unpack and start all kinds of things)
+                for pts, why, hard in found:
+                    add(r, pts, why, hard)
+        except (pypack.Bad, struct.error):
+            pass
     elif kind == 'class':
         import javacode
         for pts, why in javacode.signs(bytes(data[:4 * MB]), ctx):

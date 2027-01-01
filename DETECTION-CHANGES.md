@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.128
+
+- New `pycode.py`: compiled Python, from packed programs and now from `.pyc` files too, is read module by module. What one module brings together counts:
+  sign-ins of browsers that are sent away (60), keys or pictures sent to a chat (45), a swapped wallet address (50), machine code put into memory (50), a dangerous
+  command, and in one function a remote shell (50) or code from a bare or abused address (50/45).
+
 ## 2027-01-01.127
 
 - New `javacode.py`: Java programs and game mods are read class by class. What one class brings together counts: a command that is serious by itself, a remote
