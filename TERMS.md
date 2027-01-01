@@ -1,7 +1,7 @@
 ELLIS - TERMS OF USE
 ====================
 
-Terms version 5, 23 December 2026
+Terms version 6, 2 January 2027
 
 Please read this before you install or use Ellis. It says what Ellis does to your computer, what can go wrong, and what the people who make it do and do not take responsibility for.
 
@@ -9,7 +9,7 @@ Please read this before you install or use Ellis. It says what Ellis does to you
 
 Ellis is published by an individual in Australia, in their own time. There is no company behind it. To contact the publisher, use the Ellis repository on GitHub (https://github.com/karlsenbenj2-max/Ellis): open an issue, or, for anything private (security problems, fake copies, legal notices), use Security > Report a vulnerability. SECURITY.md there explains how.
 
-In Ellis for Windows, open this document, PRIVACY, DETECTIONS and the licences from Settings > About. In ellis-scan they are next to the program. In the source code they are .md files.
+In Ellis for Windows, open this document, PRIVACY, DETECTIONS and the licences from Settings > Data and about. In ellis-scan they are next to the program. In the source code they are .md files.
 
 
 THE MAIN POINTS
@@ -18,10 +18,10 @@ The app, Setup and ellis-scan show this list and ask you to confirm it before El
 
 1. Your legal rights come first. Nothing here takes away a right that the law does not let anyone take away, such as your rights under the Australian Consumer Law, or your rights under the GPL licence. Every point below is subject to this one.
 2. Ellis does not catch everything, and it can be wrong. Its ratings are automated opinions. It does not replace your antivirus: keep that switched on, and keep backups of anything that matters to you.
-3. On Windows, Ellis does two things without asking you each time. It moves a file into quarantine when it is rated Critical and reported as malware; you can restore it. And its Gatekeeper pauses programs that start from outside Windows and Program Files while it checks them. One that looks risky stays paused until you choose Allow or Block. Block closes it, so unsaved work in it is lost. You can switch both off.
+3. On Windows, Ellis does two things without asking you each time. It moves a file into quarantine when it is rated Critical and reported as malware; you can restore it. And its Gatekeeper pauses programs that start from outside Windows and Program Files for up to 3 seconds while it checks them. One that looks risky stays paused until you choose Allow or Block. Block closes it, so unsaved work in it is lost. Gatekeeper cannot pause every program or check each one in time. You can switch both off.
 4. Everything else is your choice. Quarantining, deleting, stopping or blocking the wrong thing, or changing Windows settings, can stop a program or part of Windows from working. Most of it can be undone. Deleting cannot.
 5. Ellis is free, made by a volunteer, and given as it is, with no promise that it works or suits you. Subject to point 1, the authors do not accept responsibility for loss or damage from using it, such as lost files, missed malware or a computer that stops working, even if a mistake in Ellis caused it. If you do not want to take that risk, do not use Ellis.
-6. Use Ellis only on a computer you own or are allowed to manage. It keeps a record on that computer of programs that start and commands that look suspicious. If other people use the computer, tell them. Never use it to watch anyone.
+6. Use Ellis only on a computer you own or are allowed to manage. It keeps a record on that computer of programs that start, commands that look suspicious and the extensions in your browsers. If other people use the computer, tell them. Never use it to watch anyone.
 7. Online checks are off until you turn them on. The services behind them have their own terms, and some are not for use at work.
 8. Use Ellis lawfully, and never to harm other people or their computers.
 9. The full Terms of Use say all of this in more detail.
@@ -54,9 +54,11 @@ If you read only one section, read this one.
 What Ellis for Windows does without asking you each time. Both of these are part of its standard settings, and you can switch both off.
 
 - Automatic quarantine. Ellis moves a file into quarantine without asking only when all of these are true: it is rated Critical, it is reported as malware as section 4 explains, and it is in a folder your user account can write to. If Ellis is wrong, a program that needs the file stops working until you restore it. You can restore it from Quarantine until you delete it. To switch this off: Real-time protection.
-- Gatekeeper. While real-time protection is on, Ellis pauses each program that starts from a folder outside Windows and Program Files, which includes many apps installed only for you, for up to 3 seconds while it checks it. A program that is rated High or Critical, or that could not be checked, stays paused until you choose Allow or Block. A download, a call or a connection the program had open can break off while it is paused. Block closes the program, so unsaved work in it is lost, and adds a Windows permission to its file that stops it from starting until you unblock it in Ellis. To switch this off, or to let it only watch: Settings > Gatekeeper.
+- Gatekeeper. While real-time protection is on, Ellis pauses each program that starts from a folder outside Windows and Program Files, which includes many apps installed only for you, for up to 3 seconds while it checks it. A program that is rated High or Critical, or that could not be checked, stays paused until you choose Allow or Block. A download, a call or a connection the program had open can break off while it is paused. Block closes the program, so unsaved work in it is lost, and adds a Windows permission to its file that stops it from starting until you unblock it in Ellis. To switch this off, or to let it only watch: Settings > Protection ("Gatekeeper", or "Risky programs" in the simple view).
 
-Ellis also does some smaller things by itself: it adds "Scan with Ellis" to the right-click menu, keeps a log and other small files of its own (PRIVACY lists them), and, if you switch on online look-ups, threat lists, Rewind, tripwire files or automatic updates, does what those settings say.
+Gatekeeper does not stop everything. It notices a program just after it has started, so the program has already run for a moment. If the check is not finished after 3 seconds, the program goes on; Ellis tries to pause it again if the finished check rates it High or Critical. It does not keep a program with a valid digital signature paused, although signed programs can be harmful too. It pauses at most 8 programs at a time, and it cannot pause programs that run as administrator.
+
+Ellis also does some smaller things by itself: it adds "Scan with Ellis" to the right-click menu, keeps a log and other small files of its own (PRIVACY lists them), notes which extensions your browsers have while real-time protection is on, asks Microsoft Defender on your computer about some files (you can switch that off in Settings), and, if you switch on online look-ups, threat lists, Rewind, tripwire files or automatic updates, does what those settings say.
 
 ellis-scan only reads files and reports. It does not change, move or delete them.
 
@@ -89,6 +91,8 @@ Ellis's ratings, labels and messages, such as "Suspicious", "High risk" or "Repo
 - The file was downloaded from, or contains, a web address or site that such a list gives as spreading malware.
 - The file contains the published markers of a documented malware family.
 - An archive holds a file for which one of these is true.
+
+About a browser extension Ellis says "This is malware" when the maker of the browser or a threat list names it, when such a list names a script in it, or when it contacts a server that is on such a list. That means the same, and nothing more.
 
 The reasons name the source. Sources can be wrong or out of date, and a harmless file can contain a listed address or marker: a security article or a block list, for example. DETECTIONS explains how ratings work and how to dispute one.
 
@@ -127,7 +131,7 @@ The authors do not control these services and programs, and section 5 covers the
 
 Only on computers that are yours to manage. Use Ellis only on a computer you own or are allowed to manage. It looks at the computer it runs on, and at drives and network folders connected to it when you choose them.
 
-Other people who use the computer. Ellis keeps a record, on that computer, of programs that start, of commands that look suspicious and of some connections they make. If other people use the computer, tell them that Ellis is on it and what it records. Do not put it on someone else's computer without their agreement, and never use it to watch anyone: in many places, including parts of Australia, that is a crime. Employers have to follow workplace surveillance laws, which can require written notice to staff in advance.
+Other people who use the computer. Ellis keeps a record, on that computer, of programs that start, of commands that look suspicious, of some connections they make and of the extensions in the browsers of your Windows account. If other people use the computer, tell them that Ellis is on it and what it records. Do not put it on someone else's computer without their agreement, and never use it to watch anyone: in many places, including parts of Australia, that is a crime. Employers have to follow workplace surveillance laws, which can require written notice to staff in advance.
 
 Cryptography. Ellis uses standard, published cryptography: to fingerprint files, to check digital signatures, to notice when its own files were changed, to keep your service keys encrypted on your computer (by Windows), and to connect securely to GitHub and to the services you turn on. It has no encryption of its own design.
 

@@ -34,6 +34,7 @@ afterwards; their tags and download files keep the old numbers.
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Changed:** The terms of use say more exactly what Ellis does by itself: Gatekeeper pauses a program for 3 seconds at most and cannot pause every program, Ellis notes which extensions your browsers have, and what "This is malware" means for an extension. Ellis asks everyone once to read the main points again.
 - **Fixed:** The documents now say when Ellis speaks up about a browser extension (when it behaves like malware, gets new rights or is listed as malware, and only while real-time protection is on), how it rates extensions, and that it remembers a removed one for 30 days.
 - **Fixed:** DETECTION-CHANGES.md and this file said that Aegis was trained and measured on twice as many programs as it really was. The published training data (EMBER2024) lists every program twice since August 2025. The percentages stay as they are, because each program was counted twice.
 - **Fixed:** DETECTIONS.md gave too good a figure for the learned check (Aegis) on the hardest malware. Most of those samples come from weeks the model learned from. On weeks it hadn't seen, it caught 7 of 192, about 4%, and not 42%.

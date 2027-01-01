@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 from tests import _env  # noqa: F401
+import agreement
 import engine as E
 import protect as P
 import syscheck as S
@@ -53,6 +54,20 @@ class ActsWithoutAsking(unittest.TestCase):
                   'for up to 3 seconds while it checks it', 'unsaved work in it is lost', 'you can switch both off'):
             self.assertIn(x, t)
         self.assertNotIn('Ellis asks before it changes anything important', t)
+
+    def test_the_terms_say_what_gatekeeper_does_not_stop(self):
+        import gatekeeper as G
+        t = read('TERMS.md')
+        for x in (f'not finished after {G.HOLD_DEADLINE:.0f} seconds, the program goes on', f'at most {G.MAX_HELD} programs at a time',
+                  'does not keep a program with a valid digital signature paused', 'cannot pause programs that run as administrator'):
+            self.assertIn(x, t)
+        self.assertIn(f'for up to {G.HOLD_DEADLINE:.0f} seconds while it checks them', agreement.RULES[2])
+        self.assertIn('Gatekeeper cannot pause every program or check each one in time', agreement.RULES[2])
+
+    def test_the_terms_name_pages_that_exist(self):
+        finder = read('native', 'EllisNative', 'Views', 'SettingsFinder.cs')
+        for page in re.findall(r'Settings > (Data and about|[A-Z][a-z]+)', read('TERMS.md')):
+            self.assertIn(f'"{page}"', finder)
 
     def test_gatekeeper_is_not_said_to_leave_installed_or_signed_programs_alone(self):
         for f in ('README.md', 'DETECTIONS.md', 'TERMS.md'):

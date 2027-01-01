@@ -131,7 +131,7 @@ class LegalRecord(unittest.TestCase):
         stamp = S.terms_stamp(text)
         self.assertRegex(stamp, r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ')
         self.assertIn('Ellis ' + S.C.VERSION, stamp)
-        self.assertIn('terms version 5, 23 December 2026', stamp)
+        self.assertIn('terms version 6, 2 January 2027', stamp)
         self.assertIn(hashlib.sha256(text.encode('utf-8')).hexdigest(), stamp)
         self.assertIn('terms version unknown', S.terms_stamp('no version line here'))
 
