@@ -21,6 +21,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **New:** finds AutoHotkey and AutoIt scripts that record what you type and send it away.
 - **New:** finds PowerShell, VBScript, AutoHotkey and AutoIt scripts that send your saved passwords away by mail, FTP or in a roundabout way.
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
+- **New:** reads the script in programs made with AutoHotkey and the command of setups made with IExpress.
 - **New:** reads the pages in compiled help files (.chm) and what they start.
 - **New:** looks inside Excel add-ins that are programs, and notices a changed start file of Discord.
 - **New:** reads the JavaScript in programs made with Bun, Node.js, pkg and nexe.

@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.136'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.137'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -8733,7 +8733,7 @@ def installer_payloads(r, data, kind, ctx, depth, truncated):
         return
     subs = []
     if kind == 'pe':
-        subs += packed_javascript(r, data, ctx, depth) + office_addin(r, data, ctx, depth)
+        subs += packed_javascript(r, data, ctx, depth) + office_addin(r, data, ctx, depth) + told_in_resources(r, data, ctx, depth)
     end = pe_image_end(data) if kind == 'pe' else 0
     manifest = []
     files = dotnet_bundle(data, end, manifest) if kind == 'pe' else None
@@ -10288,6 +10288,28 @@ def feed_packed(code, data, files, ctx):
     return True
 
 
+def told_in_resources(r, data, ctx, depth):
+    """The command that a setup made with IExpress starts, and the script of a program made with AutoHotkey (addins.py) -> [results]."""
+    import addins
+    runs, scripts = addins.told(data, resource_part(data))
+    for x in runs:
+        one = new_result('')
+        analyze_command(one, x)
+        finalize(one)
+        if one['score'] >= 45:
+            add(r, min(one['score'], 60), 'setup that runs a harmful command: ' + max(one['reasons'], key=lambda y: y[0])[1][:120])
+    subs = []
+    for body in scripts[:4] if depth < MAX_NEST else ():
+        r['details']['made with'] = 'AutoHotkey, from a script'
+        ctx['budget'] -= len(body)
+        sub = new_result(r['path'] + '!script.ahk', len(body))
+        listed_hash(sub, body)
+        analyze_blob(sub, 'script.ahk', body, ctx, depth + 1, size=len(body))
+        finalize(sub)
+        subs.append(sub)
+    return subs
+
+
 def office_addin(r, data, ctx, depth):
     """An add-in for Excel or Word that is a program (.xll, .wll), and what it brings along packed (addins.py) -> [results]."""
     import addins
@@ -10728,7 +10750,7 @@ ARCHIVE_KINDS = 'zip', 'gz', 'bz2', 'xz', 'tar', 'iso', '7z', 'rar', 'cab', 'ole
 LIBARCHIVE = '7z', 'rar', 'zst', 'cpio', 'lha', 'xar'         # opened with Windows' own tar.exe
 DRESSED_EXT = (SCRIPT | SCRIPT_MORE | WEB | {'url', 'website'}) - {'jar', 'chm'}
 READ_CAPS = {'script': SCRIPT_READ, 'urlfile': SCRIPT_READ, 'class': 4 * MB, 'lnk': 2 * MB, 'web': 16 * MB, 'pdf': 16 * MB,
-             'chm': 16 * MB, 'ole': OLE_READ, 'onenote': ONE_READ, 'access': 64 * MB, 'rtf': RTF_READ, 'eml': MAIL_READ}
+             'chm': 64 * MB, 'ole': OLE_READ, 'onenote': ONE_READ, 'access': 64 * MB, 'rtf': RTF_READ, 'eml': MAIL_READ}
 
 
 FAR_PIECE, FAR_MAX = 64 * KB, 8 * MB

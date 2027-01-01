@@ -9,6 +9,7 @@ ADDIN = 'add-in that is a program: Excel or Word runs it as soon as it is opened
 DISCORD = 'changed start file of Discord: this code runs inside Discord and can take over the account'
 EXTS = {'xll', 'wll'}
 MOST, ROOM = 2000, 64 * 1024 * 1024
+_IEXPRESS = {'RUNPROGRAM', 'POSTRUNPROGRAM', 'ADMQCMD', 'USRQCMD'}
 _PACKED = re.compile(r'(?:ASSEMBLY|NATIVE_LIBRARY|DNA|SOURCE)(?:_LZMA)?\Z')
 _ONLY_LOADS = re.compile(r'\s*(?:module\.exports\s*=\s*)?require\(\s*(?:\'[^\'\r\n]{1,400}\'|"[^"\r\n]{1,400}")\s*\)\s*;?\s*')
 _REMARK = re.compile(r'/\*.*?\*/|(?m:^\s*//.*$)|(?m:^\s*[\'"]use strict[\'"];?\s*$)', re.S)
@@ -70,6 +71,26 @@ def carried(data, part):
         ending = '.dll' if raw[:2] == b'MZ' else '.cs' if kind.upper().startswith('SOURCE') else '.xml'
         out.append((str(name) + ending, raw))
     return out
+
+
+def told(data, part):
+    """([command], [AutoHotkey script]) that a program keeps in its resources as plain text: what a setup made with IExpress starts, and the
+    script of a program made with AutoHotkey."""
+    runs, scripts = [], []
+    try:
+        found = resources(data, part)
+    except struct.error:
+        return runs, scripts
+    for kind, name, start, size in found:
+        if kind != 10 or size < 4:                         # (10: data of any kind)
+            continue
+        if isinstance(name, str) and name.upper() in _IEXPRESS:
+            text = bytes(data[start:start + min(size, 4000)]).split(b'\0')[0].decode('cp1252', 'replace').strip()
+            if text and text != '<None>' and text not in runs:
+                runs.append(text)
+        elif name in ('>AUTOHOTKEY SCRIPT<', '>AHK WITH ICON<') or bytes(data[start:start + 64]).lstrip(b'\xef\xbb\xbf \r\n')[:12] == b'; <COMPILER: ':
+            scripts.append(bytes(data[start:start + min(size, 8 * 1024 * 1024)]))
+    return runs, scripts
 
 
 def start_of_discord(path, data):
