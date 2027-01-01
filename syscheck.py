@@ -2147,9 +2147,10 @@ def _looked_at(key, where, man, known, until, records):
     import extwatch
     look = extwatch.mark(where) if records is not None else ''
     was = (known or {}).get(key) or {}
-    if look and was.get('mark') == look and was.get('rules') == extwatch.rules() and isinstance(was.get('code'), list):
+    slow = look and f'{look} slow {int(time.time() // 86400)}'
+    if look and was.get('mark') in (look, slow) and was.get('rules') == extwatch.rules() and isinstance(was.get('code'), list):
         try:
-            return [(int(p), str(w)) for p, w in was['code']], look
+            return [(int(p), str(w)) for p, w in was['code']], was['mark']
         except (TypeError, ValueError):
             pass
     if time.monotonic() > until:
@@ -2158,6 +2159,8 @@ def _looked_at(key, where, man, known, until, records):
     found = extension_code(where, man, until)
     if os.path.isdir(where) and (odd := extwatch.altered(where, until)):
         found.append((60, f'{extwatch.ALTERED} ({odd[0][:80]}' + (f' and {len(odd) - 1} more)' if len(odd) > 1 else ')')))
+    if any(w == extwatch.SLOW for _, w in found):
+        look = slow                                 # (the PC may have been busy: read again tomorrow, not each time a browser saves something)
     return sorted(found, reverse=True), look
 
 

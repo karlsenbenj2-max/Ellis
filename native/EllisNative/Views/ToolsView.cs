@@ -505,9 +505,12 @@ public sealed class ToolsView : ViewBase
             var chip = level switch { "critical" => ChipEl("bad", "Malware"), "high" => ChipEl("bad", "Remove"), "medium" => ChipEl("warn", "Check"),
                                       _ => read ? ChipEl("ok", "OK") : ChipEl("unknown", "Not read") };
             var why = J.Arr(e, "why").Select(x => x?.ToString() ?? "").ToList();
+            // (some scripts read, but not all: extwatch.CUT and SLOW. Checking again does not help there, so that is not said)
+            var partly = low && !read ? why.FirstOrDefault(x => x.StartsWith("Ellis did not read all")) : null;
+            if (partly != null) chip = ChipEl("unknown", "Partly read");
             var may = List("may");
             _extList.Children.Add(DevRow(chip, What(J.Str(e, "name"),
-                (low && read ? "" : low ? "Ellis did not get to read its scripts. Check again. " : J.Str(e, "says") + (why.Count > 0 ? " Why: " + string.Join("; ", why) + ". " : " "))
+                (low && read ? "" : partly != null ? partly + ". " : low ? "Ellis did not get to read its scripts. Check again. " : J.Str(e, "says") + (why.Count > 0 ? " Why: " + string.Join("; ", why) + ". " : " "))
                 + "In " + List("browsers") + ".", may != "" ? "It may " + may + "." : "It has no wide rights."), null));
         }
     }

@@ -1275,6 +1275,14 @@ def incomplete(r, text, pts=8):
 LARGE = 4
 
 
+def cut_short(r, text):
+    """A reader that stops at a fixed size, by design, says so: the result is marked as not fully checked (finalize), with
+    no points, and an archive that holds such a file gets none for it either (merge_members). For limits that only a very
+    large file of its kind reaches; where a file was made to get past Ellis, incomplete() is the one with points."""
+    if text not in r.setdefault('cut_short', []):
+        r['cut_short'].append(text)
+
+
 def bomb(r, text):
     r['bomb'] = True
     add(r, 50, 'ZIP BOMB: ' + text, True)
@@ -1340,6 +1348,12 @@ def finalize(r):
         # Installers of a kind Ellis can't open (NSIS, Inno Setup and others). That is ordinary, so it adds no
         # points, but nobody has looked at what they would install.
         for text in r['packed_unread']:
+            add(r, 0, text)
+            _incomplete(r, text)
+    if r.get('cut_short'):
+        # (every other gap is noted while the file is read, so here it shows whether this is the only one)
+        r.setdefault('only_cut', not r['incomplete'])
+        for text in r['cut_short']:
             add(r, 0, text)
             _incomplete(r, text)
     outside = [p for p, t, h in r['reasons'] if p > 0 and t in r.get('outside_why', ())]        # see not_covered()
@@ -1947,7 +1961,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-02.172'          # bump whenever detection rules change
+RULES_REV = '2027-01-02.173'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4767,7 +4781,11 @@ _WHOLE = re.compile(r'(?:[a-z]:|%systemdrive%)[\\/]*(?:users(?:[\\/]+[^\\/<>]{1,
 def opened_file(r, data, name):
     """Rarer files that fetch or start something when a folder or the file itself is opened: desktop.ini, calendar entries, Windows Sandbox."""
     base, ext = name.replace('\\', '/').rpartition('/')[2].lower(), ext_of(name)
-    if base != 'desktop.ini' and ext not in ('ics', 'wsb') or len(data) > 4 * MB:
+    if base != 'desktop.ini' and ext not in ('ics', 'wsb'):
+        return
+    if len(data) > 4 * MB:
+        if ext != 'ics':                                # (a large calendar is ordinary, and analyze_ics reads it)
+            cut_short(r, 'this file is too large, so what it does when opened was not checked')
         return
     text = get_text(data, 4 * MB, True)
     if base == 'desktop.ini':
@@ -4950,6 +4968,8 @@ def taken_from_pages(r, texts):
 def started_by_itself(r, data, name, ctx=None):
     """Rates the commands that a project folder starts unasked: opened in an editor, used by an AI assistant, by Git (openers.py)."""
     import openers
+    if len(data) > openers.MOST and openers.kind_of(name):          # (wanted() leaves such a file out)
+        cut_short(r, 'this file is too large, so commands in it that start by themselves were not checked')
     if not openers.wanted(name, data):
         return
     when, found = openers.started(name, get_text(data, openers.MOST, True))
@@ -5257,6 +5277,8 @@ def analyze_script(r, data, name, ctx=None):
     if ext == 'reg':
         import regfile
         every = regfile.entries(get_text(data, 4 * MB, True))
+        if 4 * MB < len(data) <= SCRIPT_READ:          # (past that, the size of the script is said)
+            cut_short(r, 'what this registry file writes was only checked in its first 4 MB')
         found = regfile.unusual(every)
         telling, all_of_it = regfile.most_telling(found)
         if not all_of_it:
@@ -6221,6 +6243,10 @@ def analyze_launcher_file(r, data, ext, ctx=None):
     """Small text files that make a Windows tool do something when double-clicked."""
     t = get_text(data, 4 * MB)
     t += '\n' + narrow_text(data, t, 4 * MB)
+    if len(data) > 4 * MB and r['kind'] in ('other', 'web'):
+        import oddfiles
+        if ext not in oddfiles.EXTS:                    # (those say it themselves)
+            cut_short(r, 'only the first 4 MB of this file was read')
     if ext == 'msc':
         r['details']['type'] = 'management console file'
         if re.search(r'apds\.dll|transformnode|activexobject|wscript\.shell|javascript:\s{0,5}eval|<script', t):
@@ -7715,11 +7741,15 @@ def merge_members(r, members, app=False):
     gaps = [m for m in members if m.get('incomplete') or m.get('error')]
     if gaps:
         text = f'could not check all of "{gaps[0]["path"].split("!", 1)[-1][:60]}"' + (f' and {len(gaps) - 1} more' if len(gaps) > 1 else '')
-        if all(m.get('packed_unread') and not m.get('gap_scored') and not m.get('error') for m in gaps):
+        def quiet(m):
+            return (m.get('packed_unread') or m.get('only_cut')) and not m.get('gap_scored') and not m.get('error')
+        if all(quiet(m) and not m.get('packed_unread') for m in gaps):
+            cut_short(r, text)          # only sizes that a reader stops at: said, but no points
+        elif all(quiet(m) for m in gaps):
             add(r, 0, text)             # ordinary installers Ellis can't open: said, but no points (see finalize)
             _incomplete(r, text)
         else:
-            incomplete(r, text, max(8 if m.get('error') else m.get('gap_scored') or 8 for m in gaps if not m.get('packed_unread') or m.get('gap_scored') or m.get('error')))
+            incomplete(r, text, max(8 if m.get('error') else m.get('gap_scored') or 8 for m in gaps if not quiet(m)))
 
 
 XZ_MEMLIMIT = 256 * MB          # an .xz file can ask for gigabytes of dictionary; refuse more than this
@@ -8728,7 +8758,7 @@ def _only_a_starter(r, data, subs, ranges, end):
     if not r.pop('python_read', False) or r['incomplete'] or r.get('packed_unread') or len(ranges) != 1 or ranges[0][0] - end > 512:
         return
     worst = max((m['score'] for m in subs), default=0)
-    if not (worst < 12 or 23 <= worst < 45) or any(m['incomplete'] or m['error'] or m['known_malware'] or m['bomb'] for m in subs):
+    if not (worst < 12 or 23 <= worst < 45) or any(m['incomplete'] and not m.get('only_cut') or m['error'] or m['known_malware'] or m['bomb'] for m in subs):
         return
     tail = len(data) - ranges[0][1]
     pe = struct.unpack_from('<I', data, 0x3c)[0] + 24

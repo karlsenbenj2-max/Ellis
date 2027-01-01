@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-02.173
+
+- What was not read because it is too large is said, with no points: scripts of browser extensions, registry files, launcher files, `desktop.ini` and Windows Sandbox files over 4 MB, and project settings over 2 MB.
+
 ## 2027-01-02.172
 
 - A program from the internet whose certificate was issued in the last 30 days: its signature takes fewer points off (8 instead of 15), and its other reasons count for 80% instead of 60%. Large publishers, Microsoft and programs that were installed on this PC are rated as before.

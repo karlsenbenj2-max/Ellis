@@ -41,6 +41,9 @@ PUTS = 'takes away the protection of websites and puts code into them that it go
 
 _p = F._p
 MOST_FILES, MOST_BYTES, MOST_CHECKED = 60, 24 << 20, 3000
+# Said with no points when a limit above left a script out, so that "no sign of malware" is not read as "all was read".
+CUT = 'Ellis did not read all of its scripts: some are larger or more than it reads'
+SLOW = 'Ellis did not read all of its scripts this time'
 READ_ERRORS = (OSError, KeyError, RuntimeError, ValueError, TypeError, AttributeError, NotImplementedError, zipfile.BadZipFile, zlib.error)
 
 
@@ -155,11 +158,23 @@ def _main_scripts(man):
         return [], []
 
 
+def _named_more(man):
+    """Does the manifest name more scripts than _main_scripts takes?"""
+    try:
+        back = man.get('background') if isinstance(man.get('background'), dict) else {}
+        pages = [x.get('js') for x in man.get('content_scripts') or [] if isinstance(x, dict)]
+        lists = ([back.get('service_worker'), back.get('page')], back.get('scripts')), pages
+        return any(len({x for y in group if isinstance(y, list) for x in y if isinstance(x, str)}) > 40 for group in lists)
+    except (AttributeError, TypeError):
+        return False
+
+
 class Package:
     """The files of an installed extension: a folder, or the one file of Firefox (.xpi)."""
 
     def __init__(self, where, man=None):
         self.where, self.box, self.man = where, None, man or {}
+        self.cut = set()            # CUT and/or SLOW, once a script was left out
         if os.path.isfile(where):
             self.box = zipfile.ZipFile(where)
             try:
@@ -194,6 +209,8 @@ class Package:
                 continue
             seen.add(name)
             data = self.read(name)
+            if self.size(name) > 4 << 20:               # (left out, or of a folder only the first 4 MB are read)
+                self.cut.add(CUT)
             if not data:
                 continue
             size += len(data)
@@ -207,7 +224,20 @@ class Package:
                     other = os.path.normpath(os.path.join(os.path.dirname(name), other)).replace('\\', '/')
                 if not other.startswith('..'):
                     todo.append((other.lstrip('/'), page))
+        if any(x not in seen for x, _ in todo):
+            self.cut.add(SLOW if len(out) < MOST_FILES and size < MOST_BYTES else CUT)
+        if _named_more(self.man):
+            self.cut.add(CUT)
         return out
+
+    def size(self, name):
+        """The size of this file, 0 when it cannot be told."""
+        try:
+            if self.box:
+                return self.box.getinfo(name).file_size
+            return os.path.getsize(os.path.join(self.where, *name.split('/')))
+        except READ_ERRORS:
+            return 0
 
 
 def _passed_on(text):
@@ -325,6 +355,7 @@ def _code(pack, until):
     passed = [x for text, page in texts if not page for x in _passed_on(text)]
     for text, page in texts:
         if time.monotonic() > until:
+            pack.cut.add(SLOW)
             break
         both = [text] + ([y] if passed and (y := _as_sent(text, passed)) else [])
         for x in both:
@@ -343,6 +374,8 @@ def _code(pack, until):
             add(50, PUTS)
         else:
             add(15, STRIPS)
+    for why in pack.cut:
+        add(0, why)
     return found
 
 
