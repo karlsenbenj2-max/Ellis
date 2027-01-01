@@ -1591,6 +1591,13 @@ function renderLayers() {
   }));
 }
 
+/* Too many events for the list: the least important go first, the oldest of them before the newer. */
+function thinEvents(most) {
+  const weight = (e) => (e.level === 'warning' || e.level === 'error' ? 4 : rank(e.level));
+  const go = new Set(S.events.map((e, i) => [weight(e), i]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, S.events.length - most).map((x) => x[1]));
+  S.events = S.events.filter((e, i) => !go.has(i));
+}
+
 async function loadHistory() {
   const hs = await call('history_recent');
   if (!Array.isArray(hs) || !hs.length) return;
@@ -3134,7 +3141,7 @@ function handleEvent(ev) {
       e.level = String(e.level || 'info').toLowerCase();
       e._seq = ++S.seq;
       S.events.push(e);
-      if (S.events.length > 3000) S.events.splice(0, S.events.length - 3000);
+      if (S.events.length > 20500) thinEvents(20000);
       if (S.view !== 'realtime' && rank(e.level) >= 4) S.unseenAlerts++;
       if (rank(e.level) >= 4) { buddyAlarm(); buddyReview(AKARI.burst + AKARI.review); buddySay('rt:' + e._seq, e.quarantined ? 'Quarantined something' : 'Spotted something'); }
       if (e.quarantined) quarantineMoved();

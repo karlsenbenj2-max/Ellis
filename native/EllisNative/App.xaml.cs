@@ -190,7 +190,10 @@ public partial class App : Application
         {
             var dir = System.IO.Path.Combine(DataDir.Path, "native");
             Directory.CreateDirectory(dir);
-            File.AppendAllText(System.IO.Path.Combine(dir, "ui-crash.log"), $"{DateTime.Now:s} {what}: {ex}\n\n");
+            var log = System.IO.Path.Combine(dir, "ui-crash.log");
+            // (an error that comes again and again must not fill the disk: past 4 MB only the newest part stays)
+            if (new FileInfo(log) is { Exists: true, Length: > 4 << 20 }) File.WriteAllText(log, File.ReadAllText(log)[^(1 << 20)..]);
+            File.AppendAllText(log, $"{DateTime.Now:s} {what}: {ex}\n\n");
         }
         catch { }
     }

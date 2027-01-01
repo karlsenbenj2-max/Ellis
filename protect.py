@@ -327,13 +327,25 @@ def log_event(level, text):
 
 # ----------------------------------------------------------------------------- protection history (30 days, on disk)
 HISTORY_FILE = os.path.join(E.APP_DIR, 'history.jsonl')
-HISTORY_DAYS, HISTORY_MAX = 30, 5000
+HISTORY_DAYS, HISTORY_MAX, HISTORY_BYTES = 30, 50_000, 40 << 20
+HISTORY_SHOWN = 20_000                          # so many go to the window; an export has them all
+_HISTORY_RANK = {'critical': 3, 'high': 2, 'warning': 2, 'error': 2, 'medium': 1}
 _hist_lock = threading.Lock()
+
+
+def history_kept(rows, most):
+    """At most so many of these entries, in the order they have. What goes first is what matters least, the oldest of it before the
+    newer: a flood of ordinary entries must not push out the one that says that malware was found."""
+    if len(rows) <= most:
+        return rows
+    order = sorted(range(len(rows)), key=lambda i: (_HISTORY_RANK.get(str(rows[i].get('level')), 0), i), reverse=True)
+    return [rows[i] for i in sorted(order[:max(most, 0)])]
 
 
 def history_add(level, title, detail='', path='', source=''):
     e = {'time': datetime.datetime.now().isoformat(timespec='seconds'), 'level': level, 'title': str(title)[:400],
          'detail': str(detail or '')[:3000], 'path': path or '', 'source': source}
+    size = 0
     with _hist_lock:
         try:
             line = json.dumps(e, ensure_ascii=False) + '\n'
@@ -345,8 +357,11 @@ def history_add(level, title, detail='', path='', source=''):
                     if f.read(1) != b'\n':
                         line = '\n' + line
                 f.write(line.encode('utf-8', 'backslashreplace'))
+                size = f.tell()
         except (OSError, ValueError):
             pass
+    if size > 2 * HISTORY_BYTES:                # (a flood between two of the daily clean-ups)
+        history_prune()
 
 
 def history_read(days=HISTORY_DAYS, before=None):
@@ -371,7 +386,7 @@ def _history_rows(days=HISTORY_DAYS, before=None):
             continue
         if isinstance(e, dict) and str(e.get('time', '')) >= cutoff and (before is None or str(e.get('time', '')) < before):
             out.append(e)
-    return out[-HISTORY_MAX:]
+    return history_kept(out, HISTORY_MAX)
 
 
 def history_prune():
@@ -382,9 +397,15 @@ def history_prune():
         if keep is None:
             return
         tmp = HISTORY_FILE + '.tmp'
+
+        def text(rows):
+            return ''.join(json.dumps(e, ensure_ascii=False) + '\n' for e in rows).encode('utf-8', 'backslashreplace')
+        data = text(keep)
+        while len(data) > HISTORY_BYTES:
+            keep = history_kept(keep, int(len(keep) * min(HISTORY_BYTES / len(data), 0.95)))
+            data = text(keep)
         try:
-            seal.write_synced(tmp, ''.join(json.dumps(e, ensure_ascii=False) + '\n' for e in keep)
-                              .encode('utf-8', 'backslashreplace'))
+            seal.write_synced(tmp, data)
             os.replace(tmp, HISTORY_FILE)
         except OSError:
             pass

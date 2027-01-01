@@ -351,6 +351,12 @@ public sealed class RealtimeView : ViewBase
             r.Margin = new Thickness(0, 0, 16, 0);
             _tally.Children.Add(r);
         }
+        if (S.Events.Count >= Store.MostEvents)
+        {
+            var more = Ui.T("Not all are shown. An export has more.", size: 12.5, brush: "Ink2");
+            more.ToolTip = "This list holds " + Fmt.Num(Store.MostEvents) + " events. What is left out is the oldest of the least important.";
+            _tally.Children.Add(more);
+        }
     }
 
     /// <summary>The event is about a file: the engine scanned one for it, or the path looks like one.</summary>

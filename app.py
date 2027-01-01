@@ -63,10 +63,20 @@ def wait_text(sec):
 
 
 # ============================================================================= crash logging
+CRASH_MAX = 4 << 20                             # past it only the newest quarter stays: an error that comes again and again must not fill the disk
+
+
 def log_crash(what, exc_info=None):
     try:
         os.makedirs(APP_DIR, exist_ok=True)
         tb = ''.join(traceback.format_exception(*exc_info)) if exc_info else traceback.format_exc()
+        if os.path.exists(CRASH_LOG) and os.path.getsize(CRASH_LOG) > CRASH_MAX:
+            with open(CRASH_LOG, 'r+b') as f:
+                f.seek(-CRASH_MAX // 4, os.SEEK_END)
+                rest = f.read()
+                f.seek(0)
+                f.write(rest[rest.find(b'\n--- ') + 1:])
+                f.truncate()
         with open(CRASH_LOG, 'a', encoding='utf-8') as f:
             f.write(f'--- {datetime.datetime.now():%Y-%m-%d %H:%M:%S}  Ellis {VERSION}  {what}\n{tb}\n')
     except Exception:
@@ -2422,7 +2432,7 @@ ConvertTo-Json -Compress -InputObject $o
     # ------------------------------------------------------------------ protection history
     def history_recent(self):
         out = []
-        for e in P.history_read(before=self.started):
+        for e in P.history_kept(P.history_read(before=self.started), P.HISTORY_SHOWN):
             out.append({'time': e.get('time', ''), 'level': e.get('level', 'info'), 'title': e.get('title', ''),
                         'detail': e.get('detail', ''), 'path': e.get('path', ''), 'source': e.get('source', ''),
                         'result_id': None, 'past': True})

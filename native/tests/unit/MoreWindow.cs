@@ -64,6 +64,7 @@ static class MoreWindow
         Score((OverviewView)View("overview"), (CheckView)View("check"));
         Shield(w, (OverviewView)View("overview"));
         Still((OverviewView)View("overview"));
+        ManyEvents((RealtimeView)View("realtime"));
         Size(w);
         Finder(w, (SettingsView)View("settings"));
         Simple(w, (ScanView)View("scan"), (SettingsView)View("settings"), (RealtimeView)View("realtime"));
@@ -834,6 +835,38 @@ static class MoreWindow
             Check("... what goes is gone at once", from.Children.Count == 0);
         }
         finally { kept.SetValue(null, was); }
+    }
+
+    /// <summary>The event log used to keep 3,000 entries and forgot the oldest, whatever they said.</summary>
+    static void ManyEvents(RealtimeView view)
+    {
+        static JsonObject One(int i, string level) => Obj("{\"time\":\"2026-12-31T10:00:00\",\"level\":\"" + level + "\",\"title\":\"event " + i + "\",\"detail\":\"\",\"path\":\"\",\"source\":\"x\",\"id\":\"many" + i + "\"}");
+        void Send(int i, string level) => S.HandleEvent(new JsonObject { ["type"] = "rt_event", ["item"] = One(i, level) });
+        bool Has(string title) => S.Events.Any(e => J.Str(e, "title") == title);
+        var kept = S.Events.ToList();
+        try
+        {
+            S.Events.Clear();
+            Send(0, "critical");
+            for (int i = 1; i <= 3100; i++) Send(i, "info");
+            Check("the event log does not stop at 3,000", S.Events.Count == 3101 && Has("event 0") && Has("event 1"), S.Events.Count);
+            int most = Store.MostEvents;
+            S.Events.Clear();
+            for (int i = 0; i < most + most / 40; i++) S.Events.Add(One(i, i == 5 ? "critical" : i == 6 ? "warning" : "info"));
+            Send(most * 2, "info");
+            Check("... of too many the least important go, the oldest first", S.Events.Count == most && Has("event 5") && Has("event 6") && !Has("event 7") && Has("event " + most * 2), S.Events.Count);
+            Check("... in the order they came", J.Str(S.Events[0], "title") == "event 5" && J.Str(S.Events[^1], "title") == "event " + most * 2);
+            long seq = 0;
+            foreach (var e in S.Events) e["_seq"] = --seq;
+            var draw = Method(view, "RenderRtLog");
+            draw.Invoke(view, null);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < 5; i++) { S.Events.Add(One(-i - 1, "info")); S.Events[^1]["_seq"] = i + 1; draw.Invoke(view, null); }
+            Check("... and a new one is shown quickly in a full list", clock.ElapsedMilliseconds < 800, clock.ElapsedMilliseconds + " ms for 5");
+            string Said(DependencyObject o) => o is TextBlock t ? t.Text : string.Join(" ", LogicalTreeHelper.GetChildren(o).OfType<DependencyObject>().Select(Said));
+            Check("... which says that it does not show all", Said((DependencyObject)Field(view, "_tally")).Contains("Not all are shown"));
+        }
+        finally { S.Events.Clear(); S.Events.AddRange(kept); S.UnseenAlerts = 0; Method(view, "RenderRtLog").Invoke(view, null); }
     }
 
     static void Clock()

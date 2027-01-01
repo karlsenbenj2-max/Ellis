@@ -37,6 +37,19 @@ public sealed class Store
     public bool CheckStartedHere;
     // real-time
     public readonly List<JsonObject> Events = new();
+    /// <summary>So many the event log holds (protect.py, HISTORY_SHOWN).</summary>
+    public const int MostEvents = 20_000;
+
+    /// <summary>Too many events: the least important go first, the oldest of them before the newer. A flood of ordinary entries must
+    /// not push out the one that says that malware was found. It waits until there are some more, so that not each new one costs this.</summary>
+    public static void Thin(List<JsonObject> events, int most)
+    {
+        if (events.Count <= most + most / 40) return;
+        static int Weight(JsonObject e) => J.Str(e, "level") is "warning" or "error" ? 4 : Fmt.Rank(J.Str(e, "level"));
+        var go = Enumerable.Range(0, events.Count).OrderBy(i => Weight(events[i])).ThenBy(i => i).Take(events.Count - most).ToHashSet();
+        int at = 0;
+        events.RemoveAll(_ => go.Contains(at++));
+    }
     public long Seq;
     public int UnseenAlerts;
     /// <summary>The window is on the screen (not in the tray, not minimised), and the Event log is the tab that is open
@@ -415,7 +428,7 @@ public sealed class Store
                     e["level"] = J.Str(e, "level", "info").ToLowerInvariant();
                     e["_seq"] = ++Seq;
                     Events.Add(e);
-                    if (Events.Count > 3000) Events.RemoveRange(0, Events.Count - 3000);
+                    Thin(Events, MostEvents);
                     int rk = Fmt.Rank(J.Str(e, "level"));
                     if (rk >= 4 && !LogShown) UnseenAlerts++;
                     if (rk >= 4)

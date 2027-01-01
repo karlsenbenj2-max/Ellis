@@ -76,6 +76,50 @@ class History(Base):
         with open(p, encoding='utf-8') as f:
             self.assertEqual(f.read().count('\n'), 4)
 
+    def test_a_flood_does_not_push_out_what_matters(self):
+        """The oldest went first, whatever they said: 5,000 harmless entries were enough to forget that malware was found."""
+        p = self.history()
+        now = datetime.datetime.now()
+        rows = [{'time': (now - datetime.timedelta(seconds=9000 - i)).isoformat(timespec='seconds'), 'title': str(i),
+                 'level': {0: 'critical', 1: 'warning', 2: 'medium'}.get(i, 'info')} for i in range(6000)]
+        with open(p, 'w', encoding='utf-8') as f:
+            f.writelines(json.dumps(r) + '\n' for r in rows)
+        self.assertEqual(len(P.history_read()), 6000)
+        self.patch(P, 'HISTORY_MAX', 1000)
+        self.assertEqual([e['title'] for e in P.history_read()], ['0', '1', '2'] + [str(i) for i in range(5003, 6000)])
+        P.history_prune()
+        with open(p, encoding='utf-8') as f:
+            self.assertEqual(f.read().count('\n'), 1000)
+
+    def test_the_history_does_not_fill_the_disk(self):
+        p = self.history()
+        self.patch(P, 'HISTORY_BYTES', 40_000)
+        P.history_add('critical', 'found')
+        for i in range(200):
+            P.history_add('info', str(i), 'x' * 900)
+        self.assertLessEqual(os.path.getsize(p), 82_000)
+        P.history_prune()
+        self.assertLessEqual(os.path.getsize(p), 40_000)
+        titles = [e['title'] for e in P.history_read()]
+        self.assertEqual((titles[0], titles[-1]), ('found', '199'))
+        self.assertGreater(len(titles), 25)
+
+    def test_the_list_of_errors_does_not_fill_the_disk(self):
+        p = os.path.join(_env.work_dir('crash'), 'crash.log')
+        self.patch(A, 'CRASH_LOG', p)
+        self.patch(A, 'CRASH_MAX', 20_000)
+        for i in range(300):
+            try:
+                raise ValueError(f'number {i}')
+            except ValueError:
+                A.log_crash('again')
+        with open(p, encoding='utf-8') as f:
+            text = f.read()
+        self.assertLess(len(text), 21_000)
+        self.assertTrue(text.startswith('--- '))
+        self.assertIn('number 299', text)
+        self.assertIn('number 290', text)
+
     def test_a_history_file_with_windows_line_ends_and_damaged_lines_is_still_read(self):
         p = self.history()
         now = datetime.datetime.now().isoformat(timespec='seconds')
