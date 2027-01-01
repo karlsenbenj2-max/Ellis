@@ -284,7 +284,7 @@ def _pipes(text, names):
 _NODE_HERE = re.compile(r'\bGM_xmlhttpRequest\b|\bGM\.xmlHttpRequest\b|\b(?:chrome|browser)\.(?:tabs|scripting|runtime|storage)\b|\brequire\(\s{0,3}["\']|\(\s{0,3}require\s{0,3}[,)]|\bprocess\.(?:env|platform|argv)|\bmodule\.exports\b|\bfrom\s{1,3}["\'](?:node:|axios|node-fetch|fs|os|path|http|child)', re.I)
 
 # The files and commands that hold the keys of a programmer
-_KEYS = _p(r'\.np~~mrc\b|\.s~~sh["\'\\/, ]{1,6}id_(?:r~~sa|ed~~25519|ecdsa)|\.a~~ws["\'\\/, ]{1,6}creden~~tials|\bgh auth tok~~en\b|\.docker["\'\\/, ]{1,6}config\.json|\.kube["\'\\/, ]{1,6}config\b'
+_KEYS = _p(r'\.np~~mrc\b|\.s~~sh["\'\\/, ]{1,6}id_(?:r~~sa|ed~~25519|ecdsa)|\.a~~ws["\'\\/, ]{1,6}creden~~tials|\bgh(?:\.exe)?["\']?\s{1,3}auth\s{1,3}tok~~en\b|\.docker["\'\\/, ]{1,6}config\.json|\.kube["\'\\/, ]{1,6}config\b'
            r'|\.git-creden~~tials|\.pypirc\b|application_default_creden~~tials', re.I)
 _PLACES = _p(r'\bLogin Da~~ta\b|\bLocal Extension Set~~tings\b|dis~~cord\w{0,10}[\\/"\', ]{1,8}Local Storage|Tele~~gram Desktop[\\/"\', ]{1,8}tda~~ta|\bss~~fn\b|\blogin~~users\.vdf'
              r'|\bexo~~dus\.wallet\b|\bElec~~trum[\\/"\', ]{1,8}wallets\b|\bwal~~let\.dat\b|\blogins\.json\b[^\n]{0,200}\bkey4\.db\b', re.I)
@@ -383,7 +383,7 @@ def _sends(text):
 
 _JS_WORDS = [x.replace('~~', '') for x in ('ev~~al', 'Func~~tion(', 'Func~~tion (', 'Func~~tion.', 'Func~~tion[', 'Func~~tion"', "Func~~tion'", '.run', 'Script(', '_com~~pile', '.constructor.', '.executeScript')]
 _PY_WORDS = [x.replace('~~', '') for x in ('ex~~ec', 'ev~~al', 'mar~~shal')]
-_KEY_WORDS = [x.replace('~~', '') for x in ('.np~~mrc', '.s~~sh', '.a~~ws', 'gh auth', '.docker', '.kube', '.git-creden', '.pypirc', 'application_default', 'Login Da~~ta', 'Extension Set~~tings', 'Local Storage', 'tda~~ta', 'ss~~fn', 'login~~users', 'exo~~dus.wal', 'Elec~~trum', 'wal~~let.dat', 'logins.json', 'stringify(process.env', 'stringify({', 'os.envi~~ron')]
+_KEY_WORDS = [x.replace('~~', '') for x in ('.np~~mrc', '.s~~sh', '.a~~ws', 'gh auth', 'gh.exe', '.docker', '.kube', '.git-creden', '.pypirc', 'application_default', 'Login Da~~ta', 'Extension Set~~tings', 'Local Storage', 'tda~~ta', 'ss~~fn', 'login~~users', 'exo~~dus.wal', 'Elec~~trum', 'wal~~let.dat', 'logins.json', 'stringify(process.env', 'stringify({', 'os.envi~~ron')]
 
 
 _SAVE_WORDS = [x.replace('~~', '') for x in ('writeFile', 'createWrite~~Stream', 'outputFile', 'Bun.write')], [x.replace('~~', '') for x in ('open(', 'urlre~~trieve', '.write_')]

@@ -38,6 +38,21 @@ _FETCHED = {'ahk': re.compile(r'^\s{0,20}(?:urldownloadtofile\s{0,3},?|download\
 _STARTED = {'ahk': re.compile(r'^\s{0,20}run(?:wait)?\b[\s,(]{0,5}([^\n]{1,300})', re.I | re.M), 'au3': re.compile(r'\b(?:run(?:wait)?|shellexecute(?:wait)?)\s{0,3}\(\s{0,3}([^\n]{1,300})', re.I)}
 
 
+# The key of one server, which the gh tool gives out only for the server it was signed in to: sent to that server it is in the right hands.
+_ITS_KEY = _p(r'(?<![\w.$-])gh auth tok~~en (?:--hostname|-h)[ =]([a-z][\w-]{0,62}(?:\.[\w-]{1,63}){1,5})(?=[ \t]{0,5}(?:[\r\n;)]|$))', re.I)
+_ADDRESSES = re.compile(r'\b(?:https?|ftps?|wss?)://([^/\s"\'`?#]{0,300})', re.I)
+# What could make the word gh, or a name, stand for something else; or send without an address that can be read
+_OTHERWISE = _p(r'\bg~~h_\w{0,20}tok~~en|github_tok~~en|\bfunction:|alias|\b(?:sal|nal|ipmo|ie~~x)\b|invoke-expres~~sion|import-module|scriptblock\]|executioncontext|\bpath\s{0,3}\+?=|^\s{0,40}\.\s|[;{(]\s{0,5}\.\s|base64', re.I | re.M)
+
+
+def _for_itself(text):
+    """Does this PowerShell script ask the gh tool for the key of one server, and know no other address than that one?"""
+    asked = _ITS_KEY.findall(text)
+    hosts = {x.lower() for x in asked}
+    return len(hosts) == 1 and len(re.findall(r'(?<![a-z0-9])gh(?![a-z0-9])', text, re.I)) == len(asked) and {x.lower() for x in _ADDRESSES.findall(text)} == hosts \
+        and not _OTHERWISE.search(text) and not _MAILS.search(text)
+
+
 def _what(line):
     """What of value this line takes: a reason, or ''."""
     line = _PUBLIC.sub('', line)
@@ -101,6 +116,7 @@ def _helpers(text, until):
 
 def _taken(kind, text, until, holds=None, helpers=()):
     out, holds, files = {}, dict(holds or {}), {}
+    text = _ITS_KEY.sub('its_key_', text) if kind == 'ps' and _for_itself(text) else text
     call = re.compile(r'(?<![\w$.-])(?:' + '|'.join(map(re.escape, sorted(helpers))) + r')(?![\w-])', re.I) if helpers else None
     for line in _lines(kind, text):
         if time.monotonic() > until:

@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.156
+
+- A typing test that sends how many keys were typed, and a release script that sends the key of the gh tool to its own server, get no warning.
+- Keys typed on a page are followed when they are put into another name first; `gh.exe` counts like `gh`.
+
 ## 2027-01-01.155
 
 - The exceptions for honest scripts of .148 are narrower: programs that start other programs do not count as harmless, nor does a table of

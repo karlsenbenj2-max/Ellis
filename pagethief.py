@@ -81,6 +81,24 @@ def _goes_out(text, start, names, direct=None):
     return names and F._passes_on(text, part, names, _SEND_OPEN)
 
 
+_IS = r'\s{0,3}=\s{0,3}(?:\[\s{0,3}\]|""|\'\')\s{0,3}(?=[;,\n])'
+_USED = re.compile(r'\s{0,3}\+=|\.(?:push|pop|join|slice)\(|\.length\b(?!\s{0,3}(?:[-+*/%&|^<>?]{0,3}=(?!=)|\+\+|--))|\[[\w$.]{1,30}(?:\s?-\s?1)?\]\s{0,3}(?:[!=]==|[),;])|' + _IS)
+_ARGUMENT = re.compile(r'\)(?!\s{0,20}(?:\{|=>))')
+
+
+def _without_counts(text, names):
+    """The text without x.length, where x holds the keys: how many there are says nothing about them (a typing test sends that). Only when x can be
+    nothing but a list or a string made here: declared once and empty, and never mentioned in a way that could make it something else."""
+    for name in names:
+        if re.search(r'\beval\b|\bFunction\b', text) or len(re.findall(r'\b(?:let|const)\s{1,3}' + re.escape(name) + _IS, text)) != 1:
+            continue
+        n = re.compile(r'(?<![\w$])' + re.escape(name) + r'(?![\w$])')
+        if all(_USED.match(text, m.end()) and text[m.start() - 1:m.start()] != '.' or
+               _ARGUMENT.match(text, m.end()) and re.search(r'[\w$]\($', text[max(m.start() - 2, 0):m.start()]) for m in n.finditer(text)):
+            text = re.sub(n.pattern + r'\.length\b', lambda m: '0' * len(m[0]), text)      # (of the same length, so that places stay where they are)
+    return text
+
+
 # (handed to a function of its own, which sends it: the address must stand in that call)
 _SEND_OPEN = re.compile(r'(?<![\w$])(?:fetch|sendBeacon|(?:axios|\$|jQuery)\.post)\s{0,3}\((?=\s{0,3}["\'`]https?://(?!localhost|127\.))')
 
@@ -141,7 +159,11 @@ def signs(text):
     for m in each(_KEY_EVENT):
         part = text[m.start():m.start() + NEAR]
         names = {x for y in _KEPT.finditer(part) for x in F._NAMES.findall(y[1])} - {'this', 'self', 'window', 'e', 'event'}
-        if names and _goes_out(text, m.start(), names, _TYPED):
+        for _ in range(2):                          # put into another name first: s = typed.join('')
+            if names:
+                names |= {x[1] for _, x in zip(range(20), re.finditer(r'(?<![\w$.])([\w$]{1,60})\s{0,3}=\s{0,3}(?:[\w$.]{1,40}\(\s{0,3}|\{\s{0,3}(?:[\w$]{1,40}\s{0,3}:\s{0,3})?)?(?:'
+                                                                   + '|'.join(map(re.escape, sorted(names))) + r')(?![\w$])(?:\.(?:join|slice|concat|toString|splice|trim|map|reverse)\(|\s{0,3}[;,\n)}])', part))}
+        if names and _goes_out(text, m.start(), names, _TYPED) and _goes_out(_without_counts(text, names), m.start(), names, _TYPED):
             out[KEYS] = 50
             break
     for m in each(_PASSWORDS):
