@@ -235,13 +235,16 @@ _WMI = {'managementclass', 'managementobject', 'managementbaseobject'}
 # How a program that was loaded into memory gets there and is started: the calls of one method, with those that it calls itself
 _LOADS = {'assembly.load_bytes', 'appdomain.load_bytes'}
 _ASKS = {'assembly.get_entrypoint', 'assembly.gettype', 'assembly.gettypes', 'assembly.getexportedtypes', 'assembly.createinstance', 'newlatebinding.lateget', 'newlatebinding.latecall'}
+# (the other door: a module that is added to the program itself. Honest packers use it as well, so it is said with fewer points)
+_ADDS = 'assembly.loadmodule'
+_ASKS_IT = _ASKS | {'module.resolvemethod', 'module.gettypes', 'module.gettype'}
 _RUNS = {'methodbase.invoke', 'type.invokemember', 'activator.createinstance', 'assembly.createinstance', 'newlatebinding.lateget', 'newlatebinding.latecall', 'methodinfo.createdelegate',
          'delegate.createdelegate', 'delegate.dynamicinvoke'}
 _DECRYPTS = {'symmetricalgorithm.createdecryptor', 'aes.createdecryptor', 'rijndaelmanaged.createdecryptor', 'aesmanaged.createdecryptor', 'tripledes.createdecryptor', 'des.createdecryptor'}
 _OWN = {'assembly.getmanifestresourcestream', 'resourcemanager.getobject', 'resourcemanager.getstream'}
 _MADE_ANEW = 'bytes changed one by one'     # (no name of a call: what the steps of a method do, see go)
 _FETCHED = {'webclient.downloaddata', 'webclient.downloaddatataskasync', 'httpclient.getbytearrayasync'}
-_CHAIN = _LOADS | _ASKS | _RUNS | _DECRYPTS | _OWN | _FETCHED | {'convert.frombase64string'}
+_CHAIN = _LOADS | _ASKS_IT | {_ADDS} | _RUNS | _DECRYPTS | _OWN | _FETCHED | {'convert.frombase64string'}
 # Shortcuts are made through a part of Windows that scripts use as well. Its calls carry their names as texts, or belong to a type of its own
 LATE = {'newlatebinding.lateget', 'newlatebinding.latecall', 'newlatebinding.lateset', 'type.invokemember'}
 _HANDED = ('func`', 'action`')
@@ -751,11 +754,13 @@ class Program:
     def loader(self):
         """Did the calls in this method load a program into memory and then start it? Then where that came from is written down."""
         t = self.trace
-        at = next((k for k, x in enumerate(t) if x in _LOADS), -1)
-        if at >= 0 and _ASKS.intersection(t[at:]) and _RUNS.intersection(t[at:]):
+        for loads, asks, word_for_it in ((_LOADS, _ASKS, 'loads_and_starts'), ({_ADDS}, _ASKS_IT, 'adds_and_starts')):
+            at = next((k for k, x in enumerate(t) if x in loads), -1)
+            if at < 0 or not asks.intersection(t[at:]) or not _RUNS.intersection(t[at:]):
+                continue
             found = [word for word, them in (('decrypted', _DECRYPTS), ('fetched', _FETCHED), ('text', {'convert.frombase64string'}), ('own way', {_MADE_ANEW}), ('own file', _OWN)) if them.intersection(t[:at])]
             if found:
-                self.shown['loads_and_starts("' + '", "'.join(found) + '")'] = True
+                self.shown[word_for_it + '("' + '", "'.join(found) + '")'] = True
 
     def late(self, what, args):
         """Calls of an object that is only known by its name (WScript.Shell), as far as they make a shortcut."""

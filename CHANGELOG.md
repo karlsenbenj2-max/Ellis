@@ -23,6 +23,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Improved:** .NET programs that start a hidden part of themselves through a second, less known way are rated Medium; they got no points before.
 - **Fixed:** a false ransomware alarm when the drive with your Documents folder was pulled out, or not back yet after sleep.
 - **Fixed:** Gatekeeper could keep a program paused too long when Windows put the clock back, and did not ask when its warning could not be shown.
 - **Fixed:** on a nearly full disk Rewind goes on with the smaller files instead of giving up after twenty large ones, and clears up half-written copies.

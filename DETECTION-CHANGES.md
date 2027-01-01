@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.165
+
+- .NET programs that unscramble a hidden part, add it to themselves as a module and start it are rated Medium (25 points). Honest programs are packed like this too, so it is no warning by itself.
+
 ## 2027-01-01.164
 
 - .NET programs that make a hidden program readable with a loop of their own, load it into memory and start it are High, like those that use a

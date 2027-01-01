@@ -867,6 +867,8 @@ NET_RULES = [
         1500, NET_LOADS, r'\bassembly\.get_entry~~point\(', r'\bmethodbase\.inv~~oke\(', r'\bwebclient\.download~~data\w{0,12}\(|\bhttpclient\.getbytearray~~async\(|frombase64~~string\(', order=(0, 1))),
     # (the same with any way to start it, in one method and those that it calls: netcode.py, loader)
     (45, 'loads a hidden program into memory', R(r'\nloads_and_st~~arts\("(?:decr~~ypted|fetched|text|own way)"')),
+    # (added to the program as a module of its own: what a well-known free packer does, for honest programs and for others)
+    (25, 'loads a program into memory and starts it', R(r'\nadds_and_st~~arts\("(?:decr~~ypted|fetched|text|own way)"')),
     (25, 'loads a program into memory and starts it', near(1500, NET_LOADS, r'\bassembly\.get_entry~~point\(', r'\bmethodbase\.inv~~oke\(', order=(0, 1))),
     (45, 'takes commands over the network (remote shell)', Every(
         r'\btcpclient(?:\.conn~~ect)?\(|\bsocket\.conn~~ect\(', r'set_redirectstandard~~input\("1"\)', r'\bprocess\.sta~~rt\("[^"\n]{0,60}\b(?:c~~md|power~~shell)(?:\.exe)?"')),
