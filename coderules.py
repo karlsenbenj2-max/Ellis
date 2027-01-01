@@ -115,6 +115,9 @@ TOKENS = r'(?:\.npm~~rc|\.git-creden~~tials|\.pypi~~rc|\.kube[\\/]con~~fig|\.doc
 # (?=\s): the option may be the first one. curl -f alone only means "fail". (Not past the next curl, which is looked at itself: a text
 # full of that word would be read 200 times over. SCRIPTED does the same.)
 CURL_SEND = r'\bcurl(?:\.exe)?["\']?(?=\s)(?:[^\nc]|c(?!url\b)){0,200}?\s-(?:(?:t|d|-form|-upload-file|-data\S{0,10})\s|f\s{1,5}["\']?\w{1,40}=)'
+# The sign-ins that Windows keeps: the folders they lie in, and the function that hands over all of them
+SIGN_INS = (r'appdata[^\n]{0,80}?[\\/"\']micro~~soft(?:[\\/]{1,4}|["\'],\s{0,3}["\'])(?:prot~~ect|creden~~tials|va~~ult)\b|'
+            r'\bcre~~denumerate[aw]?\s{0,3}\(')
 WEBHOOK = r'disc~~ord(?:app)?\.com/api/web~~hooks|api\.tele~~gram\.org/bot'
 SEND = (r'upload~~(?:file|data|string|values)|\.post~~async\(|\.send~~async\(|\.sendmail~~message|send-mail~~message|-method[\s:]{1,6}["\']?p(?:o~~s|u~~)t\b|'
         r'-in~~file\b|') + CURL_SEND
@@ -247,7 +250,8 @@ RULES = [
         R(r'\bproc~~dump(?:64)?(?:\.exe)?["\']?\s[^\n]{0,80}\bls~~ass\b'), N(r'\bntds~~util\b', LINE, r'\bifm\b'),
         N(r'\breg(?:\.exe)?["\']?\s+save\s', LINE, r'(?:hklm|hkey_local_machine)\\(?:s~~am|sec~~urity)\b', first=1),
         N(r'com~~svcs(?:\.dll)?', LINE, r'mini~~dump|#24\b|#\+?0*24\b'), both(r'minidumpwrite~~dump', r'\bls~~ass\b|\bls~~a\b'),
-        N(COPIES, L, r'\\microsoft\\(?:prot~~ect|creden~~tials|va~~ult)\b', first=1))),
+        N(COPIES, L, r'\\microsoft\\(?:prot~~ect|creden~~tials|va~~ult)\b', first=1),
+        N(SIGN_INS, ALL, SEND + '|' + WEBHOOK), N(SEND + '|' + WEBHOOK, ALL, SIGN_INS, first=1), *both(r'\bcmd~~key(?:\.exe)?["\']?\s{1,3}/list\b', WEBHOOK))),
     # (to look up the password of one's own network is an everyday thing, so only: of all networks, or sent away)
     (45, 'reads the Wi-Fi passwords and sends them away', N(r'netsh', L, r'wlan\s+(?:show|export)\s+pro~~file', L, r'key\s*=\s*cl~~ear', ALL, SEND + '|' + WEBHOOK, first=1)),
     (25, 'reads the passwords of all Wi-Fi networks', (N(r'\bfor(?:each)?(?:-object)?\b|%\s?\{', L, r'wlan\s+show\s+pro~~file', L, r'key\s*=\s*cl~~ear', first=1),)
@@ -471,6 +475,7 @@ PY_RULES = [
     (25, 'reads crypto wallets', near(700, r'(?:seed|recovery)[ _]phr~~ase|\bmnem~~onic\b', r'os\.wa~~lk\(|\.rgl~~ob\(', r'\bopen\(|\.read_text\(', PY_SEND)),
     (25, 'starts itself again and again until the PC stops responding', ENDLESS),
     (45, 'reads the Wi-Fi passwords and sends them away', Every(r'\bkey\s{0,3}=\s{0,3}cl~~ear\b', r'\bwl~~an\b', PY_SEND + r'|url~~open\([^\n]{0,200}\bdata\s?=')),
+    (45, 'reads saved Windows passwords', near(1500, SIGN_INS, PY_SEND) + both(r'\bcmd~~key(?:\.exe)?["\', ]{1,5}/list\b', WEBHOOK)),
     (25, 'reads the passwords of all Wi-Fi networks', both(r'\bkey\s{0,3}=\s{0,3}cl~~ear\b', r'\ball user pro~~file')),
     (45, 'reads the passwords saved in your browser', (
         both(r'\bcryptun~~protectdata\b', r'\blogin~~ data\b|\bos_cr~~ypt\b'),
@@ -507,6 +512,7 @@ JS_RULES = [
     (25, 'reads crypto wallets', near(700, r'local extension set~~tings', r'\.read~~file(?:sync)?\(|\.readdir(?:sync)?\(|createreadstream\(', JS_POST)),
     (25, 'starts itself again and again until the PC stops responding', ENDLESS),
     (45, 'reads the Wi-Fi passwords and sends them away', Every(r'\bkey\s{0,3}=\s{0,3}cl~~ear\b', r'\bwl~~an\b', r'\.req~~uest\(|\bfe~~tch\(|axios\.po~~st\(|' + WEBHOOK)),
+    (45, 'reads saved Windows passwords', near(1500, SIGN_INS, JS_POST) + both(r'\bfindc~~redentials\(|\bcmd~~key(?:\.exe)?["\', ]{1,5}/list\b', WEBHOOK)),
     (25, 'reads the passwords of all Wi-Fi networks', both(r'\bkey\s{0,3}=\s{0,3}cl~~ear\b', r'\ball user pro~~file')),
     (45, 'reads the passwords saved in your browser', Every(r'\blogin~~ data\b', r'unpro~~tectdata|\bencrypted_~~key\b', r'\brequire\(|\bimport\b')),
     (45, 'collects keys and sends them away', tuple(

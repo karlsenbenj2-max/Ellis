@@ -23,6 +23,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Improved:** finds scripts in all common languages that send away the sign-ins Windows has saved.
 - **Fixed:** a harmful script or web page could get a low score when much filler stood in front of it, such as thousands of empty lines.
 - **Improved:** a heap of harmless files inside a .NET program can no longer hide a harmful one, and scripts in it are found under any name.
 - **Improved:** scripts, web pages and large packages are checked 14 to 40 % faster, with the same results.

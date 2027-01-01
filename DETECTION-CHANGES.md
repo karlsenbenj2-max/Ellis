@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.163
+
+- Scripts in PowerShell, batch, VBScript, AutoHotkey, AutoIt, Python and JavaScript that take the sign-ins Windows has saved and send them
+  away are High now. Until now only PowerShell was noticed, and only when it copied the folder first. Using a saved sign-in of one's own, or
+  looking at the list, gets no points. 41,000 real scripts: no new warning.
+
 ## 2027-01-01.162
 
 - Scripts and web pages: filler no longer hides anything. Some rules read only the first megabytes or the first 20,000 lines, so empty lines,
