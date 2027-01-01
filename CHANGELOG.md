@@ -17,6 +17,16 @@ afterwards; their tags and download files keep the old numbers.
 
 ## 5.0.0
 
+In short:
+
+1. **A new window** that looks and behaves like Windows 11's own apps, light or dark, and can be used with the keyboard alone.
+2. **Ellis watches your browser extensions** and tells you, in plain words, when one behaves like malware. Tools lists them all.
+3. **Ellis looks into far more kinds of files:** scripts in many languages, project folders, mails, Office macros, add-ins and packages.
+4. **Fewer false alarms,** and programs are checked in a third to half less processor time.
+5. **New terms of use.** They say more exactly what Ellis does by itself, so Ellis asks you once to read the main points again.
+
+Everything in detail:
+
 - **New:** finds project folders that start a harmful command as soon as they are opened in an editor, used by an AI assistant or by Git, or
   when their packages are installed. Quick and Full scans did not look into these files until now.
 - **New:** finds programs in JavaScript, Python and other languages that fetch code and run it inside themselves, and ones that send a
