@@ -57,6 +57,7 @@ public sealed class QuarantineView : ViewBase
         _grid.OnDelete = sel => _ = DeleteFlow(sel);
 
         (_detailScroll, _detail) = DetailA.Pane("Details");
+        ListKeys.EscapeTo(_detailScroll, () => _grid.Row());
         var split = DetailA.Split(_grid, _detailScroll);
 
         var page = new DockPanel();
@@ -94,6 +95,7 @@ public sealed class QuarantineView : ViewBase
     void QDetail(List<JsonObject> sel)
     {
         var pane = _detail;
+        using var keep = Ui.KeepKeyboard(pane, () => _grid.Row());
         pane.Children.Clear();
         if (sel.Count == 0)
         {

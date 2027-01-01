@@ -44,11 +44,14 @@ public static class Ui
         Announce(t);
     }
 
+    /// <summary>The words of a line, also of one put together from several pieces (its Text stays empty).</summary>
+    public static string Words(TextBlock t) => new System.Windows.Documents.TextRange(t.ContentStart, t.ContentEnd).Text.Trim();
+
     /// <summary>Has a screen reader read a Live line out now. It waits for the layout, because a line that was just added
     /// or made visible has no place in the window before that. A line on a page that is not open says nothing.</summary>
-    public static void Announce(TextBlock t)
+    public static void Announce(FrameworkElement t)
     {
-        if (string.IsNullOrEmpty(t.Text) || !AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged)) return;
+        if (t is TextBlock b && Words(b) == "" || !AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged)) return;
         t.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
         {
             if (t.IsVisible) UIElementAutomationPeer.CreatePeerForElement(t)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
@@ -146,7 +149,56 @@ public static class Ui
         var b = new Button { Content = text, Style = S(style) };
         if (tip != null) b.ToolTip = tip;
         b.Click += (_, _) => onClick();
+        WaitsWithKeyboard(b);
         return b;
+    }
+
+    /// <summary>A button is off while its work is under way, and Windows takes the keyboard away from it then. It gets it back when it is
+    /// on again, unless the user has gone elsewhere meanwhile.</summary>
+    static void WaitsWithKeyboard(Button b)
+    {
+        bool had = false;
+        b.IsEnabledChanged += (_, _) =>
+        {
+            if (!b.IsEnabled) { had = b.IsKeyboardFocused; return; }
+            if (had && (Keyboard.FocusedElement is not Control || Keyboard.FocusedElement is Window)) b.Focus();
+            had = false;
+        };
+    }
+
+    /// <summary>For a part of a page that is made anew: if the keyboard was in it, it goes to the same button of the new ones (by its
+    /// name and help text), and otherwise to <paramref name="or"/>. Never to another button at the same place: with "Allow" or "Delete"
+    /// a second press would then be about another file.</summary>
+    public static IDisposable KeepKeyboard(Panel part, Func<UIElement?>? or = null) => new Keeper(part, or);
+
+    sealed class Keeper : IDisposable
+    {
+        readonly Panel _part; readonly Func<UIElement?>? _or; readonly (Type, string, string)? _was;
+        public Keeper(Panel part, Func<UIElement?>? or)
+        {
+            _part = part; _or = or;
+            if (part.IsKeyboardFocusWithin && Keyboard.FocusedElement is Control c) _was = Who(c);
+        }
+        static (Type, string, string) Who(Control c)
+        {
+            var peer = UIElementAutomationPeer.CreatePeerForElement(c);
+            return (c.GetType(), peer?.GetName() ?? "", peer?.GetHelpText() ?? "");
+        }
+        static IEnumerable<Control> All(DependencyObject d)
+        {
+            foreach (var k in LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>())
+            {
+                if (k is Control c) yield return c;
+                foreach (var x in All(k)) yield return x;
+            }
+        }
+        public void Dispose()
+        {
+            // (WPF notices only later that the one with the keyboard is gone)
+            if (_was is not { } was || Keyboard.FocusedElement is Visual v && _part.IsAncestorOf(v)) return;
+            if (All(_part).FirstOrDefault(c => c.Focusable && Who(c) == was) is { } same && same.Focus()) return;
+            _or?.Invoke()?.Focus();
+        }
     }
 
     public static Button Link(string text, Action onClick)

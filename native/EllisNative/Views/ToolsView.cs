@@ -91,13 +91,15 @@ public sealed class ToolsView : ViewBase
         _linkIn.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) { e.Handled = true; CheckLink(); } };
         _linkGo = Ui.Btn("Check link", CheckLink, "BtnPrimary");
         _linkGo.Margin = new Thickness(8, 0, 0, 0);
+        _linkIn.TabIndex = 0; _linkGo.TabIndex = 1;                // (the button is made first, to stand on the right)
         var form = new DockPanel { MaxWidth = 680, HorizontalAlignment = HorizontalAlignment.Stretch };
         DockPanel.SetDock(_linkGo, Dock.Right);
+        System.Windows.Input.KeyboardNavigation.SetTabNavigation(form, System.Windows.Input.KeyboardNavigationMode.Local);
         form.Children.Add(_linkGo);
         form.Children.Add(_linkIn);
         var formWrap = new Grid(); formWrap.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = 680 });
         formWrap.Children.Add(form);
-        _linkOut = new StackPanel { Margin = new Thickness(0, 12, 0, 0), MaxWidth = 680, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
+        _linkOut = new Reading { Margin = new Thickness(0, 12, 0, 0), MaxWidth = 680, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
         page.Children.Add(Section("Check a link",
             "Paste a web address from an email, text or pop-up before you open it. It is checked on this PC against Ellis's rules and the threat lists: the link is not opened or sent anywhere.",
             null, formWrap, _linkOut));
@@ -117,6 +119,7 @@ public sealed class ToolsView : ViewBase
         _updNoWinget.Child = Ui.Rich("**winget is not on this PC.** Ellis uses winget, the Windows Package Manager, to update apps. Get “App Installer” from the Microsoft Store (it is free and from Microsoft), then press Check again.", "Body");
         _updStatus = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
         _updStatus.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
+        Ui.Live(_updStatus);
         _updSelBtn = Ui.Btn("Update selected", () => _ = UpdInstallFlow(_updSel.ToList()));
         _updAllBtn = Ui.Btn("Update all", () => _ = UpdInstallFlow(UpdPending().Select(i => i.Id).ToList()));
         _updSelBtn.IsEnabled = _updAllBtn.IsEnabled = false;
@@ -226,7 +229,12 @@ public sealed class ToolsView : ViewBase
         if (acts != null && acts.Length > 0)
         {
             var ap = new WrapPanel { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(24, 0, 0, 0) };
-            foreach (var a in acts) { if (a is FrameworkElement fe) fe.Margin = new Thickness(8, 0, 0, 0); ap.Children.Add(a); }
+            foreach (var a in acts)
+            {
+                if (a is FrameworkElement fe) fe.Margin = new Thickness(8, 0, 0, 0);
+                System.Windows.Automation.AutomationProperties.SetHelpText(a, title);           // ("Check again" stands on this page four times)
+                ap.Children.Add(a);
+            }
             DockPanel.SetDock(ap, Dock.Right);
             head.Children.Add(ap);
         }
@@ -260,13 +268,37 @@ public sealed class ToolsView : ViewBase
         outp.Children.Add(read);
         btn.Margin = new Thickness(0, 10, 0, 0);
         btn.HorizontalAlignment = HorizontalAlignment.Left;
+        System.Windows.Automation.AutomationProperties.SetHelpText(btn, title);
+        btn.Click += (_, _) => read.Tag = Asked;
         outp.Children.Add(btn);
         Grid.SetColumn(outp, 2);
         g.Children.Add(outp);
         return Ui.Card(g, CardPadding, CardGap);
     }
 
-    static StackPanel Read() => new() { MinHeight = 20 };
+    static StackPanel Read() => new Reading { MinHeight = 20 };
+
+    /// <summary>An answer made of several things: a screen reader gets all of it as one text.</summary>
+    sealed class Reading : StackPanel
+    {
+        protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() => new Peer(this);
+        sealed class Peer(Reading r) : System.Windows.Automation.Peers.FrameworkElementAutomationPeer(r)
+        {
+            protected override string GetNameCore() => ListKeys.Words(Owner);
+            protected override string GetClassNameCore() => "Reading";
+            protected override System.Windows.Automation.Peers.AutomationControlType GetAutomationControlTypeCore() => System.Windows.Automation.Peers.AutomationControlType.Group;
+        }
+    }
+
+    /// <summary>On a reading whose button was pressed: what comes out is read out.</summary>
+    static readonly object Asked = new();
+
+    static void Tell(Panel p, bool urgent = false)
+    {
+        if (ListKeys.Words(p) == "") return;
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(p, urgent ? System.Windows.Automation.AutomationLiveSetting.Assertive : System.Windows.Automation.AutomationLiveSetting.Polite);
+        Ui.Announce(p);
+    }
 
     static TextBlock PkH(string text, double top)
     {
@@ -303,6 +335,7 @@ public sealed class ToolsView : ViewBase
 
     static void Fill(StackPanel p, params UIElement?[] kids)
     {
+        var before = ListKeys.Words(p);
         p.Children.Clear();
         foreach (var k in kids)
         {
@@ -311,6 +344,7 @@ public sealed class ToolsView : ViewBase
             if (k is Border chip && p.Children.Count == 0) chip.Margin = new Thickness(0, 0, 0, 4);
             p.Children.Add(k);
         }
+        if (p.Tag == Asked && ListKeys.Words(p) != before) Tell(p);
     }
 
     static TextBlock NoneRow(string text)
@@ -358,6 +392,7 @@ public sealed class ToolsView : ViewBase
 
     static void Fill(TextBlock t, params (string text, bool bold)[] parts)
     {
+        var before = Ui.Words(t);
         t.Inlines.Clear();
         foreach (var (text, bold) in parts)
         {
@@ -365,6 +400,7 @@ public sealed class ToolsView : ViewBase
             if (bold) { r.FontWeight = FontWeights.SemiBold; r.SetResourceReference(TextElement.ForegroundProperty, "Ink"); }
             t.Inlines.Add(r);
         }
+        if (before != "" && Ui.Words(t) != before && System.Windows.Automation.AutomationProperties.GetLiveSetting(t) != System.Windows.Automation.AutomationLiveSetting.Off) Ui.Announce(t);
     }
 
     static TextBlock SheetP(string text, string brush = "Ink", bool bold = false)
@@ -392,7 +428,7 @@ public sealed class ToolsView : ViewBase
     {
         _linkOut.Children.Clear();
         _linkOut.Visibility = Visibility.Visible;
-        if (J.IsErr(r)) { _linkOut.Children.Add(Ui.T(ErrOf(r), size: 13, brush: "High")); return; }
+        if (J.IsErr(r)) { _linkOut.Children.Add(Ui.T(ErrOf(r), size: 13, brush: "High")); Tell(_linkOut, true); return; }
         var lvl = J.Str(r, "level");
         bool bad = lvl is "high" or "critical";
         bool mid = lvl == "medium";
@@ -414,6 +450,7 @@ public sealed class ToolsView : ViewBase
         if (!bad && !mid) { var m = Ui.T("That does not prove it is safe: new scam sites appear every day. Be wary of any message that rushes you.", size: 13, brush: "Ink2"); m.Margin = new Thickness(0, 8, 0, 0); _linkOut.Children.Add(m); }
         var lists = J.Obj(r, "lists");
         if (!J.Bool(lists, "urls")) { var m = Ui.T("Tip: add your free abuse.ch key in Settings to also check links against the URLhaus list of malware sites.", size: 13, brush: "Ink2"); m.Margin = new Thickness(0, 8, 0, 0); _linkOut.Children.Add(m); _linkOut.Children.Add(Ui.Link("Open the setting", () => Actions.OpenSetting?.Invoke("abuse.ch Auth-Key"))); }
+        Tell(_linkOut, bad);
     }
 
     // ================================================================ recommended add-ons

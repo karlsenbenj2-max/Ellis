@@ -157,6 +157,7 @@ public sealed class RealtimeView : ViewBase
         main.Children.Add(_grid);
 
         (_detailScroll, _detail) = DetailA.Pane("Details");
+        ListKeys.EscapeTo(_detailScroll, () => _grid.Row());
         var split = DetailA.Split(main, _detailScroll);
 
         // ---- the page: heading, two tabs (Protection, Event log), the chosen tab's part, the apply bar.
@@ -377,6 +378,7 @@ public sealed class RealtimeView : ViewBase
     void RtDetail(List<JsonObject> sel)
     {
         var pane = _detail;
+        using var keep = Ui.KeepKeyboard(pane, () => _grid.Row());
         pane.Children.Clear();
         if (sel.Count == 0) { pane.Children.Add(DetailA.Empty("Select an event to see the details.")); return; }
         if (sel.Count > 1)
@@ -454,6 +456,7 @@ internal sealed class FnColumnA : DataGridColumn
         FrameworkElement e;
         try { e = Make(r.O); } catch { e = new TextBlock(); }
         if (Gone != null && Gone(r.O)) Fade(e);
+        ListKeys.Name(cell, e);
         return e;
     }
     protected override FrameworkElement GenerateEditingElement(DataGridCell cell, object dataItem) => GenerateElement(cell, dataItem);
@@ -521,6 +524,7 @@ internal sealed class ListGridA : Grid
         };
         _dg.SelectionChanged += (_, _) => { if (!_quiet) Changed(); };
         _dg.PreviewKeyDown += OnKey;
+        ListKeys.Return(_dg);
         _dg.MouseDoubleClick += (_, e) =>
         {
             if (e.OriginalSource is DependencyObject d && FindRow(d) != null) OnOpen?.Invoke();
@@ -591,10 +595,14 @@ internal sealed class ListGridA : Grid
         }
     }
 
+    /// <summary>The cell to go back to from the details.</summary>
+    public UIElement? Row() => ListKeys.Row(_dg);
+
     void OnKey(object sender, KeyEventArgs e)
     {
         switch (e.Key)
         {
+            case Key.Tab: ListKeys.Leave(_dg, e); break;
             case Key.Enter:
                 if (_dg.CurrentItem is RowA r)
                 {

@@ -181,6 +181,44 @@ static class SpokenWindow
         Pump(600);
         Check("... and not while another page is open", !Heard.Any(h => h.Contains("pauses risky programs")), All());
 
+        // the search on top of the settings, the answer about a link, and the line at the foot of the menu
+        page.Content = settings;
+        Pump(200);
+        lock (Heard) Heard.Clear();
+        ((TextBox)Field(settings, "_find")).Text = "qqqq";
+        Check("a search in the settings without a result is read out", Hears("No setting has"), All());
+        var tools = new ToolsView();
+        page.Content = tools;
+        Pump(200);
+        lock (Heard) Heard.Clear();
+        Method(tools, "RenderLink").Invoke(tools, new object[] { Obj("""{"ok":true,"level":"high","host":"a.example.invalid","reasons":[[40,"It is on a list"]],"lists":{"urls":true}}""") });
+        Check("the answer about a link is read out, with its reasons", Hears("Do not open this link a.example.invalid") && Hears("It is on a list"), All());
+        lock (Heard) Heard.Clear();
+        Method(tools, "RenderLink").Invoke(tools, new object[] { Obj("""{"ok":false,"error":"That is not a link"}""") });
+        Check("... also that it could not be checked", Hears("That is not a link"), All());
+        var fill = tools.GetType().GetMethods(Any).First(m => m.Name == "Fill" && m.GetParameters()[0].ParameterType == typeof(TextBlock));
+        void Status(string text) { fill.Invoke(null, new[] { Field(tools, "_updStatus"), new[] { (text, true), (" Checked now.", false) } }); Pump(200); }
+        Status("Updating 1 of 2.");
+        lock (Heard) Heard.Clear();
+        Status("All updates installed.");
+        Check("... and how the app updates went", Hears("All updates installed."), All());
+        page.Content = Pending.ApplyBar();
+        Pending.Stage("ui_size", "large");
+        Pump(300);
+        lock (Heard) Heard.Clear();
+        Pending.Stage("trusted_launchers", "Example, Inc.");
+        Check("... and that changes wait to be applied", Hears("changes not applied yet"), All());
+        Pending.Items.Clear();
+        var watch = (TextBlock)Field(main, "_watch");
+        page.Content = Unhook(watch);
+        S.State ??= new JsonObject();
+        void Guard(string view, bool on) { S.View = view; S.State["realtime_on"] = on; Method(main, "RenderSide").Invoke(main, null); }
+        Guard("overview", true);
+        Pump(300);
+        lock (Heard) Heard.Clear();
+        Guard("scan", false);
+        Check("on other pages than Home the menu tells that protection went off", Hears("Real-time protection off"), All());
+
         var wv = new WelcomeView(() => { });
         page.Content = Unhook((FrameworkElement)Field(wv, "_dailyMsg"));
         Pump(200);

@@ -165,6 +165,7 @@ public sealed class ScanView : ViewBase
         // ---- detail pane
         _detail = new StackPanel { Margin = new Thickness(18, 16, 18, 18) };
         _detailScroll = ScHelp.DetailPane(_detail);
+        ListKeys.EscapeTo(_detailScroll, () => _grid.Row());
 
         _split = ScHelp.Split(main, _detailScroll);
 
@@ -412,6 +413,7 @@ public sealed class ScanView : ViewBase
     void ScanDetail(List<JsonObject> sel)
     {
         var pane = _detail;
+        using var keep = Ui.KeepKeyboard(pane, () => _grid.Row());
         pane.Children.Clear();
         if (sel.Count == 0)
         {
@@ -703,6 +705,75 @@ internal static class ScHelp
 
 // ====================================================================== the grid (app.js class Grid)
 
+/// <summary>What the keyboard and a screen reader need in every list. The Tab key goes to a list and on to what comes after it: WPF sends
+/// it through every cell of every row, and nobody gets to the end of a full event log that way. The arrow keys move inside.</summary>
+internal static class ListKeys
+{
+    static T? Above<T>(DependencyObject? d) where T : DependencyObject
+    {
+        while (d is not (null or T)) d = d is Visual ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+        return (T?)d;
+    }
+
+    /// <summary>The Tab key in a list: out of it, from the last cell of the row forwards or from the first one back.</summary>
+    public static void Leave(DataGrid g, KeyEventArgs e)
+    {
+        if ((Keyboard.Modifiers & ~ModifierKeys.Shift) != 0) return;
+        bool back = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        if (Above<DataGridRow>(e.OriginalSource as DependencyObject) is not { } row) return;
+        var cols = g.Columns.Where(c => c.Visibility == Visibility.Visible).OrderBy(c => c.DisplayIndex).ToList();
+        if (cols.Count == 0 || Above<DataGridCell>((back ? cols[0] : cols[^1]).GetCellContent(row)) is not { } cell) return;
+        e.Handled = true;
+        cell.MoveFocus(new TraversalRequest(back ? FocusNavigationDirection.Previous : FocusNavigationDirection.Next));
+    }
+
+    /// <summary>The cell that had the keyboard last, or the first one of the selected row; the list itself can't have it.</summary>
+    public static UIElement? Row(DataGrid g)
+    {
+        if (g.Items.Count == 0 || g.Columns.Count == 0) return null;
+        var item = g.SelectedItem ?? g.CurrentItem;
+        return Cell(g, item != null && g.Items.Contains(item) ? item : g.Items[0]);
+    }
+
+    static UIElement? Cell(DataGrid g, object item)
+    {
+        g.ScrollIntoView(item);
+        g.UpdateLayout();
+        var col = g.CurrentCell.IsValid && g.CurrentCell.Item == item ? g.CurrentCell.Column : g.Columns.First(c => c.Visibility == Visibility.Visible);
+        return g.ItemContainerGenerator.ContainerFromItem(item) is DataGridRow row ? Above<DataGridCell>(col.GetCellContent(row)) : null;
+    }
+
+    /// <summary>The Tab key comes back to the row where it left the list, not to the first one.</summary>
+    public static void Return(DataGrid g)
+    {
+        object? last = null;
+        g.PreviewLostKeyboardFocus += (_, e) => { if (Above<DataGridRow>(e.OldFocus as DependencyObject) is { } row) last = row.Item; };
+        g.PreviewGotKeyboardFocus += (_, e) =>
+        {
+            if (e.NewFocus is not DataGridCell to || e.OldFocus is not DependencyObject from || Above<DataGrid>(from) == g || !Keyboard.IsKeyDown(Key.Tab)) return;
+            var item = last != null && g.Items.Contains(last) ? last : g.SelectedItem;
+            last = null;
+            if (item == null || Above<DataGridRow>(to)?.Item == item || Cell(g, item) is not { } cell) return;
+            e.Handled = true;
+            cell.Focus();
+        };
+    }
+
+    /// <summary>Escape in the details goes back to the list (Enter in the list goes to the details).</summary>
+    public static void EscapeTo(ScrollViewer pane, Func<UIElement?> row) =>
+        pane.KeyDown += (_, e) => { if (e.Key == Key.Escape && row() is { } cell) { e.Handled = true; cell.Focus(); } };
+
+    /// <summary>A cell is called by the words in it. (Otherwise a screen reader says "Item: ..., Column Display Index: 1".)</summary>
+    public static void Name(DataGridCell cell, FrameworkElement content) => System.Windows.Automation.AutomationProperties.SetName(cell, Words(content) is { Length: > 0 } w ? w : "Empty");
+
+    public static string Words(DependencyObject d) => d switch
+    {
+        Sign => "",
+        TextBlock t => Ui.Words(t),
+        _ => string.Join(" ", LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>().Select(Words).Where(x => x != "")),
+    };
+}
+
 /// <summary>A column of an <see cref="ScGrid"/>: its label, width, how it sorts and how a cell looks.</summary>
 internal sealed class ScCol
 {
@@ -750,9 +821,11 @@ internal sealed class ScCell : Border
     readonly Func<JsonObject, bool>? _gone;
     int _ver = -1;
 
-    public ScCell(ScRow row, ScCol col, Func<JsonObject, bool>? gone)
+    readonly DataGridCell _cell;
+
+    public ScCell(DataGridCell cell, ScRow row, ScCol col, Func<JsonObject, bool>? gone)
     {
-        _row = row; _col = col; _gone = gone;
+        _cell = cell; _row = row; _col = col; _gone = gone;
         Background = Brushes.Transparent;
         Build();
         Loaded += (_, _) => { _row.PropertyChanged += OnRow; if (_ver != _row.Ver) Build(); };
@@ -768,6 +841,7 @@ internal sealed class ScCell : Border
         try { el = _col.Render(_row.O); } catch { el = new TextBlock(); }
         if (_gone != null && _gone(_row.O)) Gone(el);
         Child = el;
+        ListKeys.Name(_cell, el);
     }
 
     /// <summary>tr.gone: quarantined rows read as greyed italics.</summary>
@@ -802,7 +876,7 @@ internal sealed class ScColumn : DataGridColumn
         else MinWidth = 60;
     }
     protected override FrameworkElement GenerateElement(DataGridCell cell, object dataItem)
-        => dataItem is ScRow r ? new ScCell(r, Def, _gone()) : new TextBlock();
+        => dataItem is ScRow r ? new ScCell(cell, r, Def, _gone()) : new TextBlock();
     protected override FrameworkElement GenerateEditingElement(DataGridCell cell, object dataItem) => GenerateElement(cell, dataItem);
 }
 
@@ -903,6 +977,7 @@ internal sealed class ScGrid : DockPanel
         G.Sorting += OnSorting;
         G.SelectionChanged += (_, _) => QueueSelect();
         G.PreviewKeyDown += OnKey;
+        ListKeys.Return(G);
         G.MouseDoubleClick += (_, e) =>
         {
             if (e.OriginalSource is DependencyObject d && FindRow(d) != null) Open?.Invoke();
@@ -1078,11 +1153,15 @@ internal sealed class ScGrid : DockPanel
         }));
     }
 
+    /// <summary>The cell to go back to from the details.</summary>
+    public UIElement? Row() => ListKeys.Row(G);
+
     void OnKey(object sender, KeyEventArgs e)
     {
         if (e.OriginalSource is TextBox) return;
         switch (e.Key)
         {
+            case Key.Tab: ListKeys.Leave(G, e); return;
             case Key.Enter:
             {
                 var cur = G.CurrentItem as ScRow ?? G.SelectedItem as ScRow;

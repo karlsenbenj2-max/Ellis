@@ -109,6 +109,7 @@ public sealed class CheckView : ViewBase
 
         _detail = new StackPanel { Margin = new Thickness(18, 16, 18, 18) };
         _detailScroll = ScHelp.DetailPane(_detail);
+        ListKeys.EscapeTo(_detailScroll, () => _grid.Row());
         var split = ScHelp.Split(main, _detailScroll);
 
         _top = new StackPanel();
@@ -239,6 +240,7 @@ public sealed class CheckView : ViewBase
     void CheckDetail(List<JsonObject> sel)
     {
         var pane = _detail;
+        using var keep = Ui.KeepKeyboard(pane, () => _grid.Row());
         pane.Children.Clear();
         if (sel.Count == 0)
         {

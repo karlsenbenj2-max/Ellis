@@ -368,6 +368,7 @@ public static class Actions
             Height = double.NaN, MinHeight = 60, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalContentAlignment = VerticalAlignment.Top, Padding = new Thickness(8), Margin = new Thickness(0, 6, 0, 0),
         };
+        System.Windows.Automation.AutomationProperties.SetName(tb, "Full report");
         var exp = new Expander { Header = Ui.T("Full report", "HSec", wrap: false), Content = tb, IsExpanded = open, Margin = new Thickness(0, 12, 0, 0) };
         bool loaded = false;
         async void Load()
@@ -622,13 +623,15 @@ public static class Pending
         var n = Ui.T("", "Body", wrap: false);
         n.VerticalAlignment = VerticalAlignment.Center;
         n.FontWeight = FontWeights.SemiBold;
+        Ui.Live(n);
         dp.Children.Add(n);
         bar.Child = dp;
         void Upd()
         {
             int c = Items.Count;
             bar.Visibility = c > 0 ? Visibility.Visible : Visibility.Collapsed;
-            n.Text = c == 1 ? "1 change not applied yet" : c + " changes not applied yet";
+            var said = c == 1 ? "1 change not applied yet" : c + " changes not applied yet";
+            if (c > 0) Ui.Say(n, said); else n.Text = said;
         }
         Changed += Upd;
         Upd();

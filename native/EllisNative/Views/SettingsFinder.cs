@@ -146,7 +146,7 @@ public sealed partial class SettingsView
             p.Head.Visibility = p.Body.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
             any |= shown;
         }
-        _none.Text = search && !any ? "No setting has “" + _find.Text.Trim() + "” in it. Try another word." : "";
+        Ui.Say(_none, search && !any ? "No setting has “" + _find.Text.Trim() + "” in it. Try another word." : "");
         _none.Visibility = _none.Text == "" ? Visibility.Collapsed : Visibility.Visible;
         _hidden.Visibility = left ? Visibility.Visible : Visibility.Collapsed;
         _tabRow.Opacity = search ? 0.55 : 1;                    // the results come from every tab

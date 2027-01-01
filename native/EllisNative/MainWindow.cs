@@ -29,6 +29,11 @@ public sealed class MainWindow : Window
     readonly ContentControl _host = new() { Focusable = false };
     readonly StackPanel _notices = new() { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 14, 16, 0), MaxWidth = 520 };
     readonly Grid _overlay = new() { Visibility = Visibility.Collapsed };
+    /// <summary>The menu and the pages: what lies under the page on top (the rules, the first-run pages).</summary>
+    UIElement[] _below = Array.Empty<UIElement>();
+    IInputElement? _before;
+    /// <summary>Was a key used last, and not the mouse?</summary>
+    bool _byKeys;
     readonly Akari _buddy = new() { Width = 112, Height = 112, Cursor = Cursors.Hand, HorizontalAlignment = HorizontalAlignment.Left };
     readonly TranslateTransform _hop = new();
     readonly TextBlock _say = new() { FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
@@ -96,13 +101,19 @@ public sealed class MainWindow : Window
         root.SetResourceReference(TextElement.ForegroundProperty, "Ink");
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(226) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        root.Children.Add(BuildSide());
+        root.PreviewKeyDown += (_, _) => _byKeys = true;
+        root.PreviewMouseDown += (_, _) => _byKeys = false;
+        var side = BuildSide();
+        root.Children.Add(side);
         var main = new Grid();
         main.Children.Add(_host);
-        Panel.SetZIndex(_notices, 10);
-        main.Children.Add(_notices);
         Grid.SetColumn(main, 1);
         root.Children.Add(main);
+        _below = new[] { side, main };
+        // above the first-run pages too: they tell with a notice what is missing or went wrong
+        Grid.SetColumn(_notices, 1);
+        Panel.SetZIndex(_notices, 60);
+        root.Children.Add(_notices);
         Grid.SetColumnSpan(_overlay, 2);
         Panel.SetZIndex(_overlay, 50);
         _overlay.SetResourceReference(Panel.BackgroundProperty, "Ground");
@@ -180,6 +191,7 @@ public sealed class MainWindow : Window
         DockPanel.SetDock(_watchDot, Dock.Left);
         wl.Children.Add(_watchDot);
         wl.Children.Add(_watch);
+        Ui.Live(_watch, urgent: true);
         foot.Children.Add(wl);
         _ver.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
         foot.Children.Add(_ver);
@@ -648,14 +660,28 @@ public sealed class MainWindow : Window
     {
         _overlay.Children.Clear();
         _overlay.Children.Add(el);
+        if (_overlay.Visibility != Visibility.Visible) _before = Keyboard.FocusedElement;
         _overlay.Visibility = Visibility.Visible;
-        if (IsVisible) Feel.Enter(el, 0, 18, 0, 320);
+        // what lies below is covered, but the Tab key and a screen reader would still go there
+        foreach (var x in _below) x.Visibility = Visibility.Hidden;
+        if (_overlay.IsVisible) Feel.Enter(el, 0, 18, 0, 320);
     }
     public void HideOverlay()
     {
         _overlay.Children.Clear();
         _overlay.Visibility = Visibility.Collapsed;
+        foreach (var x in _below) x.Visibility = Visibility.Visible;
+        KeyboardBack(_before);
+        _before = null;
         S.Mark("side", "overview", "settings");
+    }
+
+    /// <summary>The keyboard goes back to where it was, or to the open page's line in the menu if that is gone. (That only for somebody
+    /// who uses the keyboard: with the mouse, the frame around the line would be a riddle.)</summary>
+    void KeyboardBack(IInputElement? to)
+    {
+        if (to is UIElement { IsVisible: true, Focusable: true } e && e is not Window && e.Focus()) return;
+        if (_byKeys && _nav.TryGetValue(S.View, out var line)) line.Focus();
     }
 
     void PlayIntro()
@@ -694,7 +720,7 @@ public sealed class MainWindow : Window
         bool other = !ReferenceEquals(_host.Content, el);
         _host.Content = el;
         PlaceMarker(other);
-        if (other && IsVisible) Feel.Enter(_host, 0, 16 * way);          // from below when it is further down in the menu, else from above
+        if (other && _host.IsVisible) Feel.Enter(_host, 0, 16 * way);          // from below when it is further down in the menu, else from above
         if (view == "realtime") { S.UnseenAlerts = 0; S.Mark("navn"); }
         (el as IView)?.Shown();
         S.Mark(view, "overview", "scan", "rtlog");
@@ -756,7 +782,9 @@ public sealed class MainWindow : Window
         bool on = J.Bool(st, "realtime_on") && !lost, quiet = J.Bool(st, "quiet");
         var problem = S.Protection().problems.FirstOrDefault();
         _watchDot.Fill = Theme.Brush(lost || on && problem != null ? "High" : on ? "Ok" : "Critical");
-        _watch.Text = lost ? "Ellis is not answering" : (on ? "Real-time protection on" : "Real-time protection off") + (on && quiet ? " · quiet mode" : "");
+        var line = lost ? "Ellis is not answering" : (on ? "Real-time protection on" : "Real-time protection off") + (on && quiet ? " · quiet mode" : "");
+        // (on Home the large line above the buttons is read out)
+        if (S.View == "overview" || _watch.Text == "") _watch.Text = line; else Ui.Say(_watch, line);
         _watch.SetResourceReference(TextBlock.ForegroundProperty, on || lost ? "Ink" : "Critical");
         _watch.ToolTip = lost || on && problem != null ? problem : on && quiet ? "A full-screen app is running, so notifications are held until it closes." : null;
         _ver.Text = "Version " + J.Str(st, "version", Setup.Inst.Version) + (J.Bool(st, "is_admin") ? " · administrator" : "");
@@ -797,6 +825,12 @@ public sealed class MainWindow : Window
         t.SetResourceReference(TextBlock.ForegroundProperty, hot ? "Rust" : "Ink2");
         pill.SetResourceReference(Border.BackgroundProperty, hot ? "RustSoft" : "Raised");
         pill.Visibility = text == "" ? Visibility.Collapsed : Visibility.Visible;
+        // a screen reader says the name of the line and not the number in it
+        System.Windows.Automation.AutomationProperties.SetHelpText(_nav[key], text == "" ? "" : key switch
+        {
+            "scan" => "Threats found: " + text, "check" => "Problems found: " + text, "realtime" => "New alerts: " + text, "quarantine" => "Items: " + text,
+            "blocked" => "Programs: " + text, "other" => "Updates: " + text, _ => "Changes not applied yet",
+        });
     }
 
     void OnBuddy()
@@ -820,7 +854,10 @@ public sealed class MainWindow : Window
         card.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 14, ShadowDepth = 3, Opacity = 0.35 };
         var dp = new DockPanel();
         var x = new Button { Content = "Dismiss", Style = Ui.S("BtnSmall"), Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top };
-        x.Click += (_, _) => Feel.Leave(card, _notices);
+        IInputElement? before = null;
+        x.GotKeyboardFocus += (_, e) => { if (e.OldFocus is not Button { Tag: Border }) before = e.OldFocus; };
+        x.Tag = card;
+        x.Click += (_, _) => { if (x.IsKeyboardFocused) KeyboardBack(before); Feel.Leave(card, _notices); };
         DockPanel.SetDock(x, Dock.Right);
         dp.Children.Add(x);
         var dot = new Ellipse { Width = 8, Height = 8, Margin = new Thickness(0, 10, 10, 0), VerticalAlignment = VerticalAlignment.Top };
@@ -836,7 +873,7 @@ public sealed class MainWindow : Window
         dp.Children.Add(t);
         card.Child = dp;
         _notices.Children.Add(card);
-        if (IsVisible) Feel.Enter(card, 36, 0);
+        if (_notices.IsVisible) Feel.Enter(card, 36, 0);
         Ui.Announce(t);
         while (_notices.Children.Count > 4) _notices.Children.RemoveAt(0);
         if (!sticky && l is not ("critical" or "high" or "error" or "warning"))

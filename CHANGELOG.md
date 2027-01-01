@@ -23,6 +23,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Improved:** the whole window can be used with the keyboard: a list is one stop for the Tab key, Enter opens pages and tabs, Escape leaves the details, and the keyboard stays where it was when a page is drawn again. Screen readers get names and results they missed.
 - **Improved:** harmful parts can no longer be hidden behind heaps of harmless ones in Excel files, Office documents, help files, installers, programs, add-ins, mails and several rarer kinds of file; where Ellis does reach a limit, it says so.
 - **Fixed:** two kinds of specially made files could keep a scan busy for up to a minute, and a damaged old Excel file could end the check of that file with an error.
 - **Improved:** Ellis tries to read the script inside programs made with AutoIt and inside .a3x files, and rates it like the script itself. This is new and has not been tried on genuine files yet; where it does not work, Ellis says as before that it cannot read the code.

@@ -512,6 +512,8 @@ public sealed partial class SettingsView
             g.Children.Add(_pw);
             g.Children.Add(_tb);
             g.Children.Add(_ph);
+            AutomationProperties.SetHelpText(_show, label);
+            AutomationProperties.SetHelpText(_remove, label);
             _show.Margin = new Thickness(6, 0, 0, 0);
             _remove.Margin = new Thickness(6, 0, 0, 0);
             Grid.SetColumn(_show, 1);
@@ -555,6 +557,7 @@ public sealed partial class SettingsView
     // ================================================================= Allowed files and folders
 
     StackPanel _allowList = null!;
+    Button _allowFolder = null!;
 
     void BuildAllowed()
     {
@@ -562,7 +565,7 @@ public sealed partial class SettingsView
         _allowList = new StackPanel();
         var ctl = new StackPanel();
         ctl.Children.Add(new ScrollViewer { Content = _allowList, MaxHeight = 220, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Margin = new Thickness(0, 0, 0, 8) });
-        ctl.Children.Add(Ui.Row(Small("Allow a folder…", AllowFolder)));
+        ctl.Children.Add(Ui.Row(_allowFolder = Small("Allow a folder…", AllowFolder)));
         Row(f, "Trusted by you", new[]
         {
             "Scans and real-time protection skip these. A file is trusted by its fingerprint, so if it changes it is checked again. To allow a file, select it in scan results and press Allow.",
@@ -580,6 +583,7 @@ public sealed partial class SettingsView
 
     void RenderAllowed()
     {
+        using var keep = Ui.KeepKeyboard(_allowList, () => _allowFolder);
         _allowList.Children.Clear();
         var list = J.Arr(S.State, "allowed").OfType<JsonObject>().ToList();
         if (list.Count == 0) { _allowList.Children.Add(Ui.T("Nothing allowed yet.", null, 12, "Ink3")); return; }
@@ -600,6 +604,7 @@ public sealed partial class SettingsView
             g.Children.Add(p);
             var rm = Ui.Link("Remove", () => AllowRemove(x));
             rm.Margin = new Thickness(8, 0, 0, 0);
+            AutomationProperties.SetHelpText(rm, path != "" ? path : J.Str(x, "name"));
             Grid.SetColumn(rm, 2);
             g.Children.Add(rm);
             var b = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 4, 0, 4), Child = g };

@@ -17,9 +17,11 @@ public sealed class BlockedView : ViewBase
 
     readonly StackPanel _body = new() { Margin = new Thickness(24, 0, 24, 24) };
 
+    readonly Button _refresh;
+
     public BlockedView()
     {
-        var header = Header("Blocked programs", null, Ui.Btn("Refresh", () => _ = S.RefreshGate()));
+        var header = Header("Blocked programs", null, _refresh = Ui.Btn("Refresh", () => _ = S.RefreshGate()));
         var page = new DockPanel();
         DockPanel.SetDock(header, Dock.Top);
         page.Children.Add(header);
@@ -33,6 +35,7 @@ public sealed class BlockedView : ViewBase
     {
         if (!dirty.Contains("blocked")) return;
         var r = S.Gate;
+        using var keep = Ui.KeepKeyboard(_body, () => _refresh);          // (drawn again with every program that Gatekeeper looks at)
         _body.Children.Clear();
         if (r == null) { _body.Children.Add(Ui.P("Not checked yet.")); return; }
 
@@ -110,13 +113,19 @@ public sealed class BlockedView : ViewBase
         var sp = new StackPanel();
         var top = new DockPanel { LastChildFill = true };
         var btns = new WrapPanel { VerticalAlignment = VerticalAlignment.Top };
-        foreach (var b in buttons) { if (b is FrameworkElement fe) fe.Margin = new Thickness(8, 0, 0, 0); btns.Children.Add(b); }
+        foreach (var b in buttons)
+        {
+            if (b is FrameworkElement fe) fe.Margin = new Thickness(8, 0, 0, 0);
+            System.Windows.Automation.AutomationProperties.SetHelpText(b, path != "" ? path : J.Str(m, "name"));        // (which of them)
+            btns.Children.Add(b);
+        }
         DockPanel.SetDock(btns, Dock.Right);
         top.Children.Add(btns);
         var head = new WrapPanel();
         var name = Ui.T(J.Str(m, "name") is { Length: > 0 } n ? n : Fmt.BaseOf(path), "Body", wrap: false, weight: FontWeights.SemiBold);
         name.Margin = new Thickness(0, 0, 10, 0);
         name.VerticalAlignment = VerticalAlignment.Center;
+        name.ToolTip = name.Text;
         head.Children.Add(name);
         if (J.Str(m, "level") is { Length: > 0 } lv) head.Children.Add(Ui.Risk(lv));
         top.Children.Add(head);
