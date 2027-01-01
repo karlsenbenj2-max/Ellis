@@ -167,7 +167,17 @@ static class MoreWindow
         Check("a look and its colour go together", Theme.Current == "glass" && Theme.Accent == "ocean", Theme.Current + " " + Theme.Accent);
         Check("... and are named in the question", string.Join("; ", Pending.Items.Select(x => string.Join(" ", Pending.Describe(x.Key, x.Value)))) is var said
             && said.Contains("appearance to Glass") && said.Contains("colour to Ocean"), said);
+        // Windows shuts down while they wait for Apply: not applied, no question, and the next start says so, once
+        var told = new List<string>();
+        void Hear(string level, string text, bool stays) { if (stays) told.Add(text); }
+        S.NoticeRaised += Hear;
+        Ellis.MainWindow.NoteUnapplied();
+        Ellis.MainWindow.TellUnapplied(); Ellis.MainWindow.TellUnapplied();
+        Check("changes lost in a shutdown are said at the next start, once", told.Count == 1 && told[0].Contains("not saved"), told.Count);
         Pending.Discard();
+        Ellis.MainWindow.NoteUnapplied(); Ellis.MainWindow.TellUnapplied();
+        Check("... and nothing is said when none waited", told.Count == 1, told.Count);
+        S.NoticeRaised -= Hear;
         Check("... and go back together", Theme.Current == "modern" && Theme.Accent == "ember", Theme.Current + " " + Theme.Accent);
         Theme.Apply("neon", "beige");
         Check("a look from another version is the usual one here", Theme.Current == Theme.Usual && Theme.Accent == "ember", Theme.Current + " " + Theme.Accent);

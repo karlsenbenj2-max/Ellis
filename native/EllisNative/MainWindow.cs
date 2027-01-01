@@ -317,6 +317,7 @@ public sealed class MainWindow : Window
             S.Notice("info", "The part of Windows that draws the screen had stopped and left this window blank, so Ellis closed and opened again."
                 + (how.Contains(ScanLost) ? " This ended the scan that was running. Please start it again." : ""), true);
         else if (!_tray && !J.Bool(S.State, "started_hidden")) PlayIntro();
+        TellUnapplied();
         foreach (var v in ViewKeys.All) ViewFor(v);
         Actions.OpenSetting = label => ((SettingsView)ViewFor("settings")).Show(label);
         Actions.OpenTimeZone = () => { Go("settings"); ((SettingsView)ViewFor("settings")).FocusTimeZone(); };
@@ -1090,10 +1091,25 @@ public sealed class MainWindow : Window
         if (!_quitting)
         {
             _quitting = true;
+            NoteUnapplied();
             RemoveTray();
             EngineClient.Instance.Quit();
         }
         Application.Current.Shutdown(0);
+    }
+
+    /// <summary>Changes in Settings that wait for Apply when Windows shuts down: they are neither applied, as nobody said so, nor do
+    /// they hold Windows up. Only that there were some is written down, and the next start says so.</summary>
+    public static void NoteUnapplied()
+    {
+        if (Pending.Items.Count > 0) NativePrefs.Set("changes_lost", true);
+    }
+
+    public static void TellUnapplied()
+    {
+        if (!NativePrefs.Get("changes_lost")) return;
+        NativePrefs.Set("changes_lost", false);
+        Store.I.Notice("info", "Windows shut down before your last changes in Settings were applied, so they were not saved. Make them again if you still want them.", true);
     }
 
     const string DrawnAnew = "--drawn-anew", ScanLost = "--scan-lost";
