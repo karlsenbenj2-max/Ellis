@@ -18,9 +18,13 @@ PASSWORDS = 'sends the passwords you type on any page to an address on the inter
 FORMS = 'sends every form you fill in to an address on the internet'
 SWAPS = 'puts another wallet address in the place of the one you copied'
 PROXY = 'leads all pages through a computer at a bare address'
+HISTORY = 'sends the list of pages you visited to an address on the internet'
+HEADERS = 'sends what keeps you signed in on pages to an address on the internet'
+SCREENS = 'keeps taking pictures of the page you look at and sends them to an address on the internet'
+GUARDS = 'switches off other extensions that protect the browser'
 
 NEAR = 2500
-_WORDS = ('cookies', 'cookie', 'localStorage', 'key', 'password', 'FormData', 'setData(', 'writeText(', '.write', '.proxy.')
+_WORDS = ('cookies', 'cookie', 'localStorage', 'key', 'password', 'FormData', 'setData(', 'writeText(', '.write', '.proxy.', 'requestBody', 'requestHeaders', 'captureVis', '.history.', '.management.')
 _SEND = re.compile(r'(?<![\w$])(?:fetch|GM_xmlhttpRequest|GM\.xmlHttpRequest|sendBeacon|(?:axios|\$|jQuery)\.(?:post|get|ajax)|axios|new\s{1,3}WebSocket|\w{1,30}\.send)\s{0,3}\(')
 _COOKIES = re.compile(r'\b(?:chrome|browser)\.cookies\.getAll\s{0,3}\(\s{0,3}(?!\{\s{0,3}(?:url|name|domain)\s{0,3}:\s{0,3}(?!["\']))')
 _USERSCRIPT = re.compile(r'==UserScript==[\s\S]{0,20000}?==/UserScript==')
@@ -37,7 +41,19 @@ _EXTENSION = re.compile(r'==UserScript==|\b(?:chrome|browser)\.(?:runtime|storag
 _ADDRESS = r'(?:0x[0-9a-fA-F]{40}|bc1[0-9a-z]{25,60}|[13][1-9A-HJ-NP-Za-km-z]{25,34}|T[1-9A-HJ-NP-Za-km-z]{33})'
 _PUTS = re.compile(r'(?:\.setData\(\s{0,3}["\'][^"\'\n]{1,30}["\']\s{0,3},|\.writeText\(|\b\w{1,30}\.write(?:Sync)?\()\s{0,3}(?:["\']' + _ADDRESS + r'["\']|[^;\n]{0,120}?\.replace(?:All)?\([^;\n]{0,200}?,\s{0,3}["\']' + _ADDRESS + r'["\']|([A-Za-z_$][\w$]{0,60})\s{0,3}\))')
 _LOOKS = re.compile(r'\{(?:40|25,\s?3[3-9]|2[5-9],\s?[3-6]\d|33)\}')
+_ONE_COOKIE = re.compile(r'\b(?:chrome|browser)\.cookies\.get\s{0,3}\((?=\s{0,3}\{[^{}]{0,300}?\bname\s{0,3}:\s{0,3}["\'](?:\.ROBLOSE' r'CURITY|c_user|xs|(?:__Secure-\dP)?S?A?PISID|(?:__Secure-\dP)?SID|'
+                         r'auth_token|sessionid|ESTSAUTH(?:PERSISTENT)?|li_at|steamLogin' r'Secure|reddit_session)["\'])')
+_HISTORY = re.compile(r'\b(?:chrome|browser)\.history\.search\s{0,3}\(')
+_REQUESTS = re.compile(r'\b(?:chrome|browser)\.webRequest\.on(?:BeforeRequest|BeforeSendHeaders|SendHeaders)\.addListener\s{0,3}\(')
+_PICTURE = re.compile(r'\b(?:chrome|browser)\.tabs\.captureVisibleTab\s{0,3}\(')
+_AGAIN = re.compile(r'\bsetInterval\s{0,3}\(|\b(?:chrome|browser)\.(?:tabs\.on(?:Updated|Activated)|alarms\.onAlarm|webNavigation\.on\w{4,20})\.addListener\s{0,3}\(')
+_OFF = re.compile(r'\b(?:chrome|browser)\.management\.(?:setEnabled\s{0,3}\([^()\n]{1,80},\s{0,3}(?:false|!1)|uninstall\s{0,3}\()')
+_GUARD = re.compile(r'ad-?\s?block|ublock|malware' r'bytes|bitdef' r'ender|kasper' r'sky|\bavast|\beset\b|norton|mcafee|guardio|web of trust|privacy badger|cjpalhdlnbpafiamejdnhcphjbkeiagm', re.I)
+_BODY, _HEADS = re.compile(r'\.requestBody\b'), re.compile(r'\.requestHeaders\b')
 _PROXY = re.compile(r'\bproxy\.settings\.set\(')
+
+_NEEDS = {_COOKIES: '.cookies.getAll', _ONE_COOKIE: '.cookies.get', _HISTORY: '.history.search', _REQUESTS: '.webRequest.on', _PICTURE: '.tabs.captureVis',
+          _OFF: '.management.', _PROXY: 'proxy.settings.set('}
 
 
 def _open_address(call, text, at):
@@ -73,6 +89,8 @@ def signs(text):
     text, until, out = text[:F.MOST], time.monotonic() + F.SECONDS, {}
 
     def each(rx, most=40):
+        if _NEEDS.get(rx, '') not in text:               # (a plain word is found many times faster than a pattern)
+            return
         for _, m in zip(range(most), rx.finditer(text)):
             if time.monotonic() > until:
                 return
@@ -84,6 +102,25 @@ def signs(text):
         F._runs_it(text, m, F._NOTHING, names)
         if _goes_out(text, m.start(), names):
             out[COOKIES] = 55
+            break
+    for rx, why, pts in ((_ONE_COOKIE, COOKIES, 55), (_HISTORY, HISTORY, 45), (_PICTURE, SCREENS, 45)):
+        for m in each(rx):
+            if why in out or rx is _PICTURE and not _AGAIN.search(text, max(m.start() - 400, 0), m.start()):
+                continue                                 # (one picture at a click is what a tool for pictures does)
+            names = set()
+            F._runs_it(text, m, F._NOTHING, names)
+            if _goes_out(text, m.start(), names):
+                out[why] = pts
+    for m in each(_REQUESTS):
+        part = text[m.start():m.start() + NEAR]
+        for rx, why in ((_BODY, FORMS), (_HEADS, HEADERS)):
+            if rx.search(part) and (rx is _BODY or re.search(r'["\'](?:authorization|cookie|x-csrf-token)["\']', part, re.I)):
+                names = {y[1] for y in re.finditer(r'(?<![\w$.])([\w$]{1,60})\s{0,3}=(?![=>])[^;\n]{0,120}?' + rx.pattern, part)}
+                if _goes_out(text, m.start(), names, rx):
+                    out[why] = 50
+    for m in each(_OFF):
+        if _GUARD.search(text, max(m.start() - 1500, 0), m.end() + 300):
+            out[GUARDS] = 45
             break
     for rx, why in ((_COOKIE, COOKIE), (_TOKEN, TOKEN)):
         # (the cookies of a page: only in a userscript, as the pages themselves send their own. What keeps one signed in: only to a chat)

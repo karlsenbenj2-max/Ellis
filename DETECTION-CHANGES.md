@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.124
+
+- `pagethief.py`: browser extensions that send the list of visited pages (45), the forms or sign-in headers of every page (50), a picture of the page again
+  and again (45) or one cookie that keeps somebody signed in (55) to an address on the internet, or switch off other extensions that protect the browser (45).
+
 ## 2027-01-01.123
 
 - New `detour.py`: shortcuts that reach their goal by a detour. A program of Windows, a browser or an interpreter is told to open something that lies on a
