@@ -5046,9 +5046,10 @@ def tool_link(u):
 _CMD_RUNS = r'cmd(\.exe)?\b(?:(?:(?!cmd\b)[^|&;]){0,300}?(?<![\w:]))?\s*/[ckr](?![\w\\/.-])'
 
 
-def lnk_parts(b, folder=False):
+def lnk_parts(b, folder=False, picture=False):
     """(target, arguments) of a shortcut as Windows reads them, or None when it is not built like one. The target is '' when
-    the shortcut names it in a way that is not a plain path. folder: with the folder it starts in as a third."""
+    the shortcut names it in a way that is not a plain path. folder: with the folder it starts in as a third,
+    picture: and where its picture comes from as a fourth."""
     def text(o, wide):
         n = struct.unpack_from('<H', b, o)[0]
         end = o + 2 + n * (2 if wide else 1)
@@ -5077,7 +5078,7 @@ def lnk_parts(b, folder=False):
                 args = s.split('\0', 1)[0] if bit == 32 else args       # (Windows stops there, too)
                 works_in = s if bit == 16 else works_in
                 icon = s if bit == 64 else icon
-        return (target, args, works_in, icon) if folder else (target, args)
+        return (target, args, works_in, icon) if picture else (target, args, works_in) if folder else (target, args)
     except (struct.error, ValueError):
         return None
 
@@ -5195,7 +5196,7 @@ def analyze_lnk(r, data, ctx=None):
             encoded_commands(r, (x + ' ' + args).encode('utf-8', 'replace'), ctx)
             code_of_shortcut(r, x, args, ctx)
     import detour
-    folder, icon = (lnk_parts(b, True) or ('', '', '', ''))[2:]
+    folder, icon = (lnk_parts(b, picture=True) or ('', '', '', ''))[2:]
     for pts, why in dict.fromkeys(y for x in targets[:5] for y in detour.signs(x, args, icon)):
         if why not in [x[1] for x in r['reasons']]:
             add(r, pts, why)
