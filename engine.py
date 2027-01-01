@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.143'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.144'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2054,6 +2054,10 @@ def name_checks(r, name, prefix=''):
         add(r, 45, 'puts a file into the startup folder of Windows when it is unpacked', True)
     if re.fullmatch(r'www\.[\w-]{2,60}(?:\.[\w-]{2,60}){0,3}\.com', base, re.I):
         add(r, 25, prefix + 'program that has the name of a website: a file that ends in .com is started, not opened in the browser')
+    import nearname
+    real = nearname.taken_for(base)
+    if real:
+        add(r, 30, prefix + f'its name is made to be taken for {real}, a program of Windows')
     if '\u202e' in base or '\u202d' in base:
         add(r, 40, prefix + 'name hides its real extension with an invisible right-to-left character', True)
     if re.search(r'\.(pdf|docx?|xlsx?|pptx?|txt|rtf|jpe?g|png|gif|mp[34]|mov|avi|zip|rar|html?)[\s_.\-]*(?:\.(?:exe|scr|com|pif|bat|cmd)){0,2}\.'
