@@ -34,6 +34,7 @@ afterwards; their tags and download files keep the old numbers.
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Fixed:** DETECTIONS.md gave too good a figure for the learned check (Aegis) on the hardest malware. Most of those samples come from weeks the model learned from. On weeks it hadn't seen, it caught 7 of 192, about 4%, and not 42%.
 - **New:** Ellis watches your browser extensions. It remembers what each one looked like, and tells you when a new one or a changed one behaves like malware, or when the browser's maker lists it as malware. Harmless new ones only stand in the event log, without a pop-up.
 - **New:** "Your browser extensions" under Tools: every extension on this PC, whether it is malware, why, and what it may do, in plain words.
 - **Improved:** the system check reads the scripts of well-known extensions too, and compares each script with the checksum of the store.
