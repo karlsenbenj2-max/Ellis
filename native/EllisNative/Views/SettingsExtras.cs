@@ -303,10 +303,10 @@ public sealed partial class SettingsView
         _updInstall.Content = J.Bool(u, "busy") ? (_updPct != null ? "Downloading… " + _updPct + "%" : "Downloading…") : "Update now";
         var t = _updStatus;
         t.Inlines.Clear();
-        t.Inlines.Add(new Run("This is Ellis " + J.Str(S.State, "version") + "."));
+        t.Inlines.Add(new Run("This is Ellis " + Setup.Inst.Called(J.Str(S.State, "version")) + "."));
         if (info != null && J.Bool(info, "ok") && newer)
         {
-            t.Inlines.Add(new Run(" Ellis " + J.Str(info, "latest") + " is available."));
+            t.Inlines.Add(new Run(" Ellis " + Setup.Inst.Called(J.Str(info, "latest")) + " is available."));
             if (!J.Bool(info, "can_install"))
             {
                 t.Inlines.Add(new Run(" "));
@@ -355,7 +355,7 @@ public sealed partial class SettingsView
     {
         var info = J.Obj(J.Obj(S.State, "update"), "info");
         if (info == null || !J.Bool(info, "newer")) return;
-        var ok = await Ui.Confirm("Update to Ellis " + J.Str(info, "latest") + "?", new object?[]
+        var ok = await Ui.Confirm("Update to Ellis " + Setup.Inst.Called(J.Str(info, "latest")) + "?", new object?[]
         {
             "Ellis downloads the installer from GitHub and checks it against the SHA-256 published with the release. Then Setup opens: it shows the rules, closes Ellis, and installs the update. Your settings, quarantine and history are kept.",
         }, "Download and update");
@@ -369,7 +369,7 @@ public sealed partial class SettingsView
         // an answer without a download (a scan is running) sends no event that takes "Downloading…" away again
         if (J.Obj(S.State, "update") is JsonObject u1) u1["busy"] = false;
         if (J.IsErr(r)) _updError = J.ErrText(r);
-        else S.Notice("low", "Setup for Ellis " + J.Str(r, "version") + " is opening. Follow its steps to finish the update.");
+        else S.Notice("low", "Setup for Ellis " + Setup.Inst.Called(J.Str(r, "version")) + " is opening. Follow its steps to finish the update.");
         RenderUpdate();
     }
 
@@ -930,7 +930,8 @@ public sealed partial class SettingsView
         void Add(string k, string? v) { if (!string.IsNullOrEmpty(v)) rows.Add((k, v)); }
         static string? NumOr(JsonNode? n, string suffix = "") =>
             n is JsonValue v && v.TryGetValue(out double d) ? Fmt.Num(d) + suffix : n is JsonValue sv && sv.TryGetValue(out string? s) ? s : n?.ToJsonString();
-        Add("Version", J.Str(ao, "version"));
+        var ver = J.Str(ao, "version");
+        Add("Version", Setup.Inst.Called(ver) is var called && called != ver ? called + " (" + ver + ")" : ver);
         Add("Detection rules", NumOr(ao["engine_rules"]));
         Add("Known-bad list", NumOr(ao["known_bad_entries"], " entries"));
         Add("Python", J.Str(ao, "python"));

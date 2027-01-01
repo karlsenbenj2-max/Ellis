@@ -117,6 +117,8 @@ static class SetupTests
         string Mode(string v) => CheckResult.For(Install(Path.Combine(_scratch, "ver", v, "Ellis"), v), 1000).Mode;
         Check("a newer Ellis is not \"upgraded\" to an older one", Mode("99.0.1") == "downgrade", Mode("99.0.1"));
         Check("an older one is", Mode("1.0.10") == "upgrade", Mode("1.0.10"));
+        foreach (var (v, want) in new[] { ("5.0.0", "Topaz 5.0"), ("5.1.0", "Topaz 5.1"), ("5.1.2", "Topaz 5.1.2"), ("6.0.0", "Sapphire 6.0"), ("1.8.14", "1.8.14"), ("99.0.1", "99.0.1"), ("?", "?"), ("", "") })
+            Check("a version is called by its name: " + v, Inst.Called(v) == want, Inst.Called(v));
         Check("the same one is repaired", Mode(Inst.Version) == "repair", Mode(Inst.Version));
         var f = Path.Combine(_scratch, "ver", "unknown");
         Put("stand-in", f, "Ellis.exe");
@@ -126,7 +128,7 @@ static class SetupTests
         Set(w, "_check", CheckResult.For(Path.Combine(_scratch, "ver", "99.0.1", "Ellis"), 1000));
         w.GetType().GetMethod("RenderCheck", Any).Invoke(w, null);
         var said = TextOf(Get(w, "_dirMsg"));
-        Check("the location page says so", said.Contains("99.0.1") && said.Contains("older " + Inst.Version) && !said.Contains("upgrade"), said);
+        Check("the location page says so", said.Contains("99.0.1") && said.Contains("older " + Inst.Called(Inst.Version)) && !said.Contains("upgrade"), said);
         foreach (var page in new[] { "options", "finish" }) w.GetType().GetMethod("Show", Any, new[] { typeof(string) }).Invoke(w, new object[] { page });    // every mode has its button text
         w.Close();
     }

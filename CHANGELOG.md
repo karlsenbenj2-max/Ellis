@@ -2,7 +2,20 @@
 
 All notable changes to Ellis. Each version's installer is built from the matching tag (see [GOVERNANCE.md](GOVERNANCE.md)).
 
-## Unreleased
+### Names
+
+Every generation of Ellis is called after a gemstone, a harder one each time. From Topaz on, the number behind the name is the version number. Earlier versions got their names
+afterwards; their tags and download files keep the old numbers.
+
+| Name | Version numbers |
+|---|---|
+| Ellis Amber 1.0 to 1.7 | 1.1.0 to 1.3.0 |
+| Ellis Opal 2.0 to 2.8 | 1.4.0 to 1.6.1 |
+| Ellis Jade 3.0 to 3.9 | 1.7.0 to 1.7.9 |
+| Ellis Garnet 4.0 to 4.15 | 1.8.0 to 1.8.15 |
+| Ellis Topaz 5 | 5.0.0 and later |
+
+## 5.0.0
 
 - **New:** finds project folders that start a harmful command as soon as they are opened in an editor, used by an AI assistant or by Git, or
   when their packages are installed. Quick and Full scans did not look into these files until now.
@@ -21,6 +34,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **New:** versions have names. This one is Ellis Topaz 5.0. See [Names](#names).
 - **New:** Ellis follows Windows' contrast themes: whatever look you chose, it then uses the colours of the theme.
 - **New:** lists can be sorted with the keyboard: Tab to the headings, arrow keys to move, Enter or Space to sort. A screen reader says how the list is sorted.
 - **Fixed:** Home said "On" and "checked" when Ellis had stopped answering or one of the checks was off. It now says what is known.

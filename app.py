@@ -13,7 +13,7 @@ and protect.py. The JS bridge is the `Api` class below; see SPEC.md for the cont
 import os, sys, io, re, json, time, ctypes, contextlib, platform, threading, traceback, subprocess, datetime, itertools, collections
 from ctypes import wintypes
 
-VERSION = '1.8.15'
+VERSION = '5.0.0'
 APP_NAME = 'Ellis'
 WINDOW_TITLE = 'Ellis'
 FROZEN = bool(getattr(sys, 'frozen', False))
@@ -2284,7 +2284,7 @@ ConvertTo-Json -Compress -InputObject $o
             self.update_info = r
             self._update_model(r)
         P.log_event('info' if r.get('ok') else 'error', 'update check: ' + (
-            (f'Ellis {r["latest"]} is available' if r.get('newer') else 'Ellis is up to date') if r.get('ok') else r.get('error', '')))
+            (f'Ellis {U.called(r["latest"])} is available' if r.get('newer') else 'Ellis is up to date') if r.get('ok') else r.get('error', '')))
         out = self._update_public(r)
         self.emit('update_state', update=self.update_status())
         return out
@@ -2392,7 +2392,7 @@ ConvertTo-Json -Compress -InputObject $o
         self._save_state()
         if not isinstance(want, str) or not U.is_newer(want, VERSION):
             return
-        text = (f'Ellis {want} could not be installed automatically; this is still {VERSION}. '
+        text = (f'Ellis {U.called(want)} could not be installed automatically; this is still {U.called(VERSION)}. '
                 'You can install it from Settings > Updates.')
         P.log_event('error', 'update: ' + text)
         self.notice('warning', text)
@@ -2429,7 +2429,8 @@ ConvertTo-Json -Compress -InputObject $o
         if self.state.get('update_told') != r['latest']:
             self.state['update_told'] = r['latest']
             self._save_state()
-            P.toast(f'Ellis {r["latest"]} is available', (
+            import updater as U
+            P.toast(f'Ellis {U.called(r["latest"])} is available', (
                 'It was not installed by itself, because a program that Gatekeeper paused is waiting for your answer. Answer that '
                 'first (Blocked programs), then install it from Settings > Updates.') if done.get('paused') else
                 'Open Ellis, then Settings > Updates, to install it.')

@@ -55,6 +55,17 @@ def parse_version(v):
     return tuple(int(x) for x in m.groups()) if m else None
 
 
+# From 5.0 on every generation is called after a gemstone, a harder one each time. (The same list is in Inst.cs. The next ones are in it
+# so that this Ellis can already name them when they are out. Versions up to 1.8.15 are told by their number.)
+NAMES = {5: 'Topaz', 6: 'Sapphire', 7: 'Diamond'}
+
+
+def called(v):
+    """What a version is called where a person reads it: 5.0.0 is "Topaz 5.0", 5.1.2 is "Topaz 5.1.2". Anything else stays as it is."""
+    n = parse_version(v)
+    return f'{NAMES[n[0]]} {n[0]}.{n[1]}' + (f'.{n[2]}' if n[2] else '') if n and n[0] in NAMES else str(v)
+
+
 def is_newer(latest, current):
     a, b = parse_version(latest), parse_version(current)
     return bool(a and b and a > b)

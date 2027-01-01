@@ -39,6 +39,14 @@ public static class Inst
     public static string Version { get; } =
         (Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0").Split('+')[0];
 
+    /// <summary>The gemstones the generations are called after, as in updater.py.</summary>
+    static readonly Dictionary<int, string> Names = new() { [5] = "Topaz", [6] = "Sapphire", [7] = "Diamond" };
+
+    /// <summary>What a version is called where a person reads it: 5.0.0 is "Topaz 5.0". Up to 1.8.15 it is the number.</summary>
+    public static string Called(string? v) =>
+        System.Version.TryParse(v, out var n) && n.Build >= 0 && n.Revision < 0 && Names.TryGetValue(n.Major, out var stone)
+            ? $"{stone} {n.Major}.{n.Minor}" + (n.Build > 0 ? "." + n.Build : "") : v ?? "";
+
     public static readonly string? Sandbox = NullIfEmpty(Environment.GetEnvironmentVariable("ELLIS_SETUP_SANDBOX"));
     static string? NullIfEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : System.IO.Path.GetFullPath(s);
 

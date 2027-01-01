@@ -63,7 +63,7 @@ public class WizardShell : Window
         brand.Children.Add(new Mark { Width = 26, Height = 26, Margin = new Thickness(0, 0, 10, 0) });
         var bt = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         bt.Children.Add(Ui.T(product, size: 14, weight: FontWeights.SemiBold, wrap: false));
-        bt.Children.Add(Ui.T(Inst.Version, size: 12, brush: "Ink3", wrap: false));
+        bt.Children.Add(Ui.T(Inst.Called(Inst.Version), size: 12, brush: "Ink3", wrap: false));
         brand.Children.Add(bt);
         DockPanel.SetDock(brand, Dock.Top);
         rail.Children.Add(brand);
@@ -322,7 +322,7 @@ public sealed class SetupWindow : WizardShell
     {
         // welcome
         var w = new StackPanel();
-        w.Children.Add(H1("Ellis Setup " + Inst.Version));
+        w.Children.Add(H1("Set up Ellis " + Inst.Called(Inst.Version)));
         w.Children.Add(Lede("Ellis checks files for signs of risk, looks over Windows for weak settings and suspicious start-up entries, and can keep watch on your Downloads and start-up folders while you work."));
         w.Children.Add(Msg("note", Ui.T("It is a second opinion. Keep Microsoft Defender, or the antivirus you already use, switched on.", size: 14)));
         var wf = Facts(("Installs to", _info.Dir), ("Space needed", "about " + Inst.FmtSize(_inst.Total + Installer.EngineSize())),
@@ -508,14 +508,14 @@ public sealed class SetupWindow : WizardShell
         else if (r.Mode != "install" || r.Other != null)
         {
             var here = r.Newer ?? r.ExistingVersion ?? r.OtherVersion;
-            var ver = here is null or "?" ? "" : here + " ";
+            var ver = here is null or "?" ? "" : Inst.Called(here) + " ";
             var kids = new List<UIElement>
             {
                 Ui.T(r.Mode == "repair"
-                    ? $"Ellis {r.ExistingVersion} is already here. Setup will repair it: the program files are replaced, your settings and quarantine are kept."
-                    : r.Mode == "downgrade" ? $"A newer Ellis is installed: {ver.Trim()}. This Setup would replace it with the older {Inst.Version}, without the detections and fixes added since. Your settings and quarantine are kept."
+                    ? $"Ellis {Inst.Called(r.ExistingVersion)} is already here. Setup will repair it: the program files are replaced, your settings and quarantine are kept."
+                    : r.Mode == "downgrade" ? $"A newer Ellis is installed: {ver.Trim()}. This Setup would replace it with the older {Inst.Called(Inst.Version)}, without the detections and fixes added since. Your settings and quarantine are kept."
                     : r.ExistingVersion == null ? $"Ellis {ver}is installed in another folder. Setup will move it here. Your settings and quarantine are kept."
-                    : $"Ellis {ver}is already here. Setup will upgrade it to {Inst.Version}. Your settings and quarantine are kept.", size: 14),
+                    : $"Ellis {ver}is already here. Setup will upgrade it to {Inst.Called(Inst.Version)}. Your settings and quarantine are kept.", size: 14),
             };
             if (r.Other != null) kids.Add(Ui.T($"The program files in {r.Other} will be removed.", size: 14));
             if (r.Running > 0)
@@ -570,7 +570,7 @@ public sealed class SetupWindow : WizardShell
         if (!r0.Ok) { Show("location"); return; }
         if (Mode == "downgrade" && _olderOk != r0.Path)
         {
-            Ask($"Replace Ellis {r0.Newer} with the older {Inst.Version}?", "Use the older one",
+            Ask($"Replace Ellis {Inst.Called(r0.Newer)} with the older {Inst.Called(Inst.Version)}?", "Use the older one",
                 () => { _olderOk = r0.Path; StartInstall(); }, "Go back");
             return;
         }
@@ -606,7 +606,7 @@ public sealed class SetupWindow : WizardShell
         {
             _poll.Stop();
             Busy = false;
-            _hFinish.Text = Mode switch { "upgrade" => "Ellis is upgraded", "repair" => "Ellis is repaired", "downgrade" => $"Ellis {Inst.Version} is installed", _ => "Ellis is installed" };
+            _hFinish.Text = Mode switch { "upgrade" => "Ellis is upgraded", "repair" => "Ellis is repaired", "downgrade" => $"Ellis {Inst.Called(Inst.Version)} is installed", _ => "Ellis is installed" };
             _finDir.Text = "It's in " + _installedTo + ".";
             _finNotes.Children.Clear();
             foreach (var n in p.Notes) { var m = Msg("warn", Ui.T(n, size: 14)); m.Margin = new Thickness(0, 0, 0, 14); _finNotes.Children.Add(m); }
