@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-02.175
+
+- Fewer false alarms: a batch file that is a PowerShell script as well, and hands its own whole file to PowerShell (such as `vcpkg-init.cmd` of Visual Studio), is no longer said to build code on the fly. What is in the file is rated as before, and a part of the file, another file or a changed text still counts.
+
 ## 2027-01-02.174
 
 - Pictures (.svg) with script code: also when the script element has a prefix, or the code starts with an animation.

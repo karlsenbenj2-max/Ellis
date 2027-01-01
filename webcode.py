@@ -56,6 +56,64 @@ _A_PAGE = re.compile(r'<(?:!doctype\s{1,5}html|html|head|body)\b')
 _NOT_SHOWN = {E.SCRIPT_RULES[1][1], E.HIDDEN_ENCODED, HUMAN, BUILT}
 _TOLD = {E.SCRIPT_RULES[1][1], 'builds and runs code on the fly'}       # (words of the command that an article shows)
 _ABOUT = re.compile(r'\b(clickfix|filefix|phishing|malware|attackers?|threat actors?|scam(?:mer)?s?|fraud|victims?|infostealers?|cybercriminals?|social engineering|betrüger|schadsoftware|hameçonnage|estafadores)\b')
+# (speed only: all that _ABOUT can find)
+_ABOUT_WORDS = ('clickfix', 'filefix', 'phishing', 'malware', 'attacker', 'attackers', 'threat actor', 'threat actors', 'scam', 'scams', 'scammer', 'scammers', 'fraud', 'victim',
+                'victims', 'infostealer', 'infostealers', 'cybercriminal', 'cybercriminals', 'social engineering', 'betrüger', 'schadsoftware', 'hameçonnage', 'estafadores')
+_FOLDED = '\u0130\u0131\u017f\u212a'                                    # letters that re.I takes for an i, s or k, and lower() does not
+_MOST_PLACES = 20_000
+_NEW_FILE, _ON = re.compile(r'new\s{1,5}file'), re.compile(r'on[a-z]{3,20}\s{0,5}=')
+
+
+def _from(rx, text, places):
+    """What rx.finditer(text) finds, for a pattern whose matches can only start at one of these places. (Where there are very many of
+    them, finditer itself is asked: a list of millions of places would save nothing.)"""
+    at = list(itertools.islice(places, _MOST_PLACES + 1))
+    if len(at) > _MOST_PLACES:
+        yield from rx.finditer(text)
+        return
+    end = 0
+    for i in sorted(at):
+        if i >= end and (m := rx.match(text, i)):
+            end = m.end()
+            yield m
+
+
+def _each(low, word):
+    i = low.find(word)
+    while i >= 0:
+        yield i
+        i = low.find(word, i + 1)
+
+
+def _same_places(text, low):
+    """Does each letter stand at the same place in the text and in its copy in lower case, and can the copy be searched instead?"""
+    return len(low) == len(text) and not any(x in text for x in _FOLDED)
+
+
+def _named(text):
+    """_NAME.finditer(text), looked for only where the words stand that it can start with (speed only)."""
+    low = text.lower()
+    if not _same_places(text, low):
+        return _NAME.finditer(text)
+    return _from(_NAME, text, itertools.chain((i for x in ('download', 'saveas', 'mssave') for i in _each(low, x)), (m.start() for m in _NEW_FILE.finditer(low))))
+
+
+def _code_places(low):
+    yield from _each(low, '<script')
+    for m in _ON.finditer(low):
+        if m.start() and low[m.start() - 1].isspace():
+            yield m.start() - 1
+    for i in _each(low, 'javascript:'):
+        at = i
+        while at and i - at < 5 and low[at - 1].isspace():
+            at -= 1
+        if at and low[at - 1] in '"\'':
+            yield at - 1
+
+
+def _code_of(text, low):
+    """The same for _CODE: a script, what a tag does on an event, and an address that is code."""
+    return _from(_CODE, text, _code_places(low)) if _same_places(text, low) else _CODE.finditer(text)
 
 
 def _file_kind(b):
@@ -134,25 +192,28 @@ def _visible(text):
 def about_the_trick(shown):
     """Is this a long text that explains the trick instead of playing it? It calls it by what it is, several times over. (A page that
     copies something with its own code is never asked.)"""
-    return len(shown) >= 2500 and len(set(_ABOUT.findall(shown))) >= 4
+    return len(shown) >= 2500 and sum(x in shown for x in _ABOUT_WORDS) >= 4 and len(set(_ABOUT.findall(shown))) >= 4
 
 
-def only_shown(r, text):
+def only_shown(r, text, shown=None):
     """Takes back what the general rules say about a command that a page only shows, as every install guide does: a browser cannot run
     it. Not when anything hands it to somebody: the code copies or saves it, uses the script host of Windows, the command itself is
-    hidden, or the page names the keys to paste with (those are the same words in every language). text: in lower case."""
+    hidden, or the page names the keys to paste with (those are the same words in every language). text: in lower case. shown: its
+    E.shown_text, for a caller that has it."""
     why = {x[1] for x in r['reasons']}
-    shown = E.shown_text(text)
-    trick, article = E.SCRIPT_RULES[12][1] in why, not _COPIES.search(text) and about_the_trick(shown) and about_the_trick(E.shown_text(_visible(text)))
-    if article:
-        why.discard(E.SCRIPT_RULES[1][1])                               # (the command in the article, word for word)
-    if not _A_PAGE.search(text) or why & _NOT_SHOWN or any(x.startswith((HIDDEN, BUILDS)) for x in why) or E._SCRIPT_HOST.search(text) or 'vbscript' in text:
+    encoded = E.SCRIPT_RULES[1][1]
+    # (what takes no time is asked first: most pages and pictures end here)
+    if not _A_PAGE.search(text) or why & (_NOT_SHOWN - {encoded}) or any(x.startswith((HIDDEN, BUILDS)) for x in why) or E.present(E._SCRIPT_HOST, text) or 'vbscript' in text:
+        return
+    shown = E.shown_text(text) if shown is None else shown
+    trick, article = E.SCRIPT_RULES[12][1] in why, not E.present(_COPIES, text) and about_the_trick(shown) and about_the_trick(E.shown_text(_visible(text)))
+    if encoded in why and not article:                                  # (in an article it is the command it shows, word for word)
         return
     if trick and article:
         r['reasons'][:] = [(12, *x[1:]) if x[1] == E.SCRIPT_RULES[12][1] else x for x in r['reasons']]
     elif trick or E.rule_hit(_PASTE_KEYS, shown):
         return
-    if any(m[2] in E.SCRIPT | E.EXEC for m in itertools.islice(_NAME.finditer(text), 50)):
+    if any(m[2] in E.SCRIPT | E.EXEC for m in itertools.islice(_named(text), 50)):
         return
     r['reasons'][:] = [x for x in r['reasons'] if x[1] not in SHELL_ACTS and not (article and x[1] in _TOLD)]
     r['only_shown'] = True                                              # (for the YARA rules that say the same)
@@ -161,13 +222,13 @@ def only_shown(r, text):
 def analyze(r, text, name, ctx=None, depth=0):
     """Adds what the code of this page copies or saves to its result. text: with its capitals."""
     low = text.lower()
-    copies, saves = _COPIES.search(low), _SAVES.search(low)
+    copies, saves = E.present(_COPIES, low), E.present(_SAVES, low)
     decodes = any(x in low for x in _DECODES)
-    if not copies and not saves and not (decodes and _HIDES.search(low)):
+    if not copies and not saves and not (decodes and E.present(_HIDES, low)):
         return
     ctx = ctx or E.new_ctx()
     until = ctx['deadline']
-    parts = [m[1] or html.unescape(m[2] or m[3] or m[4] or '') for m in _CODE.finditer(text)]
+    parts = [m[1] or html.unescape(m[2] or m[3] or m[4] or '') for m in _code_of(text, low)]
     # (a large file is looked for in `values`. In the code it would push what comes after it past the limit)
     code = '\n'.join(_LONG.sub(lambda m: m[0][:20], x) for x in parts if x.strip())[:_LAST]
     values = [m[1] for m in itertools.islice(_VALUE.finditer(text), 3000)]
@@ -180,9 +241,9 @@ def analyze(r, text, name, ctx=None, depth=0):
                 hidden += U.layers('"' + v + '"', 'js', until)
             if E.out_of_time(ctx):
                 break
-    hidden += [('percent signs', unquote(html.unescape(m[1]), errors='replace')) for m in itertools.islice(_DATA_TEXT.finditer(text), 50)]
+    hidden += [('percent signs', unquote(html.unescape(m[1]), errors='replace')) for m in itertools.islice(_DATA_TEXT.finditer(text) if 'data:' in low else (), 50)]
     inner = '\n'.join(x for _, x in hidden).lower()                     # (code that was hidden itself can do the copying)
-    copies, saves = copies or _COPIES.search(inner), saves or _SAVES.search(inner)
+    copies, saves = copies or E.present(_COPIES, inner), saves or E.present(_SAVES, inner)
     if not copies and not saves:
         return
     plain = [(('', x)) for x, _ in U.strings(code, 'js') if 16 <= len(x) <= 200_000]
@@ -254,7 +315,7 @@ _SHELL = re.compile(r'powershell|pwsh|mshta|\bcmd\b|msiexec|rundll32|\bcurl\b|\b
 
 
 def _saved(r, text, code, values, plain, hidden, ctx, depth):
-    names = dict.fromkeys((m[1], m[2].lower()) for m in itertools.islice(_NAME.finditer(text + '\n' + '\n'.join(x for _, x in hidden)[:_LAST]), 50))
+    names = dict.fromkeys((m[1], m[2].lower()) for m in itertools.islice(_named(text + '\n' + '\n'.join(x for _, x in hidden)[:_LAST]), 50))
     scripts = {ext: name for name, ext in names if ext in E.SCRIPT}
     found = []
     for ext, name in list(scripts.items())[:4]:

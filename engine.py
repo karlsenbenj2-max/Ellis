@@ -1961,7 +1961,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-02.174'          # bump whenever detection rules change
+RULES_REV = '2027-01-02.175'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -3318,8 +3318,7 @@ def needed_literals(pattern):
 
 
 _BLANKS = 100                                       # as long as a run of blanks can be for spots()
-_LONG_BLANKS = re.compile(r'(?<!\s)\s{%d}' % _BLANKS)
-_TWO_BLANKS = re.compile(r'\s\s')
+_NO_BLANK = re.compile(r'\S')
 SPOTS_FROM = 64 * KB                                # a shorter text is searched as fast without
 APART_FROM = 2 * KB                                 # the same for the parts of one pattern (present)
 
@@ -3423,8 +3422,7 @@ def spots(rx, t, seen, least=None):
         return None
     wide, tidy = wide
     if tidy and 'blanks' not in seen:
-        # (a run of 100 has two neighbours among every 50th letter, and looking at those alone is much faster)
-        seen['blanks'] = _TWO_BLANKS.search(t[::_BLANKS // 2]) is not None and _LONG_BLANKS.search(t) is not None
+        seen['blanks'] = has_run(t, _BLANKS, _NO_BLANK)
     if tidy and seen['blanks']:
         return None
     ahead = 600 if '(?=' in key or '(?!' in key else 2             # (what a match looks at behind its end)
@@ -3797,6 +3795,12 @@ TOOLS_EVERYDAY = (4, 'uses a Windows tool that can also run other code (msbuild,
 # a file in a folder for temporary or shared files, written without a space
 _LOOSE = (r'(?:%(?:temp|tmp|appdata|localappdata|public)%|\$\{?env:(?:temp|tmp|appdata|localappdata|public)\b|\\te?mp\\|'
           r'\\programdata\\|%programdata%|\\appdata\\|\\users\\public\\)[^\s"\'|&;<>]{0,200}')
+# A batch file that is a PowerShell script as well hands its own file to PowerShell: iex (get-content "%~f0" -raw). Nothing is built
+# there: that text is this file, and every rule has read it. Only the whole file as it is. A part of it, one that is changed
+# first, or another file counts.
+_NOT_ITSELF = (r'(?!\s{0,5}(?:get-content|gc|cat|type)\s{1,5}(?:-(?:raw|path|literalpath)\s{1,5}){0,3}(?:\\?["\'])?'
+               r'(?:%~[a-z]{1,6}0|\$pscommandpath|\$myinvocation\.mycommand\.(?:path|definition))(?:\\?["\'])?(?:\s{1,5}-raw)?'
+               r'\s{0,5}\)\s{0,5}(?:[#"\';\n]|\Z))')
 # Each rule is (points, reason, pattern); a pattern is a regex, or a tuple of regexes and Near chains (any one hits).
 Near.slow.add(_WIN_ARG + r'\s+1\b')              # (one letter behind a dash or slash: anywhere in a large script)
 SCRIPT_RULES = [
@@ -3885,7 +3889,7 @@ SCRIPT_RULES = [
         Near(r'reg(\.exe)?\s+add', L, r'image file execution|winlogon'))),
     # (what a program calls its own function, "def eval(", is no use of it)
     (10, 'builds and runs code on the fly',
-     r'((?<!\bdef )(?<!\bstatic )(?<!\bfunction )\beval\s*\((?!\s*\))|\bexec\s*\(\s*(compile|base64|zlib|marshal|__import__)|marshal\.loads|invoke-expression\s*\(|\biex\s*\(|'
+     r'((?<!\bdef )(?<!\bstatic )(?<!\bfunction )\beval\s*\((?!\s*\))|\bexec\s*\(\s*(compile|base64|zlib|marshal|__import__)|marshal\.loads|(?:invoke-expression|\biex)\s*\(' + _NOT_ITSELF + '|'
      r'\[scriptblock\]::create|activexobject\(["\']wscript\.shell|createobject\(["\']wscript\.shell["\']\)\.run)'),
     (8, 'contacts a bare IP address or anonymous file/paste host', (
         # (not this PC itself, and for the Tor network a whole address: ".onion" alone is in every list of endings)
@@ -4038,6 +4042,7 @@ COMMAND_RULES = [
 
 _SCATTERED = {why for pts, why, _ in SCRIPT_RULES if pts < 25} | {DOWNLOAD_AND_STARTS[1], TOOLS_EVERYDAY[1]}      # (see rate_parts)
 _B64_GAPS = re.compile(r'[^a-z0-9+/]+')
+_NO_B64 = re.compile(r'[^a-z0-9+/]')
 
 
 def longest_b64_run(t):
@@ -4046,41 +4051,55 @@ def longest_b64_run(t):
     return max(map(len, _B64_GAPS.split(t)), default=0)
 
 
+def has_run(t, n, other):
+    """Whether n letters stand in a row in t none of which `other` matches (a compiled pattern for one letter). Every such row has one
+    of each n-th letter of the text in it, so only the rows around those are measured, and most of a text is never looked at."""
+    for i in range(n - 1, len(t), n):
+        if not other.match(t, i):
+            m = other.search(t, i)
+            end = m.start() if m else len(t)
+            if end >= n and (end - i >= n or not other.search(t, end - n, i)):
+                return True
+    return False
+
+
 def obfuscation_checks(r, t, prefix=''):
     hits = []
-    if len(re.findall(r'\[char\]\s*\d+', t)) >= 15:
+    # (speed only, here and below: a pattern is counted only when the signs it cannot do without are there often enough)
+    chars, adds = '[char' in t, t.count('+')
+    if chars and len(re.findall(r'\[char\]\s*\d+', t)) >= 15:
         hits.append('character-code strings')
-    if len(re.findall(r'chrw?\(\s*\d+\s*\)', t)) >= 20:
+    if 'chr' in t and len(re.findall(r'chrw?\(\s*\d+\s*\)', t)) >= 20:
         hits.append('chr() strings')
-    if len(re.findall(r'%[a-z_0-9]+:~-?\d+,\d+%', t)) >= 15:
+    if ':~' in t and len(re.findall(r'%[a-z_0-9]+:~-?\d+,\d+%', t)) >= 15:
         hits.append('batch substring tricks')
     # p^o^w^e^r^s^h^e^l^l: cmd.exe drops the carets, a search for the word does not find it. Three letters in a row
     # each split by a caret is not how anyone writes a line continuation or escapes an ampersand.
     if (prefix or ext_of(r.get('name') or r.get('path') or '') in ('bat', 'cmd')) and len(re.findall(r'[a-z]\^[a-z]\^[a-z]', t)) >= 3:
         hits.append('caret-split commands')
-    if len(re.findall(r'\w`[a-z_]', t.replace('`r`n', ' '))) >= 20 and \
+    if t.count('`') >= 20 and len(re.findall(r'\w`[a-z_]', t.replace('`r`n', ' '))) >= 20 and \
             ext_of(r.get('name') or r.get('path') or '') not in ('js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'html', 'htm', 'vue', 'ahk'):
         # (backticks are ordinary string quotes in JavaScript, and `n is a line break in AutoHotkey; `r`n is one in PowerShell,
         # Nullable`1 the name of a type in .NET)
         hits.append('PowerShell backtick tricks')
-    if longest_b64_run(t) >= 1500:
+    if has_run(t, 1500, _NO_B64):
         hits.append('large hidden base64 block')
-    joins = [m.start() for m in re.finditer(r'["\']\s*\+\s*["\']', t)]
+    joins = [m.start() for m in re.finditer(r'["\']\s*\+\s*["\']', t)] if adds >= 60 else []
     if any(b - a <= 60_000 for a, b in zip(joins, joins[59:])):         # (close together: a large library has as many here and there)
         hits.append('strings chopped into pieces')
-    elif len(re.findall(r'["\'][a-z0-9.]{1,4}["\']\s*[+&]\s*(?=["\'][a-z0-9.]{1,4}["\'])', t)) >= 12:
+    elif adds + t.count('&') >= 12 and len(re.findall(r'["\'][a-z0-9.]{1,4}["\']\s*[+&]\s*(?=["\'][a-z0-9.]{1,4}["\'])', t)) >= 12:
         hits.append('words chopped into pieces of a few letters')
-    if len(re.findall(r'["\'](?:\{\d\}){2,}["\']\s*-f\s', t)) >= 1 and re.search(r'[&.]\s*\(\s*["\'(]', t):
+    if '-f' in t and '}' in t and re.search(r'["\'](?:\{\d\}){2,}["\']\s*-f\s', t) and re.search(r'[&.]\s*\(\s*["\'(]', t):
         hits.append('command name assembled with the format operator')
-    if _IEX_ALIAS.search(t):
+    if any(x in t for x in _ALIAS_OF) and _IEX_ALIAS.search(t):
         hits.append('command name picked out of a system variable')
-    if len(re.findall(r'\[char\]\s*(?:\(\s*)?(?:0x[0-9a-f]+|\d+)', t)) + 3 * len(re.findall(r'\[char\[\]\]', t)) >= 15 \
+    if chars and len(re.findall(r'\[char\]\s*(?:\(\s*)?(?:0x[0-9a-f]+|\d+)', t)) + 3 * t.count('[char[]]') >= 15 \
             and 'character-code strings' not in hits:
         hits.append('character-code strings')
-    codes = len(re.findall(r'fromcharcode\(', t))
+    codes = t.count('fromcharcode(')
     # (a large library has a dozen of them for its own work with text; written-out codes are what a disguise is made of)
     if codes >= 8 and (len(t) < 15000 * codes or len(re.findall(r'fromcharcode\(\s*(?:0x[0-9a-f]+|\d+)', t)) >= 8) or \
-            re.search(r'fromcharcode\((?:\s*\d+\s*,){30}', t):
+            codes and re.search(r'fromcharcode\((?:\s*\d+\s*,){30}', t):
         hits.append('character-code strings (JavaScript)')
     if hits:
         add(r, 12 + 4 * (len(hits) - 1), prefix + 'heavily disguised code (' + ', '.join(hits) + ')')
@@ -4092,6 +4111,7 @@ _IEX_ALIAS = re.compile(r"""\$env:comspec\[\s*4\s*,\s*(?:15|24|26)\s*,\s*25\s*\]
                         r"""\$pshome\[\s*(?:4|21)\s*\]\s*\+\s*\$pshome\[\s*(?:30|34)\s*\]\s*\+\s*["']x["']|"""
                         r"""\$shellid\[\s*1\s*\]\s*\+\s*\$shellid\[\s*13\s*\]\s*\+\s*["']x["']|"""
                         r"""\$verbosepreference\.tostring\(\)\[\s*1\s*,\s*3\s*\]\s*\+\s*["']x["']\s*-join\s*(?:''|"")""")
+_ALIAS_OF = '$env:comspec', '$pshome', '$shellid', '$verbosepreference'          # (speed only: every match of _IEX_ALIAS has one of these)
 
 
 def _chr(n):
@@ -4111,7 +4131,7 @@ _FETCH_LINE = re.compile(r'https?:|bitsadmin|certutil|' + _DL_ANY)
 def fill_in_programs(t):
     """A batch file's text (lower case) with %f% and !f! written out where "set f=" gave f the path of a program or script
     and a line that downloads something names it: that is the file which the rules want to see started."""
-    paths = dict(_SET_PROGRAM.findall(t))
+    paths = dict(_SET_PROGRAM.findall(t)) if 'set' in t and '=' in t else {}
     if paths:
         lines = re.sub(r'\^\r?\n', ' ', t).split('\n')
         named = {m.group(3) for x in lines if '%' in x or '!' in x if _FETCH_LINE.search(x) for m in _CMD_NAME.finditer(x)}
@@ -4179,14 +4199,20 @@ def unbuild_strings(t, js=False):
     t = t.replace('^', '')
     # character codes -> quoted characters, which the joining step below then glues together
     # (the bracket and the spaces after it are one optional group: \s*\(?\s* tries every way to split a run of spaces)
-    t = re.sub(r'\[char\[\]\]\s*(?:\(\s*)?((?:(?:0x[0-9a-f]{1,4}|\d{1,5})\s*,\s*){1,2000}(?:0x[0-9a-f]{1,4}|\d{1,5}))\s*\)?',
-               lambda m: "'" + ''.join(_chr(x.strip()) for x in m.group(1).split(',')) + "'", t)
-    t = re.sub(r'string\.fromcharcode\(\s*((?:(?:0x[0-9a-f]{1,4}|\d{1,5})\s*,\s*){0,2000}(?:0x[0-9a-f]{1,4}|\d{1,5}))\s*\)',
-               lambda m: "'" + ''.join(_chr(x.strip()) for x in m.group(1).split(',')) + "'", t)
-    t = re.sub(r'\[char\]\s*(?:\(\s*)?(0x[0-9a-f]{1,4}|\d{1,5})\)?', lambda m: "'" + _chr(m.group(1)) + "'", t)
-    t = re.sub(r'\bchr[w$]?\s*\(\s*(&h[0-9a-f]{1,4}|\d{1,5})\s*\)',
-               lambda m: '"' + _chr(m.group(1).replace('&h', '0x')) + '"', t)
-    t = _IEX_ALIAS.sub(' iex ', t)
+    # (speed only, here and below: each pattern is asked only when the plain text that it cannot do without is there)
+    if '[char' in t:
+        t = re.sub(r'\[char\[\]\]\s*(?:\(\s*)?((?:(?:0x[0-9a-f]{1,4}|\d{1,5})\s*,\s*){1,2000}(?:0x[0-9a-f]{1,4}|\d{1,5}))\s*\)?',
+                   lambda m: "'" + ''.join(_chr(x.strip()) for x in m.group(1).split(',')) + "'", t)
+    if 'string.fromcharcode(' in t:
+        t = re.sub(r'string\.fromcharcode\(\s*((?:(?:0x[0-9a-f]{1,4}|\d{1,5})\s*,\s*){0,2000}(?:0x[0-9a-f]{1,4}|\d{1,5}))\s*\)',
+                   lambda m: "'" + ''.join(_chr(x.strip()) for x in m.group(1).split(',')) + "'", t)
+    if '[char' in t:
+        t = re.sub(r'\[char\]\s*(?:\(\s*)?(0x[0-9a-f]{1,4}|\d{1,5})\)?', lambda m: "'" + _chr(m.group(1)) + "'", t)
+    if 'chr' in t:
+        t = re.sub(r'\bchr[w$]?\s*\(\s*(&h[0-9a-f]{1,4}|\d{1,5})\s*\)',
+                   lambda m: '"' + _chr(m.group(1).replace('&h', '0x')) + '"', t)
+    if any(x in t for x in _ALIAS_OF):
+        t = _IEX_ALIAS.sub(' iex ', t)
 
     def fmt(m):
         args = re.findall(r"""["']([^"'\n]{0,200})["']""", m.group(2))
@@ -4194,12 +4220,17 @@ def unbuild_strings(t, js=False):
             return "'" + ''.join(args[int(i)] for i in re.findall(r'\{(\d)\}', m.group(1))) + "'"
         except IndexError:
             return m.group(0)
-    t = _FORMAT.sub(fmt, t)
-    t = _CONCAT.sub('', t)
-    t = _CONCAT.sub('', t)                       # 'a'+''+'b' leaves one more join after the first pass
+    if '-f' in t and '{' in t:
+        t = _FORMAT.sub(fmt, t)
+    if '+' in t or '&' in t:
+        t, n = _CONCAT.subn('', t)
+        if n:
+            t = _CONCAT.sub('', t)               # 'a'+''+'b' leaves one more join after the first pass
     if not js:
         t = _put_right(t)
-        t = _CALLED.sub(lambda m: m[1] + ' ' + (m[2] or m[3]), _CONCAT.sub('', t))          # & ('reg') add -> & reg add
+        if '+' in t or '&' in t:
+            t = _CONCAT.sub('', t)
+        t = _CALLED.sub(lambda m: m[1] + ' ' + (m[2] or m[3]), t)          # & ('reg') add -> & reg add
     return t.replace('""', '')
 
 
@@ -4227,7 +4258,7 @@ _RUN_NAME = re.compile(r'(?<= )(?:iex|invoke-expression)(?= )')
 
 def without_name_lists(t):
     """The text (lower case) with the command that runs a text taken out of such lists."""
-    return _BARE_WORDS.sub(lambda m: _RUN_NAME.sub('name', m[0]), t) if _RUN_NAME.search(t) else t
+    return _BARE_WORDS.sub(lambda m: _RUN_NAME.sub('name', m[0]), t) if ' iex ' in t or ' invoke-expression ' in t else t
 
 
 # Asking a program on this very PC ("is the server up?") fetches nothing from the internet. It still counts when the answer is
@@ -4485,7 +4516,7 @@ _SCRIPT_HOST = re.compile(r'\bactivexobject\b|\bwscript\.|\bgetobject\s{0,3}\(')
 def big_program(ext, t):
     """Is this .js (t: lower case) a whole program put into one file, for a browser or Node.js? Among its many words are lists of the
     names of commands, which are no commands. Anything that uses the Windows script host is none, however long it is."""
-    return ext in ('js', 'mjs', 'cjs') and len(t) > 256 * KB and not _HOST_USED.search(t)
+    return ext in ('js', 'mjs', 'cjs') and len(t) > 256 * KB and not present(_HOST_USED, t)
 
 
 _BLOCK = re.compile(r'(?<![a-z0-9+/])[a-z0-9+/]{4096,}+')            # (only from its first letter on: see longest_b64_run)
@@ -5139,8 +5170,10 @@ def _without_makers_commands(data):
             # the same for PowerShell where the script gets options: & ([scriptblock]::Create((iwr -useb <address>))) -Option
             r'&\s{0,5}\(\s{0,3}\[scriptblock\]::create\(\s{0,3}\(?\s{0,3}(?:iwr|irm|invoke-webrequest|invoke-restmethod)\s{1,5}(?:-(?:useb|usebasicparsing|uri)\s{1,5}){0,3}'
             + plain + r'(?:\)(?:\.content)?\s{0,3})?\)\s{0,3}\)'))
-    for x in _MAKERS_COMMANDS:
-        data = x.sub(b' ', data)
+    low = data.lower()                          # (speed only: each of them has one of these words in it)
+    for x, words in zip(_MAKERS_COMMANDS, ((b'irm', b'iwr', b'invoke-'), (b'curl',), (b'iwr', b'irm', b'curl', b'wget'), (b'[scriptblock]::create',))):
+        if any(w in low for w in words):
+            data = x.sub(b' ', data)
     return data
 
 
@@ -5530,7 +5563,9 @@ _UNSEEN = re.compile('[\u00ad\u200b-\u200f\u2060\ufeff]')
 def shown_text(t):
     """About what a reader of this page sees: without the tags, with &nbsp; and the like as the characters they stand for."""
     import html
-    return re.sub(r'\s+', ' ', _UNSEEN.sub('', html.unescape(_TAG.sub(' ', t))))
+    x = _UNSEEN.sub('', html.unescape(_TAG.sub(' ', t)))
+    shown = ' '.join(x.split())                 # (speed only: re.sub(r'\s+', ' ', x), which keeps one blank at each end)
+    return (' ' * x[0].isspace() + shown + ' ' * x[-1].isspace() if shown else ' ') if x else ''
 
 
 # A picture, font, sound or film kept inside the page itself: in the attribute or style that shows it, and starting like
@@ -5690,14 +5725,15 @@ def analyze_web(r, data, name, ctx=None, depth=0):
         analyze_script_text(r, plain, ctx=ctx)
         own += '\n' + plain
         t += '\n' + narrow
-    if SCRIPT_RULES[12][1] not in {x[1] for x in r['reasons']} and rule_hit(_PRESS_KEYS, shown_text(own)):
+    shown = shown_text(own) if SCRIPT_RULES[12][1] not in {x[1] for x in r['reasons']} else None
+    if shown is not None and rule_hit(_PRESS_KEYS, shown):
         add(r, *SCRIPT_RULES[12][:2])           # the keys in bold or in boxes: <b>Win</b> + <b>R</b>
     pup_checks(r, t.encode('utf-8', 'replace'))
-    if longest_b64_run(own) >= 50000 and re.search(r'(createobjecturl|mssaveoropenblob|\.download\s*=|\bdownload\s*=)', t):
+    if has_run(own, 50000, _NO_B64) and re.search(r'(createobjecturl|mssaveoropenblob|\.download\s*=|\bdownload\s*=)', t):
         add(r, 35, 'HTML smuggling: builds a file from hidden data and makes the browser save it')
     import webcode
     webcode.analyze(r, get_text(data, PAGE_FILES, True), name, ctx, depth)
-    webcode.only_shown(r, own)
+    webcode.only_shown(r, own, shown)
     m = re.search(r'(?:href|src|url|location(?:\.href)?|window\.open)\s{0,5}[=(]\s{0,5}["\']?\s{0,5}'
                   r'(ms-msdt|search-ms|ms-officecmd|ms-search|ms-appinstaller)\s{0,3}:', t)
     if m:

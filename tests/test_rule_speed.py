@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Riza Karlsen
 """The script rules are answered through a shortcut (plain text every match must contain, looked for before the
 regex runs). The shortcut may only ever save time: it must give the answer the regex gives, on every rule."""
+import html
 import os
 import re
 import unittest
@@ -9,6 +10,8 @@ from unittest import mock
 
 from tests import _env  # noqa: F401
 import engine as E
+import shellthief
+import webcode
 import yararules
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -163,6 +166,74 @@ class SameNumbers(unittest.TestCase):
         self.assertEqual(E.contains_any(b'xx w\x00a\x00l\x00l\x00e\x00t\x00 yy', [b'wallet', b'nothere']), ['wallet'])
         self.assertEqual(E.contains_any(b'my wallet.dat here', [b'wallet.dat', b'key4.db']), ['wallet.dat'])
         self.assertEqual(E.contains_any(b'plain text only', [b'wallet']), [])
+
+
+class SameFinds(unittest.TestCase):
+    """Shortcuts of the page and script checks, each next to the slow way that it stands for."""
+    def mixed(self, pieces, n=400):
+        """Texts of these pieces in a random order (the same ones each time)."""
+        import random
+        dice = random.Random(5)
+        return [''.join(dice.choices(pieces, k=dice.randint(1, 40))) for _ in range(n)]
+
+    def test_a_long_run_of_letters_or_blanks(self):
+        for n in (1, 2, 7, 100):
+            for before in (0, 1, n - 1, n, 3 * n + 1):
+                for length in (0, 1, n - 1, n, n + 1, 2 * n):
+                    for after in ('', '.', '.' * n + 'a'):
+                        t = '.' * before + 'a' * length + after
+                        self.assertEqual(E.has_run(t, n, E._NO_B64), E.longest_b64_run(t) >= n, (n, before, length, after[:3]))
+        for t in self.mixed(['a' * 3, 'b/+9', '.', ' ', '\n\t', ' ' * 4, '-' * 5]):
+            for n in (1, 3, 8, 12):
+                self.assertEqual(E.has_run(t, n, E._NO_B64), E.longest_b64_run(t) >= n, (n, t))
+                self.assertEqual(E.has_run(t, n, E._NO_BLANK), re.search(r'\s{%d}' % n, t) is not None, (n, t))
+
+    def test_what_a_reader_sees(self):
+        for t in ['', ' ', '<b></b>', 'a', *self.mixed([' ', '\n', '\x1f', '&nbsp;', '\u200b', '\u3000', '<b>', '</b>', 'word', '&lt;', '<'])]:
+            self.assertEqual(E.shown_text(t), re.sub(r'\s+', ' ', E._UNSEEN.sub('', html.unescape(E._TAG.sub(' ', t)))), repr(t))
+
+    def test_the_code_and_the_file_names_of_a_page(self):
+        code = ['<script>', '<SCRIPT src=x>', '</script>', '<script', 'let a = 1;', ' onclick="a()"', "\nonLoad = 'b()'", ' xonclick="c"', ' on', 'onclick=', '"javascript:d()"',
+                "' \n JavaScript:e()'", '"      javascript:f()"', 'javascript:', '"', "'", ' ', '\n', '\u017f', '\u0130']
+        names = ['download="a.txt"', ' DOWNLOAD = \'b.csv\'', 'xdownload="c.txt"', 'download', 'saveAs(x, "d.zip")', 'msSaveOrOpenBlob(b, `e.json`)', 'msSaveBlob(', 'new File([x], "f.md")',
+                 'new  file', '(', 'x, "g.txt"', '"', ';', ' ', '\n', '\u017f', '\u0131']
+        for most in (webcode._MOST_PLACES, 3):                          # (and where there are too many places to list)
+            with mock.patch.object(webcode, '_MOST_PLACES', most):
+                for pieces, rx, quick in ((code, webcode._CODE, lambda t: webcode._code_of(t, t.lower())), (names, webcode._NAME, webcode._named)):
+                    found = 0
+                    for t in self.mixed(pieces) + self.mixed(pieces[:-2]):
+                        want = [(m.span(), m.groups()) for m in rx.finditer(t)]
+                        found += len(want)
+                        self.assertEqual([(m.span(), m.groups()) for m in quick(t)], want, repr(t))
+                    self.assertGreater(found, 500)
+
+    def test_a_script_for_the_script_host_is_seen_in_every_spelling(self):
+        host, thing = 'wsc' + 'ript.', 'active' + 'xob' + 'ject'
+        odd = host.replace('s', '\u017f'), host.replace('i', '\u0130').upper(), thing.replace('i', '\u0131'), thing.upper().replace('I', '\u0130')
+        pieces = [host, host.upper(), host[:-1], thing, thing.title(), thing + 's', *odd, 'x', ' ', '.', '(', '\n', '"', ';']
+        seen = {True: 0, False: 0}
+        for t in self.mixed(pieces) + self.mixed(['x', ' ', thing[:6], thing[6:], host[:3], host[3:], '\u212a']):
+            found = shellthief._JSCRIPT.search(t) is not None
+            seen[found] += 1
+            self.assertEqual(shellthief._scripts('js', t), [shellthief._plain(t)] if found else [], ascii(t))
+        self.assertGreater(min(seen.values()), 50)
+
+    def test_programs_with_a_name_of_their_own_are_still_filled_in(self):
+        pieces = ['set f=', 'set "g=', 'c:\\x\\a.exe', 'b.ps1', '"', '\n', ' ', '&', '%f%', '!g!', 'set', '=', 'https:']
+        found = 0
+        for t in self.mixed(pieces, 1500):
+            if E._SET_PROGRAM.search(t):
+                found += 1
+                self.assertTrue('set' in t and '=' in t, t)
+        self.assertGreater(found, 100)
+        t = 'set f=c:\\x\\a.exe\ncurl -o %f% https://example.com/a\nstart %f%\n'
+        self.assertIn('start c:\\x\\a.exe', E.fill_in_programs(t))
+
+    def test_every_word_of_an_article_is_in_the_list(self):
+        for x in webcode._ABOUT_WORDS:
+            self.assertIsNotNone(webcode._ABOUT.fullmatch(x), x)
+        for t in texts():
+            self.assertLessEqual(set(webcode._ABOUT.findall(t)), set(webcode._ABOUT_WORDS))
 
 
 class OnePass(unittest.TestCase):

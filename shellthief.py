@@ -327,7 +327,9 @@ def _plain(text):
 def _scripts(ext, text):
     """[the script as VBScript] of a file for the script host."""
     if ext in ('js', 'jse'):
-        return [_plain(text)] if _JSCRIPT.search(text) else []
+        low = text.lower()                                  # (speed only; re.I takes these three for an i or s, and lower() does not)
+        maybe = 'xobject' in low or 'wscript' in low or any(x in text for x in '\u0130\u0131\u017f')
+        return [_plain(text)] if maybe and _JSCRIPT.search(text) else []
     out, low = [], text.lower()
     for _, m in zip(range(50), _SCRIPT.finditer(text)):
         end = low.find('</script', m.end())

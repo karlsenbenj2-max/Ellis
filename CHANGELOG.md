@@ -44,6 +44,7 @@ Everything in detail:
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Changed:** web pages and scripts are checked a little sooner.
 - **Improved:** Very large scripts with long lines of arithmetic are checked up to twice as fast, with the same results.
 - **Fixed:** When Windows shut down before changes in Settings were applied, they were lost without a word. The next start says so.
 - **Changed:** Checking programs takes a third to half less processor time, with the same ratings.
@@ -53,6 +54,7 @@ Everything in detail:
 - **Fixed:** When a browser extension or a small kind of file is too large to be read in full, Ellis says so instead of only "OK".
 - **Fixed:** The System check called PawnIO, the driver of newer hardware monitors, weak although no list of weak drivers names it.
 - **Changed:** A downloaded program whose signing certificate is less than 30 days old gets less trust for its signature, and programs that pretend to come from OpenAI or Anthropic are noticed.
+- **Changed:** Spectre, which is off unless you switch it on, remembers programs in less memory (about 11 MB less with 50,000 of them).
 - **Changed:** Once no file has been checked for a minute, Ellis gives memory back to Windows that it kept ready (5 to 15 MB).
 - **Changed:** The terms of use say more exactly what Ellis does by itself: Gatekeeper pauses a program for 3 seconds at most and cannot pause every program, Ellis notes which extensions your browsers have, and what "This is malware" means for an extension. Ellis asks everyone once to read the main points again.
 - **Fixed:** The documents now say when Ellis speaks up about a browser extension (when it behaves like malware, gets new rights or is listed as malware, and only while real-time protection is on), how it rates extensions, and that it remembers a removed one for 30 days.
@@ -74,6 +76,7 @@ Everything in detail:
 - **Fixed:** Home said "On" and "checked" when Ellis had stopped answering or one of the checks was off. It now says what is known.
 - **Improved:** the cards of every page end at the same place.
 - **Fixed:** false alarms on add-ons that answer other programs on the PC, on notes that install a tool the way its maker says, on donation buttons that copy an address, on PCs that a company sends to its own proxy, on sign-in pages for a server on this PC, and on the copy of Windows kept for Windows Sandbox.
+- **Fixed:** a false alarm on batch files that are a PowerShell script as well and hand their own file to PowerShell, such as `vcpkg-init.cmd` of Visual Studio.
 - **Fixed:** a tiny, specially made file could keep a scan busy for a very long time or take gigabytes of memory (saved Python objects, disk images, Windows images).
 - **Improved:** harmful parts hidden behind hundreds of harmless ones are found in saved Python objects, AI models, Blender scenes, Access databases, disk images, winmail.dat and registry files. What is too much to read is said.
 - **Fixed:** a single odd entry in the registry, which any program can make, ended the whole check of what starts with Windows.
