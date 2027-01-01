@@ -176,7 +176,7 @@ def _stored_end(src, at):
     b = src.read(READ_MAX)
     i = b.find(b'PK\x07\x08')
     while i >= 0:
-        for form, n in (('<I', 16), ('<Q', 24)):
+        for form, n in (('<Q', 24), ('<I', 16)):                # (the long form first: its start looks like the short one)
             if i + n <= len(b) and struct.unpack_from(form, b, i + 8)[0] == i:
                 return at + i + n
         i = b.find(b'PK\x07\x08', i + 4)

@@ -165,6 +165,14 @@ class Limits(unittest.TestCase):
                     self.assertLess(r['score'], 20, why(r))
                     self.assertTrue(r['incomplete'])
 
+    def test_lengths_behind_the_data_in_both_forms(self):
+        for form in ('<IQQ', '<III'):
+            one = lambda name, data: b'PK\3\4' + struct.pack('<HHHIIIIHH', 45, 8, 0, 0, 0, 0, 0, len(name), 0) + name + data + b'PK\7\x08' + struct.pack(form, 1, len(data), len(data))
+            z = one(b'a.png', b'1' * 300) + one(b'b.dll', b'2' * 400)
+            self.assertFalse(G.broken_off(io.BytesIO(z), len(z)))
+            for k in (200, 360, 500, len(z) - 30):
+                self.assertTrue(G.broken_off(io.BytesIO(z[:k]), k), (form, k))
+
     def test_an_app_package_that_broke_off(self):
         z = zipped({'AppxManifest.xml': b'<Package/>', 'a.exe': b'just text', 'b.dat': os.urandom(3000), 'AppxSignature.p7x': b'PKCX'})
         self.assertNotIn('without a signature', why(rate('a.msix', z[:2000])))
