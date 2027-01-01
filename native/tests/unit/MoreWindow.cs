@@ -63,6 +63,7 @@ static class MoreWindow
         WhatToDo((ScanView)View("scan"), (CheckView)View("check"));
         Score((OverviewView)View("overview"), (CheckView)View("check"));
         Shield(w, (OverviewView)View("overview"));
+        Still((OverviewView)View("overview"));
         Size(w);
         Finder(w, (SettingsView)View("settings"));
         Simple(w, (ScanView)View("scan"), (SettingsView)View("settings"), (RealtimeView)View("realtime"));
@@ -782,6 +783,16 @@ static class MoreWindow
         Feel.Count(t, 1234);
         Check("a number that is not shown does not count", t.Text == Fmt.Num(1234), t.Text);
 
+        // what Home says to a screen reader, and whether a button keeps the focus while Home is drawn again
+        string Name(string f) => System.Windows.Automation.AutomationProperties.GetName((DependencyObject)Field(home, f));
+        Method(home, "RenderOverview").Invoke(home, null);
+        Check("the tiles on Home say what stands on them", Name("_lastTile").Length > 14 && Name("_quarTile").Contains("item"), Name("_lastTile") + " | " + Name("_quarTile"));
+        Check("a change of the protection is read out", System.Windows.Automation.AutomationProperties.GetLiveSetting((DependencyObject)Field(home, "_readout")) == System.Windows.Automation.AutomationLiveSetting.Assertive);
+        var attn = (Panel)Field(home, "_attn");
+        var row = attn.Children[0];
+        Method(home, "RenderOverview").Invoke(home, null);
+        Check("what needs attention is not made anew each time", ReferenceEquals(attn.Children[0], row));
+
         var nav = (Dictionary<string, RadioButton>)Field(w, "_nav");
         var mark = (FrameworkElement)Field(w, "_marker");
         var menu = (FrameworkElement)Field(w, "_menu");
@@ -793,6 +804,36 @@ static class MoreWindow
             Check("the menu's marker is at " + k, mark.Visibility == Visibility.Visible && Math.Abs(at - line) < 0.6, at + " and " + line);
         }
         Method(w, "Go").Invoke(w, new object[] { "overview" }); Pump(300);
+    }
+
+    /// <summary>With Windows' animations switched off everything is at its place at once. The answer is changed only inside this test
+    /// program (what WPF remembers of the setting), never in Windows.</summary>
+    static void Still(OverviewView home)
+    {
+        bool was = SystemParameters.ClientAreaAnimation;                       // (asked first, so that WPF remembers it)
+        var kept = typeof(SystemParameters).GetField("_clientAreaAnimation", Any);
+        if (kept == null) { Check("WPF still remembers the animation setting where this test looks", false); return; }
+        try
+        {
+            kept.SetValue(null, false);
+            Check("the window sees that animations are off", Buddy.ReducedMotion && !Feel.On);
+            var orb = (Ellis.Controls.Orb)Field(home, "_orb");
+            bool Seen(string f) => ((FrameworkElement)Field(orb, f)).Visibility == Visibility.Visible;
+            orb.Set("armed", false);
+            Check("... the shield has its colour at once and no rings", ((SolidColorBrush)Field(orb, "_ink")).Color == Theme.Color("Ok") && !Seen("_waves"));
+            orb.Set("armed", true);
+            Check("... and no light goes round it", !Seen("_sweep"));
+            var ring = new Ellis.Controls.Ring();
+            ring.To(0.5);
+            Check("... the ring is at its place at once", ring.Share == 0.5 && !ring.HasAnimatedProperties, ring.Share);
+            var box = new Border();
+            Feel.Enter(box, 0, 20); Feel.Pop(box);
+            Check("... nothing comes in from the side or grows", box.Opacity == 1 && !box.HasAnimatedProperties && box.RenderTransform.Value.IsIdentity);
+            var from = new StackPanel { Children = { box } };
+            Feel.Leave(box, from);
+            Check("... what goes is gone at once", from.Children.Count == 0);
+        }
+        finally { kept.SetValue(null, was); }
     }
 
     static void Clock()

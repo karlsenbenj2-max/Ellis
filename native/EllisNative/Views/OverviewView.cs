@@ -39,6 +39,7 @@ public sealed class OverviewView : ViewBase
     readonly StackPanel _attn;
     readonly TextBlock _lastWhen, _last, _quarN, _quarText;
     readonly FrameworkElement[] _parts;
+    readonly Button _lastTile, _quarTile;
     readonly Button _actOn, _actPc, _actMore, _actScan, _actCheck, _actDaily, _actWeekly, _actRt;
     readonly WrapPanel _more;
     readonly Button _why;
@@ -53,6 +54,7 @@ public sealed class OverviewView : ViewBase
     {
         // ================================================================ protection and actions
         _readout = Ui.T("Checking…", "H1", size: 30);
+        Ui.Live(_readout, urgent: true);                    // (protection that goes off is worth an interruption)
         _status = Ui.T("", "Body", size: 14);
         _status.Margin = new Thickness(0, 6, 0, 0);
         _sub = Ui.T("Loading…", "Body", brush: "Ink2");
@@ -77,10 +79,10 @@ public sealed class OverviewView : ViewBase
         _lastWhen = Ui.T("No scan yet", size: 13.5, wrap: false, weight: FontWeights.SemiBold);
         _last = Ui.T("", size: 12.5, brush: "Ink2");
         _last.MaxHeight = 36; _last.TextTrimming = TextTrimming.CharacterEllipsis;
-        var lastTile = Tile("\uE721", "Last scan", "Opens the Scan page", Ui.Stack(Ui.T("Last scan", size: 12.5, brush: "Ink2", wrap: false), _lastWhen, _last), () => S.Go("scan"));
+        var lastTile = _lastTile = Tile("\uE721", "Last scan", "Opens the Scan page", Ui.Stack(Ui.T("Last scan", size: 12.5, brush: "Ink2", wrap: false), _lastWhen, _last), () => S.Go("scan"));
         _quarN = Ui.Even(Ui.T("0", size: 13.5, wrap: false, weight: FontWeights.SemiBold));
         _quarText = Ui.T("", size: 12.5, brush: "Ink2");
-        var quarTile = Tile("\uE7B8", "Quarantine", "Opens the Quarantine page", Ui.Stack(Ui.T("Quarantine", size: 12.5, brush: "Ink2", wrap: false), _quarN, _quarText), () => S.Go("quarantine"));
+        var quarTile = _quarTile = Tile("\uE7B8", "Quarantine", "Opens the Quarantine page", Ui.Stack(Ui.T("Quarantine", size: 12.5, brush: "Ink2", wrap: false), _quarN, _quarText), () => S.Go("quarantine"));
         var tiles = new UniformGrid { Columns = 3, Margin = new Thickness(0, 16, -12, -12) };
         foreach (var x in new FrameworkElement[] { score, lastTile, quarTile }) { x.Margin = new Thickness(0, 0, 12, 12); tiles.Children.Add(x); }
         tiles.SizeChanged += (_, e) => { int c = e.NewSize.Width < 620 ? 1 : 3; if (tiles.Columns != c) tiles.Columns = c; };      // (small window, large text)
@@ -440,28 +442,15 @@ public sealed class OverviewView : ViewBase
 
         var mode = S.ShieldMode();
         _orb.Set(mode, routine || S.Scanning || S.Checking);
-        _readout.Text = Store.ShieldWords[mode];
+        Ui.Say(_readout, Store.ShieldWords[mode]);
         _ring.To((score ?? 0) / 100.0);
         _ring.SetResourceReference(Ring.FillProperty, score >= 80 ? "Ok" : score >= 60 ? "Medium" : "Critical");
 
         // needs attention
-        _attn.Children.Clear();
-        var items = AttentionItems(st);
-        if (items.Count == 0)
-        {
-            var none = Ui.T("Nothing needs attention.", size: 13.5, brush: "Ink2");
-            var tick = Ui.Icon("\uE73E", 15, "Ok");
-            tick.Margin = new Thickness(0, 1, 12, 0);
-            _attn.Children.Add(Ui.CardRow(Side(tick, none), true));
-        }
-        foreach (var it in items)
-        {
-            var what = new StackPanel();
-            what.Children.Add(Ui.T(it.Text, size: 13.5, weight: FontWeights.SemiBold));
-            if (!string.IsNullOrEmpty(it.Sub)) what.Children.Add(Ui.T(it.Sub, size: 13, brush: "Ink2"));
-            var fn = it.Fn;
-            _attn.Children.Add(Ui.CardRow(AttnRow(what, Ui.Risk(it.Level), Ui.Btn(it.Act, () => fn(), "BtnSmall")), _attn.Children.Count == 0));
-        }
+        var items = _items = AttentionItems(st);
+        var now = string.Join("\n", items.Select(x => x.Level + "\t" + x.Text + "\t" + x.Sub + "\t" + x.Act));
+        if (now != _attnShown || _attn.Children.Count == 0) RenderAttention(items);
+        _attnShown = now;
 
         RenderStreak();
 
@@ -475,6 +464,9 @@ public sealed class OverviewView : ViewBase
         long kept = J.Long(st, "quarantine_count");
         _quarN.Text = Fmt.Plural(kept, "item");
         _quarText.Text = kept == 0 ? "Nothing is locked away." : "Locked away, they cannot run.";
+        // a screen reader says the name of a button and not what stands in it
+        System.Windows.Automation.AutomationProperties.SetName(_lastTile, "Last scan: " + _lastWhen.Text.TrimEnd('.') + ". " + said);
+        System.Windows.Automation.AutomationProperties.SetName(_quarTile, "Quarantine: " + _quarN.Text + ". " + _quarText.Text);
 
         _actOn.Visibility = mode == "off" && !S.EngineGone ? Visibility.Visible : Visibility.Collapsed;
         _actRt.Visibility = mode == "off" ? Visibility.Collapsed : Visibility.Visible;
@@ -529,6 +521,32 @@ public sealed class OverviewView : ViewBase
             row.SetResourceReference(Border.BorderBrushProperty, "Line2");
             _events.Children.Add(row);
             first = false;
+        }
+    }
+
+    List<Attn> _items = new();
+    string _attnShown = "";
+
+    /// <summary>Only when something in the list is different: Home is drawn often, and a button that is made anew loses the focus.</summary>
+    void RenderAttention(List<Attn> items)
+    {
+        _attn.Children.Clear();
+        if (items.Count == 0)
+        {
+            var none = Ui.T("Nothing needs attention.", size: 13.5, brush: "Ink2");
+            var tick = Ui.Icon("\uE73E", 15, "Ok");
+            tick.Margin = new Thickness(0, 1, 12, 0);
+            _attn.Children.Add(Ui.CardRow(Side(tick, none), true));
+        }
+        for (int i = 0; i < items.Count; i++)
+        {
+            var (it, n) = (items[i], i);
+            var what = new StackPanel();
+            what.Children.Add(Ui.T(it.Text, size: 13.5, weight: FontWeights.SemiBold));
+            if (!string.IsNullOrEmpty(it.Sub)) what.Children.Add(Ui.T(it.Sub, size: 13, brush: "Ink2"));
+            var b = Ui.Btn(it.Act, () => { if (n < _items.Count) _items[n].Fn(); }, "BtnSmall");       // (what it does now, not what it did when it was made)
+            System.Windows.Automation.AutomationProperties.SetHelpText(b, it.Text);
+            _attn.Children.Add(Ui.CardRow(AttnRow(what, Ui.Risk(it.Level), b), i == 0));
         }
     }
 
