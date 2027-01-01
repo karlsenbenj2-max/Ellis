@@ -933,6 +933,17 @@ static class MoreWindow
         static JsonObject One(int i, string level) => Obj("{\"time\":\"2026-12-31T10:00:00\",\"level\":\"" + level + "\",\"title\":\"event " + i + "\",\"detail\":\"\",\"path\":\"\",\"source\":\"x\",\"id\":\"many" + i + "\"}");
         void Send(int i, string level) => S.HandleEvent(new JsonObject { ["type"] = "rt_event", ["item"] = One(i, level) });
         bool Has(string title) => S.Events.Any(e => J.Str(e, "title") == title);
+        // an event is kept as what it says, without the text it was read from (20,000 of those are tens of megabytes)
+        var came = Obj("""{"time":"2026-12-30T10:00:00","level":"high","title":"a","detail":"","path":"C:\\x","result_id":null,"past":true,"quarantined":false,"n":7,"more":["x"]}""");
+        var held = new Dictionary<string, string>();
+        var slim = Store.Slim(came, held);
+        Check("a kept event says what it said", slim.ToJsonString() == came.ToJsonString()[..^1] + ",\"_seq\":null}", slim.ToJsonString());
+        Check("... and reads the same", J.Str(slim, "title") == "a" && J.Bool(slim, "past") && !J.Bool(slim, "quarantined") && J.Long(slim, "n") == 7);
+        // (half of a surrogate pair: not readable as text, and must neither stop the loading nor change what is shown)
+        var odd = Obj("""{"title":"e\ud800"}""");
+        Check("... also one with a name that is no proper text", J.Str(Store.Slim(Obj("""{"title":"e\ud800"}""")), "title") == J.Str(odd, "title"));
+        Check("... it holds no part of what it was read from", !slim["title"].AsValue().TryGetValue(out System.Text.Json.JsonElement _));
+        Check("... and words that come twice are held once", ReferenceEquals(J.Str(slim, "title"), J.Str(Store.Slim(came, held), "title")));
         var kept = S.Events.ToList();
         try
         {

@@ -52,6 +52,34 @@ public sealed class Store
         int at = 0;
         events.RemoveAll(_ => go.Contains(at++));
     }
+    /// <summary>An event as it is kept: only what it says. A plain copy keeps the text it was read from as well, and a copy of every
+    /// name in it, and 20,000 such events are tens of megabytes. held: words that many events have in common are then held once.</summary>
+    public static JsonObject Slim(JsonObject e, Dictionary<string, string>? held = null)
+    {
+        var all = new List<KeyValuePair<string, JsonNode?>>(e.Count + 1);
+        foreach (var (name, v) in e)
+        {
+            JsonNode? kept = null;
+            if (v is JsonValue x)
+                switch (x.GetValueKind())
+                {
+                    case JsonValueKind.True: kept = JsonValue.Create(true); break;
+                    case JsonValueKind.False: kept = JsonValue.Create(false); break;
+                    case JsonValueKind.String:
+                        string? s;
+                        // (half of a surrogate pair, which a file name can hold: it can't be read as text, and is kept as it came)
+                        try { s = x.GetValue<string>(); }
+                        catch (InvalidOperationException) { break; }
+                        if (held != null && !held.TryAdd(s, s)) s = held[s];
+                        kept = JsonValue.Create(s);
+                        break;
+                }
+            all.Add(new(string.Intern(name), kept ?? v?.DeepClone()));
+        }
+        // with its number's place already there: made one by one, the names would get room for twice as many
+        if (!e.ContainsKey("_seq")) all.Add(new("_seq", null));
+        return new JsonObject(all);
+    }
     public long Seq;
     public int UnseenAlerts;
     /// <summary>The window is on the screen (not in the tray, not minimised), and the Event log is the tab that is open
@@ -426,7 +454,7 @@ public sealed class Store
             case "rt_event":
                 if (ev["item"] is JsonObject e0)
                 {
-                    var e = (JsonObject)e0.DeepClone();
+                    var e = Slim(e0);
                     e["level"] = J.Str(e, "level", "info").ToLowerInvariant();
                     e["_seq"] = ++Seq;
                     Events.Add(e);

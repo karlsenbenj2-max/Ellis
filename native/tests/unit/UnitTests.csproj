@@ -15,6 +15,7 @@
   </PropertyGroup>
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.GC.Gen0MaxBudget" Value="0x400000" />
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
     <ProjectReference Include="..\..\EllisNative\Ellis.csproj" SetConfiguration="Configuration=UnitTest" />
   </ItemGroup>
 </Project>

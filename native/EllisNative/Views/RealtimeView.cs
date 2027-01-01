@@ -319,12 +319,18 @@ public sealed class RealtimeView : ViewBase
     {
         var hs = await S.Call("history_recent");
         if (hs is not JsonArray arr || arr.Count == 0) return;
-        var list = arr.OfType<JsonObject>().Select(x => (JsonObject)x.DeepClone()).ToList();
-        for (int i = 0; i < list.Count; i++)
+        // (on a worker: with a full log this takes some tenths of a second, and nothing else holds the answer)
+        var list = await Task.Run(() =>
         {
-            list[i]["level"] = J.Str(list[i], "level", "info").ToLowerInvariant();
-            list[i]["_seq"] = i - list.Count;
-        }
+            var held = new Dictionary<string, string>();
+            var all = arr.OfType<JsonObject>().Select(x => Store.Slim(x, held)).ToList();
+            for (int i = 0; i < all.Count; i++)
+            {
+                all[i]["level"] = J.Str(all[i], "level", "info").ToLowerInvariant();
+                all[i]["_seq"] = i - all.Count;
+            }
+            return all;
+        });
         S.Events.InsertRange(0, list);
         S.Mark("rtlog", "overview");
     }

@@ -34,6 +34,8 @@
        is plenty for a window like this. -->
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.GC.Gen0MaxBudget" Value="0x400000" />
+    <!-- With a long event log, .NET leaves large holes where old objects were: at 5 (of 9) it closes them sooner. -->
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
   </ItemGroup>
   <!-- The .NET that is packed into Ellis.exe. Windows Update can't fix that copy, so take the newest 10.0.x for every
        release: https://github.com/dotnet/core/blob/main/release-notes/10.0/README.md -->
