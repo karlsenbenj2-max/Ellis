@@ -304,6 +304,7 @@ class Vault:
             self.full = self._stuck = 0
             self._sizes = self._raws = None
             self._raw_stuck = False
+            self._cannot, self._in_a_row = None, 0
             seen = set()
             try:
                 for top in folders:
@@ -316,13 +317,29 @@ class Vault:
                                 return stored
                             p = os.path.join(d, f)
                             seen.add(os.path.normcase(p))
-                            stored += self._version(p)
+                            stored += self._tried(p)
                 self._mark_gone(folders, seen)
                 self._walked = True
             finally:
                 self._prune()
                 self._save()
+            if self._cannot:
+                raise self._cannot                 # the others are saved, and the caller says that some are not
         return stored
+
+    def _tried(self, path):
+        """_version(), where one file that cannot be stored (too large for the room left on the disk, for example) does not
+        keep the ones after it from being saved. After many in a row nothing can be stored at all: then it ends."""
+        try:
+            n = self._version(path)
+        except (OSError, MemoryError) as e:
+            self._cannot, self._in_a_row = self._cannot or e, self._in_a_row + 1
+            if self._in_a_row >= 20:
+                raise
+            return 0
+        if n:
+            self._in_a_row = 0
+        return n
 
     def save_paths(self, paths, stop=lambda: False):
         """Stores a version of each listed file that changed since its last one (the files the folder watch saw
@@ -332,14 +349,17 @@ class Vault:
             if self.closed or self.frozen():
                 return 0
             self._stuck, self._sizes, self._raws, self._raw_stuck = 0, None, None, False
+            self._cannot, self._in_a_row = None, 0
             try:
                 for p in paths:
                     if stop() or self.frozen() or self.restoring.is_set():
                         break
-                    stored += self._version(p)
+                    stored += self._tried(p)
             finally:
                 self._prune()
                 self._save()
+            if self._cannot:
+                raise self._cannot
         return stored
 
     def _mark_gone(self, folders, seen):
@@ -392,6 +412,9 @@ class Vault:
                 e.pop('gone', None)                # it is back, also when it is the same as before
         lost = bool(vs) and not os.path.exists(self._obj(vs[-1]['sha']))     # its copy is gone: save it again
         if vs and vs[-1]['size'] == st.st_size and vs[-1]['mtime_ns'] == st.st_mtime_ns and not lost:
+            if vs[-1].get('replaced_by_restore') and self._still_there(full, vs[-1]):
+                with self.ilock:
+                    vs[-1].pop('replaced_by_restore', None)
             return 0
         room = self.cap if vs else self.cap - self.cap // 5       # the last fifth is for files that have a version
         no_room = False
@@ -433,6 +456,13 @@ class Vault:
             e.pop('gone', None)
             self.index[k] = e
         return 1
+
+    @staticmethod
+    def _still_there(full, v):
+        """Was this version kept for a restore that then failed (the file was open in a program)? The file still holds it, and
+        it does not look damaged: it is the user's own work and not what an attack left."""
+        data = ransom.read_head(full, v['size'] + 1)
+        return data is not None and sha256(data) == v['sha'] and not ransom.damage(full)
 
     def _may_be_here(self, vs, st):
         """Could these contents be in the store already? Asked when it is full, so that not every file is read again in

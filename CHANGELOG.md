@@ -23,6 +23,9 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Fixed:** one file that Rewind could not save (too large for the room left on the disk) kept all files after it from being saved, unnoticed.
+- **Fixed:** after a restore that failed because the file was open, Rewind no longer set your current version aside for good.
+- **Fixed:** Gatekeeper lets a paused program continue at once when its check cannot start because the PC is out of memory.
 - **New:** opens packages for Debian and Ubuntu (.deb), as WSL uses them.
 - **New:** reads the script in programs made from PowerShell scripts, and the files that .NET programs carry inside.
 - **New:** reads the script in programs made with AutoHotkey and the command of setups made with IExpress, 7-Zip and WinRAR.

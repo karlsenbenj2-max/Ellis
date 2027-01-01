@@ -1294,7 +1294,7 @@ def rewind_snapshot(settings, stop=lambda: False):
     n = v.snapshot(rewind_folders(), stop=stop)
     if v.closed:                                        # deleted meanwhile: the first run of a new store is due at once
         return 0
-    _rewind.update(last=time.time(), stored=n, error='', fails=0)
+    _rewind.update(last=time.time(), stored=n, error='', fails=0, walk_failed=False)
     if not v.frozen():                                  # after an alarm nothing is saved, so the time stays
         _rewind['saved'] = time.time()
     if n:
@@ -2958,12 +2958,15 @@ class Monitor(threading.Thread):
                     rewind_snapshot(self.settings, stop=stop)
                 else:
                     n = rewind_vault(self.settings).save_paths(soon, stop=stop)
-                    _rewind.update(error='', fails=0)
+                    if not _rewind.get('walk_failed'):      # a few small files saved do not make up for a walk that failed
+                        _rewind.update(error='', fails=0)
                     if n:
                         _rewind['saved'] = time.time()
                         log_event('info', f'Rewind saved {n:,} changed file{"s" if n != 1 else ""}')
             except Exception as e:
-                _rewind.update(last=time.time(), error=f'{e.__class__.__name__}: {e}'[:200], fails=_rewind['fails'] + 1)
+                _rewind.update(error=f'{e.__class__.__name__}: {e}'[:200], fails=_rewind['fails'] + 1)
+                if walk:
+                    _rewind.update(last=time.time(), walk_failed=True)
         _rewind['thread'] = threading.Thread(target=work, name='rewind', daemon=True)
         _rewind['thread'].start()
 

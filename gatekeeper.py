@@ -553,7 +553,16 @@ class Gate(threading.Thread):
               'key': _pkey(path), 'round': self.round}
         if mode == 'block':
             self.pause(it)
-        threading.Thread(target=self.judge, args=(it,), name='gatekeeper-scan', daemon=True).start()
+        try:
+            threading.Thread(target=self.judge, args=(it,), name='gatekeeper-scan', daemon=True).start()
+        except (RuntimeError, MemoryError) as e:            # Windows has no room for another thread
+            self._not_judged(it, e)
+
+    def _not_judged(self, it, e):
+        """The check itself failed: a program nobody is asked about must not stay paused."""
+        if it['state'] == 'checking' and it['h'] is not None:
+            self.release(it['pid'], quiet=True, since=it['at'])
+        self.log('error', f'Gatekeeper could not check {it["name"]}, so it was let continue: {e.__class__.__name__}: {e}'[:300])
 
     def pause(self, it):
         """Pauses the program and puts it among the held ones, as one step: once stop() was called nothing more is
@@ -601,6 +610,12 @@ class Gate(threading.Thread):
         return True
 
     def judge(self, it):
+        try:
+            self._judge(it)
+        except Exception as e:
+            self._not_judged(it, e)
+
+    def _judge(self, it):
         box, sig, store = [], [], []
 
         def scan():

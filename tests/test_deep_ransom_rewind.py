@@ -282,6 +282,54 @@ class Store(unittest.TestCase):
         return p
 
 
+class OneThatFails(Store):
+    def test_the_files_after_it_are_saved_too(self):
+        for n in 'abcd':
+            write(os.path.join(self.docs, n + '.txt'), n.encode() * 500)
+        put = self.vault._put
+
+        def full(data, *a, **k):
+            if data[:1] == b'b':
+                raise OSError(28, 'No space left on device')
+            return put(data, *a, **k)
+        for save in (lambda: self.vault.snapshot([self.docs]), lambda: self.vault.save_paths([os.path.join(self.docs, n + '.txt') for n in 'abcd'])):
+            with mock.patch.object(self.vault, '_put', full), self.assertRaises(OSError):      # it is still said
+                save()
+            self.assertEqual(sorted(os.path.basename(r['path']) for r in self.vault.listing()[0]), ['a.txt', 'c.txt', 'd.txt'])
+        self.assertEqual(self.vault.snapshot([self.docs]), 1)
+
+    def test_it_ends_when_nothing_can_be_stored(self):
+        for n in range(60):
+            write(os.path.join(self.docs, f'{n}.txt'), b'%d ' % n * 300)
+        tries = []
+
+        def full(data, *a, **k):
+            tries.append(1)
+            raise OSError(28, 'No space left on device')
+        with mock.patch.object(self.vault, '_put', full), self.assertRaises(OSError):
+            self.vault.snapshot([self.docs])
+        self.assertEqual(len(tries), 20)
+
+    def failed_restore(self, now):
+        p = self.version('a.docx', TF.MAKE['docx'](random.Random(1)), 48)
+        write(p, now, 3600)
+        self.now = time.time()
+        with mock.patch.object(self.vault, '_replace', side_effect=PermissionError(13, 'Access is denied')):
+            done = self.vault.restore([self.vault.item(p, self.vault.listing()[0][0]['versions'][0]['taken'])])
+        self.assertEqual((done['ok'], read(p) == now), ([], True))
+        self.vault.snapshot([self.docs])
+        return self.vault.index[os.path.normcase(p)]['versions'][-1]
+
+    def test_the_work_of_the_user_counts_after_a_restore_that_failed(self):
+        now = TF.MAKE['docx'](random.Random(2))
+        v = self.failed_restore(now)
+        self.assertEqual((v['size'], v.get('replaced_by_restore')), (len(now), None))
+
+    def test_damage_does_not(self):
+        v = self.failed_restore(random.Random(7).randbytes(30000))
+        self.assertEqual((v['size'], v.get('replaced_by_restore')), (30000, True))
+
+
 class NewerGoodVersions(Store):
     """Going back a day also took back this morning's good work."""
 
@@ -436,7 +484,7 @@ class InTheApp(unittest.TestCase):
 
     @staticmethod
     def reset():
-        P._rewind.update(vault=None, cap=None, thread=None, last=0.0, stored=0, error='', fails=0)
+        P._rewind.update(vault=None, cap=None, thread=None, last=0.0, stored=0, error='', fails=0, walk_failed=False)
         if 'saved' in P._rewind:
             P._rewind['saved'] = 0.0
 
@@ -583,6 +631,27 @@ class InTheApp(unittest.TestCase):
                 P._rewind['thread'].join(10)
             self.assertEqual(P.rewind_status(self.s)['last'], t)
             self.assertGreater(P._rewind['last'], t + 7000)
+
+    def test_a_small_save_does_not_hide_walks_that_fail(self):
+        p = write(os.path.join(self.docs, 'a.txt'), b'text ' * 90)
+        for n in range(2):
+            P._rewind['last'] = 0.0
+            with mock.patch.object(P, 'rewind_snapshot', side_effect=OSError('disk full')):
+                try:
+                    self.monitor().poll_rewind()
+                except OSError:
+                    pass
+                P._rewind['thread'].join(10)
+            write(p, b'more ' * (90 + n))
+            try:
+                self.monitor([p]).poll_rewind()
+            except OSError:
+                pass
+            P._rewind['thread'].join(10)
+        with self.assertRaises(OSError):
+            self.monitor().poll_rewind()
+        P.rewind_snapshot(self.s)
+        self.monitor().poll_rewind()
 
     def test_a_file_saved_between_walks_moves_the_time(self):
         p = write(os.path.join(self.docs, 'a.txt'), b'text ' * 90)

@@ -104,6 +104,22 @@ class Pause(Base):
         g.look()
         self.assertEqual(self.win.suspended, [])
 
+    def test_a_program_is_let_go_when_its_check_cannot_start(self):
+        real = GK.threading.Thread.start
+        for name in ('gatekeeper-scan', 'gatekeeper-scan-file', 'gatekeeper-sign'):
+            g = self.gate()
+            self.win.start(51, self.prog)
+
+            def start(t):
+                if t.name == name:
+                    raise RuntimeError("can't start new thread")
+                real(t)
+            with mock.patch.object(GK.threading.Thread, 'start', start):
+                g.look()
+                self.assertTrue(wait_for(lambda: self.win.resumed), name)
+            self.assertEqual((self.win.suspended, self.win.resumed, g.held), ([51], [51], {}), name)
+            self.assertTrue(wait_for(lambda: any('could not check' in t for t in self.logged)), name)
+
     def test_low_risk_program_is_paused_then_continues(self):
         g = self.gate()
         self.win.start(51, self.prog)
