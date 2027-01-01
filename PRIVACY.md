@@ -23,14 +23,14 @@ To find signs of malware, Ellis reads some things that can be personal. It reads
 
 Almost everything Ellis keeps is in `%LOCALAPPDATA%\Ellis`, inside your own Windows user profile:
 - your settings
-- the activity log (`events.log`) and the 30-day protection history. **They can hold file and folder names, web and network addresses, the command lines of programs (encoded PowerShell commands also decoded), and parts of the PowerShell code that Ellis warned about, which sometimes contain a password. Ellis hides the passwords and keys it recognises, but it can miss some.** The log has no time limit: a new one is started at about 2 MB, and one older copy is kept. The history keeps at most 50,000 entries; when it is full, the least important go first
+- the activity log (`events.log`) and the 30-day protection history. **They can hold file and folder names, web and network addresses, the command lines of programs (encoded PowerShell commands also decoded), and parts of the PowerShell code that Ellis warned about, which sometimes contain a password. Ellis hides the passwords and keys it recognises, but it can miss some.** The log has no time limit: a new one is started at about 2 MB, and one older copy is kept. The history keeps at most 50,000 entries and about 80 MB; when it is full, the least important go first
 - error reports for when Ellis itself crashes. They stay on your PC
 - your allow list, the list of files you restored, and the threat lists
 - copies of a list or of the settings, when the file was damaged or changed by something else
 - the scan cache
 - when you last ran a scan or check and its result in short (`state.json`), and which changed tripwire files you were already told about (`baits.json`)
 - when each program was first seen on this PC and where its copies are (`prevalence.json`, used by Spectre; turn it off in Settings)
-- what the extensions in your browsers looked like (`extensions.json`: name, version, rights and what Ellis thought of each), to notice when one changes. Used while real-time protection is on; turn it off on the Real-time protection page
+- what the extensions in your browsers looked like (`extensions.json`: browser and profile, name, version, rights and what Ellis thought of each), to notice when one changes. One that you removed is forgotten after 30 days. Used while real-time protection is on; turn it off on the Real-time protection page
 - quarantined files, which are stored scrambled so they can't run by accident, with where each one was and the web address it came from, if Windows had noted that
 - the signed daily-check record
 - Gatekeeper's lists of the programs you blocked, the programs you allowed and the programs it has paused (paths, SHA-256, verdicts, reasons and times), in `%LOCALAPPDATA%\Ellis\gatekeeper.json`

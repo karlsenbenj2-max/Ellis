@@ -36,7 +36,7 @@ The rules are in the source code (`engine.py`, `syscheck.py`, `yara_rules/` and 
 ## Rules Ellis follows
 
 - **No paid listings.** Nobody can pay to get software rated lower, or to get a competitor rated higher. Ellis is free and has no paid edition.
-- **No blacklist of companies.** Ellis has no list of companies marked "bad", and no reason says that a maker is. Two lists do contain names. The system check knows about 35 drivers with published security holes, by file name and maker, because attackers misuse them; it says that legitimate tools use them too. And a few file, folder and site names that malware has used come with Ellis (`DEFAULT_IOCS` in `engine.py`; `LICENSES.txt` says where each one comes from); a file name alone adds 20 points at most, and the reason says only that malware has also used that name.
+- **No blacklist of companies.** Ellis has no list of companies marked "bad", and no reason says that a maker is. Two lists do contain names. The system check knows about 30 drivers with published security holes, by file name and maker, because attackers misuse them; it says that legitimate tools use them too. And a few file, folder and site names that malware has used come with Ellis (`DEFAULT_IOCS` in `engine.py`; `LICENSES.txt` says where each one comes from); a file name alone adds 20 points at most, and the reason says only that malware has also used that name.
 - **Tools people use for good and bad.** Some checks recognise file-sharing sites and tools for remote access or administration. The reason says what was seen, not that the tool is bad.
 - **No hidden rules.** Every rule that affects a rating is in the public source code.
 - **Our own rules.** Every detection rule, including the YARA rules in `yara_rules/ellis.yar`, was written for Ellis and is under the same GPL-3.0-or-later licence. Rules from anywhere else would be listed with their source and licence in LICENSES.txt.
@@ -101,10 +101,15 @@ Some programs aren't malware but do things many people don't want. Ellis labels 
 - screens offering to install other software during setup (bundled offers)
 - code that changes *another* browser's homepage or search engine (the setting names together with that browser's profile folder)
 - a browser policy that force-installs extensions you can't remove
-- a browser extension that sends your passwords, keys, cookies, visited pages or chats with an AI assistant to somebody else, takes away the protection of websites and puts code from a server into them, keeps you from opening the page on which it is removed, has a script that is no longer the one from the store, or is listed as malware
 - several pieces of alarming "errors found, buy now to fix" wording (scareware style)
 
 Each reason adds only 8 or 10 points. One alone stays Low; two can already make a file Medium, for example the two 10-point ones, or two together with a missing signature. A potentially unwanted file is never quarantined by itself. Whether to keep it is your call.
+
+### Browser extensions
+
+The system check, the watch on extensions and **Tools > Your browser extensions** rate each installed extension. Their levels differ from a file's: **Medium** from 25 points, **High** from 45, and **Critical** only when a single reason is worth 85 or more. That takes one of these: the browser's maker lists the extension as malware, a script of it is on the abuse.ch MalwareBazaar list, or it talks to a server that is on a list of malware servers. Ellis then says "This is malware". It passes on what the list says, and lists can be wrong.
+
+Other reasons come from what its scripts do (such as sending passwords, keys, cookies, visited pages or chats with an AI assistant to somebody else, swapping a copied wallet address, taking away the protection of websites and putting code from a server into them, or keeping you from opening the page on which extensions are removed), from a script that is no longer the one the store gave out, from what the browser notes about it, from how it was installed and from its rights. One that is switched off is rated lower. None of these three removes or changes an extension: you remove it in the browser.
 
 ### Aegis learned check
 
