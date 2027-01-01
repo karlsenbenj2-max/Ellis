@@ -34,6 +34,7 @@ afterwards; their tags and download files keep the old numbers.
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Fixed:** DETECTION-CHANGES.md and this file said that Aegis was trained and measured on twice as many programs as it really was. The published training data (EMBER2024) lists every program twice since August 2025. The percentages stay as they are, because each program was counted twice.
 - **Fixed:** DETECTIONS.md gave too good a figure for the learned check (Aegis) on the hardest malware. Most of those samples come from weeks the model learned from. On weeks it hadn't seen, it caught 7 of 192, about 4%, and not 42%.
 - **New:** Ellis watches your browser extensions. It remembers what each one looked like, and tells you when a new one or a changed one behaves like malware, or when the browser's maker lists it as malware. Harmless new ones only stand in the event log, without a pop-up.
 - **New:** "Your browser extensions" under Tools: every extension on this PC, whether it is malware, why, and what it may do, in plain words.
@@ -692,7 +693,7 @@ A review of the whole app and of everything it says about itself. Everything her
 - **Aegis, a learned check for Windows programs.** A small model (3.8 MB) built into Ellis rates how closely a program's structure (headers, sections, imports, byte and string statistics) matches known malware. It was trained on the public EMBER2024 feature set; no malware was downloaded or run to make it.
   - It runs offline and sends nothing.
   - A close match adds 20 points and a weaker match 10, both discounted for validly signed programs. On its own it can rate a file Medium at most, and it never quarantines anything.
-  - On 1.08 million held-out programs it caught about 88% of malware while flagging about 1 clean program in 680 (the stronger reason: 83%, about 1 in 1,900). It catches only about a third of the hardest "challenge" samples, so a clean Aegis result means little on its own.
+  - On 540,000 held-out programs (first written here as 1.08 million: the published data lists each one twice) it caught about 88% of malware while flagging about 1 clean program in 680 (the stronger reason: 83%, about 1 in 1,900). It catches only about a third of the hardest "challenge" samples, so a clean Aegis result means little on its own.
   - Ellis checks the model file's fingerprint and ignores a changed file. It skips Ellis's own program files.
   - Turn it off in **Settings > Aegis learned check**. Cached clean results are checked again with the new model.
 - ellis-scan for Linux and macOS includes Aegis too, and its download now includes the licence texts.
