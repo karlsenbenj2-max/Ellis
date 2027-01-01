@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.138'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.139'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -10288,6 +10288,41 @@ def feed_packed(code, data, files, ctx):
     return True
 
 
+def debian_parts(data):
+    """[(name, place, size)] of a package for Debian or Ubuntu (.deb), which also WSL installs; empty for everything else."""
+    if bytes(data[:21]) != b'!<arch>\ndebian-binary':
+        return []
+    out, at = [], 8
+    while at + 60 <= len(data) and len(out) < 20 and bytes(data[at + 58:at + 60]) == b'`\n':
+        name, size = bytes(data[at:at + 16]).decode('latin-1').strip().rstrip('/'), bytes(data[at + 48:at + 58]).strip()
+        if not size.isdigit():
+            break
+        out.append((name, at + 60, int(size)))
+        at += 60 + int(size) + (int(size) & 1)
+    return out
+
+
+def debian_package(r, data, ctx, depth):
+    """The two archives in such a package: one with the scripts that the installation runs as the administrator, one with the files."""
+    subs = []
+    for name, at, size in debian_parts(data):
+        if '.tar' not in name:
+            continue
+        if depth >= MAX_NEST or ctx_expired(ctx) or at + size > len(data):
+            incomplete(r, 'not everything in this package was checked (limit)')
+            break
+        body = bytes(data[at:at + size])
+        ctx['budget'] -= size
+        sub = new_result(r['path'] + '!' + name, size)
+        listed_hash(sub, body)
+        analyze_blob(sub, name, body, ctx, depth + 1, size=size)
+        finalize(sub)
+        subs.append(sub)
+    if subs:
+        r['details']['package'] = 'for Debian or Ubuntu'
+        merge_members(r, subs)
+
+
 def inside_dotnet(r, data, ctx, depth):
     """The scripts and programs that a .NET program carries inside itself (netfiles.py) -> [results]; only the serious ones, as many honest
     programs carry a library of somebody else."""
@@ -10961,6 +10996,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     if kind in ('other', 'web'):
         opened_file(r, data, name)
         ordered(r, data, name)
+    if kind == 'other':
+        debian_package(r, data, ctx, depth)
     web_door(r, data, name, ext, kind)
     if kind in ('other', 'web') and ext in ('xml', 'job', 'vsto', 'contact', 'iqy', 'jnlp', 'application', 'theme', 'themepack', 'inf', 'gradle', 'groovy') and size < 4 * MB:
         import oddfiles

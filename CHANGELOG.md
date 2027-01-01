@@ -21,6 +21,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **New:** finds AutoHotkey and AutoIt scripts that record what you type and send it away.
 - **New:** finds PowerShell, VBScript, AutoHotkey and AutoIt scripts that send your saved passwords away by mail, FTP or in a roundabout way.
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
+- **New:** opens packages for Debian and Ubuntu (.deb), as WSL uses them.
 - **New:** reads the script in programs made from PowerShell scripts, and the files that .NET programs carry inside.
 - **New:** reads the script in programs made with AutoHotkey and the command of setups made with IExpress.
 - **New:** reads the pages in compiled help files (.chm) and what they start.

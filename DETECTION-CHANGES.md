@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.139
+
+- Packages for Debian and Ubuntu (.deb) are opened: the scripts of the installation and the files in them are checked.
+
 ## 2027-01-01.138
 
 - New `netfiles.py`: the scripts and programs that a .NET program carries inside itself are checked, and the script of a program made from a PowerShell script
