@@ -29,7 +29,9 @@ public static class Actions
     /// <summary>Raised when a scan of this kind starts from here (the Scan page uses it to show its animation).</summary>
     public static event Action<string>? ScanStarting;
 
-    public static async void AskScan(string kind)
+    public static void AskScan(string kind) => _ = OneClick.Alone("scan", () => AskScanNow(kind));
+
+    static async Task AskScanNow(string kind)
     {
         if (S.Scanning) { S.Go("scan"); return; }
         if (ScanAsk.TryGetValue(kind, out var a))
@@ -76,7 +78,9 @@ public static class Actions
 
     // ================================================================= system check
 
-    public static async void RunCheck(string which)
+    public static void RunCheck(string which) => _ = OneClick.Alone("check", () => RunCheckNow(which));
+
+    static async Task RunCheckNow(string which)
     {
         if (S.Checking) { S.Go("check"); return; }
         S.CheckWhich = string.IsNullOrEmpty(which) ? "all" : which;
@@ -143,7 +147,9 @@ public static class Actions
     // ================================================================= quarantine / allow
 
     /// <summary>Quarantine from any table. Items need id, name, path, level (and quarantined / kindOf).</summary>
-    public static async Task QuarantineFlow(IEnumerable<JsonObject> items)
+    public static Task QuarantineFlow(IEnumerable<JsonObject> items) => OneClick.Alone("quarantine", () => QuarantineNow(items));
+
+    static async Task QuarantineNow(IEnumerable<JsonObject> items)
     {
         var list = items.Where(r => r != null && !J.Bool(r, "quarantined") && (J.Str(r, "kindOf") != "finding" || Fmt.IsFilePath(J.Str(r, "path")))).ToList();
         if (list.Count == 0) return;
@@ -264,7 +270,9 @@ public static class Actions
         return running;
     }
 
-    public static async Task AllowFlow(JsonObject item)
+    public static Task AllowFlow(JsonObject item) => OneClick.Alone("allow", () => AllowNow(item));
+
+    static async Task AllowNow(JsonObject item)
     {
         var ok = await Ui.Confirm("Allow " + J.Str(item, "name") + "?", new object[]
         {
@@ -289,7 +297,9 @@ public static class Actions
 
     // ================================================================= detail-pane helpers
 
-    public static async void ShowInFolder(string path)
+    public static void ShowInFolder(string path) => _ = OneClick.Alone("show " + path, () => ShowInFolderNow(path));
+
+    static async Task ShowInFolderNow(string path)
     {
         var r = await S.Call("show_in_folder", path);
         if (J.IsErr(r)) S.Notice("medium", "Could not open the folder: " + J.ErrText(r));
@@ -304,7 +314,9 @@ public static class Actions
         if (J.IsErr(res)) S.Notice("medium", "Could not open the form: " + J.ErrText(res));
     }
 
-    public static async void LookupHash(string? sha)
+    public static void LookupHash(string? sha) => _ = OneClick.Alone("look up " + sha, () => LookupHashNow(sha));
+
+    static async Task LookupHashNow(string? sha)
     {
         if (sha == null || !Regex.IsMatch(sha, "^[0-9a-fA-F]{64}$")) { S.Notice("medium", "This file has no SHA-256 fingerprint to look up."); return; }
         var r = await S.Call("lookup_hash", sha);
@@ -565,7 +577,9 @@ public static class Pending
         return true;
     }
 
-    public static async Task Apply()
+    public static Task Apply() => OneClick.Alone("apply", ApplyNow);
+
+    static async Task ApplyNow()
     {
         var items = Items.ToList();
         if (items.Count == 0) return;

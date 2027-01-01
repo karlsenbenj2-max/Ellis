@@ -26,10 +26,21 @@ public static class Ui
         if (brush != null) t.SetResourceReference(TextBlock.ForegroundProperty, brush);
         else if (style == null) t.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
         t.TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
-        if (!wrap) t.TextTrimming = TextTrimming.CharacterEllipsis;
+        if (!wrap) { t.TextTrimming = TextTrimming.CharacterEllipsis; t.MouseEnter += WholeText; }
         if (weight != null) t.FontWeight = weight.Value;
         return t;
     }
+
+    /// <summary>A line that is cut off at its end shows all of it under the mouse, unless it has a tooltip of its own.</summary>
+    static void WholeText(object o, System.Windows.Input.MouseEventArgs e)
+    {
+        var t = (TextBlock)o;
+        if (t.ToolTip is not (null or WholeTip)) return;
+        var full = new TextBlock { Text = t.Text, FontFamily = t.FontFamily, FontSize = t.FontSize, FontWeight = t.FontWeight, FontStyle = t.FontStyle };
+        full.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        t.ToolTip = full.DesiredSize.Width > t.ActualWidth + 1 ? new WholeTip { Content = t.Text, Style = Application.Current.TryFindResource(typeof(ToolTip)) as Style } : null;
+    }
+    sealed class WholeTip : ToolTip { }
 
     /// <summary>Marks a line that screen readers should read out when it changes. That alone is silent in WPF: the change
     /// itself is told by <see cref="Say"/> or <see cref="Announce"/>.</summary>

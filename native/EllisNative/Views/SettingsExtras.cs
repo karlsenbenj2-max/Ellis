@@ -351,7 +351,13 @@ public sealed partial class SettingsView
 
     /// <summary>updateInstall() in app.js: the engine downloads Ellis-Setup-&lt;version&gt;.exe from the release, checks its
     /// SHA-256 against the release's SHA256.txt, and starts it. Setup shows the rules, closes Ellis and installs.</summary>
-    async void UpdateInstall()
+    void UpdateInstall()
+    {
+        if (Pending.Items.Count > 0) { S.Notice("medium", "Apply or discard your changes first: the update closes Ellis, and they would be lost."); return; }
+        _ = OneClick.Alone("update", UpdateInstallNow);
+    }
+
+    async Task UpdateInstallNow()
     {
         var info = J.Obj(J.Obj(S.State, "update"), "info");
         if (info == null || !J.Bool(info, "newer")) return;
@@ -613,7 +619,9 @@ public sealed partial class SettingsView
         }
     }
 
-    async void AllowRemove(JsonObject x)
+    void AllowRemove(JsonObject x) => _ = OneClick.Alone("allow_remove " + J.Str(x, "id"), () => AllowRemoveNow(x));
+
+    async Task AllowRemoveNow(JsonObject x)
     {
         var r = await S.Call("allow_remove", x["id"]?.DeepClone());
         if (J.IsErr(r)) { S.Notice("medium", "Could not remove it: " + J.ErrText(r)); return; }
@@ -622,7 +630,9 @@ public sealed partial class SettingsView
         S.Notice("info", Fmt.BaseOf(J.Str(x, "path")) + " is no longer allowed. It is checked again from the next scan.");
     }
 
-    async void AllowFolder()
+    void AllowFolder() => _ = OneClick.Alone("allow_folder", AllowFolderNow);
+
+    async Task AllowFolderNow()
     {
         var r = await S.Call("allow_folder");
         if (J.IsErr(r)) { if (J.Str(r, "error") != "cancelled") S.Notice("medium", "Could not allow the folder: " + J.ErrText(r)); return; }
@@ -670,7 +680,7 @@ public sealed partial class SettingsView
         }, colours);
         Row(f, "Text size", new[]
         {
-            "Makes the text, and everything around it, larger. You see it straight away; **Apply changes** keeps it. On a small screen, Ellis grows only as far as its pages still fit.",
+            "Makes the text, and everything around it, larger. You see it straight away; **Apply changes** keeps it. Larger text that is set in Windows (Settings > Accessibility > Text size) counts here too. On a small screen, Ellis grows only as far as its pages still fit.",
         }, Sel("ui_size", "Text size", TextSize.All.Select(x => (x.key, x.name)).ToArray()));
         Row(f, "Show Akari", new[] { "Ellis's figure, at the foot of the menu, on the scan screen and in the opening. She shows what Ellis is doing and changes nothing." }, Chk("ui_buddy", "Show Akari"));
     }

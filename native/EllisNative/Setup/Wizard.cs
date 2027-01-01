@@ -41,7 +41,7 @@ public class WizardShell : Window
         }
 #endif
         Title = title;
-        Width = w; Height = h;
+        Width = w * TextSize.Factor; Height = h * TextSize.Factor;
         ResizeMode = ResizeMode.CanMinimize;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         UseLayoutRounding = true;
@@ -111,10 +111,12 @@ public class WizardShell : Window
         bar.Children.Add(left);
         Grid.SetColumn(right, 1);
         root.Children.Add(right);
+        TextSize.Set(root);
         Content = root;
 
         PreviewKeyDown += (_, e) =>
         {
+            if (e.IsRepeat && (e.Key is Key.Enter or Key.Escape)) { e.Handled = true; return; }       // a key held down a little too long is one press
             if (e.Key == Key.Escape) { e.Handled = true; if (_askBtns.IsVisible) CloseAsk(); else OnCancel(); }
             else if (e.Key == Key.Enter && e.OriginalSource is not Button && e.OriginalSource is not CheckBox && !_askBtns.IsVisible) { e.Handled = true; OnNext(); }
         };
@@ -167,7 +169,7 @@ public class WizardShell : Window
             show();
             await Task.Delay(700);
             var c = (FrameworkElement)Content;
-            var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)c.ActualWidth, (int)c.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)(c.ActualWidth * TextSize.Factor), (int)(c.ActualHeight * TextSize.Factor), 96, 96, PixelFormats.Pbgra32);
             bmp.Render(c);
             var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
             enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
@@ -670,6 +672,7 @@ public sealed class SetupWindow : WizardShell
         if (_page == "location")
         {
             var r = await Validate();
+            if (_page != "location") return;               // pressed twice, or Back, while the folder was looked at
             if (!r.Ok) { _dir.Focus(); return; }
             _dir.Text = r.Path;
         }

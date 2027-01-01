@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Riza Karlsen
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -74,10 +75,13 @@ public sealed class MainWindow : Window
         Theme.Changed += () => { RenderSide(); Theme.TitleBar(this); };
         TextSize.Changed += () => { TextSize.Set((FrameworkElement)Content); Smallest(); };
         SourceInitialized += (_, _) => Theme.TitleBar(this);
+        Activated += (_, _) => TextSize.Again();            // (Windows does not tell every program when its text size changes)
+        // a screen turned, unplugged, or set to another resolution or scaling
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(() => { TextSize.Again(); Smallest(); BackOnScreen(); });
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, e) =>
         {
             // (light or dark; a contrast theme switched on or off; its colours)
-            if (e.Category is Microsoft.Win32.UserPreferenceCategory.General or Microsoft.Win32.UserPreferenceCategory.Accessibility or Microsoft.Win32.UserPreferenceCategory.Color) Dispatcher.BeginInvoke(() => { Theme.Reapply(); Buddy.Tick(); });
+            if (e.Category is Microsoft.Win32.UserPreferenceCategory.General or Microsoft.Win32.UserPreferenceCategory.Accessibility or Microsoft.Win32.UserPreferenceCategory.Color) Dispatcher.BeginInvoke(() => { Theme.Reapply(); TextSize.Again(); Buddy.Tick(); });
         };
     }
 
@@ -92,6 +96,28 @@ public sealed class MainWindow : Window
         // a window that had to grow must not hang over the edge of its screen; one on another screen stays where it is
         if (Left >= wa.Left && Left < wa.Right && Left + Math.Max(Width, MinWidth) > wa.Right) Left = Math.Max(wa.Left, wa.Right - Math.Max(Width, MinWidth));
         if (Top >= wa.Top && Top < wa.Bottom && Top + Math.Max(Height, MinHeight) > wa.Bottom) Top = Math.Max(wa.Top, wa.Bottom - Math.Max(Height, MinHeight));
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct Box { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Box r);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromRect(ref Box r, uint flags);
+
+    /// <summary>True when enough of a window's title bar lies on some screen to see it and to move it by.</summary>
+    public static bool CanBeReached(int left, int top, int right)
+    {
+        int edge = Math.Min(80, (right - left) / 4);
+        var bar = new Box { Left = left + edge, Top = top + 4, Right = right - edge, Bottom = top + 28 };
+        return MonitorFromRect(ref bar, 0) != IntPtr.Zero;
+    }
+
+    /// <summary>Windows does not move a window that was hidden (near the clock) when its screen was unplugged.</summary>
+    void BackOnScreen()
+    {
+        var h = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (!ShowTray || WindowState != WindowState.Normal || h == IntPtr.Zero || !GetWindowRect(h, out var r) || CanBeReached(r.Left, r.Top, r.Right)) return;
+        var wa = SystemParameters.WorkArea;
+        Width = Math.Max(MinWidth, Math.Min(Width, wa.Width)); Height = Math.Max(MinHeight, Math.Min(Height, wa.Height));
+        Left = wa.Left + (wa.Width - Width) / 2; Top = wa.Top + (wa.Height - Height) / 2;
     }
 
     UIElement Build()
@@ -936,6 +962,7 @@ public sealed class MainWindow : Window
         if (!ShowTray) return;
         if (!IsVisible) Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        BackOnScreen();
         Activate();
         Topmost = true; Topmost = false;
         Focus();
@@ -956,7 +983,7 @@ public sealed class MainWindow : Window
         new("Open", ShowFromTray, true),
         new(J.Bool(S.State, "realtime_on") ? "Pause protection" : "Resume protection", () => _ = ToggleFromTray()),
         new(null),
-        new("Quit", QuitAll),
+        new("Quit", () => { if (Pending.Items.Count > 0) ShowFromTray(); if (LeaveChanges()) QuitAll(); }),
     };
 
     async Task ToggleFromTray()
@@ -995,9 +1022,37 @@ public sealed class MainWindow : Window
         _ni = null;
     }
 
+    /// <summary>Changes that were not applied would be lost without a word, although the window already shows them (a new look does so at
+    /// once). False: the user goes back to them.</summary>
+    bool LeaveChanges()
+    {
+        int n = Pending.Items.Count;
+        if (n == 0) return true;
+        if (_asking) return false;
+        _asking = true;
+        try
+        {
+            if (S.View is not ("settings" or "realtime")) Go("settings");       // (both have the bar with "Apply changes")
+            if (!AskToLeave(n == 1 ? "1 change is not applied yet" : n + " changes are not applied yet",
+                            "If you close Ellis now, " + (n == 1 ? "it is" : "they are") + " lost. To keep " + (n == 1 ? "it" : "them") + ", choose Cancel and then Apply changes.")) return false;
+            Pending.Discard();
+            return true;
+        }
+        finally { _asking = false; }
+    }
+    bool _asking;
+    /// <summary>(The unit tests answer in the user's place: none of their windows belongs on anyone's desktop.)</summary>
+    public static Func<string, string, bool> AskToLeave = (title, text) => Ui.Confirm(title, new object[] { text }, "Close without " + (title.StartsWith("1 ") ? "it" : "them"), focusCancel: true).Result;
+
     void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         if (_quitting) return;
+        if (Pending.Items.Count > 0)
+        {
+            e.Cancel = true;                            // (no question can be asked while a window closes)
+            Dispatcher.BeginInvoke(() => { if (LeaveChanges()) Close(); });
+            return;
+        }
         if (J.Bool(S.State, "realtime_on") && _ni != null)
         {
             e.Cancel = true;

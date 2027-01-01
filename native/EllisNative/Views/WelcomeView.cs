@@ -68,7 +68,7 @@ public sealed class WelcomeView : UserControl
         var skipBox = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         _skipHint = new TextBlock { Text = "Double-click to skip", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0), Visibility = Visibility.Hidden };
         _skipHint.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
-        _skip = Ui.Btn("Skip setup", SkipClick, "BtnSmall");
+        _skip = OneClick.Twice(Ui.Btn("Skip setup", SkipClick, "BtnSmall"));
         _skip.ToolTip = "Double-click to skip";
         skipBox.Children.Add(_skipHint); skipBox.Children.Add(_skip);
         DockPanel.SetDock(skipBox, Dock.Right); top.Children.Add(skipBox);

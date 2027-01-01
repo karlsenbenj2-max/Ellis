@@ -472,7 +472,9 @@ class Download(unittest.TestCase):
         full = b'MZ' + b'x' * 5000
         sums = f'{hashlib.sha256(full).hexdigest()}  Ellis-Setup-{V}.exe\n'.encode()
         info = U.parse_release(release(), '1.0.0')
-        with mock.patch.object(U, '_open', side_effect=[FakeResp(sums), self.answer(body(full), announced(full))]):
+        # (one that breaks off is asked for again a few times: here it breaks off every time)
+        tries = [self.answer(body(full), announced(full)) for _ in range(1 + len(U.WAITS))]
+        with mock.patch.object(U, '_open', side_effect=[FakeResp(sums), *tries]), mock.patch.object(U, 'WAITS', (0,) * len(U.WAITS)):
             try:
                 return U.download(info, root)
             finally:

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
 """The stand-in engine for MoreWindow.cs. It does nothing; the test tells it what to answer ("test_answer", name, value)
-and asks how often something was called ("test_calls", name)."""
+asks how often something was called ("test_calls", name), and whether a text was in it as it arrived ("test_raw", name, text)."""
 import json
 import sys
 
@@ -15,7 +15,7 @@ ANSWERS = {
                      {'key': 'k2', 'label': 'Turn on the second thing', 'default': False}],
     'poll': [], 'quarantine_list': [], 'history_recent': [],
 }
-calls = {}
+calls, raw = {}, {}
 
 for line in sys.stdin:
     m = json.loads(line)
@@ -25,7 +25,10 @@ for line in sys.stdin:
         r = {'ok': True}
     elif name == 'test_calls':
         r = {'n': len(calls.get(args[0], [])), 'args': calls.get(args[0], [])}
+    elif name == 'test_raw':
+        r = {'has': args[1].lower() in ascii(raw.get(args[0], '')).lower()}
     else:
+        raw[name] = args
         calls.setdefault(name, []).append(args)
         r = ANSWERS.get(name, {'ok': True})
     sys.stdout.write(json.dumps({'id': m.get('id'), 'r': r}) + '\n')

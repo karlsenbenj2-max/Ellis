@@ -26,7 +26,7 @@ using Ellis.Engine;
 using Ellis.Views;
 using static Program;
 
-static class HandsWindow
+static partial class HandsWindow
 {
     static Store S => Store.I;
     static EngineClient _engine;
@@ -61,7 +61,7 @@ static class HandsWindow
         _w.Boot();
         Pump(700);
         Events();
-        foreach (var (name, test) in new (string, Action)[] { ("walk", Walk), ("marked", Marked), ("names", Names), ("small", Small), ("keys", Keys), ("sorting", Sorting), ("kept", Kept), ("dialogs", Dialogs), ("room", Room), ("moving", Moving), ("long", Long) })
+        foreach (var (name, test) in new (string, Action)[] { ("walk", Walk), ("marked", Marked), ("names", Names), ("small", Small), ("keys", Keys), ("sorting", Sorting), ("kept", Kept), ("dialogs", Dialogs), ("room", Room), ("moving", Moving), ("long", Long), ("rough", Rough) })
             if (Do(name))
             {
                 var took = Stopwatch.StartNew();

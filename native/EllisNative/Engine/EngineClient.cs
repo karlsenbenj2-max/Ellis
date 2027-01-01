@@ -169,6 +169,7 @@ public sealed class EngineClient : IDisposable
                 try { msg = JsonNode.Parse(line) as JsonObject; } catch { continue; }
                 if (msg == null) continue;
                 _heard = true;
+                Marks.Out(msg, line);
                 if (msg.TryGetPropertyValue("id", out var idn) && idn != null && msg.ContainsKey("r"))
                 {
                     long id = idn.GetValue<long>();
@@ -255,6 +256,7 @@ public sealed class EngineClient : IDisposable
         lock (_lock) { id = ++_next; _pending[id] = tcs; }
         var a = new JsonArray();
         foreach (var x in args) a.Add(ToNode(x));
+        Marks.Back(a);
         Send(new JsonObject { ["id"] = id, ["m"] = name, ["a"] = a });
         JsonNode? r;
         bool work = name != "poll";

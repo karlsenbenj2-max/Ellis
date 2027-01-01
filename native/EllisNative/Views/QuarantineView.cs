@@ -180,7 +180,9 @@ public sealed class QuarantineView : ViewBase
             : "Windows may not warn about all of them, because some had no download mark.");
     }
 
-    async Task RestoreFlow(List<JsonObject> items)
+    Task RestoreFlow(List<JsonObject> items) => OneClick.Alone("quarantine", () => RestoreNow(items));
+
+    async Task RestoreNow(List<JsonObject> items)
     {
         if (items == null || items.Count == 0) return;
         var risky = items.Where(m => Fmt.Rank(J.Str(m, "level")) >= 4).ToList();
@@ -195,7 +197,7 @@ public sealed class QuarantineView : ViewBase
             {
                 if (risky.Count > 1)
                 {
-                    var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 4) };
+                    var line = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
                     var rk = Ui.Risk(J.Str(m, "level"));
                     rk.Margin = new Thickness(0, 0, 8, 0);
                     line.Children.Add(rk);
@@ -235,7 +237,9 @@ public sealed class QuarantineView : ViewBase
         await Task.WhenAll(S.RefreshQuarantine(), S.RefreshState());
     }
 
-    async Task DeleteFlow(List<JsonObject> items)
+    Task DeleteFlow(List<JsonObject> items) => OneClick.Alone("quarantine", () => DeleteNow(items));
+
+    async Task DeleteNow(List<JsonObject> items)
     {
         if (items == null || items.Count == 0) return;
         bool one = items.Count == 1;

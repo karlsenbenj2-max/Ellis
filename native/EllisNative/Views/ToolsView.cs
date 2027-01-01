@@ -465,7 +465,9 @@ public sealed class ToolsView : ViewBase
         RenderPicks();
     }
 
-    async void OpenPick(string key, string? store)
+    void OpenPick(string key, string? store) => _ = OneClick.Alone("pick " + key, () => OpenPickNow(key, store));
+
+    async Task OpenPickNow(string key, string? store)
     {
         var r = await S.Call("open_pick", key, store);
         if (J.IsErr(r)) S.Notice("medium", "Could not open the page: " + ErrOf(r));
@@ -792,7 +794,7 @@ public sealed class ToolsView : ViewBase
             vv.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
             DockPanel.SetDock(vv, Dock.Right);
             dp.Children.Add(vv);
-            var an = Ui.T(it.Name, size: 14, wrap: false); an.ToolTip = it.Id;
+            var an = Ui.T(it.Name, size: 14, wrap: false); an.ToolTip = it.Name + "\n" + it.Id;
             dp.Children.Add(an);
             var li = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Child = dp };
             li.SetResourceReference(Border.BorderBrushProperty, "Line2");

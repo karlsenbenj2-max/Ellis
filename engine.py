@@ -657,7 +657,7 @@ def _threatfox(key, days):
     req = urllib.request.Request(THREATFOX_API, data=body, headers={
         'User-Agent': 'Ellis-scanner', 'Accept': 'application/json', 'Content-Type': 'application/json', 'Auth-Key': key})
     with _open_same_host(req, timeout=90) as resp:
-        raw = resp.read(80 * MB + 1)
+        raw = read_steady(resp, 80 * MB + 1)
     if len(raw) > 80 * MB:
         raise ValueError('download larger than expected')
     return threatfox_rows(json.loads(raw.decode('utf-8', 'replace') or 'null'))
@@ -846,12 +846,39 @@ def _whole_lines(data):
     return b'' if data[:2] == b'PK' else data[:data.rfind(b'\n') + 1]
 
 
+SLOWEST = 64 * 1024, 120                # a connection that brings less than so many bytes in so many seconds is given up
+
+
+def read_steady(resp, limit, clock=time.monotonic):
+    """Up to `limit` bytes of an answer. The time limit of a connection starts anew with every byte that arrives, so one
+    that only drips could hold up an update for days. IncompleteRead, with what did arrive, if it was cut off."""
+    step = getattr(resp, 'read1', None)
+    if step is None:
+        return resp.read(limit)
+    parts, n = [], 0
+    since, had = clock(), 0
+    try:
+        while n < limit:
+            b = step(min(65536, limit - n))
+            if not b:
+                break
+            parts.append(b)
+            n += len(b)
+            if clock() - since > SLOWEST[1]:
+                if n - had < SLOWEST[0]:
+                    raise TimeoutError('the connection is too slow')
+                since, had = clock(), n
+    except http.client.IncompleteRead as ex:
+        raise http.client.IncompleteRead(b''.join(parts) + (ex.partial or b'')) from None
+    return b''.join(parts)
+
+
 def _fetch(url, limit=120 * MB):
     # the abuse.ch list addresses carry the key, so a redirect is followed only on the same host
     req = urllib.request.Request(url, headers={'User-Agent': 'Ellis-scanner', 'Accept': 'text/csv, */*'})
     with _open_same_host(req, timeout=60) as resp:
         try:
-            data = resp.read(limit + 1)
+            data = read_steady(resp, limit + 1)
         except http.client.IncompleteRead as ex:
             raise CutOff(ex.partial[:limit]) from None
         head = getattr(resp, 'headers', None) or {}

@@ -51,6 +51,7 @@ static class Program
         // Setup and the uninstaller work on copies of the registry keys and folders in here, never on the real ones
         Environment.SetEnvironmentVariable("ELLIS_SETUP_SANDBOX", Path.Combine(scratch, "sandbox"));
         Ellis.MainWindow.ShowTray = false;
+        TextSize.OfWindows = () => 1;                                 // whatever is set on the PC that runs the tests
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         var ellis = typeof(Store).Assembly;
         typeof(Application).GetField("_resourceAssembly", Any).SetValue(null, ellis);

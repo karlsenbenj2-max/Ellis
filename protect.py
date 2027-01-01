@@ -545,8 +545,16 @@ def flush_held_toasts():
           'While you were in a full-screen app. Open Ellis > Real-time protection to see them.', urgent=True)
 
 
+def visible(s):
+    """Text with a file name in it, for a message. A few invisible characters turn the text after them around, so that a
+    program can look like a document ("fdp.exe" is shown as "exe.pdf"). They are written out, as [U+202E]. (Marks.cs does
+    the same for the window.)"""
+    return re.sub('[\u202b\u202d\u202e\u2067]', lambda m: f'[U+{ord(m.group()):04X}]', str(s))
+
+
 def toast(title, text, urgent=False):
     """True when Windows was asked to show it; False when it is held back or could not be."""
+    title, text = visible(title), visible(text)
     if not urgent and quiet_now():
         TOAST['held'].append(title + ': ' + text)
         del TOAST['held'][:-50]

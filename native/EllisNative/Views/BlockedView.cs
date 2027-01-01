@@ -99,7 +99,9 @@ public sealed class BlockedView : ViewBase
     }
 
     /// <summary>forgotten: said instead of "done" when the engine only took a file it cannot reach off the list.</summary>
-    async void Act(string method, JsonNode? arg, string done, string? forgotten = null)
+    void Act(string method, JsonNode? arg, string done, string? forgotten = null) => _ = OneClick.Alone("gate", () => ActNow(method, arg, done, forgotten));
+
+    async Task ActNow(string method, JsonNode? arg, string done, string? forgotten)
     {
         var res = await S.Call(method, arg);
         if (J.IsOk(res)) S.Notice("info", forgotten != null && J.Bool(res, "forgotten") ? forgotten : done);

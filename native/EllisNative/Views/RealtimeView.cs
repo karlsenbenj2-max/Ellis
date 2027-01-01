@@ -329,7 +329,9 @@ public sealed class RealtimeView : ViewBase
         S.Mark("rtlog", "overview");
     }
 
-    async void ExportHistory(string fmt)
+    void ExportHistory(string fmt) => _ = OneClick.Alone("export", () => ExportNow(fmt));
+
+    async Task ExportNow(string fmt)
     {
         var r = await S.Call("history_export", fmt);
         if (J.IsOk(r)) S.Notice("info", "Saved " + Fmt.Plural(J.Long(r, "rows"), "entry", "entries") + " to " + J.Str(r, "path"));

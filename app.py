@@ -269,6 +269,7 @@ def at_full_speed():
 def native_confirm(title, text):
     """A Yes/No question in a Windows box of its own, outside the page; No is the default. The page is only a view:
     an action that lowers protection is confirmed here as well, so nothing that got into the page could do it alone."""
+    title, text = P.visible(title), P.visible(text)
     try:
         MB_YESNO, MB_WARNING, MB_DEFBUTTON2, MB_TASKMODAL, MB_SETFOREGROUND, MB_TOPMOST = 4, 0x30, 0x100, 0x2000, 0x10000, 0x40000
         return ctypes.windll.user32.MessageBoxW(None, text, title, MB_YESNO | MB_WARNING | MB_DEFBUTTON2 | MB_TASKMODAL
@@ -340,7 +341,7 @@ def gate_text(info):
     if reasons:
         body += ['', 'Why Ellis paused it:'] + ['  \u2022 ' + t for t in reasons]
     body += ['', GATE_CAUTION, '', 'It is paused, not closed. If you allow it, it carries on from where it stopped, but a download or connection it had open may have timed out.']
-    return f'Ellis paused {info.get("name", "a program")} before it could go on', '\n'.join(body)
+    return P.visible(f'Ellis paused {info.get("name", "a program")} before it could go on'), P.visible('\n'.join(body))
 
 
 def _task_dialog(title, heading, body, buttons, default):
@@ -2740,10 +2741,10 @@ ConvertTo-Json -Compress -InputObject $o
                         # a leading = + - @ (or a tab or carriage return before one) would make Excel treat the
                         # cell as a formula
                         w.writerow(["'" + v if v.startswith(('=', '+', '-', '@', '\t', '\r')) else v
-                                    for v in (str(e.get(c, '')) for c in cols)])
+                                    for v in (P.visible(e.get(c, '')) for c in cols)])
             else:
                 import html
-                body = ''.join('<tr>' + ''.join(f'<td>{html.escape(str(e.get(c, "")))}</td>' for c in cols[:5]) + '</tr>'
+                body = ''.join('<tr>' + ''.join(f'<td>{html.escape(P.visible(e.get(c, "")))}</td>' for c in cols[:5]) + '</tr>'
                                for e in reversed(rows))
                 with open(path, 'w', encoding='utf-8', errors='backslashreplace') as f:
                     f.write('<!DOCTYPE html><meta charset="utf-8"><title>Ellis protection history</title>'

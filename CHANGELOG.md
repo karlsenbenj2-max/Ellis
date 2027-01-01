@@ -34,6 +34,12 @@ afterwards; their tags and download files keep the old numbers.
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Fixed:** larger text that is set in Windows (Settings > Accessibility > Text size) now counts in Ellis, in Setup and in the uninstaller. Before, Ellis took no notice of it.
+- **Fixed:** closing Ellis, or quitting it from its icon, with changes that were not applied asks first. Before, they were lost without a word. An update waits for them too.
+- **Fixed:** file names with hidden characters that turn the text around ("exe.pdf" for a program) are shown with these characters written out, as [U+202E], in the window, in notifications, in Windows' own questions and in exports.
+- **Improved:** the download of an update goes on where it broke off, a few times, instead of starting from nothing. A connection that only drips is given up after about two minutes instead of holding everything up.
+- **Improved:** a double click, or Enter held a little too long, counts as one press. It can no longer confirm the question that has just opened, or start the same thing twice.
+- **Improved:** a window whose screen was unplugged comes back to one that is there, and a name that is cut off shows all of it under the mouse.
 - **Improved:** filler, odd spellings and long detours hide less in shell scripts, PHP pages, mails, Visual Basic files and sign-in pages.
 - **New:** versions have names. This one is Ellis Topaz 5.0. See [Names](#names).
 - **New:** Ellis follows Windows' contrast themes: whatever look you chose, it then uses the colours of the theme.

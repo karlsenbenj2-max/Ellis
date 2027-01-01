@@ -41,6 +41,9 @@ CUT_SHORT = 'The download was cut short. Check your connection and try again.'
 NO_ROOM = 'There is not enough free space on the disk for the new installer. Free some space, then try again.'
 
 
+WAITS = (2, 5, 10, 20)                        # seconds before a download that broke off goes on, each time
+
+
 class UpdateError(Exception):
     """A plain-words reason the check or download could not be completed."""
 
@@ -71,15 +74,18 @@ def is_newer(latest, current):
     return bool(a and b and a > b)
 
 
-def _open(url, accept, timeout=30):
+def _open(url, accept, timeout=30, start=0):
     import engine as E                          # its HTTPS opener: certificate checks on, https-only redirects
     req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT, 'Accept': accept})
+    if start:                                   # the rest of a download that was cut off
+        req.add_header('Range', f'bytes={start}-')
     return E._open_https(req, timeout=timeout)
 
 
 def _get(url, limit, accept):
+    import engine as E
     with _open(url, accept) as r:
-        data = r.read(limit + 1)
+        data = E.read_steady(r, limit + 1)
         total = int(r.headers.get('Content-Length') or 0)
     if len(data) > limit:
         raise UpdateError('GitHub sent more data than expected.')
@@ -149,6 +155,58 @@ def expected_hash(sums_text, name):
     return None
 
 
+def _receive(url, f, progress, cancel):
+    """The installer into the open file f; returns its SHA-256. A connection that breaks off is taken up again where it stopped,
+    a few times: on a bad one a large file would otherwise never arrive whole. (What the parts add up to is checked by
+    its SHA-256.)"""
+    import engine as E
+    h, done = hashlib.sha256(), 0
+    for wait in (*WAITS, None):
+        try:
+            with _open(url, 'application/octet-stream', timeout=60, **({'start': done} if done else {})) as r:
+                if done and getattr(r, 'status', 200) != 206:       # the whole file again
+                    f.seek(0)
+                    f.truncate()
+                    h, done = hashlib.sha256(), 0
+                total = done + int(r.headers.get('Content-Length') or 0)
+                if total > MAX_SETUP:
+                    raise UpdateError('The installer is larger than expected.')
+                since, had = time.monotonic(), done
+                while True:
+                    if cancel is not None and cancel():
+                        raise UpdateError('The download was cancelled.')
+                    chunk = r.read1(1 << 20)
+                    if not chunk:
+                        break
+                    done += len(chunk)
+                    if done > MAX_SETUP:
+                        raise UpdateError('The installer is larger than expected.')
+                    h.update(chunk)
+                    f.write(chunk)
+                    if progress:
+                        progress(done, total)
+                    if time.monotonic() - since > E.SLOWEST[1]:
+                        if done - had < E.SLOWEST[0]:
+                            raise TimeoutError('the connection is too slow')
+                        since, had = time.monotonic(), done
+            if done >= total:
+                return h.hexdigest()
+            why = UpdateError(CUT_SHORT)           # not a changed file: only part of it arrived
+        except urllib.error.HTTPError:
+            raise                                   # an answer, not a bad connection
+        except (OSError, http.client.HTTPException) as e:
+            if _full(e):
+                raise
+            why = e
+        if wait is None or not done:               # nothing came at all: no connection, and no reason to keep anyone waiting
+            raise why
+        end = time.monotonic() + wait
+        while time.monotonic() < end:
+            if cancel is not None and cancel():
+                raise UpdateError('The download was cancelled.')
+            time.sleep(min(0.25, wait))
+
+
 def download(info, dest_root, progress=None, cancel=None):
     """Downloads the installer named in check()'s result into a new folder under dest_root, and returns its path once
     its SHA-256 matches SHA256.txt. Raises UpdateError (and leaves nothing behind) otherwise."""
@@ -170,28 +228,9 @@ def download(info, dest_root, progress=None, cancel=None):
     path = os.path.join(folder, setup['name'])
     ok = False
     try:
-        h = hashlib.sha256()
-        done = 0
-        with _open(setup['url'], 'application/octet-stream', timeout=60) as r, open(path, 'wb') as f:
-            total = int(r.headers.get('Content-Length') or 0)
-            if total > MAX_SETUP:
-                raise UpdateError('The installer is larger than expected.')
-            while True:
-                if cancel is not None and cancel():
-                    raise UpdateError('The download was cancelled.')
-                chunk = r.read(1 << 20)
-                if not chunk:
-                    break
-                done += len(chunk)
-                if done > MAX_SETUP:
-                    raise UpdateError('The installer is larger than expected.')
-                h.update(chunk)
-                f.write(chunk)
-                if progress:
-                    progress(done, total)
-        if done < total:                        # not a changed file: only part of it arrived
-            raise UpdateError(CUT_SHORT)
-        if h.hexdigest() != want:
+        with open(path, 'wb') as f:
+            got = _receive(setup['url'], f, progress, cancel)
+        if got != want:
             raise UpdateError('The downloaded installer did not match its published SHA-256, so it was deleted.')
         with open(path, 'rb') as f:
             if f.read(2) != b'MZ':
