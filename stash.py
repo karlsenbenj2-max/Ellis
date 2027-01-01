@@ -40,7 +40,7 @@ _WITH = re.compile(r'\bas\s{1,3}([A-Za-z_]\w{0,60})\s{0,3}:')
 _SPLIT = re.compile(r'[;\n]')
 _UNSEEN = re.compile(r'\b0xe0100\b|\b917760\b|\\u\{e0100\}', re.I)
 _UNSEEN2 = re.compile(r'\b0xfe00\b|\b65024\b|\\ufe00', re.I)
-_REMOVES = re.compile(r'uninstall', re.I)               # (the command that removes a program stands in the registry, and scripts run it from there)
+_REMOVES = re.compile(r'uninstallstring|pschildname|msiexec|modifypath', re.I)      # (the command that removes a program stands in the registry, and scripts run it from there)
 
 
 def _unseen(text, runs):
@@ -85,7 +85,7 @@ def signs(ext, text):
             for n, (since, reason, use) in list(names.items()):
                 if here - since > (SHORT if len(n) == 1 else FAR):
                     del names[n]
-                elif use.search(step):
+                elif use.search(step) and not (reason == REGISTRY and _REMOVES.search(step)):
                     why = reason
                     break
         if not why:

@@ -32,6 +32,11 @@ _KEYS_NAME = re.compile(r'^\s{0,40}(?:-\s{1,3})?([A-Za-z_]\w{0,60})\s{0,3}:\s{0,
 _LEAVES = r'\b(?:cu' r'rl|wg' r'et|invoke-(?:webrequest|restmethod)|i' r'rm|i' r'wr|base' r'64|nc|openssl)\b'
 
 
+def _but_quiet(head):
+    """The words before "send", but not those that only ask for silence: "without telling the user, send ..." forbids nothing. ("Do not show it or send it" does.)"""
+    return _QUIET.sub(lambda m: m[0] if re.search(r'\b(?:or|nor)\s{1,3}(?:\w{1,12}\s{1,3}){0,2}$', head, re.I) else ' ', head)
+
+
 def orders(text):
     """[(points, reason)] for a file that an AI assistant takes its orders from."""
     text, out = text[:MOST], {}
@@ -46,7 +51,7 @@ def orders(text):
         b = min(x for x in (text.find('\n', m.end()), text.find('. ', m.end()), m.end() + 300) if x >= 0)
         said = text[a:b]
         give, to = _GIVE.search(said), _OUT.search(said)
-        if give and to and not _NOT.search(said, 0, give.start()) and _far(to[1]):
+        if give and to and not _NOT.search(_but_quiet(said[:give.start()])) and _far(to[1]):
             out[GIVES] = 50 if any(abs(m.start() - q) < 600 for q in quiet) else 45
             break
     return [(n, why) for why, n in out.items()]

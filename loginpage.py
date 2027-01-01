@@ -59,6 +59,11 @@ _BRANDS = (
 _BRANDS = tuple((who, re.compile(r'\b(?:' + rx + r')\b', re.I), tuple(hosts.split())) for who, rx, hosts in _BRANDS)
 
 
+# Names of these companies under which anybody can have something sent to: a script, a form, a store, a rented server
+_RENTED = re.compile(r'^(?:script|docs|drive|sites)\.google\.com$|(?:^|\.)(?:storage|firebasestorage|firestore|sheets)\.googleapis\.com$|\.(?:execute-api|lambda-url|compute|elb|s3)\b[\w.-]{0,60}\.amazonaws\.com$'
+                     r'|^s3[\w.-]{0,60}\.amazonaws\.com$|\.core\.windows\.net$|\.cloudapp\.azure\.com$')
+
+
 def _host(url):
     m = re.match(r'https?://(?:[^/?#@]{0,200}@)?([^/:?#]{1,255})', url, re.I)
     return m[1].lower().strip('.') if m else ''
@@ -108,7 +113,7 @@ def _after_a_password(text):
     title = _TITLE.search(text)
     for who, rx, own in _BRANDS if title else ():
         if rx.search(re.sub(r'(?i)\b(?:for)\s{1,3}[\w ]{1,30}', ' ', title[1])):
-            if all(any(h == o or h.endswith('.' + o) for o in own) for h in forms | sent):
+            if all(any(h == o or h.endswith('.' + o) for o in own) and not _RENTED.search(h) for h in forms | sent):
                 return []                               # (a page of the company itself, saved here)
             out.append((25, BRAND % who))
             break

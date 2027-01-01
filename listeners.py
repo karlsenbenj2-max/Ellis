@@ -26,7 +26,18 @@ _PY_DEF = re.compile(r'^([ \t]*)(?:async[ \t]+)?def[ \t]+(\w{1,60})[ \t]*\(([^()
 _PY_ASKED = re.compile(r'\bon_message\b|message_handler|\.message\b|\.on\(|\.on_message|\.command\b|\.command\(|\.listen\(|\.event\b')
 _JS_HEARD = re.compile(r'\.(?:on|command|hears|message|onText)\(\s{0,3}(?:["\'](?:message(?:Create)?|text)["\']|["\'/][^\n,]{0,80})\s{0,3},')
 _TEXT_OF = r'(?:content|text|message\.text|args|match|update\.message\.text)'
-_WHO = re.compile(r'\b(?:author|from_user|from|chat|sender|user)(?:\.|_)id\b|\bis_owner\b|\bhas_permissions\b|\b(?:OWNER|ADMIN)\w{0,20}\b', re.I)
+_WHO_ = r'(?:\b(?:author|from_user|from|(?:effective_)?(?:chat|user)|sender)(?:\.|_)id\b|\b(?:\w{1,20}_)?(?:OWNER|ADMIN)\w{0,20}\b)'
+_IS = r'\s{0,3}(?:[!=]==?|\b(?:not\s{1,3})?in\b)\s{0,3}'
+_WHO = re.compile(r'[\w.$?]{0,60}' + _WHO_ + r'\)?' + _IS + r'[\w.$?(\[{"\']{1,80}|[\w.$?\])"\']{1,80}' + _IS + r'(?:(?:str|int|String|Number)\()?[\w.$?]{0,60}' + _WHO_
+                  + r'|\.(?:includes|has|indexOf)\(\s{0,3}(?:(?:String|Number)\()?[\w.$?]{0,60}' + _WHO_
+                  + r'|\b\w{0,20}(?:allow|permit|authori[sz]|is_?owner|is_?admin|has_?perm|whitelist)\w{0,20}\s{0,3}\(', re.I)
+_ITSELF = re.compile(r'\w\.user\??\.id\b|\b(?:me|self)\.id\b', re.I)          # (a bot that leaves out what it wrote itself checks nobody)
+_OTHER = re.compile(r'\b(?:author|from_user|from|sender)(?:\.|_)id\b', re.I)
+
+
+def _checks_who(body):
+    """Is it looked at who writes? To name the chat, as every answer does, is no check."""
+    return any(not (_ITSELF.search(m[0]) and _OTHER.search(m[0])) for m in _WHO.finditer(F._REMARKS.sub('', body)))
 
 _JS_KEYS = _p(r'["\'](?:node-global-key-lis~~tener|io~~hook|uio~~hook-napi|gkm|node-key-sender-lis~~tener)["\']')
 _JS_ON_KEY = re.compile(r'\.(?:addListener|on)\(\s{0,3}(?:["\']key(?:down|up|press|\.pressed)["\']\s{0,3},\s{0,3})?(?:function\s{0,3}\w{0,30}\s{0,3})?\(?\s{0,3}(' + F._NAME + r')')
@@ -85,7 +96,7 @@ def _chat(text, js, until):
             body = _body(text, m)
         given = [x for x in given if re.fullmatch(F._NAME, x) and x not in ('self', 'async')]
         if (given or whole) and _reaches(body, run, given, whole):
-            best = max(best, 30 if _WHO.search(body) else 45)
+            best = max(best, 30 if _checks_who(body) else 45)
     return best
 
 

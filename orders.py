@@ -71,12 +71,31 @@ def _body(text, m):
     return end
 
 
+_TO = re.compile(r'\b(?:wss?|mqtts?|tcp)://([\w.-]{1,200})|\bconnect(?:_async)?\s{0,3}\(\s{0,3}["\']([\w.-]{1,200})["\']', re.I)
+_TO_NAME = re.compile(r'\b(?:wss?|mqtts?|tcp)://(?:["\']\s{0,3}\+\s{0,3}|\{)(\w{1,60})|\b(?:connect(?:_async)?|create_connection|WebSocketApp)\s{0,3}\(\s{0,3}\(?\s{0,3}(\w{1,60})\s{0,3}[,)]')
+_ASKS_FOR = re.compile(r'getenv|environ|argv|input\s{0,3}\(|config|settings|args\b', re.I)
+
+
+def _far(text):
+    """May the other end be another computer? Not when what it connects to is this PC or the own network. A word about localhost elsewhere, in a remark or
+    as the "origin", says nothing when the address that is used is another one."""
+    text = F._REMARKS.sub('', text)
+    text = re.sub(r'\borigin\b["\']?\s{0,3}[=:][^\n,)]{0,200}', '', text, flags=re.I)
+    here = [bool(_HERE.match(m[1] or m[2])) for _, m in zip(range(200), _TO.finditer(text))]
+    for name in {m[1] or m[2] for _, m in zip(range(50), _TO_NAME.finditer(text))}:
+        for value in re.findall(r'(?<![\w.])' + re.escape(name) + r'\s{0,3}=(?!=)\s{0,3}([^\n]{1,300})', text)[:20]:
+            said = re.match(r'[rf]?["\'](?:\w{2,6}://)?([\w.-]{1,200})(?::\d{1,5})?[/"\']', value)
+            if said or not _ASKS_FOR.search(value):
+                here.append(bool(said and _HERE.match(said[1])))
+    here = here or [bool(_HERE.match(h)) for h in _HOST.findall(text)[:200]]
+    return not (here and all(here))
+
+
 def _python(text, until):
     run, best = F._PY_SHELL, {}
     if not run.search(text):
         return best
-    here = [bool(_HERE.match(h)) for h in _HOST.findall(text)[:20]]
-    far = not (here and all(here))
+    far = _far(text)
     for words, rx in _PY_IN if far else ():
         for _, m in zip(range(20), rx.finditer(text) if any(w in text for w in words) else ()):
             if time.monotonic() < until and not F._in_remark(text, m.start()) and _shell_gets(text, text.rfind('\n', 0, m.start()) + 1, m.end() + 1500, run, sentaway.Trail(rx)):

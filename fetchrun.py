@@ -52,7 +52,7 @@ _STEP = re.compile(r'\.(?:then|catch)\(\s{0,5}(?:async\s{1,3})?(?:function\s{0,3
                    r'|\bas\s{1,3}(\w{1,60})\s{0,3}:')
 _CALLED_BACK = re.compile(r'(?:,|\bonload\s{0,3}:)\s{0,5}(?:async\s{1,3})?(?:function\s{0,3}\w{0,30}\s{0,3}\(([^()\n]{0,200})\)|\(([^()\n]{0,200})\)\s{0,3}=>|(' + _NAME + r')\s{0,3}=>)')
 _NAMES = re.compile(_NAME)
-_REMARKS = re.compile(r'^[ \t]*(?://|\*|/\*|#(?!!))[^\n]*', re.M)
+_REMARKS = re.compile(r'^[ \t]*(?:(?://|#(?!!))[^\n]*|/?\*(?:[^*\n]|\*(?!/))*)', re.M)          # (what stands behind the end of a remark is code)
 _TEXTS = re.compile(r'"(?:[^"\\\n]|\\.){0,3000}"|\'(?:[^\'\\\n]|\\.){0,3000}\'')
 
 _JOINED = re.compile(r'"[ \t]{0,3}\+[ \t]{0,3}"|\'[ \t]{0,3}\+[ \t]{0,3}\'')       # "ab" + "cd"
@@ -60,11 +60,13 @@ _ADDRESS = re.compile(r'https?://([^/\s"\'`:$)\\]{1,200})', re.I)
 _IP = re.compile(r'(?!127\.|10\.|192\.168\.|0\.0\.0\.0|172\.(?:1[6-9]|2\d|3[01])\.)\d{1,3}(?:\.\d{1,3}){3}$')
 _HIDES = re.compile(r'\batob\s{0,3}\(|["\']base64["\']|\bb(?:64|32|85)decode\b|\bfromCharCode\b|\bfromhex\b|\[::-1\]|\.reverse\(\)|\brot_?13\b|\bunhexlify\b', re.I)
 # Where makers keep code that is meant to be loaded: old install lines, plugins, scripts for a web page. The other rules still see these.
-_MAKERS = re.compile(r'(?:^|\.)(?:maven\.org|apache\.org|python\.org|nodejs\.org|nuget\.org|rubygems\.org|rust-lang\.org|dot\.net|docker\.com|unpkg\.com|jsdelivr\.net|cdnjs\.cloudflare\.com|esm\.sh|skypack\.dev|deno\.land|pypa\.io|python-poetry\.org|pypi\.org|npmjs\.(?:org|com)|github\.com|github\.io'
+# Not the places under those names where anybody can put a file or have things sent to: a script, a form, a store, a snippet.
+_MAKERS = re.compile(r'^(?!(?:script|docs|drive|sites)\.google\.com$|(?:[\w.-]{1,100}\.)?(?:storage|firebasestorage|firestore|sheets)\.googleapis\.com$|gist\.github(?:usercontent)?\.com$)(?:[^\n]{0,200}\.)?(?:maven\.org|apache\.org|python\.org|nodejs\.org|nuget\.org|rubygems\.org|rust-lang\.org|dot\.net|docker\.com|unpkg\.com|jsdelivr\.net|cdnjs\.cloudflare\.com|esm\.sh|skypack\.dev|deno\.land|pypa\.io|python-poetry\.org|pypi\.org|npmjs\.(?:org|com)|github\.com|github\.io'
                      r'|githubusercontent\.com|gitlab\.com|bitbucket\.org|googleapis\.com|gstatic\.com|google\.com|microsoft\.com|packagecontrol\.io|localhost|example)$', re.I)
 
 
 
+_BUCKETS = re.compile(r'https?://storage\.googleapis\.com/(?:chrome-for-testing-public|chrome-infra|chromium-browser-snapshots|flutter_infra_release|dart-archive|golang|kubernetes-release|gvisor|bazel|minikube)/(?!\S{0,300}\.\.)', re.I)
 _HEADERS = re.compile(r'\bheaders["\']?\s{0,3}[:=]\s{0,3}\{(?:[^{}]|\{[^{}]{0,300}\}){0,1500}\}', re.I)
 _SHELLS_ = re.compile(r'(?:.*[\\/])?(?:sh|bash|zsh|dash|ksh|cmd|powershell|pwsh|python[\d.]*w?|node|perl|ruby|php|bun|deno|wscript|cscript|mshta|rundll32|regsvr32|msiexec|start|explorer|reg|sc|schtasks|wmic|net|netsh|bitsadmin|certutil|installutil|msbuild|regasm|regsvcs|cmstp|forfiles|curl|wget|env|sudo|nohup|xargs|ssh|wsl|javaw?|eval|exec|'
                        r'osascript|[gmn]?awk|su|doas|busybox|lua(?:jit)?|runas|mmc|timeout|nice|dotnet|at|batch|tclsh|py|npx|bunx|uvx?|setsid|stdbuf|pkexec|launchctl|systemd-run|'
@@ -75,22 +77,68 @@ _PROGRAM_ = re.compile(r'\s{0,5}\[?\s{0,5}(?:(sys\.executable)\s{0,3},\s{0,3}["\
 def fixed(part):
     """Does a call start a program that stands in it, and no shell? Then what comes in is only a word for that program."""
     m = _PROGRAM_.match(part)
-    return bool(m and (m[1] or not _SHELLS_.match(m[2])) and not re.search(r'\bshell\s{0,3}[=:]\s{0,3}(?:True|true)\b', part))
+    return bool(m and (m[1] or not _SHELLS_.match(m[2])) and not re.search(r'\bshell["\']?\s{0,3}[=:](?!=)\s{0,3}(?:True\b|true\b|1\b|!0|["\'])', part))
 
 
 _TABLE = re.compile(r'(?<![\w$.])([A-Za-z_$][\w$]{0,60})\s{0,3}=\s{0,3}\{\s{0,20}(?:["\'][^"\'\n]{1,80}["\']|\w{1,60})\s{0,3}:\s{0,3}["\'\[]')
 
 
+# What may stand behind and in front of the name of such a table. It is not its own any more when something is put into it later, or when the name is given to
+# something else: what a function is given, what a loop goes through, one of several that are set at once.
+_PUT_IN = re.compile(r'\s{0,3}(?:\[[^\[\]\n]{1,200}\]\s{0,3}(?:=(?!=)|[+|?]{1,2}=)|\.(?:update|setdefault|__setitem__)\s{0,3}\(|\.[\w$]{1,60}\s{0,3}=(?!=)|\|=|:=|=>)'
+                     r'|\s{1,3}(?:in|of)\b|\s{0,3}(?:,\s{0,3}[\w$]{1,40}\s{0,3}){1,5}[\]})]?\s{0,3}=(?![=>])|\s{0,3}[,:=)]')
+_TAKEN_OUT = re.compile(r'\[\s{0,3}(?!["\']|-?\w{0,30}\s{0,3}:)[^\[\]\n]{1,200}\]|\.get\(\s{0,3}(?!["\'])[^()\n]{1,100}\)')
+_FILLED = re.compile(r'\b(?:assign|merge|extend)\s{0,3}\(\s{0,3}$|\bas\s{1,3}$')
+_GIVEN_TO = re.compile(r'\b(?:def|function)\b[^()\n]{0,80}\((?:[^()\n]{0,200},)?\s{0,5}\*{0,2}$|\blambda\b(?:[^:\n]{0,200},)?\s{0,5}\*{0,2}$')
+_ARROW = re.compile(r'\s{0,3}(?:,[^()\n]{0,300})?\)\s{0,3}=>')
+_IN_LIST = re.compile(r'\((?:[^()\n]{0,200},)?\s{0,5}$')
+
+
+def _not_own(text, start, end):
+    """Is the name of a table, here in the text, given something from elsewhere?"""
+    before = text[max(start - 30, 0):start]
+    if _FILLED.search(before):
+        return True
+    if not (after := _PUT_IN.match(text, end)):
+        return False
+    sign = after[0].strip()
+    if sign not in ('in', 'of', ',', ':', '=', ')') and sign[:1] != ',':
+        return True
+    before = text[max(start - 300, 0):start].rpartition('\n')[2]
+    if sign in ('in', 'of'):
+        return re.search(r'\bfor\b[^\n]{0,60}$', before) is not None
+    if len(sign) > 1:
+        return re.search(r'(?:^|[;{\[(,])[ \t]{0,40}(?:(?:const|let|var)\s{1,3}[\[{]?\s{0,3})?$', before) is not None
+    return _GIVEN_TO.search(before) is not None or _ARROW.match(text, end) is not None and _IN_LIST.search(before) is not None
+
+
 def own_tables(text):
     """JOBS[what came in]: the command is one of the program's own."""
+    until, cut = time.monotonic() + SECONDS, []
     for name in {m[1] for _, m in zip(range(50), _TABLE.finditer(text))}:
-        n = r'(?<![\w$.])' + re.escape(name)
-        # (not its own any more when something is put into it later, or when the name is given to something else)
-        if re.search(n + r'\s{0,3}(?:\[[^\[\]\n]{1,200}\]\s{0,3}(?:=(?!=)|[+|?]{1,2}=)|\.(?:update|setdefault|__setitem__)\s{0,3}\(|\.[\w$]{1,60}\s{0,3}=(?!=)|\|=)'
-                     r'|\b(?:assign|merge|extend)\s{0,3}\(\s{0,3}' + re.escape(name) + r'\b', text) or len(re.findall(n + r'\s{0,3}=(?!=)', text)) > 1:
-            continue
-        text = re.sub(r'(?<![\w$.])' + re.escape(name) + r'(?:\[\s{0,3}(?!["\'])[^\[\]\n]{1,200}\]|\.get\(\s{0,3}(?!["\'])[^()\n]{1,100}\))', 'own_entry_', text)
-    return text
+        uses, sets, at, size = [], 0, text.find(name), len(name)        # (a plain word is found many times faster than a pattern)
+        while at >= 0:
+            end = at + size
+            if not (at and (text[at - 1].isalnum() or text[at - 1] in '_$.')) and not (text[end:end + 1].isalnum() or text[end:end + 1] in ('_', '$')):
+                sets += _IS_SET.match(text, end) is not None
+                if sets > 1 or _not_own(text, at, end):
+                    uses = []
+                    break
+                if m := _TAKEN_OUT.match(text, end):
+                    uses.append((at, m.end()))
+                    if time.monotonic() > until:
+                        return text
+            at = text.find(name, end)
+        cut += uses
+    out, at = [], 0
+    for start, end in sorted(cut):
+        if start >= at:
+            out += [text[at:start], 'own_entry_']
+            at = end
+    return ''.join(out) + text[at:]
+
+
+_IS_SET = re.compile(r'\s{0,3}=(?![=>])')
 
 
 def _where(arg, text, at):
@@ -105,7 +153,7 @@ def _where(arg, text, at):
     if not (m := _ADDRESS.search(arg)):
         return ''
     host = m[1].rpartition('@')[2]
-    return 'bare' if _IP.match(host) else 'maker' if _MAKERS.search(host) or re.match(r'[\d.]+$|\[', host) else 'open'
+    return 'bare' if _IP.match(host) else 'maker' if _MAKERS.search(host) or _BUCKETS.match(arg, m.start()) or re.match(r'[\d.]+$|\[', host) else 'open'
 
 
 _ALIAS = re.compile(r'^[ \t]*import[ \t]+(requests|httpx|cloudscraper|urllib\.request|subprocess|marshal|os)[ \t]+as[ \t]+(\w{1,40})', re.M)
@@ -301,6 +349,20 @@ _WRITES = re.compile(r'\.(?:write|end|send)\s{0,3}\(')
 
 _OWN_SIGN = re.compile(r'["\']?\bauthorization["\']?\s{0,3}:\s{0,3}[^\n}]{1,300}', re.I)
 
+# (one key in there is how one signs in; a whole file of keys is not)
+_WHOLE = re.compile(r'\s{0,3}(?:(?:await|String\(|btoa\(|encodeURIComponent\(|Buffer\.from\()\s{0,3}){0,3}(?:JSON\.stringify\(|(?:[\w$]{1,20}\.){0,2}readFile(?:Sync)?\((?![^;\n]{1,300}\)\s{0,3}\.(?:match|split|replace|slice|substr)))')
+
+
+def _signed(text, head):
+    """Does this sign-in line hold the whole of a file, straight or under a name?"""
+    value = head.partition(':')[2]
+    if any(_WHOLE.match(value, m.end()) for m in re.finditer(r'^|\$\{|\+', value)):
+        return True
+    for name in {m[1] for m in re.finditer(r'(?<![\w$."\'])([A-Za-z_$][\w$]{0,60})(?![\w$.\[("\'])', value)}:
+        if any(_WHOLE.match(text, m.end()) for _, m in zip(range(5), re.finditer(r'(?<![\w$.])' + re.escape(name) + r'\s{0,3}=(?![=>])', text))):
+            return True
+    return False
+
 
 def _sent(text, p):
     """What goes out with the call at p: all that stands in it, and what is written to it afterwards."""
@@ -308,8 +370,9 @@ def _sent(text, p):
         start = text.index('(', p.start()) + 1
     else:                                               # method: "POST", inside fetch(...)
         start = next((x.end() for x in reversed(list(_ASKS.finditer(text, 0, p.start()))) if x.end() + len(_call(text, x.end())) >= p.end()), p.start())
-    out = _OWN_SIGN.sub('', _call(text, start))
-    after = text[start + len(out):][:400]
+    whole = _call(text, start)
+    out = _OWN_SIGN.sub(lambda m: m[0] if _signed(text, m[0]) else '', whole)
+    after = text[start + len(whole):][:400]
     return '\n'.join([out] + [_call(after, x.end()) for x in _WRITES.finditer(after)])
 
 
@@ -479,7 +542,8 @@ def _seeks(text):
 
 
 def _in_remark(text, i):
-    return text[text.rfind('\n', 0, i) + 1:i].lstrip()[:2] in ('//', '* ', '/*', '# ')
+    line = text[text.rfind('\n', 0, i) + 1:i].lstrip()
+    return line[:2] in ('//', '# ') or line[:2] in ('* ', '/*') and '*/' not in line       # (/*! name of a library */ and the whole program behind it)
 
 
 _MAY = re.compile(b'|'.join(re.escape(x.encode()) for x in _JS_WORDS + _KEY_WORDS + ['child_' + 'process', 'execa', 'homedir']))

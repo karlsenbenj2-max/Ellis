@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.159
+
+- Exceptions for honest scripts closed that others could hide behind: places of Google, GitHub and Amazon where anybody can put a file, a remark in front
+  of the code, a chat bot that only names the chat, a word about localhost, tables with the same name, and a few smaller ones.
+- A whole file of keys in the sign-in line of a request counts as sent away.
+
 ## 2027-01-01.158
 
 - A number field in a Word document could keep a scan busy for hours; also four other slow spots in presentations, tables and zip files.
