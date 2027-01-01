@@ -4,6 +4,13 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.161
+
+- .NET programs: a heap of harmless files can no longer hide a harmful one. Up to 400 different files inside one program are checked
+  (40 before), those that were packed or disguised first, and copies of one file count once. Thousands of short texts no longer push a file
+  out of sight, and up to 60 packed scripts are read (8 before). When there are more, Ellis says so.
+- Scripts inside .NET programs are also found when their name does not say that they are scripts.
+
 ## 2027-01-01.160
 
 - Speed only, no result changes: the plain pieces of the script rules are looked for in one pass, and a rule searches only around them. Scripts, web pages and packages are checked 14 to 40 % faster.

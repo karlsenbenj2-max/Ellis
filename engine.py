@@ -1880,7 +1880,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.160'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.161'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -10619,36 +10619,49 @@ def debian_package(r, data, ctx, depth):
         merge_members(r, subs)
 
 
+MOST_CARRIED = 400                              # (the most that an honest one had was 163)
+_NO_SCRIPT = {'md', 'xml', 'json', 'xaml', 'baml', 'css', 'html', 'htm', 'svg', 'cs', 'vb', 'resx', 'xsd', 'config', 'sql', 'xslt', 'rtf', 'resources'}
+
+
 def inside_dotnet(r, data, ctx, depth):
     """The scripts and programs that a .NET program carries inside itself (netfiles.py) -> [results]; only the serious ones, as many honest
     programs carry a library of somebody else."""
     import netfiles
-    subs, n = [], 0
+    subs, n, seen = [], 0, set()
     files, scripts = netfiles.read(data) if depth < MAX_NEST else ([], [])
+    if len(files) >= netfiles.MOST_FILES or len(scripts) >= netfiles.MOST_SCRIPTS:
+        incomplete(r, 'not every file inside this program was checked (too many)')
     parts = [(f'script {k}.ps1', x.encode('utf-8', 'replace')) for k, x in enumerate(scripts, 1)]
     if scripts and ext_of(r['name']) != 'dll':
         r['details']['made with'] = 'PowerShell, from a script'
-    parts += [(name, (at, size)) for name, at, size in files if size >= 30 and (ext_of(name) in SCRIPT or bytes(data[at:at + 2]) == b'MZ')]
-    seen = {x[1] for x in parts if isinstance(x[1], tuple)}
-    parts += [(name, (at, size, 0)) for name, at, size in files if (at, size) not in seen]
+    files = {(at, size): name for name, at, size in files}
+    plain = {k for k, name in files.items() if ext_of(name) in SCRIPT or bytes(data[k[0]:k[0] + 2]) == b'MZ'}
+    # Those that were packed or disguised come first: few programs have any, and a heap of harmless files must not push them past the limit.
+    parts = [(name, (*k, 0)) for k, name in files.items() if k not in plain] + parts + [(files[k], k) for k in files if k in plain]
     for name, body in parts:
-        if len(body) == 3 and isinstance(body, tuple):          # none of those as it stands: is it one that was packed or disguised?
-            if n >= 40 or ctx_expired(ctx):
-                incomplete(r, 'not every file inside this program was checked (time or size limit)', 0)
+        if isinstance(body, tuple) and len(body) == 3:          # neither a script nor a program as it stands
+            if n >= MOST_CARRIED or ctx_expired(ctx):
+                incomplete(r, 'not every file inside this program was checked (time or size limit)')
                 break
-            body, how = netfiles.opened(data, *body[:2])
+            (at, size, _), (body, how) = body, netfiles.opened(data, *body[:2])
             if not body:
                 n += bool(how)
-                continue
+                kind = not how and ext_of(name) not in _NO_SCRIPT and netfiles.script_kind(data, at, size)
+                if not kind:
+                    continue
+                name, body = f'{name}.{kind}', (at, size)
             if how in ('backwards', 'changed'):
                 add(r, 45, 'carries a program that was made unrecognizable')
-        if n >= 40 or ctx_expired(ctx):
+        if n >= MOST_CARRIED or ctx_expired(ctx):
             incomplete(r, 'not every file inside this program was checked (time or size limit)')
             break
         if isinstance(body, tuple):
             body = bytes(data[body[0]:body[0] + min(body[1], 64 * MB)])
-        n += 1
         ctx['budget'] -= len(body)
+        if (same := hashlib.sha256(body).digest()) in seen:     # (copies of one file are no way to reach the limit)
+            continue
+        seen.add(same)
+        n += 1
         sub = new_result(r['path'] + '!' + name, len(body))
         listed_hash(sub, body)
         analyze_blob(sub, name, body, ctx, depth + 1, size=len(body))

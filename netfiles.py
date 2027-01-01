@@ -11,15 +11,17 @@ import zlib
 
 import netcode
 
-MOST_FILES, MOST_TEXTS, MOST_SIZE = 2000, 200_000, 64 * 1024 * 1024
+MOST_FILES, MOST_TEXTS, MOST_SIZE = 50_000, 200_000, 64 * 1024 * 1024       # (a program in many languages has thousands of short texts)
+MOST_SCRIPTS, LEAST = 60, 30                                                # (a file below 30 bytes does nothing)
 _SET, _STUB = b'\xce\xca\xef\xbe', b'This program '                       # (how a set of resources begins; what stands at the start of programs)
 _BASE64 = re.compile(rb'\s{0,9}TV(?:[qp]Q|oA|ro|pA)A')
 _PACKED = re.compile(r'[A-Za-z0-9+/\s]{60,}={0,2}\s*')
+_BATCH = re.compile(r'\s{0,40}@echo\s{1,4}off\b', re.I)
 _LANGUAGE = re.compile(r'(?m)^[ \t]*(?:param\s*\(|function\s+[\w-]+|\$[\w:{]+\s*=|#|<#|[A-Z][a-z]+-[A-Z]\w+|\[\w|if\s*\(|try\s*\{|Add-Type)|\b(?:Write|Get|Set|New|Start|Invoke|Add)-[A-Z]\w+|\biex\b', re.I)
 
 
 def files(t, m):
-    """[(name, place, size)] of the files inside."""
+    """[(name, place, size)] of the files inside, without tiny ones. MOST_FILES of them: there may be more."""
     head = t.at(struct.unpack_from('<I', m, struct.unpack_from('<I', m, 60)[0] + 24 + (112 if struct.unpack_from('<H', m, struct.unpack_from('<I', m, 60)[0] + 24)[0] == 0x20B else 96) + 14 * 8)[0])
     rva, size = struct.unpack_from('<II', m, head + 24)
     if not rva or not size:
@@ -29,12 +31,13 @@ def files(t, m):
         if where or offset + 4 > size:                     # (kept in another file)
             continue
         n = struct.unpack_from('<I', m, base + offset)[0]
-        if 0 < n <= size - offset - 4 and base + offset + 4 + n <= len(m):
+        if LEAST <= n <= size - offset - 4 and base + offset + 4 + n <= len(m):
             out.append((t.name(name), base + offset + 4, n))
             if bytes(m[base + offset + 4:base + offset + 8]) == _SET and len(out) < MOST_FILES and n <= left:
                 left -= n                                       # (many names for the same large one cost nothing)
                 try:
-                    out += packed_set(bytes(m[base + offset + 4:base + offset + 4 + min(n, MOST_SIZE)]), base + offset + 4)[:MOST_FILES - len(out)]
+                    inner = packed_set(bytes(m[base + offset + 4:base + offset + 4 + min(n, MOST_SIZE)]), base + offset + 4)
+                    out += [x for x in inner if x[2] >= LEAST][:MOST_FILES - len(out)]
                 except (struct.error, IndexError):
                     pass
     return out[:MOST_FILES]
@@ -86,8 +89,10 @@ def packed_set(b, base=0):
 def opened(m, at, size):
     """(the program in a file that was packed or made unrecognisable, how) or (None, ''): packed, as text, backwards, or each byte changed by
     the same number. (None, 'packed') when it is damaged further in."""
+    if size < 200:
+        return None, ''
     head = bytes(m[at:at + 1024])
-    if size < 200 or head[:2] == b'MZ':
+    if head[:2] == b'MZ':
         return None, ''
     for skip in (0, 4):                                                 # (some write the length in front)
         for bits in (31, 15, -15):
@@ -129,13 +134,22 @@ def script_text(raw):
     return ''
 
 
+def script_kind(m, at, size):
+    """The ending that a file without one of a script should have: 'ps1' or 'bat' when it reads like one, else ''."""
+    if not 60 <= size <= 4 << 20 or any(x < 9 for x in bytes(m[at:at + 64]).replace(b'\0', b'')):
+        return ''
+    text = script_text(bytes(m[at:at + size]))
+    return 'bat' if _BATCH.match(text or bytes(m[at:at + 64]).decode('latin-1')) else 'ps1' if text else ''
+
+
 def scripts(t, m):
-    """The PowerShell scripts that the program holds as long packed texts, when it can hand one to PowerShell."""
+    """The PowerShell scripts that the program holds as long packed texts, when it can hand one to PowerShell. MOST_SCRIPTS of them: there
+    may be more."""
     a, size = t.names
     if m[a:a + size].find(b'AddScript\0') < 0:
         return []
     (a, size), out, i, n = t.texts, [], 1, 0
-    while i < size and n < MOST_TEXTS and len(out) < 8:
+    while i < size and n < MOST_TEXTS and len(out) < MOST_SCRIPTS:
         n += 1
         at, length = t._length(a + i)
         if length > 120 and at + length <= a + size:
@@ -148,7 +162,7 @@ def scripts(t, m):
                     text = ''
             else:
                 text = text if script_text(text.encode('utf-8', 'replace')) else ''
-            if text:
+            if text and text not in out:
                 out.append(text)
         i = at - a + max(length, 0)
     return out
