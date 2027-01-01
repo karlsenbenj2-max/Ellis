@@ -13,7 +13,7 @@ import fetchrun as F
 INTO = 'puts machine code into memory and starts it'
 TAKES = 'reads saved Windows passwords'
 NEAR = 6000                                             # letters between the first and the last of the three
-MOST = 400                                              # places looked at in one script
+MOST = 20_000                                            # places looked at in one script
 
 _p = F._p
 _GATE = {'ahk': r'\bdllcall\b', 'au3': r'\bdllcall(?:address)?\b', 'lua': r'''\brequire\s{0,3}\(?\s{0,3}["'](?:ffi|alien)["']''',

@@ -51,7 +51,7 @@ def links(page):
     """[(points, reason)] for links whose text lies."""
     import coderules as C
     out = {}
-    for _, m in zip(range(3000), _LINK.finditer(page[:MOST])):
+    for _, m in zip(range(50_000), _LINK.finditer(page[:MOST])):
         href = _HREF.search(m[1])
         shown = re.sub(r'[\s\u200b-\u200f\u00ad]+', ' ', html.unescape(_TAGS.sub('', m[2]))).strip()
         shown = _SHOWN.fullmatch(shown)

@@ -52,19 +52,26 @@ class Help:
         count = struct.unpack_from('<I', b, top + 0x2C)[0]
         if not 64 <= piece <= 1 << 20 or count > 1 << 20:
             raise Bad('a size that cannot be')
-        self.names = {}
+        self.names, self.cut = {}, False                       # cut: there are more names than were read
         for k in range(count):
             at = top + skip + k * piece
             part = bytes(b[at:at + piece])
             if part[:4] != b'PMGL' or len(part) < piece:
                 continue
             p, end = 0x14, piece - min(struct.unpack_from('<I', part, 4)[0], piece)
-            while p < end and len(self.names) < MOST_NAMES:
+            while p < end:
+                if len(self.names) >= MOST_NAMES:
+                    self.cut = True
+                    break
                 n, p = _number(part, p)
                 name = part[p:p + n].decode('utf-8', 'replace')
                 where, p = _number(part, p + n)
                 start, p = _number(part, p)
                 size, p = _number(part, p)
+                if self.names.get(name, (where, start, size)) != (where, start, size):      # Windows opens one of the two: both are looked at
+                    if name[:1] != '/':
+                        raise Bad('two parts of one name')
+                    name = f'/{len(self.names)}{name}'
                 self.names[name] = where, start, size
         self.packed = None
         content, control, table = (self.names.get(x) for x in ('::DataSpace/Storage/MSCompressed/Content', '::DataSpace/Storage/MSCompressed/ControlData', _TABLE))
@@ -140,13 +147,13 @@ def _between(page, opening, closing, longest, most):
 def starts(page):
     """([command], [(kind, script)]) of one page."""
     runs, scripts = [], []
-    for _, text in _between(page, _OBJECT, _OBJECT_END, 8000, 500):
+    for _, text in _between(page, _OBJECT, _OBJECT_END, 400000, 5000):
         said = {k.lower(): html.unescape(a or b or c) for k, a, b, c in _PARAM.findall(text)}
         if said.get('command', '').strip().lower().split(',')[0] == 'shortcut' or 'item1' in said and said['item1'].lstrip()[:1] == ',':
             # ",program,what it is told": what stands before the first comma is the class of a window
             parts = said.get('item1', '').split(',', 2)
             if len(parts) > 1 and parts[1].strip():
                 runs.append(' '.join(x.strip() for x in parts[1:]))
-    for m, text in _between(page, _SCRIPT, _SCRIPT_END, 400000, 200):
+    for m, text in _between(page, _SCRIPT, _SCRIPT_END, 4000000, 2000):
         scripts.append(('vbs' if re.search(r'vbs', m[1], re.I) else 'js', text))
     return runs, scripts

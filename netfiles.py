@@ -28,7 +28,7 @@ def files(t, m):
         return []
     base, out, left = t.at(rva), [], 2 * len(m)
     for offset, _, name, where in t.rows(0x28, MOST_FILES):
-        if where or offset + 4 > size:                     # (kept in another file)
+        if where or offset + 4 > size or base + offset + 4 > len(m):      # (kept in another file, or nowhere: that must not hide the others)
             continue
         n = struct.unpack_from('<I', m, base + offset)[0]
         if LEAST <= n <= size - offset - 4 and base + offset + 4 + n <= len(m):

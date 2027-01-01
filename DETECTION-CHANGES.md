@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.167
+
+- Heaps of harmless things in front of the one that counts no longer hide it: in old Excel files, Office documents, help files, installers, the resources of programs and add-ins, .NET programs, scripts for games and AutoHotkey, mails, and the rarer kinds of file. Where a limit is still reached, the result says so.
+- Two kinds of file that were made to take long (a script for games, a Gradle build file) are read in less than a second instead of 20 to 60.
+
 ## 2027-01-01.166
 
 - The script inside programs made with AutoIt and inside .a3x files is unpacked and rated like an .au3 file. Written from public descriptions of the format; not yet tried on a genuine file. What cannot be read completely still says so.

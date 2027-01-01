@@ -11,13 +11,17 @@ import struct
 import regfile
 import setupscript
 
-MOST_ROWS, MOST_TEXT = 20000, 64 * 1024 * 1024
+MOST_ROWS, MOST_TEXT = 200_000, 64 * 1024 * 1024
 _LETTERS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._'
 _ROOT = {0: 'hkcr', 1: 'hkcu', 2: 'hklm', 3: 'hku', -1: 'hkcu'}
 _PLACES = {'systemfolder': 'C:\\Windows\\System32\\', 'system64folder': 'C:\\Windows\\System32\\', 'system16folder': 'C:\\Windows\\System\\', 'windowsfolder': 'C:\\Windows\\',
            'windowsvolume': 'C:\\', 'tempfolder': '%TEMP%\\', 'appdatafolder': '%APPDATA%\\', 'localappdatafolder': '%LOCALAPPDATA%\\', 'commonappdatafolder': 'C:\\ProgramData\\',
            'startupfolder': '%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\'}
 _HOLE = re.compile(r'\[(?:([%#!$]?)([^\[\]\\\r\n][^\[\]\r\n]{0,100})|\\(.))\]')
+
+
+class Unread(ValueError):
+    """An installer package, but one whose tables cannot be read."""
 
 
 def packed(name, table=True):
@@ -75,8 +79,8 @@ def _rows(raw, kinds, texts, wide):
     return list(zip(*cols))
 
 
-def tables(data, wanted):
-    """{name: [{column: value}]} of these tables."""
+def tables(data, wanted, cut=None):
+    """{name: [{column: value}]} of these tables. Empty when this is no such package. cut: gets the names of tables with more than MOST_ROWS rows."""
     import engine as E
     own = {packed(x): x for x in ('_StringPool', '_StringData', '_Columns', *wanted)}
     names = []
@@ -89,8 +93,10 @@ def tables(data, wanted):
     missed = []
     streams = E.ole_big_streams(data, len(own), missed=missed, small=True, want=want)
     got = dict(zip(names, streams))
-    if missed or len(streams) != len(names) or '_StringPool' not in got or '_StringData' not in got or sum(map(len, streams)) > MOST_TEXT:
+    if not names:
         return {}
+    if missed or len(streams) != len(names) or '_StringPool' not in got or '_StringData' not in got or sum(map(len, streams)) > MOST_TEXT:
+        raise Unread('the tables cannot be read')
     texts, wide = _texts(got['_StringPool'], got['_StringData'])
     cols = {}
     for table, number, name, kind in _rows(got.get('_Columns', b''), ['s', 2, 's', 2], texts, wide):
@@ -101,6 +107,8 @@ def tables(data, wanted):
     for table, those in cols.items():
         if table in got:
             those = [those[k] for k in sorted(those)]
+            if cut is not None and len(got[table]) // sum(wide if x[1] == 's' else x[1] for x in those) > MOST_ROWS:
+                cut.append(table)
             out[table] = [dict(zip([x[0] for x in those], row)) for row in _rows(got[table], [x[1] for x in those], texts, wide)]
     return out
 
@@ -142,9 +150,10 @@ def _value(raw):
     return raw, False
 
 
-def lines(data):
-    """(what the package does as commands, [(points, reason)] of its own, [(kind of script, text)]), or None when this is no such package."""
-    got = tables(data, ('CustomAction', 'Property', 'Registry'))
+def lines(data, cut=None):
+    """(what the package does as commands, [(points, reason)] of its own, [(kind of script, text)]), or None when this is no such package.
+    cut: see tables()"""
+    got = tables(data, ('CustomAction', 'Property', 'Registry'), cut)
     if not got:
         return None
     values = {str(x.get('Property', '')): str(x.get('Value', '')) for x in got.get('Property', [])}

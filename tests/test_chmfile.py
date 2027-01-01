@@ -121,7 +121,8 @@ class HelpFiles(unittest.TestCase):
             C.starts(tag * 200000)
             C.starts(tag * 200000 + tag.replace('<', '</'))
         self.assertLess(time.perf_counter() - start, 10)
-        self.assertEqual(C.starts('<script>' + 'x' * 500000 + '<script>run()</script>')[1], [('js', 'run()')])
+        found = C.starts('<script>' + 'x' * 500000 + '<script>run()</script>')[1]         # (one script for a browser, and a long one)
+        self.assertEqual((len(found), found[0][1][-5:]), (1, 'run()'))
 
     def test_a_size_of_calls_that_cannot_be(self):
         for size in (-1, -2 ** 31, 12_000_000, 2 ** 31 - 1):

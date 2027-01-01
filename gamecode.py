@@ -14,8 +14,26 @@ _GMOD = re.compile(r'\bhttp\.(?:Fetch|Post)\s{0,3}\(')
 _RUN_FIVEM = re.compile(_RUN)
 _RUN_GMOD = re.compile(r'\b(?:Run' r'String(?:Ex)?|Compile' r'String)\s{0,3}\(')
 _RUN_ROBLOX = re.compile(r'(?<![\w.:])lo' r'ad(?:string)?\s{0,3}\(\s{0,3}(?:game\s{0,3}:\s{0,3}HttpGet(?:Async)?|(?:syn\.|http\.)?request)\s{0,3}\(')
-_REMARK = re.compile(r'--(?:\[(=*)\[[\s\S]*?\]\1\]|[^\n]*)')
+_REMARK = re.compile(r'--(?:\[(={0,200})\[)?')
 _NAME = re.compile(r'function\s{0,3}\(([^)\n]{0,120})\)')
+
+
+def _plain(text):
+    """The text without its remarks. A long one that is never closed counts as one line, and its end is looked for only once."""
+    out, at, open_ended = [], 0, set()
+    while m := _REMARK.search(text, at):
+        out.append(text[at:m.start()])
+        end = -1
+        if m[1] is not None and m[1] not in open_ended:
+            end = text.find(']' + m[1] + ']', m.end())
+            if end < 0:
+                open_ended.add(m[1])
+        if end >= 0:
+            at = end + len(m[1]) + 2
+        else:
+            at = text.find('\n', m.end())
+            at = len(text) if at < 0 else at
+    return ' '.join(out + [text[at:]])
 
 
 def signs(text):
@@ -23,9 +41,9 @@ def signs(text):
     text = text[:MOST]
     if not any(x in text for x in ('PerformHttp', 'http.', 'HttpGet', 'request')):
         return []
-    text = _REMARK.sub(' ', text)
+    text = _plain(text)
     for call, run in ((_FIVEM, _RUN_FIVEM), (_GMOD, _RUN_GMOD)):
-        for _, m in zip(range(200), call.finditer(text)):
+        for _, m in zip(range(5000), call.finditer(text)):
             part = text[m.end():m.end() + 900]
             # what is run must be what came back: one of the names that the function takes
             got = _NAME.search(part)

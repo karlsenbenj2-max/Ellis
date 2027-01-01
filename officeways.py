@@ -138,13 +138,13 @@ def old_workbook(stream):
         kind, n = struct.unpack_from('<HH', stream, i)
         body = stream[i + 4:i + 4 + n]
         i += 4 + n
-        if kind == 0x85 and n >= 6:
+        if kind == 0x85 and len(body) >= 6:                         # (the last record can be cut short)
             sheets += body[5] == 1
-        elif kind == 0x18 and n >= 16 and body[3]:
+        elif kind == 0x18 and len(body) >= 16 and body[3]:
             flags = struct.unpack_from('<H', body)[0]
             name = body[name_at:name_at + body[3]]
             by_itself |= bool(flags & 0x20 and name[:1] in (b'\1', b'\2', b'\x0a', b'\x0b')) or bool(_BY_ITSELF.match(name.decode('latin1')))
-        elif kind in (6, 0x206, 0x406) and len(formulas) < 50_000:
+        elif kind in (6, 0x206, 0x406) and (b'\x17' in body or _TOKEN.search(body)):      # (most only count: a heap of them must not hide the others)
             formulas.append(body)
     return _token_sheet(b'\0\0\0\0'.join(formulas), by_itself) if sheets else None
 
@@ -177,7 +177,7 @@ def links(text):
 def package(r, zf, infos, ctx):
     """An Office document of the zip kind."""
     import engine as E
-    parts = {zi.filename.lower().replace('\\', '/').lstrip('/'): zi for zi in infos[:20_000]}
+    parts = {zi.filename.lower().replace('\\', '/').lstrip('/'): zi for zi in infos[:100_000]}
     left = [64 * MB]
 
     def read(name):
@@ -226,7 +226,7 @@ def package(r, zf, infos, ctx):
             if not by_itself:                                   # (only what runs by itself counts)
                 continue
             b = read(name)
-            got = (macro_sheet([html.unescape(x) for x in _FORMULA.findall(as_text(b))[:50_000]], by_itself)
+            got = (macro_sheet([html.unescape(x) for x in _FORMULA.findall(as_text(b))], by_itself)
                    if b[:2] in (b'\xff\xfe', b'\xfe\xff') or b.lstrip(b'\xef\xbb\xbf \t\r\n')[:1] == b'<' else _token_sheet(b, by_itself))
             found += [got] if got else []
         elif name == 'docprops/custom.xml':

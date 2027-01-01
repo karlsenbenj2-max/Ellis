@@ -1880,7 +1880,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.166'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.167'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4775,7 +4775,9 @@ def msi_steps(r, data, ctx):
     """The actions and registry entries of an installer package (msitable.py)."""
     import msitable
     try:
-        got = msitable.lines(data)
+        got = msitable.lines(data, cut := [])
+        if cut:
+            incomplete(r, 'not every step of this installer was checked (too many)', 0)
     except (struct.error, IndexError, ValueError, ZeroDivisionError, TypeError, LookupError, AttributeError):
         got = None
         incomplete(r, 'the steps of this installer could not be read', 0)
@@ -4787,7 +4789,10 @@ def installer_steps(r, found, own, scripts, ctx, does='builds an installer that'
     """Rates the steps of an installer. scripts: [(kind, text)] of whole scripts that it runs."""
     import setupscript
     rated = new_result('')
-    for kind, text in scripts[:50]:                        # (a script says what it does in more than one place: rated like a file)
+    scripts = list(dict.fromkeys(scripts))
+    if len(scripts) > 200:
+        incomplete(r, 'not every script in this installer was checked (too many)', 0)
+    for kind, text in scripts[:200]:                       # (a script says what it does in more than one place: rated like a file)
         one = new_result('')
         analyze_blob(one, 'script.' + kind, text[:1 * MB].encode('utf-8', 'replace'), ctx or new_ctx(), 1)
         finalize(one)
@@ -6534,7 +6539,9 @@ def help_pages(r, data, ctx, depth):
     except ValueError:
         incomplete(r, 'the pages in this help file could not be read', 0)
         return False
-    whole = True
+    whole = not book.cut
+    if book.cut:
+        incomplete(r, 'not every page in this help file was checked (too many)', 0)
     for name in names:
         ext = ext_of(name)
         if ext not in chmfile.PAGES and ext not in DANGEROUS:
@@ -6550,7 +6557,13 @@ def help_pages(r, data, ctx, depth):
             whole = False
             continue
         if raw[:2] == b'MZ' or ext not in chmfile.PAGES:
-            if len(subs) < 40 and depth < MAX_NEST:
+            if (same := hashlib.sha256(raw).digest()) in seen:
+                continue
+            seen.add(same)
+            if len(subs) >= 400 or depth >= MAX_NEST:
+                whole = False
+                incomplete(r, 'not every program in this help file was checked (too many)', 0)
+            else:
                 ctx['budget'] -= len(raw)
                 sub = new_result(r['path'] + '!' + name, len(raw))
                 listed_hash(sub, raw)
@@ -10710,7 +10723,8 @@ def told_in_resources(r, data, ctx, depth):
     """The command that a setup made with IExpress or a self-extracting archive starts, and the script of a program made with AutoHotkey
     (addins.py) -> [results]."""
     import addins
-    runs, scripts = addins.told(data, resource_part(data))
+    missed = []
+    runs, scripts = addins.told(data, resource_part(data), missed)
     end = pe_image_end(data)
     runs += addins.after_unpacking(data, end) if end else []
     for x in runs:
@@ -10722,14 +10736,19 @@ def told_in_resources(r, data, ctx, depth):
     subs = []
     if scripts and depth < MAX_NEST:
         r['details']['made with'] = 'AutoHotkey, from a script'
-    scripts = [('script.ahk', x) for x in scripts[:4]] + [('script.au3', x) for x in (autoit_scripts(r, data, 'pe', '')[0] if depth < MAX_NEST else ())]
+    scripts = [('script.ahk', x) for x in scripts] + [('script.au3', x) for x in (autoit_scripts(r, data, 'pe', '')[0] if depth < MAX_NEST else ())]
     for name, body in scripts if depth < MAX_NEST else ():
+        if ctx_expired(ctx):
+            missed.append('')
+            break
         ctx['budget'] -= len(body)
         sub = new_result(r['path'] + '!' + name, len(body))
         listed_hash(sub, body)
         analyze_blob(sub, name, body, ctx, depth + 1, size=len(body))
         finalize(sub)
         subs.append(sub)
+    if missed:
+        incomplete(r, 'not everything that this program keeps in its resources was checked (too much)', 0)
     return subs
 
 
@@ -11446,9 +11465,19 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     web_door(r, data, name, ext, kind)
     if kind in ('other', 'web') and ext in ('xml', 'job', 'vsto', 'contact', 'iqy', 'jnlp', 'application', 'theme', 'themepack', 'inf', 'gradle', 'groovy') and size < 4 * MB:
         import oddfiles
-        for pts, why in oddfiles.signs(ext, get_text(data, 2 * MB, True).lower()):
+        for pts, why in oddfiles.signs(ext, get_text(data, 4 * MB, True).lower()):
             add(r, pts, why)
+    elif size >= 4 * MB and kind in ('other', 'web', 'script'):
+        import oddfiles
+        if ext == 'inf' and size < 32 * MB:
+            for pts, why in oddfiles.signs(ext, get_text(data, 32 * MB, True).lower()):
+                if why not in [x[1] for x in r['reasons']]:
+                    add(r, pts, why)
+        elif ext in oddfiles.EXTS:
+            incomplete(r, 'only the start of this file was checked', 0)
     if kind == 'other' and ext in ('bas', 'vba', 'cls', 'frm') and re.search(rb'(?i)\b(?:sub|function)\b', data[:4 * MB]):      # macros saved as text
+        if size > 4 * MB:
+            incomplete(r, 'only the start of this file was checked', 0)
         text = get_text(data, 4 * MB, True)
         rate_code(r, text, 'vbs', ctx)
         macro_signs(r, text.lower())
