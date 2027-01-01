@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.134'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.135'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -10849,7 +10849,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         opened_file(r, data, name)
         ordered(r, data, name)
     web_door(r, data, name, ext, kind)
-    if kind in ('other', 'web') and ext in ('xml', 'job', 'vsto', 'contact') and size < 4 * MB:
+    if kind in ('other', 'web') and ext in ('xml', 'job', 'vsto', 'contact', 'iqy', 'jnlp', 'application', 'theme', 'themepack', 'inf', 'gradle', 'groovy') and size < 4 * MB:
         import oddfiles
         for pts, why in oddfiles.signs(ext, get_text(data, 2 * MB, True).lower()):
             add(r, pts, why)

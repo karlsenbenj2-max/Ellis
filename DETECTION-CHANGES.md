@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.135
+
+- `oddfiles.py`: 45 points for web queries of Excel, Java and ClickOnce launchers from a bare address, and for themes that load from a computer on the internet;
+  50 for setup files (.inf) that have Windows fetch a script; commands that Gradle files run are rated.
+
 ## 2027-01-01.134
 
 - New `addins.py`: an add-in for Excel or Word that is a program (.xll, .wll) gets 15 points, and the .NET libraries packed in one made with Excel-DNA are
