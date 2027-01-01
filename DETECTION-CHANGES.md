@@ -4,6 +4,14 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.147
+
+- What was found inside a program (script of AutoHotkey, files in a .NET program, an Excel add-in, JavaScript) was lost when anything at all lay
+  behind the program, a signature included. It counts now.
+- The shortcuts that an NSIS setup makes are read; AutoHotkey programs are also known by the first line of their script; a WinRAR setup whose
+  comment begins with its command; PowerShell scripts in .NET programs that begin in another alphabet.
+- Damaged installer packages, help files and programs no longer end or hold up the scan of the file.
+
 ## 2027-01-01.146
 
 - Honest names are no longer taken for imitations of Windows programs: Ssms.exe, Service1.exe, iExplorer.exe, WinUnit.exe; nor for disguised documents:

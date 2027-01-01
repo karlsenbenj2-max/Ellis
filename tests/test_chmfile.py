@@ -115,6 +115,18 @@ class HelpFiles(unittest.TestCase):
         self.assertLess(cut['score'], 20)
         self.assertLess(time.perf_counter() - start, 20)
 
+    def test_pages_that_open_and_never_close(self):
+        start = time.perf_counter()
+        for tag in ('<script>', '<object>'):
+            C.starts(tag * 200000)
+            C.starts(tag * 200000 + tag.replace('<', '</'))
+        self.assertLess(time.perf_counter() - start, 10)
+        self.assertEqual(C.starts('<script>' + 'x' * 500000 + '<script>run()</script>')[1], [('js', 'run()')])
+
+    def test_a_size_of_calls_that_cannot_be(self):
+        for size in (-1, -2 ** 31, 12_000_000, 2 ** 31 - 1):
+            lzx._undo_calls(bytearray(b'\0' * 9 + b'\xe8\xfe\xff\xff\xff' + b'\0' * 40), 0x7000, size)      # no error
+
     def test_sizes_that_cannot_be(self):
         for data, size, window in ((b'', 1, 15), (b'\0' * 9, 0, 15), (b'\0' * 9, 9, 14), (b'\0' * 64, 9, 16)):
             with self.assertRaises(ValueError):

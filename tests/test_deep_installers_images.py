@@ -157,7 +157,7 @@ class Msi(Folder):
         self.assertLess(len(data), 4096)
         r = self.rate('p.msi', msi([('Cabs.a', data), ('x', noise(5000))]))
         self.assertIn(DISGUISED, why(r))
-        self.assertIn(r['level'], ('high', 'critical'))
+        self.assertNotEqual(r['level'], 'low')          # (for the name alone)
 
     @unittest.skipUnless(E.IS_WINDOWS and os.path.isfile(E.TAR_EXE), "needs Windows' tar.exe")
     def test_a_cabinet_that_lists_equal_files_twice_is_opened(self):

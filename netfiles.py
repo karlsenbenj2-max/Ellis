@@ -12,7 +12,7 @@ import netcode
 
 MOST_FILES, MOST_TEXTS, MOST_SIZE = 2000, 200_000, 64 * 1024 * 1024
 _PACKED = re.compile(r'[A-Za-z0-9+/\s]{60,}={0,2}\s*')
-_LANGUAGE = re.compile(r'(?m)^\s*(?:param\s*\(|function\s+[\w-]+|\$[\w:{]+\s*=|#|<#|[A-Z][a-z]+-[A-Z]\w+|\[\w|if\s*\(|try\s*\{|Add-Type)|\b(?:Write|Get|Set|New|Start|Invoke|Add)-[A-Z]\w+|\biex\b', re.I)
+_LANGUAGE = re.compile(r'(?m)^[ \t]*(?:param\s*\(|function\s+[\w-]+|\$[\w:{]+\s*=|#|<#|[A-Z][a-z]+-[A-Z]\w+|\[\w|if\s*\(|try\s*\{|Add-Type)|\b(?:Write|Get|Set|New|Start|Invoke|Add)-[A-Z]\w+|\biex\b', re.I)
 
 
 def files(t, m):
@@ -56,17 +56,16 @@ def scripts(t, m):
         at, length = t._length(a + i)
         if length > 120 and at + length <= a + size:
             text = bytes(m[at:at + min(length & ~1, 32 * 1024 * 1024)])
-            if not any(text[1:200:2]):
-                text = text.decode('utf-16-le', 'replace')
-                if _PACKED.fullmatch(text):
-                    try:
-                        text = script_text(base64.b64decode(re.sub(r'\s', '', text)))
-                    except ValueError:
-                        text = ''
-                else:
-                    text = text if script_text(text.encode('utf-8', 'replace')) else ''
-                if text:
-                    out.append(text)
+            text = text.decode('utf-16-le', 'replace')
+            if _PACKED.fullmatch(text):
+                try:
+                    text = script_text(base64.b64decode(re.sub(r'\s', '', text)))
+                except ValueError:
+                    text = ''
+            else:
+                text = text if script_text(text.encode('utf-8', 'replace')) else ''
+            if text:
+                out.append(text)
         i = at - a + max(length, 0)
     return out
 

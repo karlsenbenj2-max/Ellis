@@ -140,7 +140,7 @@ def _undo_calls(out, place=0, size=12_000_000):
             return
         x = struct.unpack_from('<i', out, i + 1)[0]
         if -place - i <= x < size:
-            struct.pack_into('<i', out, i + 1, x - place - i if x >= 0 else x + size)
+            struct.pack_into('<I', out, i + 1, (x - place - i if x >= 0 else x + size) & 0xFFFFFFFF)
         i += 5
 
 
@@ -174,6 +174,7 @@ def unpack_stream(data, size, window):
     bits, out = _Bits(raw), bytearray()
     recent, main, longer = [1, 1, 1], [0] * (256 + slots * 8), [0] * 249
     calls = bits.take(16) << 16 | bits.take(16) if bits.take(1) else 0
+    calls -= calls >> 31 << 32                             # (a number with a sign: below zero nothing is turned back)
     left = kind = place = odd = 0
     trees = None
     while len(out) < size:

@@ -4,6 +4,7 @@
 and could not be started; '~~' splits telling words so that no antivirus takes this file for what it describes."""
 import base64
 import struct
+import time
 import unittest
 from unittest import mock
 
@@ -41,6 +42,16 @@ class InsideDotNet(unittest.TestCase):
             self.assertGreaterEqual(score, 45)
             self.assertIn('PowerShell', r['details']['made with'])
             self.assertEqual(rate(made_from(FINE, packed))[0], 0)
+
+    def test_a_script_that_begins_in_another_alphabet(self):
+        lead = '# \u041f\u0440\u0438\u0432\u0435\u0442\n'
+        self.assertGreaterEqual(rate(made_from(lead + BAD, False))[0], 45)
+        self.assertEqual(rate(made_from(lead + FINE, False))[0], 0)
+
+    def test_empty_lines(self):
+        start = time.perf_counter()
+        N.script_text(b'.' + b'\n' * 20000 + b'.')
+        self.assertLess(time.perf_counter() - start, 2)
 
     def test_scripts_in_utf_16(self):
         self.assertEqual(N.script_text(FINE.encode('utf-16')), FINE)

@@ -12,9 +12,9 @@ import lzx
 
 MOST_NAMES, MOST_OUT = 60000, 48 * 1024 * 1024
 _TABLE = '::DataSpace/Storage/MSCompressed/Transform/{7FC28940-9D31-11D0-9B27-00A0C91E9C7C}/InstanceData/ResetTable'
-_OBJECT = re.compile(r'<object\b(.{0,8000}?)</object', re.I | re.S)
+_OBJECT, _OBJECT_END = re.compile(r'<object\b', re.I), re.compile(r'</object', re.I)
 _PARAM = re.compile(r'<param\b[^>]{0,200}?\bname\s{0,9}=\s{0,9}["\']?(\w{1,40})["\']?[^>]{0,200}?\bvalue\s{0,9}=\s{0,9}(?:"([^"]{0,4000})"|\'([^\']{0,4000})\'|([^\s>]{1,4000}))', re.I)
-_SCRIPT = re.compile(r'<script\b([^>]{0,500})>(.{1,400000}?)</script', re.I | re.S)
+_SCRIPT, _SCRIPT_END = re.compile(r'<script\b([^>]{0,500})>', re.I), re.compile(r'</script', re.I)
 PAGES = {'htm', 'html', 'xhtml', 'js', 'vbs', 'hta', 'wsf', 'sct'}
 
 
@@ -121,16 +121,32 @@ class Help:
         return sorted((x for x, e in self.names.items() if x[:1] == '/' and x[:2] not in ('/#', '/$') and e[2]), key=lambda x: self.names[x][:2])
 
 
+def _between(page, opening, closing, longest, most):
+    """[(opening, what stands between it and its end)]. Many that are opened and never closed cost no more time than others."""
+    out, at, end = [], 0, None
+    while len(out) < most:
+        m = opening.search(page, at)
+        if m and (not end or end.start() < m.end()):
+            end = closing.search(page, m.end())
+        if not m or not end:
+            break
+        at = m.end()
+        if 0 < end.start() - at <= longest:
+            out.append((m, page[at:end.start()]))
+            at = end.end()
+    return out
+
+
 def starts(page):
     """([command], [(kind, script)]) of one page."""
     runs, scripts = [], []
-    for m in list(_OBJECT.finditer(page))[:500]:
-        said = {k.lower(): html.unescape(a or b or c) for k, a, b, c in _PARAM.findall(m[1])}
+    for _, text in _between(page, _OBJECT, _OBJECT_END, 8000, 500):
+        said = {k.lower(): html.unescape(a or b or c) for k, a, b, c in _PARAM.findall(text)}
         if said.get('command', '').strip().lower().split(',')[0] == 'shortcut' or 'item1' in said and said['item1'].lstrip()[:1] == ',':
             # ",program,what it is told": what stands before the first comma is the class of a window
             parts = said.get('item1', '').split(',', 2)
             if len(parts) > 1 and parts[1].strip():
                 runs.append(' '.join(x.strip() for x in parts[1:]))
-    for about, text in _SCRIPT.findall(page)[:200]:
-        scripts.append(('vbs' if re.search(r'vbs', about, re.I) else 'js', text))
+    for m, text in _between(page, _SCRIPT, _SCRIPT_END, 400000, 200):
+        scripts.append(('vbs' if re.search(r'vbs', m[1], re.I) else 'js', text))
     return runs, scripts

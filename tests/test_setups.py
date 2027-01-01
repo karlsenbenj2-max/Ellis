@@ -274,6 +274,12 @@ class Rated(unittest.TestCase):
                     self.assertGreaterEqual(r['score'], 20, r['reasons'])
                     self.assertTrue(any('script of the setup' in t for t in why(r)), r['reasons'])
 
+    def test_shortcuts_of_an_nsis_setup(self):
+        tool, rest = FETCH.split(' ', 1)
+        self.assertGreaterEqual(rate(nsis([(45, '$SMSTARTUP\\x.lnk', tool, rest, '', 0, 0)]))['score'], 20)
+        for target, args in (('$INSTDIR\\app.exe', '-silent'), ('cmd.exe', '/k "$INSTDIR\\env.bat"'), ('$INSTDIR\\uninstall.exe', '')):
+            self.assertEqual(rate(nsis([(45, '$SMSTARTUP\\x.lnk', target, args, '', 0, 0)]))['score'], rate(nsis())['score'])
+
     def test_the_script_of_an_inno_setup(self):
         for name, kw in {'run': {'runs': [('{sys}\\' + SHADOWS.split()[0], SHADOWS.split(' ', 1)[1])]}, 'in its code': {'code': ['Example', DEFENDER, 'ok']},
                          'fetched': {'runs': [('{cmd}', '/c ' + FETCH)]}}.items():

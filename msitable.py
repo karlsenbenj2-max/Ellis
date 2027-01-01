@@ -4,6 +4,7 @@
 
 Such a package is a small database inside a compound file. Every table is one stream, kept column by column, whose texts are numbers of entries in
 a common list of texts. The names of the streams are packed, two letters into one."""
+import codecs
 import re
 import struct
 
@@ -41,9 +42,9 @@ def _texts(pool, data):
     if len(pool) < 4:
         return [''], 2
     page, flags = struct.unpack_from('<HH', pool)
-    code = {0: 'cp1252', 65001: 'utf-8'}.get(page, f'cp{page}')
+    code = {0: 'cp1252', 65001: 'utf-8', 20127: 'cp1252', 28591: 'latin-1', 1200: 'utf-16-le', 10000: 'mac-roman', 65000: 'utf-7'}.get(page, f'cp{page}')
     try:
-        b''.decode(code)
+        codecs.lookup(code)
     except LookupError:
         code = 'cp1252'
     out, at, k, end = [''], 0, 4, len(pool) - 3
@@ -146,26 +147,35 @@ def lines(data):
     got = tables(data, ('CustomAction', 'Property', 'Registry'))
     if not got:
         return None
-    values = {x.get('Property', ''): x.get('Value', '') for x in got.get('Property', [])}
+    values = {str(x.get('Property', '')): str(x.get('Value', '')) for x in got.get('Property', [])}
+    room = [16 * 1024 * 1024]                              # what all the filled texts together may take
+
+    def filled(text, most=20000):
+        out = _filled(text, values) if room[0] > 0 else text
+        room[0] -= len(out)
+        return out[:most]
+
+    def whole(x):
+        return x if isinstance(x, int) else 0
     runs, scripts, keys = [], [], []
-    rows = [(x.get('Type', 0) & 0x3F, str(x.get('Source', '')), str(x.get('Target', ''))) for x in got.get('CustomAction', [])]
+    rows = [(whole(x.get('Type')) & 0x3F, str(x.get('Source', '')), str(x.get('Target', ''))) for x in got.get('CustomAction', [])]
     for kind, source, target in rows:
         if kind == 51 and source not in values:            # (sets a property, often the command that a helper then starts)
             values[source] = target
     for kind, source, target in rows:
-        said = _filled(target, values).strip()
+        said = filled(target).strip()
         if kind in (37, 38):
             scripts.append(('js' if kind == 37 else 'vbs', target))
         elif kind in (53, 54):
-            scripts.append(('js' if kind == 53 else 'vbs', _filled(values.get(source, ''), values)))
+            scripts.append(('js' if kind == 53 else 'vbs', filled(values.get(source, ''), 1024 * 1024)))
         elif kind == 50:
-            runs.append((_filled(values.get(source, ''), values) + ' ' + said).strip())
+            runs.append((filled(values.get(source, '')) + ' ' + said).strip())
         elif kind in (2, 18, 34, 51) and re.search(r'[\s\\]', said):
             runs.append(said)
     for x in got.get('Registry', []):
         if not x.get('Key'):
             continue
-        text, number = _value(_filled(str(x.get('Value', '')), values))
-        setupscript._write(keys, _ROOT.get(x.get('Root'), ''), _filled(str(x.get('Key', '')), values), _filled(str(x.get('Name', '')), values), text, number)
-    runs = [re.sub(r'\s*[\r\n]+\s*', ' ', x)[:20000] for x in dict.fromkeys(runs) if x]
+        text, number = _value(filled(str(x.get('Value', ''))))
+        setupscript._write(keys, _ROOT.get(whole(x.get('Root')) if x.get('Root') is not None else None, ''), filled(str(x.get('Key', ''))), filled(str(x.get('Name', ''))), text, number)
+    runs = [' '.join(y.strip() for y in re.split(r'[\r\n]+', x[:20000])) for x in dict.fromkeys(runs) if x]
     return setupscript.steps(keys, runs) + (scripts,)

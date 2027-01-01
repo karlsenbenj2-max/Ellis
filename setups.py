@@ -253,7 +253,7 @@ _FOLDERS = {2: '%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs', 5: '%USERP
             16: '%USERPROFILE%\\Desktop', 24: '%ProgramData%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup', 26: '%APPDATA%', 28: '%LOCALAPPDATA%',
             35: '%ProgramData%', 36: 'C:\\Windows', 37: 'C:\\Windows\\System32', 38: '%ProgramFiles%', 40: '%USERPROFILE%'}
 _ROOTS = {0x80000000: 'HKCR', 0x80000001: 'HKCU', 0x80000002: 'HKLM', 0x80000003: 'HKU', 0: 'HKCU'}
-_PUSH, _SET, _SHELL, _RUN, _FILE, _REG = 31, 25, 40, 41, 20, 51
+_PUSH, _SET, _SHELL, _RUN, _FILE, _REG, _LINK = 31, 25, 40, 41, 20, 51, 45
 
 
 def find_nsis(data, lo=0, hi=None):
@@ -374,6 +374,8 @@ class Nsis:
                 for x in (0, 1):
                     get = self.filled if x else self.text
                     self._add('run', f'{get(b, cache)} {get(c, cache)}'.strip())
+            elif op == _LINK:
+                self._add('run', f'{self.filled(b, cache)} {self.filled(c, cache)}'.strip())
             elif op == _REG and a in _ROOTS:
                 key = _ROOTS[a] + '\\' + self.filled(b, cache)
                 self._add('reg', (key, self.filled(c, cache), str(self.text(d, cache)) if e != 4 else self.filled(d, cache)))

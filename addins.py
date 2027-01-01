@@ -10,11 +10,11 @@ DISCORD = 'changed start file of Discord: this code runs inside Discord and can 
 EXTS = {'xll', 'wll'}
 MOST, ROOM = 2000, 64 * 1024 * 1024
 _SEVEN = re.compile(r'(?m)^\s{0,9}(RunProgram|AutoInstall|ExecuteFile|ExecuteParameters)\s{0,9}=\s{0,9}"((?:[^"\\\r\n]|\\.){1,4000})"', re.I)
-_WINRAR = re.compile(rb'(?im)^(?:pre)?setup=([^\r\n\0]{3,2000})')
+_WINRAR = re.compile(rb'(?im)(?:^|(?<=CMT))(?:pre)?setup=([^\r\n\0]{3,2000})')
 _IEXPRESS = {'RUNPROGRAM', 'POSTRUNPROGRAM', 'ADMQCMD', 'USRQCMD'}
 _PACKED = re.compile(r'(?:ASSEMBLY|NATIVE_LIBRARY|DNA|SOURCE)(?:_LZMA)?\Z')
-_ONLY_LOADS = re.compile(r'\s*(?:module\.exports\s*=\s*)?require\(\s*(?:\'[^\'\r\n]{1,400}\'|"[^"\r\n]{1,400}")\s*\)\s*;?\s*')
-_REMARK = re.compile(r'/\*.*?\*/|(?m:^\s*//.*$)|(?m:^\s*[\'"]use strict[\'"];?\s*$)', re.S)
+_ONLY_LOADS = re.compile(r'(?:module\.exports\s*=\s*)?require\(\s*(?:\'[^\'\r\n]{1,400}\'|"[^"\r\n]{1,400}")\s*\)\s*;?\s*')
+_REMARK = re.compile(r'/\*.*?(?:\*/|\Z)|(?m:^[ \t]*//[^\n]*$)|(?m:^[ \t]*[\'"]use strict[\'"];?\s*$)', re.S)
 
 
 def resources(data, part):
@@ -26,11 +26,14 @@ def resources(data, part):
     dirs = e + 24 + (112 if bytes(data[e + 24:e + 26]) == b'\x0b\x02' else 96)
     base = struct.unpack_from('<I', data, dirs + 2 * 8)[0]
 
+    visited = [0]
+
     def entries(at):
         if not 0 <= at <= hi - lo - 16:
             return
         for k in range(min(sum(struct.unpack_from('<HH', data, lo + at + 12)), MOST)):
-            if lo + at + 24 + 8 * k > hi:
+            visited[0] += 1
+            if lo + at + 24 + 8 * k > hi or visited[0] > 10 * MOST:      # (a list can lead back to itself)
                 return
             name, place = struct.unpack_from('<II', data, lo + at + 16 + 8 * k)
             if name & 0x80000000:
@@ -53,9 +56,10 @@ def resources(data, part):
     return out
 
 
-def carried(data, part):
-    """[(name, contents)] of the .NET programs, libraries and scripts that an add-in made with Excel-DNA brings along; most are packed."""
-    out, left = [], ROOM
+def carried(data, part, missed=None):
+    """[(name, contents)] of the .NET programs, libraries and scripts that an add-in made with Excel-DNA brings along; most are packed.
+    missed: takes the names of those that could not be opened."""
+    out, left, missed = [], ROOM, [] if missed is None else missed
     try:
         found = resources(data, part)
     except struct.error:
@@ -68,6 +72,9 @@ def carried(data, part):
             try:
                 raw = lzma.LZMADecompressor(lzma.FORMAT_ALONE, memlimit=256 * 1024 * 1024).decompress(raw, left)
             except (lzma.LZMAError, EOFError, MemoryError):
+                missed.append(str(name))
+                if len(missed) >= 20:
+                    break
                 continue
         left -= len(raw)
         ending = '.dll' if raw[:2] == b'MZ' else '.cs' if kind.upper().startswith('SOURCE') else '.xml'
@@ -78,7 +85,7 @@ def carried(data, part):
 def told(data, part):
     """([command], [AutoHotkey script]) that a program keeps in its resources as plain text: what a setup made with IExpress starts, and the
     script of a program made with AutoHotkey."""
-    runs, scripts = [], []
+    runs, scripts, places = [], [], set()
     try:
         found = resources(data, part)
     except struct.error:
@@ -90,7 +97,10 @@ def told(data, part):
             text = bytes(data[start:start + min(size, 4000)]).split(b'\0')[0].decode('cp1252', 'replace').strip()
             if text and text != '<None>' and text not in runs:
                 runs.append(text)
-        elif name in ('>AUTOHOTKEY SCRIPT<', '>AHK WITH ICON<') or bytes(data[start:start + 64]).lstrip(b'\xef\xbb\xbf \r\n')[:12] == b'; <COMPILER: ':
+        elif name in ('>AUTOHOTKEY SCRIPT<', '>AHK WITH ICON<') or bytes(data[start:start + 64]).lstrip(b'\xef\xbb\xbf \r\n').startswith(b'; <COMPILER: '):
+            if start in places or len(scripts) >= 4:       # (many names can stand for the same bytes)
+                continue
+            places.add(start)
             scripts.append(bytes(data[start:start + min(size, 8 * 1024 * 1024)]))
     return runs, scripts
 
@@ -107,7 +117,7 @@ def after_unpacking(data, end):
             v = re.sub(r'\\(.)', lambda m: {'n': ' ', 't': ' '}.get(m[1], m[1]), v)
             k = k.lower()
             if k in ('runprogram', 'autoinstall'):
-                out.append(re.sub(r'^(?:(?:hidcon|nowait|fm\d|forcenowait|shc|x\d{2}):)+', '', v))
+                out.append(re.sub(r'(?i)^(?:(?:hidcon|nowait|fm\d|forcenowait|shc|x\d{2}):)+', '', v))
             else:
                 said[k] = v
         if said.get('executefile'):

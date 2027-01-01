@@ -5,6 +5,7 @@ installed; '~~' splits telling words so that no antivirus takes this file for wh
 import struct
 import time
 import unittest
+from unittest import mock
 
 from tests import _env  # noqa: F401
 from tests.test_attached_files import ole
@@ -111,6 +112,25 @@ class InstallerPackages(unittest.TestCase):
         for cut in range(600, len(whole), 1777):          # cut short or damaged: no error gets out
             E.msi_steps(E.new_result(''), whole[:cut], E.new_ctx())
             E.msi_steps(E.new_result(''), whole[:cut] + b'\xff' * 300 + whole[cut + 300:], E.new_ctx())
+
+    def test_other_alphabets_and_odd_tables(self):
+        whole = package(**filled(HIGH['command line']))
+        pool = [k for k in range(0, len(whole) - 4, 4) if whole[k:k + 4] in (struct.pack('<HH', x, y) for x in (1252, 65001, 0) for y in (0, 0x8000))]
+        self.assertTrue(M.lines(whole)[0])
+        for page in (1200, 10000, 20127, 28591, 65000, 54321):
+            texts = M._texts(struct.pack('<HHHH', page, 0, 3, 1), b'abc')
+            self.assertEqual(len(texts[0]), 2, page)
+            if page in (20127, 28591, 54321):
+                self.assertEqual(texts[0][1], 'abc')
+        self.assertIsNotNone(pool)
+        odd = {'CustomAction': [{'Type': 'x', 'Source': 3, 'Target': 4}], 'Property': [{'Property': 1, 'Value': 2}], 'Registry': [{'Root': 'x', 'Key': 5, 'Name': 6, 'Value': 7}]}
+        with mock.patch.object(M, 'tables', lambda *a: odd):
+            M.lines(b'')
+
+    def test_texts_that_grow(self):
+        start = time.perf_counter()
+        M.lines(package([(34, 'X', 'a.exe [A]' * 400 + ' ' * 40000 + 'b')] * 40, [('A', 'y' * 20000)]))
+        self.assertLess(time.perf_counter() - start, 8)
 
     def test_properties_that_hold_one_another(self):
         start = time.perf_counter()

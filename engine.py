@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.146'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.147'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4646,8 +4646,9 @@ def msi_steps(r, data, ctx):
     import msitable
     try:
         got = msitable.lines(data)
-    except (struct.error, IndexError, ValueError, ZeroDivisionError):
+    except (struct.error, IndexError, ValueError, ZeroDivisionError, TypeError, LookupError, AttributeError):
         got = None
+        incomplete(r, 'the steps of this installer could not be read', 0)
     if got:
         installer_steps(r, *got, ctx, 'installs')
 
@@ -8803,6 +8804,7 @@ def installer_payloads(r, data, kind, ctx, depth, truncated):
             incomplete(r, f"{human(left)} of data in this app is not in the app's own list of files, so it was not checked")
     elif kind == 'pe':
         if end and len(data) > end:
+            own = subs                                      # (what was found in the program itself)
             subs, ranges = python_package(r, data, end, len(data), ctx, depth)
             if not ranges:
                 subs, ranges = setup_package(r, data, end, len(data), ctx, depth)
@@ -8818,6 +8820,7 @@ def installer_payloads(r, data, kind, ctx, depth, truncated):
             if not ranges:
                 more, ranges = open_glued(r, data, end, len(data), ctx, depth)
                 subs += more
+            subs = own + subs
             left = sum(b - a for a, b in _gaps(ranges, end, len(data))
                        if b - a > 4096 and entropy(sample(data, a, b - a)) > 7.6)
             if ranges and not left and not r.get('packed_unread'):
@@ -10448,7 +10451,8 @@ def office_addin(r, data, ctx, depth):
     if ext not in addins.EXTS:
         return subs
     add(r, 15, addins.ADDIN)
-    for name, body in addins.carried(data, resource_part(data)):
+    missed = []
+    for name, body in addins.carried(data, resource_part(data), missed):
         if ctx_expired(ctx) or depth >= MAX_NEST:
             incomplete(r, 'not everything packed in this add-in was checked (time or size limit)')
             break
@@ -10458,6 +10462,8 @@ def office_addin(r, data, ctx, depth):
         analyze_blob(sub, name, body, ctx, depth + 1, size=len(body))
         finalize(sub)
         subs.append(sub)
+    if missed:
+        incomplete(r, f'{len(missed)} packed file(s) in this add-in could not be opened', 0)
     return subs
 
 
