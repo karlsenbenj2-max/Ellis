@@ -22,7 +22,9 @@ deletes every file cannot push the good versions out: when nothing may be remove
 not kept (`full` counts them). The last fifth of the store takes only files that already have a version, so that a large
 photo folder does not end the saving of every later edit. Contents that are in the store already take no room, so a file
 that was moved, renamed or put back is noted also when the store is full. What a restore replaced is probably the damage:
-it does not count as a file's newest version. Snapshots also stop while the store is frozen (freeze(), for the ransomware watch to call when
+it does not count as a file's newest version. After keep_old() (a bait file was touched) saving goes on, but for 30 days the
+versions from before then count as no older than they were at that moment: what was held then stays, and when the store is full
+new versions are not kept. Snapshots also stop while the store is frozen (freeze(), for the ransomware watch to call when
 it raises an alarm), files that are not on this PC (cloud-only, offline) are never opened, and links are not followed.
 Off unless the user turns it on in Settings."""
 import collections
@@ -41,6 +43,7 @@ MAX_FILE = 256 * 2 ** 20         # files larger than this are not versioned
 KEEP_VERSIONS = 5                # versions kept per file
 HOLD = 7 * 86400                 # a replaced version is kept at least this long, whatever the cap
 GONE_HOLD = 30 * 86400           # the copies of a deleted file too: they are the only ones left of it
+KEEP_OLD = 30 * 86400            # after a bait file was touched, the versions from before then do not get older for this long
 SKIP_DIRS = {'node_modules', '.git', '$recycle.bin', 'appdata'}
 NOT_ON_DISK = 0x400 | ransom.OFFLINE                 # a link, offline, or fetched from the cloud when opened
 # Camera RAW photos are left out unless the user wants them (Vault.raw), and then they get half of the store at most: 50 of them would
@@ -279,10 +282,37 @@ class Vault:
             f.write(f'{self.clock()} {why}'[:300])
 
     def thaw(self):
+        for p in (self._frozen_mark(), self._keep_mark()):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+    def _keep_mark(self):
+        return os.path.join(self.root, 'keep-old')
+
+    def keep_old(self):
+        """A weaker sign than the one for freeze(): saving goes on, but what is held now is held for KEEP_OLD. Another sign in
+        that time does not make it longer, so that a program that keeps touching a bait file cannot fill the store for good."""
+        if self.closed or self._kept_from() is not None:
+            return
+        with open(self._keep_mark(), 'w', encoding='utf-8') as f:
+            f.write(str(self.clock()))
+
+    def _kept_from(self):
+        """When keep_old() was called, or None when that is over. A time far ahead (the PC's clock was wrong) does not count."""
+        p = self._keep_mark()
         try:
-            os.remove(self._frozen_mark())
-        except OSError:
-            pass
+            with open(p, encoding='utf-8') as f:
+                at = float(f.read())
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):                  # damaged by a power cut, for example
+            try:
+                at = os.path.getmtime(p)
+            except OSError:
+                return None
+        return at if -86400 < self.clock() - at < KEEP_OLD else None
 
     def end(self):
         """Before the store is deleted: waits until a run under way has ended (after the file it is at) or a restore is
@@ -503,7 +533,8 @@ class Vault:
         versions that may go: replaced at least `hold` seconds ago, or beyond KEEP_VERSIONS and past the hold. When that
         is not enough, the copies of files deleted long ago. Never the newest version of a file that is still there, and
         that is not what a restore replaced: the version from before it is the good one until the next is saved.
-        raw: the same for the RAW photos and their share alone."""
+        raw: the same for the RAW photos and their share alone.
+        After keep_old() the age of the versions from before it is counted up to that moment only."""
         room = self.cap if room is None else room
         used = (lambda: sum(self._raw_count().values())) if raw else (lambda: self._used)
         mine = (lambda k: ransom.ext_of(k) in ransom.CAMERA_RAW) if raw else (lambda k: True)
@@ -514,10 +545,11 @@ class Vault:
                     if f.endswith('.z') and f[:-2] not in live:
                         self._drop(f[:-2])
         refs = collections.Counter(v['sha'] for e in self.index.values() for v in e['versions'])
-        now = self.clock()
+        now, kept = self.clock(), self._kept_from()
+        age = lambda since, taken: (now if kept is None or taken > kept else kept) - since
         may_go = sorted(((v.get('until', v['taken']), k, v) for k, e in self.index.items() if mine(k)
                          for keep in (_newest(e['versions']),) for v in e['versions']
-                         if v is not keep and now - v.get('until', v['taken']) >= self.hold),
+                         if v is not keep and age(v.get('until', v['taken']), v['taken']) >= self.hold),
                         key=lambda x: x[:2])
         for until, k, old in may_go:
             vs = self.index[k]['versions']
@@ -532,7 +564,7 @@ class Vault:
         # an attack deletes files too, and before the first whole walk a file may be under a new name nobody noted yet
         if used() <= room or self.frozen() or not self._walked:
             return
-        for gone, k in sorted((e['gone'], k) for k, e in self.index.items() if mine(k) and now - e.get('gone', now) >= self.gone_hold):
+        for gone, k in sorted((e['gone'], k) for k, e in self.index.items() if mine(k) and age(e.get('gone', now), 0) >= self.gone_hold):
             if used() <= room:
                 break
             if not self._deleted(self.index[k]['path']):

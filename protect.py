@@ -1288,6 +1288,16 @@ def rewind_alarm(settings, title):
     return len(v.index)
 
 
+def rewind_keep(settings):
+    """A bait file was touched. That can be a harmless program, so saving goes on, but the versions held now are kept for
+    rewind.KEEP_OLD. Returns how many files have an earlier version (0 when Rewind is off or holds nothing)."""
+    if not settings.get('rewind'):
+        return 0
+    v = rewind_vault(settings)
+    v.keep_old()
+    return len(v.index)
+
+
 def rewind_snapshot(settings, stop=lambda: False):
     """One snapshot run, on the calling thread. Returns how many versions were stored."""
     v = rewind_vault(settings)
@@ -1438,6 +1448,46 @@ def remove_old_tripwires():
             pass
 
 
+TRIP_BODY = b'PK\x03\x04' + b'Ellis ransomware tripwire. If this file changes, something is encrypting your files.\n' * 40
+
+
+def _baits_told():
+    return os.path.join(E.APP_DIR, 'baits.json')
+
+
+def bait_told(p, sig=None):
+    """Was there an alarm for this bait file as it is now? sig: note that there was one, so that the next start does not repeat it."""
+    try:
+        with open(_baits_told(), encoding='utf-8') as f:
+            told = json.load(f)
+        told = told if isinstance(told, dict) else {}
+    except (OSError, ValueError):
+        told = {}
+    if sig is None:
+        return told.get(os.path.normcase(p)) == list(file_sig(p) or ())
+    told[os.path.normcase(p)] = list(sig)
+    try:
+        with open(_baits_told(), 'w', encoding='utf-8') as f:
+            json.dump(dict(list(told.items())[-50:]), f)
+    except OSError as e:
+        log_event('error', f'tripwire: the alarm could not be noted: {e.__class__.__name__}: {e}')
+    return True
+
+
+def bait_changed(p):
+    """Does a bait file hold anything but what Ellis wrote? One that is not on this PC (cloud) is not fetched for that."""
+    try:
+        st = os.stat(p)
+        if getattr(st, 'st_file_attributes', 0) & ransom.OFFLINE:
+            return False
+        if st.st_size != len(TRIP_BODY):
+            return True
+        with open(p, 'rb') as f:
+            return f.read(len(TRIP_BODY) + 1) != TRIP_BODY
+    except OSError:
+        return False
+
+
 def tripwire_setup(dirs=None):
     """Makes the bait files, in all folders or only in `dirs`. Returns (bait files, folders that refused one): a folder
     Ellis may not write to must not cost the others their bait."""
@@ -1448,12 +1498,11 @@ def tripwire_setup(dirs=None):
     for d in tripwire_dirs() if dirs is None else [d for d in dirs if os.path.isdir(d)]:
         p = os.path.join(d, TRIP_NAME)
         if not os.path.exists(p):
-            body = b'PK\x03\x04' + b'Ellis ransomware tripwire. If this file changes, something is encrypting your files.\n' * 40
             opened = False
             try:
                 with open(p, 'wb') as f:
                     opened = True
-                    f.write(body)
+                    f.write(TRIP_BODY)
             except OSError as e:
                 log_event('error', f'tripwire: no bait file in {d}: {e.__class__.__name__}: {e}')
                 failed.append(d)
@@ -2974,19 +3023,34 @@ class Monitor(threading.Thread):
         """Makes the bait files and starts watching them. Returns the folders that refused one."""
         self.trip_tried = time.monotonic()
         made, self.trip_failed = tripwire_setup()
-        self.trip = {p: file_sig(p) for p in made}
+        # (one that was changed while Ellis was closed is an alarm too, once: () is no signature a file can have)
+        self.trip = {p: () if bait_changed(p) and not bait_told(p) else file_sig(p) for p in made}
         return self.trip_failed
 
     def poll_tripwire(self):
         for p, sig in list(self.trip.items()):
             now = file_sig(p)
             if now != sig and p in self.trip:           # (not when it was switched off a moment ago)
-                procs = S.list_processes(want_cmd=False)
-                sus = [f'{x["name"]} ({x["path"]})' for x in procs.values() if x['path'] and E.user_writable(x['path'])]
+                try:
+                    kept = rewind_keep(self.settings)
+                except Exception as e:
+                    kept = 0
+                    log_event('error', f'Rewind could not hold on to its versions: {e.__class__.__name__}: {e}')
+                try:                                    # the alarm does not wait for the list
+                    procs = S.list_processes(want_cmd=False)
+                    sus = [f'{x["name"]} ({x["path"]})' for x in procs.values() if x['path'] and E.user_writable(x['path'])]
+                except Exception as e:
+                    sus = [f'(the list could not be read: {e.__class__.__name__})']
                 self.say('critical', 'RANSOMWARE TRIPWIRE: a hidden bait file was changed or deleted',
                          f'{p}\n\nSomething modified a file that nothing should ever touch. If you did not do it, '
-                         f'unplug from the internet and shut down now.\n\nPrograms running from user folders:\n' + '\n'.join(sus[:40]), p)
+                         f'unplug from the internet and shut down now.'
+                         + (f'\n\nRewind holds earlier versions of {kept:,} of your files and keeps the latest ones from before now for '
+                            '30 days, also when it is full. Once the PC is safe, open Settings and use Rewind: within 7 days it can '
+                            'put all of them back at once, after that one by one.' if kept else '') +
+                         '\n\nPrograms running from user folders:\n' + '\n'.join(sus[:40]), p)
                 self.trip[p] = now
+                if now:
+                    bait_told(p, now)
         if self.trip_failed and time.monotonic() - self.trip_tried >= self.TRIP_RETRY:
             self.trip_tried = time.monotonic()
             made, self.trip_failed = tripwire_setup(self.trip_failed)       # only those: a deleted bait stays deleted
