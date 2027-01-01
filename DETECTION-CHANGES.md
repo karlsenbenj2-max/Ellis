@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.154
+
+- A user script that sends a sign-in to a webhook or form on the very site it runs on is noticed again (lost in .148).
+
 ## 2027-01-01.153
 
 - PowerPoint shapes that run a command are noticed in the old format (.ppt, .pps) as well.

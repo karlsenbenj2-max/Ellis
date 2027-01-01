@@ -91,7 +91,8 @@ def signs(text):
         return []
     text, until, out = text[:F.MOST], time.monotonic() + F.SECONDS, {}
     if '==UserScript==' in text and len(own := {x.lower() for x in re.findall(r'@(?:match|include)\s{1,20}(\S{1,300})', text)}) and len(host := {(re.match(r'https?://([\w.-]{4,200})/', x) or ('', ''))[1] for x in own}) == 1 and '' not in host:
-        text = re.sub(r'https?://' + re.escape(next(iter(host))) + r'(?=[/"\'`])', '', text, flags=re.I)
+        # (its own site, but not a mailbox there that belongs to whoever set it up: a webhook, a form)
+        text = re.sub(r'https?://' + re.escape(next(iter(host))) + r'(?=[/"\'`])(?!/(?:[\w.-]{1,40}/){0,3}(?:web)?(?:hooks?|forms?)\b)', '', text, flags=re.I)
 
     def each(rx, most=40):
         if _NEEDS.get(rx, '') not in text:               # (a plain word is found many times faster than a pattern)
