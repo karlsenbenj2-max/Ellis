@@ -331,6 +331,7 @@ HISTORY_DAYS, HISTORY_MAX, HISTORY_BYTES = 30, 50_000, 80 << 20
 HISTORY_SHOWN = 20_000                          # so many go to the window; an export has them all
 _HISTORY_RANK = {'critical': 3, 'high': 2, 'warning': 2, 'error': 2, 'medium': 1}
 _hist_lock = threading.Lock()
+_hist_failed = {}                               # {file: its size when it could not be cleaned up the last time}
 
 
 def history_kept(rows, most):
@@ -360,7 +361,9 @@ def history_add(level, title, detail='', path='', source=''):
                 size = f.tell()
         except (OSError, ValueError):
             pass
-    if size > HISTORY_BYTES * 1.25:                # (a flood between two of the daily clean-ups)
+    # A flood between two of the daily clean-ups. One that failed (the disk is full) is tried again when the file has grown by
+    # a quarter and not for each entry: it reads the whole file, and the alarm being noted here waits for that.
+    if size > max(HISTORY_BYTES, _hist_failed.get(HISTORY_FILE, 0)) * 1.25:
         history_prune()
 
 
@@ -394,6 +397,10 @@ def history_prune():
     history that cannot be read right now is left as it is."""
     with _hist_lock:
         keep = _history_rows()
+        try:
+            _hist_failed[HISTORY_FILE] = os.path.getsize(HISTORY_FILE)       # until it is done
+        except OSError:
+            pass
         if keep is None:
             return
         tmp = HISTORY_FILE + '.tmp'
@@ -407,8 +414,12 @@ def history_prune():
         try:
             seal.write_synced(tmp, data)
             os.replace(tmp, HISTORY_FILE)
+            _hist_failed.pop(HISTORY_FILE, None)
         except OSError:
-            pass
+            try:
+                os.remove(tmp)                      # half of it, on a disk that may be full
+            except OSError:
+                pass
 
 
 # ----------------------------------------------------------------------------- staying out of the way
@@ -1319,6 +1330,21 @@ def rewind_keep(settings):
     return len(v.index)
 
 
+def rewind_kept_for(settings):
+    """How long what rewind_keep() holds is kept, in words. An alarm in the 30 days after another one does not make them longer
+    (Vault.keep_old). A version that is replaced from now on is held for rewind.HOLD in any case."""
+    import rewind
+    v = rewind_vault(settings)
+    now = v.clock()
+    at = v._kept_from()
+    at = now if at is None else min(at, now)
+    if now - at < 3600:
+        return 'keeps the latest ones from before now for 30 days'
+    left = max(1, round((at + rewind.KEEP_OLD - now) / 86400))
+    return (f'keeps the ones from before the first such alarm ({datetime.datetime.fromtimestamp(at):%Y-%m-%d}) for {left} more '
+            f'day{"s" if left != 1 else ""} and the latest ones from before now for at least 7 days')
+
+
 def rewind_snapshot(settings, stop=lambda: False):
     """One snapshot run, on the calling thread. Returns how many versions were stored."""
     v = rewind_vault(settings)
@@ -1531,6 +1557,8 @@ def tripwire_setup(dirs=None):
                 with open(p, 'wb') as f:
                     opened = True
                     f.write(TRIP_BODY)
+                    f.flush()
+                    os.fsync(f.fileno())            # or a power cut leaves an empty one, and the next start says ransomware
             except OSError as e:
                 log_event('error', f'tripwire: no bait file in {d}: {e.__class__.__name__}: {e}')
                 failed.append(d)
@@ -1561,6 +1589,12 @@ def file_sig(p):
         return (st.st_size, st.st_mtime_ns)
     except OSError:
         return None
+
+
+def drive_there(p):
+    """Is the drive (or the network share) this path is on connected?"""
+    drive = os.path.splitdrive(os.path.abspath(p))[0]
+    return not drive or os.path.isdir(drive + os.sep)
 
 
 # ----------------------------------------------------------------------------- real-time monitor
@@ -3058,9 +3092,16 @@ class Monitor(threading.Thread):
     def poll_tripwire(self):
         for p, sig in list(self.trip.items()):
             now = file_sig(p)
+            if now is None and sig is not None:
+                # Pulled out, or a network drive that is not back yet after sleep: nobody touched the bait. When the drive is
+                # there again, a bait that is changed or deleted is still an alarm.
+                if not drive_there(p):
+                    continue
+                now = file_sig(p)                       # (it can have come back between the two looks)
             if now != sig and p in self.trip:           # (not when it was switched off a moment ago)
                 try:
                     kept = rewind_keep(self.settings)
+                    kept_for = rewind_kept_for(self.settings) if kept else ''
                 except Exception as e:
                     kept = 0
                     log_event('error', f'Rewind could not hold on to its versions: {e.__class__.__name__}: {e}')
@@ -3072,8 +3113,8 @@ class Monitor(threading.Thread):
                 self.say('critical', 'RANSOMWARE TRIPWIRE: a hidden bait file was changed or deleted',
                          f'{p}\n\nSomething modified a file that nothing should ever touch. If you did not do it, '
                          f'unplug from the internet and shut down now.'
-                         + (f'\n\nRewind holds earlier versions of {kept:,} of your files and keeps the latest ones from before now for '
-                            '30 days, also when it is full. Once the PC is safe, open Settings and use Rewind: within 7 days it can '
+                         + (f'\n\nRewind holds earlier versions of {kept:,} of your files and {kept_for}, '
+                            'also when it is full. Once the PC is safe, open Settings and use Rewind: within 7 days it can '
                             'put all of them back at once, after that one by one.' if kept else '') +
                          '\n\nPrograms running from user folders:\n' + '\n'.join(sus[:40]), p)
                 self.trip[p] = now

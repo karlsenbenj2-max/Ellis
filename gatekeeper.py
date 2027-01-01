@@ -550,7 +550,7 @@ class Gate(threading.Thread):
     def take(self, pid, path, mode):
         name = os.path.basename(path)
         it = {'h': None, 'pid': pid, 'path': path, 'name': name, 'at': time.time(), 'state': 'checking', 'mode': mode,
-              'key': _pkey(path), 'round': self.round}
+              'key': _pkey(path), 'round': self.round, 'began': time.monotonic()}
         if mode == 'block':
             self.pause(it)
         try:
@@ -560,6 +560,10 @@ class Gate(threading.Thread):
 
     def _not_judged(self, it, e):
         """The check itself failed: a program nobody is asked about must not stay paused."""
+        if it['state'] == 'held':                             # checked, and the user is or was asked: it stays as it is
+            self.log('error', f'Gatekeeper: the question about {it["name"]} ended with an error. If it is still paused, it is on the '
+                              f'Blocked programs page. {e.__class__.__name__}: {e}'[:400])
+            return
         if it['state'] == 'checking' and it['h'] is not None:
             self.release(it['pid'], quiet=True, since=it['at'])
         self.log('error', f'Gatekeeper could not check {it["name"]}, so it was let continue: {e.__class__.__name__}: {e}'[:300])
@@ -586,10 +590,16 @@ class Gate(threading.Thread):
         self._remember()
         return True
 
+    @staticmethod
+    def waited(it):
+        """Seconds since it was noticed. Not by 'at', the time of day: Windows can put a wrong clock back by hours just then, and
+        the program would stay paused for as long."""
+        return time.monotonic() - it.setdefault('began', time.monotonic())
+
     def read_again(self, it, r):
         """The scan result, or that of a second scan if the file could not be read at first and can be a moment later.
         Waits only as long as the program may be paused anyway."""
-        while unread(r) and time.time() < it['at'] + HOLD_DEADLINE - READ_MARGIN and not file_gone(it['path']):
+        while unread(r) and self.waited(it) < HOLD_DEADLINE - READ_MARGIN and not file_gone(it['path']):
             try:
                 with E.open_shared(it['path']) as f:
                     f.read(1)
@@ -653,7 +663,7 @@ class Gate(threading.Thread):
         ts = threading.Thread(target=lambda: sig.append(self.shared('sign', it, lambda: self.signed(it['path']))),
                               name='gatekeeper-sign', daemon=True)
         ts.start()
-        left = lambda: max(0.0, HOLD_DEADLINE - (time.time() - it['at']))
+        left = lambda: max(0.0, HOLD_DEADLINE - self.waited(it))
         ts.join(left())
         if sig and sig[0] and _pkey(it['path']) == it['key']:
             self.clear(it)
@@ -662,7 +672,7 @@ class Gate(threading.Thread):
             return
         late_scan = False
         t.join(left())
-        took = time.time() - it['at']
+        took = self.waited(it)
         paused = it['h'] is not None
         if t.is_alive():
             # Not finished in time: it may not be held any longer. Let it go, wait for the scan, and if the scan
@@ -728,10 +738,13 @@ class Gate(threading.Thread):
                 return                       # released or gone meanwhile
             it.update(state='held', level=r.get('level'), verdict=verdict, score=r.get('score', 0),
                       sha256=r.get('sha256', ''), allow_id=E.allow_id(r), reasons=reasons_of(r))
-        self.say(r.get('level'), f'Gatekeeper paused {it["name"]} - {verdict}',
-                 'It is paused, not closed, but a download or connection it had open can time out. Choose Allow or '
-                 'Block in the question Ellis shows, or later on the Blocked programs page. It continues by itself if '
-                 'real-time protection is turned off.', it['path'])
+        try:
+            self.say(r.get('level'), f'Gatekeeper paused {it["name"]} - {verdict}',
+                     'It is paused, not closed, but a download or connection it had open can time out. Choose Allow or '
+                     'Block in the question Ellis shows, or later on the Blocked programs page. It continues by itself if '
+                     'real-time protection is turned off.', it['path'])
+        except Exception as e:                       # the question comes all the same
+            self.log('error', f'Gatekeeper: the warning about {it["name"]} could not be shown: {e.__class__.__name__}: {e}'[:300])
         if self.ask:
             try:
                 choice = self.ask(self._public(it))

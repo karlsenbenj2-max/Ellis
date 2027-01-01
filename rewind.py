@@ -146,6 +146,7 @@ class Vault:
         self._sizes = None                 # (size, mtime_ns) of all saved versions, made when a run needs it (_may_be_here)
         self._raws = None                  # {sha: room} of the saved RAW photos, made when a run needs it (_raw_room)
         self._raw_stuck = False            # there was no room for them in this run
+        self._too_large = self._failed = float('inf')      # files from this size on are not tried any more in this run (_tried)
         self._walked = False               # a whole walk was done since the start, so moved files are known (_prune)
         self.objects = os.path.join(root, 'objects')
         self.index_path = os.path.join(root, 'index.json')
@@ -155,7 +156,7 @@ class Vault:
         self.closed = False                # end(): the store is being deleted, and this Vault writes nothing any more
         os.makedirs(self.objects, exist_ok=True)
         self.index = self._load()          # norm path -> {'path', 'versions': [{sha, size, mtime_ns, taken, until}]}
-        self._used = sum(os.path.getsize(os.path.join(d, f)) for d, ds, fs in os.walk(self.objects) for f in fs)
+        self._used = sum(os.path.getsize(os.path.join(d, f)) for d, ds, fs in os.walk(self.objects) for f in fs if f.endswith('.z'))
 
     # ------------------------------------------------------------------ storage
     def _load(self):
@@ -237,13 +238,24 @@ class Vault:
             os.makedirs(os.path.dirname(p), exist_ok=True)
             tmp = p + '.tmp'
             packed = zlib.compress(data, 6)
-            with open(tmp, 'wb') as f:
-                f.write(packed)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, p)
+            try:
+                with open(tmp, 'wb') as f:
+                    f.write(packed)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp, p)
+            except BaseException:
+                self._remove(tmp)                  # half a copy must not take the room that smaller files still fit in
+                raise
             self._used += len(packed) - was
         return sha
+
+    @staticmethod
+    def _remove(p):
+        try:
+            os.remove(p)
+        except OSError:
+            pass
 
     def _drop(self, sha):
         p = self._obj(sha)
@@ -335,6 +347,7 @@ class Vault:
             self._sizes = self._raws = None
             self._raw_stuck = False
             self._cannot, self._in_a_row = None, 0
+            self._too_large = self._failed = float('inf')
             seen = set()
             try:
                 for top in folders:
@@ -359,17 +372,34 @@ class Vault:
 
     def _tried(self, path):
         """_version(), where one file that cannot be stored (too large for the room left on the disk, for example) does not
-        keep the ones after it from being saved. After many in a row nothing can be stored at all: then it ends."""
+        keep the ones after it from being saved. After many in a row it ends if nothing can be stored at all. If something
+        small still can, it goes on with the files that are smaller than those."""
         try:
             n = self._version(path)
         except (OSError, MemoryError) as e:
             self._cannot, self._in_a_row = self._cannot or e, self._in_a_row + 1
             if self._in_a_row >= 20:
-                raise
+                if not self._takes_some():
+                    raise
+                self._in_a_row, self._too_large = 0, self._failed
             return 0
         if n:
             self._in_a_row = 0
         return n
+
+    def _takes_some(self):
+        """Is there room on the disk for a small file, and may Ellis write one?"""
+        p = os.path.join(self.root, 'room.tmp')
+        try:
+            with open(p, 'wb') as f:
+                f.write(bytes(16384))
+                f.flush()
+                os.fsync(f.fileno())
+            return True
+        except OSError:
+            return False
+        finally:
+            self._remove(p)
 
     def save_paths(self, paths, stop=lambda: False):
         """Stores a version of each listed file that changed since its last one (the files the folder watch saw
@@ -380,6 +410,7 @@ class Vault:
                 return 0
             self._stuck, self._sizes, self._raws, self._raw_stuck = 0, None, None, False
             self._cannot, self._in_a_row = None, 0
+            self._too_large = self._failed = float('inf')
             try:
                 for p in paths:
                     if stop() or self.frozen() or self.restoring.is_set():
@@ -462,13 +493,19 @@ class Vault:
             if not self._may_be_here(vs, st):
                 self.full += 1
                 return 0
+        if st.st_size >= self._too_large:
+            return 0                               # the disk is nearly full (_tried): smaller ones may still fit
         data = ransom.read_head(full, st.st_size + 1)
         if data is None or len(data) != st.st_size:
             return 0                               # changed or unreadable while reading: next time
         if no_room and not os.path.exists(self._obj(sha256(data))):
             self.full += 1
             return 0
-        sha = self._put(data)
+        try:
+            sha = self._put(data)
+        except (OSError, MemoryError):
+            self._failed = min(self._failed, st.st_size)
+            raise
         if raw:
             self._raw_count()[sha] = self._size_of(sha)
         if vs and vs[-1]['sha'] == sha:
@@ -538,12 +575,13 @@ class Vault:
         room = self.cap if room is None else room
         used = (lambda: sum(self._raw_count().values())) if raw else (lambda: self._used)
         mine = (lambda k: ransom.ext_of(k) in ransom.CAMERA_RAW) if raw else (lambda k: True)
-        if not self._orphans_kept():
-            live = self._live()
-            for d, ds, fs in os.walk(self.objects):
-                for f in fs:
-                    if f.endswith('.z') and f[:-2] not in live:
-                        self._drop(f[:-2])
+        kept, live = self._orphans_kept(), self._live()
+        for d, ds, fs in os.walk(self.objects):
+            for f in fs:
+                if f.endswith('.z.tmp'):               # left by a power cut. Nobody is writing one now: the caller holds the lock
+                    self._remove(os.path.join(d, f))
+                elif not kept and f.endswith('.z') and f[:-2] not in live:
+                    self._drop(f[:-2])
         refs = collections.Counter(v['sha'] for e in self.index.values() for v in e['versions'])
         now, kept = self.clock(), self._kept_from()
         age = lambda since, taken: (now if kept is None or taken > kept else kept) - since

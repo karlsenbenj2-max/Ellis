@@ -23,6 +23,10 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Fixed:** a false ransomware alarm when the drive with your Documents folder was pulled out, or not back yet after sleep.
+- **Fixed:** Gatekeeper could keep a program paused too long when Windows put the clock back, and did not ask when its warning could not be shown.
+- **Fixed:** on a nearly full disk Rewind goes on with the smaller files instead of giving up after twenty large ones, and clears up half-written copies.
+- **Fixed:** a second ransomware alarm within 30 days promised 30 more days of saved versions; now it names the days that are left.
 - **Fixed:** deleting all versions that Rewind has saved gave an error when another program had one of them open for a moment.
 - **Fixed:** the event log forgot things: the window kept only the newest 3,000 entries and the saved history 5,000 instead of the promised 30 days, and the oldest went first, even when they said that malware was found. Now it is up to 50,000 entries of the last 30 days (20,000 of them in the window), and when it is full the least important go first. It never takes more than 100 MB. The Event log page names the limit.
 - **Fixed:** the two lists of Ellis's own errors can no longer grow without end.
