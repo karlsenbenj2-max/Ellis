@@ -66,7 +66,9 @@ _MAKERS = re.compile(r'(?:^|\.)(?:maven\.org|apache\.org|python\.org|nodejs\.org
 
 
 _HEADERS = re.compile(r'\bheaders["\']?\s{0,3}[:=]\s{0,3}\{(?:[^{}]|\{[^{}]{0,300}\}){0,1500}\}', re.I)
-_SHELLS_ = re.compile(r'(?:.*[\\/])?(?:sh|bash|zsh|dash|ksh|cmd|powershell|pwsh|python[\d.]*w?|node|perl|ruby|php|bun|deno|wscript|cscript|mshta|rundll32|regsvr32|msiexec|start|explorer|reg|sc|schtasks|wmic|net|netsh|bitsadmin|certutil|installutil|msbuild|regasm|regsvcs|cmstp|forfiles|curl|wget|env|sudo|nohup|xargs|ssh|wsl|java|eval|exec)(?:\.exe)?$', re.I)
+_SHELLS_ = re.compile(r'(?:.*[\\/])?(?:sh|bash|zsh|dash|ksh|cmd|powershell|pwsh|python[\d.]*w?|node|perl|ruby|php|bun|deno|wscript|cscript|mshta|rundll32|regsvr32|msiexec|start|explorer|reg|sc|schtasks|wmic|net|netsh|bitsadmin|certutil|installutil|msbuild|regasm|regsvcs|cmstp|forfiles|curl|wget|env|sudo|nohup|xargs|ssh|wsl|javaw?|eval|exec|'
+                       r'osascript|[gmn]?awk|su|doas|busybox|lua(?:jit)?|runas|mmc|timeout|nice|dotnet|at|batch|tclsh|py|npx|bunx|uvx?|setsid|stdbuf|pkexec|launchctl|systemd-run|'
+                       r'script|expect|gdb|find|watch|strace|chroot|unshare|flock|parallel|csh|tcsh|fish|ash|cscript|control|hh|pcalua|conhost|wt)(?:\.exe)?$', re.I)
 _PROGRAM_ = re.compile(r'\s{0,5}\[?\s{0,5}(?:(sys\.executable)\s{0,3},\s{0,3}["\']-m["\']|["\']([^"\'\n ]{1,200})["\'])\s{0,3}(?=[,\]])')
 
 
@@ -82,6 +84,11 @@ _TABLE = re.compile(r'(?<![\w$.])([A-Za-z_$][\w$]{0,60})\s{0,3}=\s{0,3}\{\s{0,20
 def own_tables(text):
     """JOBS[what came in]: the command is one of the program's own."""
     for name in {m[1] for _, m in zip(range(50), _TABLE.finditer(text))}:
+        n = r'(?<![\w$.])' + re.escape(name)
+        # (not its own any more when something is put into it later, or when the name is given to something else)
+        if re.search(n + r'\s{0,3}(?:\[[^\[\]\n]{1,200}\]\s{0,3}(?:=(?!=)|[+|?]{1,2}=)|\.(?:update|setdefault|__setitem__)\s{0,3}\(|\.[\w$]{1,60}\s{0,3}=(?!=)|\|=)'
+                     r'|\b(?:assign|merge|extend)\s{0,3}\(\s{0,3}' + re.escape(name) + r'\b', text) or len(re.findall(n + r'\s{0,3}=(?!=)', text)) > 1:
+            continue
         text = re.sub(r'(?<![\w$.])' + re.escape(name) + r'(?:\[\s{0,3}(?!["\'])[^\[\]\n]{1,200}\]|\.get\(\s{0,3}(?!["\'])[^()\n]{1,100}\))', 'own_entry_', text)
     return text
 

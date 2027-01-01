@@ -6,6 +6,7 @@ import unittest
 
 from tests import _env  # noqa: F401
 import engine as E
+import fetchrun as F
 
 CALM = [
     ('py: video fetched, converted with ffmpeg', 'clip.py', '''
@@ -664,6 +665,23 @@ class Honest(unittest.TestCase):
         for what, name, text in HINT:
             with self.subTest(what):
                 self.assertLess(rate(name, text), 45)
+
+
+class NotTooGenerous(unittest.TestCase):
+    """The exceptions for honest scripts must not become a way out for others."""
+    def test_programs_that_start_others(self):
+        for name in ('osascript', 'awk', 'gawk', 'su', 'busybox', 'runas', 'dotnet', 'py', 'npx', 'uvx', 'setsid', 'find', 'script', 'C:/x/cmd.exe', 'bash', 'python3.12', 'javaw.exe'):
+            self.assertFalse(F.fixed(f'["{name}", word])'), name)
+        for name in ('ffmpeg', 'git', 'pip', 'tar', 'C:/tools/7z.exe', 'make'):
+            self.assertTrue(F.fixed(f'["{name}", word])'), name)
+        self.assertFalse(F.fixed('["git", word], shell=True)'))
+
+    def test_a_table_that_is_filled_later(self):
+        start, use = 'T = {"a": "x"}\n', '\nrun(T[k])'
+        self.assertIn('own_entry_', F.own_tables(start + use))
+        self.assertIn('own_entry_', F.own_tables(start + 'if T[k] == 1: pass' + use))
+        for change in ('T[k] = got', 'T[k] += got', 'T.update(got)', 'T = got', 'T.setdefault(k, got)', 'Object.assign(T, got);', 'T.a = got', 'T |= got'):
+            self.assertNotIn('own_entry_', F.own_tables(start + change + use), change)
 
 
 if __name__ == '__main__':

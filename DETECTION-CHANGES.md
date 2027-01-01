@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.155
+
+- The exceptions for honest scripts of .148 are narrower: programs that start other programs do not count as harmless, nor does a table of
+  commands that the script fills later with what came from outside.
+
 ## 2027-01-01.154
 
 - A user script that sends a sign-in to a webhook or form on the very site it runs on is noticed again (lost in .148).
