@@ -168,7 +168,11 @@ def read(ext, text):
 
 def lines(ext, text):
     """(what the finished installer does as commands, [(points, reason)] of its own)"""
-    keys, runs, gets = read(ext, text)
+    return steps(*read(ext, text))
+
+
+def steps(keys, runs, gets=()):
+    """The same for what was read already."""
     # (An installer for one user puts its program into that user's own folder and has it start from there: ordinary.)
     keys = [x for x in regfile.unusual(keys) if not (_RUN.search(x[0]) and _PROGRAM.match(x[3]))]
     found = []

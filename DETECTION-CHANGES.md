@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.132
+
+- New `msitable.py`: the tables of an installer package (.msi) are read, so that the commands and scripts it runs while it installs and its entries for the
+  registry are rated like those of an installer script. Before, only the files inside it were looked at. 480 real packages with 23,601 commands: no reason given.
+
 ## 2027-01-01.131
 
 - An entry "/" in a zip file is the folder itself and not a way out of it. An app package without a signature and without a program in it (the web apps of Office)

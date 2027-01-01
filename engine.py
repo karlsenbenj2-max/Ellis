@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.131'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.132'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4613,15 +4613,38 @@ def web_door(r, data, name, ext, kind):
 def installer_source(r, data, ext, ctx):
     """The script an installer is built from, rated by what the finished installer would do."""
     import setupscript
-    found, own = setupscript.lines(ext, get_text(data, 4 * MB, True))
+    installer_steps(r, *setupscript.lines(ext, get_text(data, 4 * MB, True)), (), ctx)
+
+
+def msi_steps(r, data, ctx):
+    """The actions and registry entries of an installer package (msitable.py)."""
+    import msitable
+    try:
+        got = msitable.lines(data)
+    except (struct.error, IndexError, ValueError, ZeroDivisionError):
+        got = None
+    if got:
+        installer_steps(r, *got, ctx, 'installs')
+
+
+def installer_steps(r, found, own, scripts, ctx, does='builds an installer that'):
+    """Rates the steps of an installer. scripts: [(kind, text)] of whole scripts that it runs."""
+    import setupscript
     rated = new_result('')
+    for kind, text in scripts[:50]:                        # (a script says what it does in more than one place: rated like a file)
+        one = new_result('')
+        analyze_blob(one, 'script.' + kind, text[:1 * MB].encode('utf-8', 'replace'), ctx or new_ctx(), 1)
+        finalize(one)
+        if one['score'] >= 45:
+            own = own + [(min(one['score'], 75), 'runs a script while it installs that ' + max(one['reasons'], key=lambda x: x[0])[1][:120])]
+            break
     for k in range(0, len(found), 2000):
         if k and ctx and ctx_expired(ctx):
             incomplete(r, 'not all of the steps in this file were checked (time limit)')
             break
         rate_code(rated, '\n'.join(found[k:k + 2000]), ctx=ctx)
     if any(x[1].startswith('runs text it') for x in rated['reasons']) and setupscript.unseen(found):
-        own.append((20, 'builds an installer that fetches code and runs it without a window'))
+        own.append((20, ('builds an installer that fetches' if does != 'installs' else 'fetches') + ' code and runs it without a window'))
     have = {x[1] for x in r['reasons']}
     # Only what no ordinary installer does: fetching, services, the firewall and the like are everyday work for one
     for pts, why in dict.fromkeys([(x[0], x[1]) for x in rated['reasons'] if x[0] >= 45 or x[1].startswith(('makes a hidden script', 'tries to switch off', 'runs text it'))] + own):
@@ -8710,6 +8733,7 @@ def installer_payloads(r, data, kind, ctx, depth, truncated):
             else:
                 incomplete(r, UNOPENED)
         subs += msi_programs(r, data, ctx, depth)
+        msi_steps(r, data, ctx)
     if subs:
         merge_members(r, subs)
 
