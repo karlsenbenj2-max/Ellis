@@ -60,7 +60,12 @@ HARDEN_ITEMS = [  # key, label, default, PowerShell
      "Set-GReg 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' EnableLUA 1 DWord; "
      "Set-GReg 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' ConsentPromptBehaviorAdmin 2 DWord; "
      "Set-GReg 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' PromptOnSecureDesktop 1 DWord"),
+    # Not while somebody works on this PC through Remote Desktop: that person could not come back to undo it. Windows keeps the
+    # number of the session at the PC itself in GlassSessionId.
     ('rdp', 'Turn off Remote Desktop', True,
+     "$here = Get-GRegVal 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server' GlassSessionId; "
+     "if ($null -ne $here -and [int]$here -ne (Get-Process -Id $PID).SessionId) "
+     "{ throw 'you are using this PC through Remote Desktop now, so it stays on. Do this at the PC itself' }; "
      "Set-GReg 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server' fDenyTSConnections 1 DWord"),
     # Only Windows 11 22H2 (build 22621) and newer act on 2, "on without a firmware lock". Older ones need 1, which Undo
     # could not take back from the firmware, so there nothing is changed and the step says why.

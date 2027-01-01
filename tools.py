@@ -236,6 +236,12 @@ def find_winget():
     return None
 
 
+def winget_up_to_date(code):
+    """Whether this answer of `winget upgrade` only means that there is nothing to update. Its words are in the language of
+    Windows, its numbers are not."""
+    return code is not None and code & 0xFFFFFFFF in (0x8A150014, 0x8A15002B)
+
+
 def winget_error_text(code):
     if code is None:
         return 'timed out'
@@ -284,7 +290,7 @@ if ($admin) {
 }
 if (-not $o.tpm) {
   try {
-    $d = @(Get-CimInstance -ClassName Win32_PnPEntity -Filter "PNPClass='SecurityDevices'" | Where-Object { $_.Name -match 'Trusted Platform Module' })
+    $d = @(Get-CimInstance -ClassName Win32_PnPEntity -Filter "PNPClass='SecurityDevices'" | Where-Object { $_.Service -eq 'TPM' -or $_.Name -match 'Trusted Platform Module' })
     if ($d.Count -gt 0) { $o.tpm = [ordered]@{ src = 'pnp'; present = $true; name = [string]$d[0].Name; status = [string]$d[0].Status } }
     else { $o.tpm = [ordered]@{ src = 'pnp'; present = $false } }
   } catch { $o.tpm_err3 = "$_" }
@@ -1019,7 +1025,7 @@ def installed_app_names():
                         n = winreg.QueryValueEx(sk, 'DisplayName')[0]
                     if isinstance(n, str) and n.strip():
                         names.add(n.strip().lower())
-                except OSError:
+                except (OSError, ValueError):                       # (ValueError: see syscheck.reg_values)
                     pass
     return names
 
@@ -1137,7 +1143,7 @@ class Tools:
                 return
             items, info = parse_winget_table(out)
             ev['items'] = items
-            if not items and not info['no_upgrades']:
+            if not items and not info['no_upgrades'] and not winget_up_to_date(rc):
                 if info['reported']:
                     ev['error'] = f'winget reported {info["reported"]} updates, but its list could not be read.'
                 elif rc != 0:

@@ -21,6 +21,12 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Fixed:** a single odd entry in the registry, which any program can make, ended the whole check of what starts with Windows.
+- **Fixed:** the system check could say that the firewall is off when a security suite brings its own, and that it is on when a policy had switched it off or its service was stopped.
+- **Fixed:** false warnings in the system check: programs with names such as ssms.exe, Windows installed on another drive, Windows' own task that removes old file sharing, current versions of Avast and AVG, and extensions added by a company.
+- **Fixed:** on Windows in other languages, parts of the system check and of the Device page could stay empty, and "no updates" was shown as an error.
+- **Improved:** the system check says so when it could not read the scheduled tasks, WMI, the last update or BitLocker, instead of saying nothing.
+- **Improved:** Harden Windows leaves Remote Desktop on while you are using the PC through it, and the advice about Secure Boot and the administrator account says what to do first.
 - **Fixed:** right after an update, the ransomware tripwire could raise an alarm over a bait file that an earlier power cut had emptied, or one it had already warned about.
 - **Fixed:** Setup checks that there is room for the whole of Ellis before it replaces the version you have. On a nearly full disk, the old one could be gone and the new one unable to start.
 - **Fixed:** an update that finds the disk full says so instead of "Check your connection", and the installer of the last update no longer stays on the disk.

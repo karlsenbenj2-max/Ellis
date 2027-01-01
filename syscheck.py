@@ -7,6 +7,8 @@ from ctypes import wintypes
 from itertools import islice
 import engine as E
 import coderules as C
+import hardening
+import nearname
 
 HKCU, HKLM = winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE
 W64, W32 = winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY
@@ -71,7 +73,7 @@ def reg_values(hive, sub, flag=0):
                     break
                 out[n] = v
                 i += 1
-    except OSError:
+    except (OSError, ValueError):           # (ValueError: a zero in the name, which any program can put there and no tool can open)
         pass
     return out
 
@@ -87,7 +89,7 @@ def reg_subkeys(hive, sub, flag=0):
                 except OSError:
                     break
                 i += 1
-    except OSError:
+    except (OSError, ValueError):
         pass
     return out
 
@@ -96,7 +98,7 @@ def reg_get(hive, sub, name, default=None, flag=0):
     try:
         with winreg.OpenKey(hive, sub, 0, winreg.KEY_READ | flag) as k:
             return winreg.QueryValueEx(k, name)[0]
-    except OSError:
+    except (OSError, ValueError):
         return default
 
 
@@ -342,8 +344,8 @@ def built_as(path):
     return _built_as(path).lower().removesuffix('.mui')
 
 
-def _built_as(path):
-    """The file name in the version details of a program, or ''."""
+def _built_as(path, names=('OriginalFilename', 'InternalName')):
+    """The file name in the version details of a program, or ''. names: the details to ask for, the first one that is there counts."""
     try:
         with E.open_shared(path) as f:
             head = f.read(4096)
@@ -356,7 +358,7 @@ def _built_as(path):
                     f.seek(at)
                     m = f.read(min(raw, 16 << 20))
                     lo, hi = E.version_block(m, res, lambda x: x - start if 0 <= x - start < len(m) else None) or (0, 0)
-                    return E.ver_string(m, 'OriginalFilename', lo, hi) or E.ver_string(m, 'InternalName', lo, hi)
+                    return next((v for n in names if (v := E.ver_string(m, n, lo, hi))), '')
     except (OSError, ValueError, struct.error):
         pass
     return ''
@@ -1163,7 +1165,7 @@ SYS_HOME = {  # where real copies of commonly imitated Windows programs live
     'wininit.exe': ('system32',), 'dllhost.exe': ('system32', 'syswow64'), 'rundll32.exe': ('system32', 'syswow64'),
     'conhost.exe': ('system32',), 'taskhostw.exe': ('system32',), 'spoolsv.exe': ('system32',),
     'runtimebroker.exe': ('system32',), 'sihost.exe': ('system32',), 'ctfmon.exe': ('system32', 'syswow64'),
-    'dwm.exe': ('system32',), 'explorer.exe': ('',), 'regsvr32.exe': ('system32', 'syswow64'),
+    'dwm.exe': ('system32',), 'explorer.exe': ('', 'syswow64'), 'regsvr32.exe': ('system32', 'syswow64'),
     'powershell.exe': ('system32\\windowspowershell\\v1.0', 'syswow64\\windowspowershell\\v1.0'),
     'cmd.exe': ('system32', 'syswow64'), 'mshta.exe': ('system32', 'syswow64'),
 }
@@ -1491,7 +1493,9 @@ def check_process(p, procs):
             out.append(finding('Programs running', 'critical', f'{p["name"]} is running from the wrong place',
                                f'Real {p["name"]} lives in Windows\\System32. This copy runs from {p["path"]} (PID {p["pid"]}).',
                                p['path'], 'Quarantine the file and run a full Defender scan.'))
-    for real in SYS_HOME:
+    # (as for files: cm.exe and cad.exe are too short to be a likeness of cmd.exe, and ssms.exe is Microsoft's own)
+    honest = len(_stem(name)) <= 3 or _stem(name) in nearname.HONEST or nearname._NUMBERED.fullmatch(_stem(name))
+    for real in SYS_HOME if not honest else ():
         if lev1(name, real) and name not in SYS_HOME and path and not path.startswith(WINDIR.rstrip('\\') + '\\'):
             out.append(finding('Programs running', 'high', f'"{p["name"]}" has almost the same name as {real}',
                                f'Path: {p["path"]} (PID {p["pid"]})', p['path']))
@@ -1782,14 +1786,20 @@ def autostart_entries(include_tasks=True):
             v = reg_values(HKLM, base + '\\' + sk, flag)
             if v.get('Debugger'):
                 ent[f'IFEO\\{sk}'] = ('Image File Execution Options (debugger hijack)', sk, str(v['Debugger']))
+            if v.get('UseFilter'):                      # the same for one path only: in a key below
+                for part in reg_subkeys(HKLM, base + '\\' + sk, flag):
+                    d = reg_get(HKLM, f'{base}\\{sk}\\{part}', 'Debugger', '', flag)
+                    if d:
+                        ent[f'IFEO\\{sk}\\{part}'] = ('Image File Execution Options (debugger hijack)', sk, str(d))
         base2 = r'Software\Microsoft\Windows NT\CurrentVersion\SilentProcessExit'
         for sk in reg_subkeys(HKLM, base2, flag):
             v = reg_values(HKLM, base2 + '\\' + sk, flag)
             if v.get('MonitorProcess'):
                 ent[f'SilentProcessExit\\{sk}'] = ('Silent process exit monitor', sk, str(v['MonitorProcess']))
-    win = reg_values(HKLM, r'Software\Microsoft\Windows NT\CurrentVersion\Windows', W64)
-    if win.get('AppInit_DLLs') and win.get('LoadAppInit_DLLs'):
-        ent['AppInit_DLLs'] = ('AppInit_DLLs (loads into every program)', 'AppInit_DLLs', str(win['AppInit_DLLs']))
+    for flag, bits in ((W64, ''), (W32, ' (32-bit)')):
+        win = reg_values(HKLM, r'Software\Microsoft\Windows NT\CurrentVersion\Windows', flag)
+        if win.get('AppInit_DLLs') and win.get('LoadAppInit_DLLs'):
+            ent['AppInit_DLLs' + bits] = ('AppInit_DLLs (loads into every program)', 'AppInit_DLLs' + bits, str(win['AppInit_DLLs']))
     for sk in reg_subkeys(HKLM, r'Software\Microsoft\Active Setup\Installed Components', W64):
         sp = reg_get(HKLM, r'Software\Microsoft\Active Setup\Installed Components\\' + sk, 'StubPath', '', W64)
         if sp and any(map(E.user_writable, startup_files(sp))):
@@ -1798,7 +1808,8 @@ def autostart_entries(include_tasks=True):
         v = reg_values(HKLM, r'System\CurrentControlSet\Services\\' + sk)
         ip = str(v.get('ImagePath', ''))
         if ip and v.get('Start', 4) in (0, 1, 2, 3):
-            ent[f'Service\\{sk}'] = ('Service' if v.get('Type', 0) >= 16 else 'Driver', sk, ip)
+            kind = v.get('Type', 0)                     # (one that is no number must not end the whole list)
+            ent[f'Service\\{sk}'] = ('Driver' if isinstance(kind, int) and kind < 16 else 'Service', sk, ip)
     if include_tasks:
         tasks = scheduled_tasks()
         ent.tasks_known = bool(tasks)
@@ -1813,20 +1824,42 @@ def autostart_entries(include_tasks=True):
     return ent
 
 
+def _usual_logon(name, cmd):
+    """Whether Winlogon's Shell or Userinit is what Windows comes with, in any of the ways to write it. The folder of Windows is
+    asked from Windows, and %windir% is not looked up: a program can set that for the user."""
+    folder = E.V.windows_dir().lower()
+    v = re.sub(r'%(?:systemroot|windir)%', lambda _: folder, cmd.strip().lower())
+    v = re.sub(r'^"([^"]*)"', r'\1', v.rstrip(', '))
+    return v in (('explorer.exe', folder + '\\explorer.exe') if name == 'Shell' else
+                 ('userinit.exe', folder + '\\system32\\userinit.exe'))
+
+
+# The one task of Windows that starts PowerShell with a hidden window: it takes out the old file sharing (SMBv1) when nobody uses it.
+# Only in exactly this form, with a script in a folder that only Windows itself can write to.
+_SMB1_TASK = re.compile(r'\\Microsoft\\Windows\\SMB\\UninstallSMB1(?:Client|Server)Task\0(%windir%\\system32\\windowspowershell\\v1\.0\\)power'
+                        r'shell\.exe(?: -(?:executionpolicy unrestricted|noninteractive|noprofile|windowstyle hidden))* '
+                        r'"& \1modules\\smbshare\\disableunusedsmb1\.ps1 -scenario (?:client|server)"', re.I)
+
+
 def audit_persistence(progress=None):
     out = []
     ent = autostart_entries()
+    if not getattr(ent, 'tasks_known', True):
+        out.append(finding('Start-up & persistence', 'medium', 'the scheduled tasks could not be checked',
+                           'Windows did not give Ellis the list of scheduled tasks. Malware often starts from one, and none of them was '
+                           'looked at. This does not mean that there is a harmful one.', '',
+                           'Open "Task Scheduler" from the Start menu: when a task is damaged, it names that task. Delete it there if you '
+                           'do not need it, and check again.'))
     targets = {}
     for eid, (where, name, cmd) in ent.items():
         low = cmd.lower()
         if where.startswith('Winlogon'):
-            ok = {'Shell': ('explorer.exe',), 'Userinit': ('c:\\windows\\system32\\userinit.exe,', 'userinit.exe')}
-            if not low.strip(' ,') and name not in ok or \
-                    name in ok and low.strip().rstrip(',') in [x.rstrip(',') for x in ok[name]]:
+            ok = {'Shell': 'explorer.exe', 'Userinit': E.V.sys_exe('userinit.exe') + ','}
+            if not low.strip(' ,') and name not in ok or name in ok and _usual_logon(name, cmd):
                 continue
             if name in ok:
                 out.append(finding('Start-up & persistence', 'critical', f'Winlogon {name} has been changed',
-                                   f'Value: {cmd}\nExpected: {ok[name][0]}', target_of(cmd),
+                                   f'Value: {cmd}\nExpected: {ok[name]}', target_of(cmd),
                                    'Malware uses this to start before you even see the desktop.'))
             else:
                 out.append(finding('Start-up & persistence', 'high', f'{where} {name} is set', f'Runs: {cmd}', target_of(cmd),
@@ -1845,10 +1878,15 @@ def audit_persistence(progress=None):
                                'PC uses this place, and malware does because few people look there. Fine if you set it.'))
         if 'force-installed' in where:
             known = ('ihcjicgdanjaechkgeegckofjjedodee', 'bojobppfploabceghnmlahpoonbcbacn')
-            lvl = 'low' if any(k in low for k in known) else 'high'
+            # On a PC of a company that is how every extension comes. Never for one that does not come from a store.
+            work = not any(k in low for k in known) and 'HKLM' in where and hardening.managed_pc() and \
+                re.fullmatch(r'[a-p]{32}(?:;https://(?:clients2\.google\.com|edge\.microsoft\.com)/[^;@]*)?', low.strip())
+            lvl = 'low' if any(k in low for k in known) else 'medium' if work else 'high'
             out.append(finding('Browser extensions', lvl, f'{where}: {cmd[:40]}',
                                'An extension forced in by policy cannot be removed in the browser. Malware '
-                               'uses this to keep a data-stealing extension installed.', '',
+                               'uses this to keep a data-stealing extension installed.'
+                               + (' An organisation manages this PC, and its IT staff adds extensions in the same way.' if work else ''), '',
+                               'If you do not know it, ask your IT staff about it.' if work else
                                'If you do not know it, delete the policy value (admin) and remove the extension.'))
             continue
         if where in ('Service', 'Driver'):
@@ -1869,6 +1907,8 @@ def audit_persistence(progress=None):
                                        f'Command: {cmd}\n\nWhy it matters: ' + '; '.join(x[1] for x in t['reasons'] if x[0] > 0),
                                        tp, 'A service runs with full rights each time Windows starts. If you do not know this '
                                        'one, run a full scan before you change anything.'))
+            continue
+        if _SMB1_TASK.fullmatch(f'{name}\0{cmd}'):
             continue
         files = startup_files(cmd, where)
         if where.startswith('Scheduled task') and (name.startswith('\\Microsoft\\') and not any(map(E.user_writable, files))) \
@@ -1947,21 +1987,21 @@ def hosts_findings(text, path=''):
 def audit_wmi_and_misc():
     out = []
     ps = r'''
-$c = @(Get-CimInstance -Namespace root\subscription -ClassName __EventConsumer -ErrorAction SilentlyContinue |
+$c = @(Get-CimInstance -Namespace root\subscription -ClassName __EventConsumer -ErrorAction Stop |
   ForEach-Object { [pscustomobject]@{n = $_.Name; c = $_.CimClass.CimClassName; t = "$($_.CommandLineTemplate)$($_.ScriptText)$($_.ScriptFileName)"} })
 ConvertTo-Json -Compress -InputObject $c
 '''
     try:
         out_txt = E.run_ps_file(ps, timeout=60)
-        j = json.loads(out_txt[out_txt.find('['):]) if '[' in out_txt else []
-        for c in j if isinstance(j, list) else [j]:
-            if c.get('n') == 'SCM Event Log Consumer':
-                continue
+        for c in json.loads(out_txt[out_txt.find('['):] if '[' in out_txt else ''):         # (no answer is not an empty list)
+            if c.get('n') == 'SCM Event Log Consumer' and c.get('c') == 'NTEventLogEventConsumer':
+                continue                                # part of Windows: it writes a line in the event log. Another kind runs something
             out.append(finding('Start-up & persistence', 'high', f'WMI event consumer "{c.get("n")}" ({c.get("c")})',
                                'WMI subscriptions run code invisibly on events; a favourite fileless-malware trick.\n'
                                + (c.get('t') or '')[:800], '', 'Remove it with admin PowerShell if you did not create it.'))
     except Exception:
-        pass
+        out.append(finding('Start-up & persistence', 'low', 'WMI event consumers could not be checked',
+                           'Windows did not say which commands WMI runs on events. Malware seldom uses this way to start.'))
     # hosts file
     hp = os.path.join(WINDIR, r'System32\drivers\etc\hosts')
     try:
@@ -2301,6 +2341,17 @@ VULN_DRIVERS = {'rtcore64.sys': 'MSI Afterburner (RTCore64) - abused to kill ant
 HARDWARE_TOOLS = re.compile(r'(cpuz|cpuid|hwinfo|rtcore|winring|aida|gpu-?z|hwmonitor|openhardware|librehardware)')
 
 
+def weak_driver(base, path):
+    """What is known against a driver of this file name, or ''. Every Avast and AVG has aswArPot.sys: the hole is in the versions
+    before 22.1. Version and name count only with a valid signature, and in a folder that no ordinary program can write to."""
+    weak = VULN_DRIVERS.get(base, '')
+    if weak and base == 'aswarpot.sys' and path and not E.user_writable(path):
+        m = re.match(r'(\d+)\.(\d+)\.', _built_as(path, ('FileVersion',)))
+        if m and (int(m[1]), int(m[2])) >= (22, 1) and (E.check_signatures([path]).get(path) or ('',))[0] == 'Valid':
+            return ''
+    return weak
+
+
 def tool_driver(r):
     """Is this the driver of a well-known hardware tool, in a version that went through Microsoft's own check? CPU-Z and the programs built on
     it put theirs in a folder of their own under a new name each time. The old weak versions have only the signature of their maker."""
@@ -2313,7 +2364,7 @@ def new_driver(r, path):
     """(level, words to add) for a driver that was just set up. r: the result of its file, None when that is not there."""
     low = path.lower()
     made_as = str((r or {}).get('original_name') or '').lower()         # it may have been renamed
-    if weak := VULN_DRIVERS.get(os.path.basename(low)) or VULN_DRIVERS.get(made_as):
+    if weak := weak_driver(os.path.basename(low), path) or weak_driver(made_as, path):
         return 'medium', (f'{weak}. Hardware tools and games use it, but attackers can bring along a known-weak driver to switch off '
                           'security. Fine if you have just installed or started such a tool.')
     if tool_driver(r):
@@ -2340,8 +2391,8 @@ def audit_drivers():
         elif low.startswith('system32\\'):
             low = os.path.join(WINDIR, low)
         base = os.path.basename(low)
-        if base in VULN_DRIVERS:
-            out.append(finding('Drivers', 'medium', f'driver {base}: {VULN_DRIVERS[base]}',
+        if weak := weak_driver(base, low):
+            out.append(finding('Drivers', 'medium', f'driver {base}: {weak}',
                                f'Service {sk}, file {low}. Legitimate hardware tools use it, but attackers who get on '
                                f'your PC can abuse a known-weak driver to switch off security ("bring your own vulnerable driver").',
                                low, 'Keep the vulnerable-driver blocklist on (Hardening tab). Uninstall the tool if unused.'))
@@ -2429,7 +2480,11 @@ try { $p = Get-MpPreference -ErrorAction Stop
   $o.AsrIds = @($p.AttackSurfaceReductionRules_Ids); $o.AsrActions = @($p.AttackSurfaceReductionRules_Actions)
   $o.ExclusionPath = @($p.ExclusionPath); $o.ExclusionProcess = @($p.ExclusionProcess); $o.ExclusionExtension = @($p.ExclusionExtension) } catch { $o.err2 = "$_" }
 try { $o.AV = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction Stop | ForEach-Object { "$($_.displayName)=$('{0:X}' -f $_.productState)" }) } catch {}
-try { $o.Firewall = @(Get-NetFirewallProfile -ErrorAction Stop | ForEach-Object { "$($_.Name)=$($_.Enabled)" }) } catch {}
+# ActiveStore: what counts in the end, with the policies. The other one is only the setting on this PC, which a policy overrules.
+foreach ($from in @{ PolicyStore = 'ActiveStore' }, @{}) { if (-not $o.Firewall) {
+  try { $o.Firewall = @(Get-NetFirewallProfile @from -ErrorAction Stop | ForEach-Object { "$($_.Name)=$($_.Enabled)" }) } catch {} } }
+try { $o.FwService = "$((Get-Service mpssvc -ErrorAction Stop).Status)" } catch {}
+try { $o.FW3 = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName FirewallProduct -ErrorAction Stop | ForEach-Object { "$($_.displayName)=$('{0:X}' -f $_.productState)" }) } catch {}
 try { $d = Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard -ClassName Win32_DeviceGuard -ErrorAction Stop
   $o.VBS = $d.VirtualizationBasedSecurityStatus; $o.SecSvc = @($d.SecurityServicesRunning) } catch {}
 try { $o.LastHotfix = (Get-HotFix | Where-Object InstalledOn | Sort-Object InstalledOn -Descending | Select-Object -First 1).InstalledOn.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture) } catch {}
@@ -2484,15 +2539,16 @@ def posture():
             out.append(dict(finding('Security settings', level_bad, bad, detail, '', fix), points=weight))
 
     g = s.get
-    others = []                                         # switched on (1); not snoozed (2) or expired (3)
-    for a in g('AV') or []:
-        av, _, st = str(a).rpartition('=')
-        try:
-            st = (int(st, 16) >> 12) & 0xF
-        except ValueError:
-            continue
-        if st == 1 and not av.lower().startswith('windows defender'):
-            others.append(av)
+
+    def switched_on(products):                          # on (1); not snoozed (2) or expired (3)
+        for a in products or []:
+            name, _, st = str(a).rpartition('=')
+            try:
+                if (int(st, 16) >> 12) & 0xF == 1 and not name.lower().startswith('windows '):
+                    yield name
+            except ValueError:
+                pass
+    others = list(switched_on(g('AV')))
     # With another antivirus switched on, Windows puts Defender in passive mode or switches it off ("Not running")
     mode = str(g('AMRunningMode') or '').lower()
     standby = bool(others and ('passive' in mode or 'edr block' in mode or g('RealTimeProtectionEnabled') is False))
@@ -2551,9 +2607,14 @@ def posture():
         out.append(finding('Security settings', 'info', 'Defender exclusions can only be read as administrator', '', '',
                            'To see them: Windows Security > Virus & threat protection > Manage settings > Exclusions.'))
     fw = g('Firewall') or []
-    item(None if not fw else all(x.endswith('True') for x in fw), 8, 'Firewall is on for all networks',
-         'Firewall is OFF for: ' + ', '.join(x.split('=')[0] for x in fw if x.endswith('False')),
-         'Windows Security > Firewall & network protection', 'high')
+    off = [x.split('=')[0] for x in fw if x.endswith('False')]
+    stopped, fw3 = str(g('FwService') or '').lower() == 'stopped', list(switched_on(g('FW3')))
+    if fw3 and (off or stopped):                        # a security suite with a firewall of its own switches the one of Windows off
+        item(True, 8, f'{fw3[0]} is your firewall (the one of Windows is off)', '', '')
+    else:
+        item(False if off or stopped else None if not fw or not all(x.endswith('True') for x in fw) else True, 8, 'Firewall is on for all networks',
+             'The Windows Firewall service is not running, so the firewall is OFF' if stopped else 'Firewall is OFF for: ' + ', '.join(off),
+             'Windows Security > Firewall & network protection', 'high')
     lua = reg_get(HKLM, r'Software\Microsoft\Windows\CurrentVersion\Policies\System', 'EnableLUA', 1)
     cpb = reg_get(HKLM, r'Software\Microsoft\Windows\CurrentVersion\Policies\System', 'ConsentPromptBehaviorAdmin', 5)
     item(lua == 1 and cpb != 0, 8, 'User Account Control (UAC) prompts are on', 'UAC is switched off - programs get admin rights silently',
@@ -2569,8 +2630,11 @@ def posture():
     item(None if ss is None and pol is None else (pol != 0 and ss != 'Off'), 6, 'SmartScreen checks downloaded apps',
          'SmartScreen for apps is off', 'Windows Security > App & browser control > Reputation-based protection', 'high')
     hvci = reg_get(HKLM, r'System\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity', 'Enabled', 0)
-    item(hvci == 1, 5, 'Memory integrity (core isolation) is on', 'Memory integrity (core isolation) is off',
-         'Windows Security > Device security > Core isolation (some RGB/anti-cheat drivers may block it)', 'low')
+    sec = [x for x in g('SecSvc') or [] if isinstance(x, int)]          # what runs now (2: memory integrity); the value is only the wish
+    item(2 in sec if sec else hvci == 1, 5, 'Memory integrity (core isolation) is on',
+         'Memory integrity (core isolation) is off' + (': it is switched on but does not run' if hvci == 1 else ''),
+         'Windows Security > Device security > Core isolation (some RGB/anti-cheat drivers may block it)'
+         + ('. Restart the PC first if you have just switched it on' if hvci == 1 else ''), 'low')
     vdb = reg_get(HKLM, r'System\CurrentControlSet\Control\CI\Config', 'VulnerableDriverBlocklistEnable', 1)
     item(vdb != 0, 5, 'Microsoft vulnerable-driver blocklist is on', 'Vulnerable-driver blocklist is off', 'Harden Windows page', 'medium')
     ppl = reg_get(HKLM, r'System\CurrentControlSet\Control\Lsa', 'RunAsPPL', 0)
@@ -2582,7 +2646,8 @@ def posture():
          'Windows Security > Device security > Core isolation > Local Security Authority protection', 'low')
     sb = reg_get(HKLM, r'System\CurrentControlSet\Control\SecureBoot\State', 'UEFISecureBootEnabled', None)
     item(None if sb is None else sb == 1, 4, 'Secure Boot is on', 'Secure Boot is off (boot-level malware possible)',
-         'Enable Secure Boot in your motherboard BIOS/UEFI settings', 'medium')
+         'Enable Secure Boot in your motherboard BIOS/UEFI settings. If the drive is encrypted, write down the BitLocker recovery key first: '
+         'Windows can ask for it after this change', 'medium')
     rdp = reg_get(HKLM, r'System\CurrentControlSet\Control\Terminal Server', 'fDenyTSConnections', 1)
     item(rdp == 1, 4, 'Remote Desktop is off', 'Remote Desktop is ON - your PC accepts remote logins',
          'Settings > System > Remote Desktop > Off (unless you use it)', 'medium')
@@ -2605,11 +2670,17 @@ def posture():
         known = age >= -1                               # a date that is still to come says nothing about the updates
         item(age <= 40 if known else None, 6, 'Windows updates installed recently' + (f' ({lh})' if known else ''),
              f'Last Windows update was {age} days ago ({lh})', 'Settings > Windows Update > Check for updates', 'medium')
+    else:
+        item(None, 6, 'Windows updates installed recently', '', 'Settings > Windows Update > Check for updates')
     if g('BuiltinAdmin'):
         out.append(finding('Security settings', 'medium', 'built-in Administrator account is enabled', '', '',
-                           'Disable it unless you need it: lusrmgr.msc'))
+                           'First make sure that you can sign in with another administrator account, or nobody can change this PC any more. '
+                           'Then disable it in lusrmgr.msc. Windows Home does not have that: there, type net user, its name and /active:no in a '
+                           'Terminal that runs as administrator.'))
     if g('Guest'):
-        out.append(finding('Security settings', 'medium', 'Guest account is enabled', '', '', 'Disable it in lusrmgr.msc'))
+        out.append(finding('Security settings', 'medium', 'Guest account is enabled', '', '',
+                           'Disable it in lusrmgr.msc. Windows Home does not have that: there, type net user, its name and /active:no in a '
+                           'Terminal that runs as administrator.'))
     adm = g('Admins') or []
     me = os.environ.get('USERNAME', '').lower()
     if any(a.lower().endswith('\\' + me) for a in adm):
@@ -2622,7 +2693,8 @@ def posture():
         out.append(finding('Security settings', 'low', f'{len(sh)} folder(s) shared on the network', '\n'.join(sh), '',
                            'Stop sharing anything you do not need to share.'))
     bl = g('Bitlocker')
-    out.append(finding('Security settings', 'info', 'BitLocker drive encryption is ' + ('ON' if bl in (1, 3, 5) else 'off'),
+    out.append(finding('Security settings', 'info', 'BitLocker drive encryption - could not check' if bl is None else
+                       'BitLocker drive encryption is ' + ('ON' if bl in (1, 3, 5, 6) else 'off'),
                        'Protects your files if the PC is stolen. Your choice.', ''))
     score = int(round(100 * pts_got / max(pts_total, 1)))
     for f in out:                                       # as points of the 100

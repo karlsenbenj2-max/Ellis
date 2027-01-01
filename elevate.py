@@ -150,6 +150,9 @@ def _stub(packed, keep_open=False):
     # used here, because a program can set one for the user (HKCU\Environment) and an elevated process may inherit it.
     return ("$env:PSModulePath=\"$PSHOME\\Modules\";"
             "$global:EllisCode=0;$ProgressPreference='SilentlyContinue';" + STOP_FN +
+            # Otherwise its answer comes in the code page of the console: an accented name arrives broken, and in Japanese or
+            # Chinese the second half of some letters is a backslash, which makes the whole answer unreadable.
+            ("" if keep_open else "try{[Console]::OutputEncoding=New-Object Text.UTF8Encoding $false}catch{};") +
             "$z=New-Object IO.Compression.GZipStream((New-Object IO.MemoryStream(,[Convert]::FromBase64String('"
             + packed + "'))),([IO.Compression.CompressionMode]::Decompress));"
             "$t=(New-Object IO.StreamReader($z,[Text.Encoding]::UTF8)).ReadToEnd();"
