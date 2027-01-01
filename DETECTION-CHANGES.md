@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.157
+
+- .NET programs: one that loads a decrypted, fetched or base64 program into memory and starts it is noticed whatever way it starts it. Files in
+  `.resources` sets and packed, reversed or XORed programs inside are opened. The PowerShell class, runspaces and WMI are followed as well.
+
 ## 2027-01-01.156
 
 - A typing test that sends how many keys were typed, and a release script that sends the key of the gh tool to its own server, get no warning.

@@ -852,14 +852,22 @@ NET_RULES = [
         r'\ncopy "%~f0" "%(?:appdata|localappdata|programdata|public|userprofile)%\\[^"\n]{0,300}\.(?:exe|scr|com)"', r'\bdel\b[^\n]{0,60}%~f0')),
     (45, 'starts a program and puts other code in the place of it', Every(
         r'\b(?:(?:nt|zw)unmapview~~ofsection|(?:wow64)?setthread~~context)\b', NET_INTO, r'\bcreate~~process(?:as~~user|withtoken)?\w?\b')),
+    # (the new program stands still until the code for it is there, and is then woken up)
+    (45, 'starts a program and puts other code in the place of it', Every(
+        r'\bcreate~~process(?:as~~user|withtoken|withlogon)?\w?\b',
+        NET_INTO, r'\b(?:queueuser~~apc2?|(?:nt|zw)queueapc~~thread(?:ex)?)\b', r'\b(?:(?:nt|zw)?resume~~thread|(?:nt|zw)alertresume~~thread|(?:nt|zw)testalert)\b')),
     # (loaded first, then asked for where it starts: large libraries have the same calls in places that belong to different things)
     (45, 'loads a hidden program into memory', near(
         1500, NET_LOADS, r'\bassembly\.get_entry~~point\(', r'\bmethodbase\.inv~~oke\(', r'\bwebclient\.download~~data\w{0,12}\(|\bhttpclient\.getbytearray~~async\(|frombase64~~string\(', order=(0, 1))),
+    # (the same with any way to start it, in one method and those that it calls: netcode.py, loader)
+    (45, 'loads a hidden program into memory', R(r'\nloads_and_st~~arts\("(?:decr~~ypted|fetched|text)"')),
     (25, 'loads a program into memory and starts it', near(1500, NET_LOADS, r'\bassembly\.get_entry~~point\(', r'\bmethodbase\.inv~~oke\(', order=(0, 1))),
     (45, 'takes commands over the network (remote shell)', Every(
         r'\btcpclient(?:\.conn~~ect)?\(|\bsocket\.conn~~ect\(', r'set_redirectstandard~~input\("1"\)', r'\bprocess\.sta~~rt\("[^"\n]{0,60}\b(?:c~~md|power~~shell)(?:\.exe)?"')),
     (45, 'reads the passwords saved in your browser', Every(
         r'\blogin~~ data\b', r'\bencrypted_~~key\b|\blocal ~~state\b|\bos_cr~~ypt\b|\\user ~~data\b', r'protected~~data\.unpro~~tect\(|\bcryptunprotect~~data\(')),
+    # (the same files named in a program that reports to a chat, whatever it opens them with)
+    (45, 'reads the passwords saved in your browser', Every(WEBHOOK, r'\blogin~~ data\b|\blogins\.js~~on\b', r'\bencrypted_~~key\b|\bos_cr~~ypt\b|\bkey4\.d~~b\b|\bpk11sdr_de~~crypt\b')),
     (45, 'records the keyboard and sends it away', Every(
         r'\bsetwindows~~hookex\w?\("13"|\bgetasynckey~~state\(', r'\bgetforeground~~window\(', NET_SEND)),
     (25, 'downloads a file and opens it', Same(r'\bwebclient\.download~~file\w{0,12}\("[^"\n]{1,2000}", "([^"\n]{0,300}\.(?:exe|dll|scr|bat|cmd|ps1|vbs|js|hta))"', 4000, r'\bprocess\.sta~~rt\("([^"\n]{1,300})"')),

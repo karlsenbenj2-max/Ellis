@@ -226,7 +226,21 @@ SHOWN = {
 SINKS = SHOWN | {
     'process.start', 'processstartinfo..ctor', 'processstartinfo.set_filename', 'processstartinfo.set_arguments', 'registrykey.setvalue', 'registry.setvalue', 'registrykey.deletevalue',
     'registrykey.deletesubkey', 'registrykey.deletesubkeytree', 'file.copy', 'file.move', 'fileinfo.copyto', 'filesystemproxy.copyfile', 'file.writeallbytes', 'file.writealltext', 'interaction.shell',
-    'file.appendalltext', 'servicecontroller.stop'}
+    'file.appendalltext', 'servicecontroller.stop',
+    # a script or a command for the PowerShell in Windows, which starts no program for it, and a call of Windows' management (WMI)
+    'powershell.addscript', 'powershell.addparameter', 'powershell.addargument', 'commandcollection.addscript', 'runspaceinvoke.invoke', 'runspace.createpipeline',
+    'commandparametercollection.add', 'managementobject.invokemethod'}
+_HOSTED = {'powershell', 'commandcollection', 'runspaceinvoke', 'runspace', 'command', 'commandparametercollection'}
+_WMI = {'managementclass', 'managementobject', 'managementbaseobject'}
+# How a program that was loaded into memory gets there and is started: the calls of one method, with those that it calls itself
+_LOADS = {'assembly.load_bytes', 'appdomain.load_bytes'}
+_ASKS = {'assembly.get_entrypoint', 'assembly.gettype', 'assembly.gettypes', 'assembly.getexportedtypes', 'assembly.createinstance', 'newlatebinding.lateget', 'newlatebinding.latecall'}
+_RUNS = {'methodbase.invoke', 'type.invokemember', 'activator.createinstance', 'assembly.createinstance', 'newlatebinding.lateget', 'newlatebinding.latecall', 'methodinfo.createdelegate',
+         'delegate.createdelegate', 'delegate.dynamicinvoke'}
+_DECRYPTS = {'symmetricalgorithm.createdecryptor', 'aes.createdecryptor', 'rijndaelmanaged.createdecryptor', 'aesmanaged.createdecryptor', 'tripledes.createdecryptor', 'des.createdecryptor'}
+_OWN = {'assembly.getmanifestresourcestream', 'resourcemanager.getobject', 'resourcemanager.getstream'}
+_FETCHED = {'webclient.downloaddata', 'webclient.downloaddatataskasync', 'httpclient.getbytearrayasync'}
+_CHAIN = _LOADS | _ASKS | _RUNS | _DECRYPTS | _OWN | _FETCHED | {'convert.frombase64string'}
 # Shortcuts are made through a part of Windows that scripts use as well. Its calls carry their names as texts, or belong to a type of its own
 LATE = {'newlatebinding.lateget', 'newlatebinding.latecall', 'newlatebinding.lateset', 'type.invokemember'}
 _HANDED = ('func`', 'action`')
@@ -259,6 +273,18 @@ class Link:
     """A shortcut that is being made."""
     def __init__(self, place):
         self.place, self.file, self.args = place, '', ''
+
+
+class Cmdlet:
+    """A command that is put together for the PowerShell in Windows."""
+    def __init__(self, text=''):
+        self.text = text
+
+
+class Wmi:
+    """A part of Windows' management (WMI), and what one of its functions is given."""
+    def __init__(self, name):
+        self.name, self.values = name, {}
 
 
 class Method:
@@ -337,6 +363,7 @@ class Program:
         self.m = m
         self.commands, self.shown, self.texts, self.calls = {}, {}, [], set()
         self.fields, self.refs, self.sigs, self.known, self.sought = {}, {}, {}, {}, set()
+        self.trace, self.traces = [], {}                                # the calls of _CHAIN in the method that is gone through, and in others
         self.part = False                                               # not all of it was gone through
         self.steps, self._code, self.given, self.gone = 0, None, None, set()
         self.types = t.rows(1)
@@ -567,6 +594,8 @@ class Program:
     def call(self, name, token, args, new, deep):
         """What a call gives back. Texts and folders are worked out; what changes something is written down."""
         kind, _, what = name.partition('.')
+        if name in _CHAIN and self.live is None and len(self.trace) < 400:
+            self.trace.append(name)
         a = args[1:] if len(args) > 1 else []                           # (for the methods of an object: without the object)
         first = args[0] if args else None
         if name in ('enumerable.select', 'enumerable.where') and len(args) == 2 and isinstance(args[1], Method):
@@ -648,6 +677,8 @@ class Program:
                 return Service(_say(first) if args else UNKNOWN)
             if what == 'stop' and isinstance(first, Service):
                 self.line(f'net stop "{first}"')
+        elif kind in _HOSTED:
+            return self.hosted(kind, what, args, new)
         elif self.shell and what == 'invoke' and name.startswith(_HANDED):
             self.late('run', a)
         elif name in LATE or name in LINKS:
@@ -673,7 +704,57 @@ class Program:
             self.written(args[2])
         if name in SHOWN:
             self.show(name.replace('..ctor', ''), args if new or len(args) < 2 or what in ('load_bytes', 'getprocessesbyname', 'create', 'unprotect', 'copy', 'settext', 'gettext', 'setattributes') else a)
+        if kind in _WMI:
+            return self.managed(what, args, new)
         return Start() if new and kind == 'process' else UNKNOWN
+
+    def hosted(self, kind, what, args, new):
+        """The PowerShell in Windows, used without its program: the same script or command as a line for it."""
+        first, given = args[0] if args else None, [x for x in args if isinstance(x, str) and x != UNKNOWN]
+        if what in ('addscript', 'createpipeline') or kind == 'runspaceinvoke' and not new:
+            if given and len(given[0]) <= 2000:                         # (a long one is read by netfiles.py)
+                self.line('powershell -command ' + given[0])
+        elif kind == 'powershell' and what == 'create':
+            return Cmdlet()
+        elif kind == 'command' and new or what == 'addcommand':
+            x = first if isinstance(first, Cmdlet) else Cmdlet()
+            x.text = given[0][:MOST_TEXT] if given else ''
+            return x
+        elif what in ('addparameter', 'addargument') or kind == 'commandparametercollection' and what == 'add':
+            if isinstance(first, Cmdlet) and first.text and len(args) > 1 and len(first.text) < 4000:
+                first.text += (' ' if what == 'addargument' else ' -') + ' '.join(_say(x) for x in args[1:3])
+                self.line('powershell -command ' + first.text)
+        return first if isinstance(first, Cmdlet) else UNKNOWN
+
+    def managed(self, what, args, new):
+        """Windows' management (WMI): a program that it starts, and the settings of the antivirus that it changes."""
+        first, a = args[0] if args else None, args[1:]
+        if new:
+            return Wmi(' '.join(x for x in args if isinstance(x, str) and x != UNKNOWN).lower())
+        if not isinstance(first, Wmi):
+            return UNKNOWN
+        if what == 'getmethodparameters':
+            return Wmi(first.name)
+        if what in ('set_item', 'setpropertyvalue') and len(a) > 1 and len(first.values) < 50:
+            first.values[_say(a[0]).lower()] = _say(a[1])
+        elif what == 'invokemethod' and a:
+            x = next((x for x in a[1:] if isinstance(x, (Wmi, Row))), None)
+            how, values = _say(a[0]).lower(), x.values if isinstance(x, Wmi) else {}
+            if first.name.endswith('win32_process') and how == 'create' and x:
+                self.line(values.get('commandline', '') or _say(x.has[0]) if isinstance(x, Wmi) or x.has else '')
+            elif first.name.endswith('msft_mppreference') and how in ('add', 'set'):
+                for k, v in values.items():
+                    self.line(f'powershell -command {how}-mppreference -{k} {v}')
+        return UNKNOWN
+
+    def loader(self):
+        """Did the calls in this method load a program into memory and then start it? Then where that came from is written down."""
+        t = self.trace
+        at = next((k for k, x in enumerate(t) if x in _LOADS), -1)
+        if at >= 0 and _ASKS.intersection(t[at:]) and _RUNS.intersection(t[at:]):
+            found = [word for word, them in (('decrypted', _DECRYPTS), ('fetched', _FETCHED), ('text', {'convert.frombase64string'}), ('own file', _OWN)) if them.intersection(t[:at])]
+            if found:
+                self.shown['loads_and_starts("' + '", "'.join(found) + '")'] = True
 
     def late(self, what, args):
         """Calls of an object that is only known by its name (WScript.Shell), as far as they make a shortcut."""
@@ -976,6 +1057,7 @@ class Program:
         told = tuple(_say(x) for x in args)
         k = i, told if any(x != UNKNOWN for x in told) else ()
         if k in self.known:
+            self.trace += self.traces.get(i, ())[:400 - len(self.trace)]
             return self.known[k]
         where = self.body(i)
         if not where or where[1] - where[0] > 4000:
@@ -987,7 +1069,7 @@ class Program:
             self.known[k] = worked
             self.note(worked)
             return worked
-        quiet = self.quiet
+        quiet, trace, self.trace = self.quiet, self.trace, []
         self.quiet = quiet or not k[1]                                  # (without anything known it is looked at by itself)
         try:
             self.known[k] = self.go(i, [_copied(x) for x in args] if fine else args, deep + 1)
@@ -995,7 +1077,8 @@ class Program:
                 self.known[k] = worked
                 self.note(worked)
         finally:
-            self.quiet = quiet
+            self.quiet, self.traces[i] = quiet, self.trace
+            self.trace = (trace + self.trace)[:400]
         return self.known[k]
 
     def read(self):
@@ -1019,8 +1102,10 @@ class Program:
             if self.steps > MOST_STEPS:
                 self.part = True
                 break
+            self.trace = []
             try:
                 self.go(i, None, 0)
+                self.loader()
                 if self.turns_back(i):                                  # (a loop: worked out as well)
                     self.live = {}
                     self.work(i, None, 0, loose=True)

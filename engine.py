@@ -1880,7 +1880,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.156'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.157'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -10485,7 +10485,19 @@ def inside_dotnet(r, data, ctx, depth):
     if scripts and ext_of(r['name']) != 'dll':
         r['details']['made with'] = 'PowerShell, from a script'
     parts += [(name, (at, size)) for name, at, size in files if size >= 30 and (ext_of(name) in SCRIPT or bytes(data[at:at + 2]) == b'MZ')]
+    seen = {x[1] for x in parts if isinstance(x[1], tuple)}
+    parts += [(name, (at, size, 0)) for name, at, size in files if (at, size) not in seen]
     for name, body in parts:
+        if len(body) == 3 and isinstance(body, tuple):          # none of those as it stands: is it one that was packed or disguised?
+            if n >= 40 or ctx_expired(ctx):
+                incomplete(r, 'not every file inside this program was checked (time or size limit)', 0)
+                break
+            body, how = netfiles.opened(data, *body[:2])
+            if not body:
+                n += bool(how)
+                continue
+            if how in ('backwards', 'changed'):
+                add(r, 45, 'carries a program that was made unrecognizable')
         if n >= 40 or ctx_expired(ctx):
             incomplete(r, 'not every file inside this program was checked (time or size limit)')
             break

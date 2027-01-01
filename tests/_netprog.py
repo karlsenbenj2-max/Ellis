@@ -49,8 +49,8 @@ def _args(x, k=1):
     return max([_args(y) for y in x] + [0]) if isinstance(x, list) else 0
 
 
-def program(methods, dll=False, strings=()):
-    """The bytes of a .NET program with these methods."""
+def program(methods, dll=False, strings=(), files=()):
+    """The bytes of a .NET program with these methods, and with these files in it: [(name, bytes)]."""
     names = _Heap(lambda x: x.encode() + b'\0')
     texts = _Heap(lambda x: _packed(2 * len(x) + 1) + x.encode('utf-16-le') + b'\0')
     blobs = _Heap(lambda x: _packed(len(x)) + x)
@@ -172,6 +172,11 @@ def program(methods, dll=False, strings=()):
     rows[0x1A] = [struct.pack('<H', s('kernel32.dll'))]
     rows[0x1C] = [struct.pack('<HHHH', 0, i << 1 | 1, s(n), 1) for (n, _), i in natives.items()]
     rows[0x1D] = [struct.pack('<IH', rva, field) for field, rva in sorted(at_data.items())]
+    kept, held = b'', 0x2000 + len(blob)
+    for n, x in files:
+        rows.setdefault(0x28, []).append(struct.pack('<IIHH', len(kept), 1, s(n), 0))
+        kept += struct.pack('<I', len(x)) + x
+    blob += kept + b'\0' * (-len(kept) % 4)
     rows = {t: x for t, x in rows.items() if x}
     tables = struct.pack('<IBBBBQQ', 0, 2, 0, 0, 1, sum(1 << t for t in rows), 0) + b''.join(struct.pack('<I', len(rows[t])) for t in sorted(rows)) + b''.join(
         b''.join(rows[t]) for t in sorted(rows))
@@ -185,7 +190,7 @@ def program(methods, dll=False, strings=()):
         body += x
     meta = 0x2000 + len(blob)
     blob += head + body
-    blob[:72] = struct.pack('<IHHIIII', 72, 2, 5, meta, len(head) + len(body), 1, 0x06000001) + b'\0' * 48
+    blob[:72] = struct.pack('<IHHIIII', 72, 2, 5, meta, len(head) + len(body), 1, 0x06000001) + struct.pack('<II', held, len(kept)) + b'\0' * 40
     raw = bytes(blob) + b'\0' * (-len(blob) % 512)
     dirs = [(0, 0)] * 16
     dirs[14] = 0x2000, 72
