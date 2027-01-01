@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.134
+
+- New `addins.py`: an add-in for Excel or Word that is a program (.xll, .wll) gets 15 points, and the .NET libraries packed in one made with Excel-DNA are
+  unpacked and checked. The start file of Discord gets 45 points when it does more than load files.
+
 ## 2027-01-01.133
 
 - New `jspack.py`: the JavaScript in programs that bring their own engine for it (Bun, Node.js "single executable", pkg, nexe) is found and rated like the code of

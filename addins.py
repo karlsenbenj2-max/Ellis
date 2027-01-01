@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Riza Karlsen
+"""Code that slips into another program: add-ins for Excel and Word that are programs themselves, and a changed start file of Discord."""
+import lzma
+import re
+import struct
+
+ADDIN = 'add-in that is a program: Excel or Word runs it as soon as it is opened'
+DISCORD = 'changed start file of Discord: this code runs inside Discord and can take over the account'
+EXTS = {'xll', 'wll'}
+MOST, ROOM = 2000, 64 * 1024 * 1024
+_PACKED = re.compile(r'(?:ASSEMBLY|NATIVE_LIBRARY|DNA|SOURCE)(?:_LZMA)?\Z')
+_ONLY_LOADS = re.compile(r'\s*(?:module\.exports\s*=\s*)?require\(\s*(?:\'[^\'\r\n]{1,400}\'|"[^"\r\n]{1,400}")\s*\)\s*;?\s*')
+_REMARK = re.compile(r'/\*.*?\*/|(?m:^\s*//.*$)|(?m:^\s*[\'"]use strict[\'"];?\s*$)', re.S)
+
+
+def resources(data, part):
+    """[(type, name, start, size)] of what a program keeps in its resources. part: where they lie in the file (engine.resource_part)."""
+    lo, hi = part
+    if hi - lo < 16:
+        return []
+    e = struct.unpack_from('<I', data, 0x3c)[0]
+    dirs = e + 24 + (112 if bytes(data[e + 24:e + 26]) == b'\x0b\x02' else 96)
+    base = struct.unpack_from('<I', data, dirs + 2 * 8)[0]
+
+    def entries(at):
+        if not 0 <= at <= hi - lo - 16:
+            return
+        for k in range(min(sum(struct.unpack_from('<HH', data, lo + at + 12)), MOST)):
+            if lo + at + 24 + 8 * k > hi:
+                return
+            name, place = struct.unpack_from('<II', data, lo + at + 16 + 8 * k)
+            if name & 0x80000000:
+                s = lo + (name & 0x7FFFFFFF)
+                n = struct.unpack_from('<H', data, s)[0] if s + 2 <= hi else 0
+                name = bytes(data[s + 2:s + 2 + 2 * min(n, 200)]).decode('utf-16-le', 'replace')
+            yield name, place
+    out = []
+    for kind, a in entries(0):
+        for name, b in entries(a & 0x7FFFFFFF) if a & 0x80000000 else ():
+            for _, c in entries(b & 0x7FFFFFFF) if b & 0x80000000 else ((0, b),):
+                if c & 0x80000000 or lo + c + 16 > hi:
+                    continue
+                rva, size = struct.unpack_from('<II', data, lo + c)
+                start = lo + rva - base
+                if lo <= start and start + size <= hi:
+                    out.append((kind, name, start, size))
+                if len(out) >= MOST:
+                    return out
+    return out
+
+
+def carried(data, part):
+    """[(name, contents)] of the .NET programs, libraries and scripts that an add-in made with Excel-DNA brings along; most are packed."""
+    out, left = [], ROOM
+    try:
+        found = resources(data, part)
+    except struct.error:
+        return out
+    for kind, name, start, size in found:
+        if not isinstance(kind, str) or not _PACKED.match(kind.upper()) or left <= 0:
+            continue
+        raw = bytes(data[start:start + min(size, ROOM)])
+        if kind.upper().endswith('_LZMA'):
+            try:
+                raw = lzma.LZMADecompressor(lzma.FORMAT_ALONE, memlimit=256 * 1024 * 1024).decompress(raw, left)
+            except (lzma.LZMAError, EOFError, MemoryError):
+                continue
+        left -= len(raw)
+        ending = '.dll' if raw[:2] == b'MZ' else '.cs' if kind.upper().startswith('SOURCE') else '.xml'
+        out.append((str(name) + ending, raw))
+    return out
+
+
+def start_of_discord(path, data):
+    """Is this the small file with which Discord starts its own code, and does it do more than that? (BetterDiscord only adds a line that loads
+    its own file.)"""
+    p = str(path).replace('/', '\\').lower()
+    if not p.endswith('\\index.js') or '\\discord_desktop_core' not in p:
+        return False
+    text = _REMARK.sub(' ', bytes(data[:200_000]).decode('utf-8', 'replace').lstrip('\ufeff'))
+    return bool(_ONLY_LOADS.sub(' ', text).strip()) and len(data) > 8

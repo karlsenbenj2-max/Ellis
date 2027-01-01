@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.133'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.134'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -8669,7 +8669,7 @@ def installer_payloads(r, data, kind, ctx, depth, truncated):
         return
     subs = []
     if kind == 'pe':
-        subs += packed_javascript(r, data, ctx, depth)
+        subs += packed_javascript(r, data, ctx, depth) + office_addin(r, data, ctx, depth)
     end = pe_image_end(data) if kind == 'pe' else 0
     manifest = []
     files = dotnet_bundle(data, end, manifest) if kind == 'pe' else None
@@ -10224,6 +10224,26 @@ def feed_packed(code, data, files, ctx):
     return True
 
 
+def office_addin(r, data, ctx, depth):
+    """An add-in for Excel or Word that is a program (.xll, .wll), and what it brings along packed (addins.py) -> [results]."""
+    import addins
+    subs, ext = [], ext_of(r['name'])
+    if ext not in addins.EXTS:
+        return subs
+    add(r, 15, addins.ADDIN)
+    for name, body in addins.carried(data, resource_part(data)):
+        if ctx_expired(ctx) or depth >= MAX_NEST:
+            incomplete(r, 'not everything packed in this add-in was checked (time or size limit)')
+            break
+        ctx['budget'] -= len(body)
+        sub = new_result(r['path'] + '!' + name, len(body))
+        listed_hash(sub, body)
+        analyze_blob(sub, name, body, ctx, depth + 1, size=len(body))
+        finalize(sub)
+        subs.append(sub)
+    return subs
+
+
 def packed_javascript(r, data, ctx, depth):
     """The author's own code in a program made from JavaScript, and the programs packed with it -> [results]."""
     import jspack
@@ -10842,6 +10862,9 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     if kind in ('other', 'web') and (ext in HANDS_OVER or hands_a_shell(data, name)):
         handed_commands(r, data, name, ctx)
     if kind in ('other', 'web', 'script'):
+        import addins
+        if addins.start_of_discord(path or name, data):
+            add(r, 45, addins.DISCORD)
         started_by_itself(r, data, path or name, ctx)
         import coderules
         import unixcode
