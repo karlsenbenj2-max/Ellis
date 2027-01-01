@@ -63,6 +63,21 @@ class Shapes(unittest.TestCase):
                 self.assertIn(r['level'], RISKY, why(r))
                 self.assertIn(W.SHAPE, why(r))
 
+    def old(self, target, action=2):
+        text = target.encode('utf-16-le')
+        atom = bytes(8) + bytes([action]) + bytes(7)
+        inner = struct.pack('<HHI', 0, 0x0FF3, len(atom)) + atom + struct.pack('<HHI', 0x20, 0x0FBA, len(text)) + text
+        return compound([('Current User', bytes(60)), ('PowerPoint Document', bytes(4000) + struct.pack('<HHI', 15, 0x0FF2, len(inner)) + inner + bytes(3000))])
+
+    def test_the_old_format(self):
+        r = rate('a.pps', self.old(COMMAND))
+        self.assertIn(r['level'], RISKY, why(r))
+        self.assertIn(W.SHAPE, why(r))
+        self.assertIn(W.SHAPE_FAR, why(rate('a.ppt', self.old('\\\\45.83.12.9\\x\\a.exe'))))
+        for target, action in (('C:\\Windows\\System32\\calc.exe', 2), ('C:\\Training\\player.exe', 2), ('NextPage', 1), ('explorer.exe C:\\Training', 2)):
+            r = rate('a.ppt', self.old(target, action))
+            self.assertLess(r['score'], 20, why(r))
+
     def test_a_program_far_away(self):
         for action in ('program', 'hlinkfile'):
             for target in ('file:///\\\\45.83.12.9\\x\\a.exe', 'file:///\\\\45.83.12.9@80\\x\\a.lnk'):

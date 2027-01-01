@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.153
+
+- PowerPoint shapes that run a command are noticed in the old format (.ppt, .pps) as well.
+
 ## 2027-01-01.152
 
 - Attachments that Outlook packed into a winmail.dat are taken out and checked, also when that file is attached to a saved mail.

@@ -1880,7 +1880,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.152'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.153'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -9709,6 +9709,7 @@ def dropped_files(r, data, ctx, depth):
     room = 64 * MB
     if 'PowerPoint Document'.encode('utf-16-le') in b[:16 * MB] and len(streams) < 41:
         for v in ole_big_streams(b, 2, name='powerpoint document'):
+            officeways.told(r, officeways.old_shapes(v), ctx)
             for m in itertools.islice(re.finditer(rb'\x10\x00\x11\x10....(....)(?=x)', v, re.S), 40):
                 if room <= 0 or ctx_expired(ctx):
                     missed.append(0)

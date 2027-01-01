@@ -31,6 +31,7 @@ _ODF_CALL = re.compile(r'\bdde\s{0,5}\(\s{0,5}"([^"]{1,300})"\s{0,5}[;,]\s{0,5}"
 _ODF_LINK = re.compile(r'<[\w:-]{1,40}dde-(?:source|connection-decl)\b([^<>]{0,9000})>', re.I)
 _OFFICE_TEXT = re.compile(r'progid\s{0,5}=\s{0,5}"(?:word|excel|powerpoint)\.|urn:schemas-microsoft-com:office|schemas\.microsoft\.com/office/|oasis:names:tc:opendocument', re.I)
 _TOKEN = re.compile(rb'[\x22\x42\x62][\x01-\x1e][\x6e\x95\x96]\x00')          # a macro sheet's call of: start, register, call
+_OLD_ACTION = re.compile(rb'\xf3\x0f\x10\x00\x00\x00.{8}\x02.{7}..\xba\x0f(....)', re.S)
 _BARE_HOST = re.compile(r'\d{1,3}(?:\.\d{1,3}){3}')
 _LAUNCH_FILE = re.compile(rb'/F\s{0,9}\(((?:\\.|[^\\)]){1,1000})\)', re.S)
 
@@ -86,6 +87,21 @@ def shapes(slide, relations):
                 out.append((45 if _far(target) else 30, SHAPE, target))
         elif action.startswith('ppaction://hlinkfile') and far_program(target):
             out.append((45, SHAPE_FAR, ''))
+    return sorted(out, reverse=True)[:1]
+
+
+def old_shapes(stream):
+    """The same for the stream of a .ppt: a record that says "run a program", and behind it the one with the command."""
+    out = []
+    for m in _OLD_ACTION.finditer(stream):
+        n = struct.unpack('<I', m[1])[0]
+        target = re.sub(r'^file:/{0,3}(?=[a-z]:|[^/\\])', '', stream[m.end():m.end() + min(n, 16_000)].decode('utf-16-le', 'ignore'), flags=re.I)
+        if far_program(target):
+            out.append((45, SHAPE_FAR, ''))
+        elif _shell(target):
+            out.append((45 if _far(target) else 30, SHAPE, target))
+        if len(out) >= 100:
+            break
     return sorted(out, reverse=True)[:1]
 
 
