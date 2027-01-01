@@ -912,7 +912,7 @@ _CS_ARGS = re.compile(r'\barguments\s{0,5}=\s{0,5}(?=")')
 def csharp_signs(text):
     """[(points, reason)] of CS_RULES in a script, and of the commands that its C# code starts."""
     text = text.lower()
-    if not CS_CODE.search(text):
+    if not E.present(CS_CODE, text):                                    # (speed only: its plain words first)
         return []
     import apicalls
     commands = apicalls.commands('cs', text)                            # what it does without a command

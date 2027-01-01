@@ -67,6 +67,11 @@ _OTHER_NUMBERS = re.compile(r'(?<![\w.])\d{2,3}([;:|_~ -])(?:\d{2,3}\1){9,}+(?:\
 _REVERSED = re.compile(r'reverse|strrev|\[::-1\]|\[-1\.\.|\.\.0\]', re.I)
 _KEY = re.compile(r'(?:-bxor|\bxor|\^)\s{0,3}\(?\s{0,3}(0x[0-9a-fA-F]{1,2}|\d{1,3})\b', re.I)
 _LONG_KEY = re.compile(r'(?:-bxor|\bxor\b|\^)[^\n]{0,80}(?:%|\bmod\b|cycle)|cycle\([^\n]{0,80}\^', re.I)
+# (speed only: the three parts of _LONG_KEY, which alone goes over 80 letters behind every "^")
+_KEY_END = re.compile(r'%|\bmod\b|cycle', re.I)
+_KEY_BEGIN = re.compile(r'-bxor|\bxor\b|\^', re.I)
+_KEY_CYCLE = re.compile(r'cycle\(', re.I)
+_CUT_NEAR = re.compile(r'\[\d|\.(?:substr|slice|char)|mid', re.I)        # (speed only: every match of _CUTS holds this)
 _SWAPS = re.compile(r'(?:\.replace\(\s{0,3}|[.:]gsub!?\(\s{0,3}|\bstr_i?replace\(\s{0,3}|-c?replace\s{0,3}\(?\s{0,3}|\breplace\([^"\'\n]{0,80},\s{0,3}|,\s{0,3})(?:/([^/\n]{1,40})/g?|(' + _PLAIN + r'))\s{0,3}(?:,\s{0,3}(' + _PLAIN + r'))?', re.I)
 # "a#b".split("#").join(""), Join(Split("a#b", "#"), "") and "".join("a#b".split("#"))
 _SPLITS = re.compile(r'\.split\(\s{0,3}(' + _PLAIN + r')\s{0,3}\)\s{0,3}\.join\(\s{0,3}(' + _PLAIN + r'|``)\s{0,3}\)|'
@@ -205,10 +210,27 @@ def _sum(m):
     return str(row[0]) if 0 <= row[0] < 0x110000 else m[0]
 
 
+def _long_key(text):
+    """_LONG_KEY.search(text) is not None, in one pass: at each place where a match could end, the nearest beginning before it."""
+    begins, last = _KEY_BEGIN.finditer(text), None
+    later = next(begins, None)
+    for m in _KEY_END.finditer(text):
+        end = m.start()
+        while later and later.end() <= end:
+            last, later = later.end(), next(begins, None)
+        if last is not None and end - last <= 80 and text.find('\n', last, end) < 0:
+            return True
+    for m in _KEY_CYCLE.finditer(text):
+        i = text.find('^', m.end(), m.end() + 81)
+        if i >= 0 and text.find('\n', m.end(), i) < 0:
+            return True
+    return False
+
+
 def _cut_out(text, once, ext):
     """[(text, pieces)] of what is cut out of the texts that names stand for. once: {name: its only text}"""
     out, room = [], LAYER
-    for m in itertools.islice(_CUTS.finditer(text), 2000) if once else ():
+    for m in itertools.islice(_CUTS.finditer(text), 2000) if once and _CUT_NEAR.search(text) else ():
         got = []
         for x in _CUT.finditer(m[0]):
             s = once.get((x[2] or x[5]).lower())
@@ -456,7 +478,7 @@ def _step(text, ext):
         text = _SUMS.sub(_sum, text)
     keys = [bytes([n]) for n in dict.fromkeys(map(_number, _KEY.findall(text))) if 0 < n < 256][:10] if mixes else []
     strings, unlocked = opened(text, ext)
-    if mixes and _LONG_KEY.search(text):
+    if mixes and _long_key(text):
         keys += [x.encode() for x, _ in strings if 2 <= len(x) <= 64 and x.isascii()][:20]
     if small and ext in ('bat', 'cmd'):
         t = batch(text)
