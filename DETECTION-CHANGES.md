@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.142
+
+- A 7Z or CAB archive that is shorter than it says itself broke off while it was downloaded: 5 points instead of 20, as nothing can open it.
+- A program that ends in the middle of its signature is said to be cut off (no points), not to hide data in the signature.
+- A half app package is not said to lack a signature, which stands at its end.
+
 ## 2027-01-01.141
 
 - An archive whose download broke off is no longer said to hide files from its own list: that list stands at the end and is missing for that

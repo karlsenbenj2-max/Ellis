@@ -102,7 +102,8 @@ def unlisted(src, spans, end):
 def broken_off(src, end):
     """Does this zip without a readable list end in the middle of a file or of its list, as a download does that broke off? Then the list, which
     stands at the end, is missing for that reason. One that ends where a file ends was made without a list."""
-    at, left = 0, INFLATE_MAX
+    src.seek(0)
+    at, left = max(src.read(MB).find(LOCAL), 0), INFLATE_MAX         # (something may stand before the first file)
     for _ in range(100_000):
         src.seek(at)
         b = src.read(30 + 1024)
@@ -116,6 +117,12 @@ def broken_off(src, end):
         flags, method, _, packed, _, _, start = h
         at += start
         if flags & 8 and not packed or packed == 0xFFFFFFFF:    # the length stands behind the data
+            if method == 0:                                     # (then only the note behind the data tells where that ends)
+                stop = _stored_end(src, at)
+                if not stop:
+                    return True
+                at = stop
+                continue
             if method != 8:
                 return False
             src.seek(at)
@@ -161,6 +168,19 @@ def mended(files):
     elif len(data) >= size:
         return files
     return files[:-1] + [(flags, 0, zlib.crc32(data), len(data), name, data)]
+
+
+def _stored_end(src, at):
+    """Where the next file begins after one that is not packed and whose length stands behind it, or 0."""
+    src.seek(at)
+    b = src.read(READ_MAX)
+    i = b.find(b'PK\x07\x08')
+    while i >= 0:
+        for form, n in (('<I', 16), ('<Q', 24)):
+            if i + n <= len(b) and struct.unpack_from(form, b, i + 8)[0] == i:
+                return at + i + n
+        i = b.find(b'PK\x07\x08', i + 4)
+    return 0
 
 
 def _has_end(src, at, end):

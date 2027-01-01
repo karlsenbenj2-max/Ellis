@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.141'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.142'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2801,10 +2801,11 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
     elif end_img and not truncated:
         cert_off, cert_sz = dirs[4]
         overlay = size - end_img
-        if cert_sz and cert_off > max(size, end_img) + 8:           # (up to there only the signature is gone, as when somebody took it off)
+        if cert_sz and (cert_off > max(size, end_img) + 8           # (up to there only the signature is gone, as when somebody took it off)
+                        or end_img <= cert_off < size < cert_off + cert_sz - 8):         # (it ends in the middle of its signature)
             missing = cert_off + cert_sz - size
             d['missing at the end'] = human(missing)
-            add(r, 0, f'is cut off: the last {human(missing)} are missing, its signature with them - download it again from its maker')
+            add(r, 0, f'is cut off: the last {human(missing)} are missing, its signature with them or a part of it - download it again from its maker')
         elif cert_sz and cert_off >= end_img:
             overlay -= cert_sz
             extra = cert_table_extra(m, cert_off, cert_sz)
@@ -7052,11 +7053,13 @@ def unlisted_files(r, src, infos, spans, end, name, ctx, depth, cut=0, broken=Fa
     what = '(the part that was read)' if cut else '(the part that is there)' if broken else '(not in its list)'
     sub = new_result(f'{r["path"]}!{what}')
     sub['name'] = what
+    sub['part_only'] = bool(cut or broken)
     try:
         analyze_blob(sub, 'unlisted.' + (ext_of(name) or 'zip'), zipgaps.rebuild(found), ctx, depth + 1, kind='zip')
     except Exception as e:
         sub['error'] = str(e)[:100]
         incomplete(r, 'files that this archive leaves out of its own list could not be checked')
+    sub.pop('part_only')
     return [finalize(sub) or sub]
 
 
@@ -7156,7 +7159,7 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
             or 'fabric.mod.json' in names_low:
         r['details']['type'] = 'Java archive / Minecraft mod'
         check_jar_classes(r, zf, infos, ctx)
-    if ext in ('msix', 'appx', 'msixbundle', 'appxbundle') and not any('appxsignature.p7x' in x for x in names_low):
+    if ext in ('msix', 'appx', 'msixbundle', 'appxbundle') and not r.get('part_only') and not any('appxsignature.p7x' in x for x in names_low):
         add(r, 20 if any(ext_of(x) in DANGEROUS for x in names_low) and installs_unsigned(zf) else 10, 'app package without a signature')       # (Windows installs none, but for that mark)
     # 1. the central directory only (nothing decompressed): traversal, names, passwords, padding, what to open
     enc, enc_exec, todo, rest = 0, 0, [], []
@@ -9023,6 +9026,25 @@ def _analyze_cab(r, path, ctx, depth, own=False):
             shutil.rmtree(d, ignore_errors=True)
 
 
+def length_said(head, kind):
+    """How long a 7Z or CAB archive says at its start that it is (0: it does not say). One that is shorter broke off while it was
+    downloaded or copied, and no program can open it."""
+    if kind == '7z' and len(head) >= 32 and zlib.crc32(head[12:32]) == struct.unpack_from('<I', head, 8)[0]:
+        at, size = struct.unpack_from('<QQ', head, 12)
+        return 32 + at + size
+    if kind == 'cab' and len(head) >= 36 and head[:8] == b'MSCF\0\0\0\0':
+        return struct.unpack_from('<I', head, 8)[0]
+    return 0
+
+
+def not_whole(path, kind, name):
+    try:
+        with open_shared(path) as f:
+            return os.path.getsize(path) < length_said(f.read(64), kind) and not ext_of(name).isdigit()
+    except OSError:
+        return False                                   # (digits: a.7z.001, whose other parts are files of their own)
+
+
 def analyze_libarchive(r, path, kind, ctx, depth, others=None):
     """7z, RAR and CAB: Windows' tar.exe re-packs the entries as a tar stream on its stdout, which is read here.
     Nothing is extracted to disk and nothing inside is run. others: {place in the archive: other names of that file}."""
@@ -9187,6 +9209,9 @@ def analyze_libarchive(r, path, kind, ctx, depth, others=None):
         r['details']['note'] = note
         if ext_of(r['name']) == 'tzst' or ext_of(os.path.splitext(r['name'])[0]) in INTERESTING_EXT:
             _incomplete(r, note)
+    elif n == 0 and (err or msg or p.returncode) and not timed_out.is_set() and not_whole(path, kind, r['name']):
+        add(r, 5, f'this {kind.upper()} archive is not whole: its end is missing, as after a download that broke off, so no program can open it')
+        _incomplete(r, f'{kind.upper()} contents were not checked')
     elif n == 0 and (err or msg or p.returncode) and not timed_out.is_set():
         add(r, 20, f'Ellis could not open this {kind.upper()} archive (damaged, password-protected or an unusual '
                    f'variant) - check the files after extracting')

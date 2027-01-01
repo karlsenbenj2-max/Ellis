@@ -85,10 +85,11 @@ class CutOff(unittest.TestCase):
         return (bytes(b) + bytes(5000) + struct.pack('<IHH', 4096, 0x200, 2) + bytes(4088))[:len(whole) + 4096 - missing]
 
     def test_it_is_said(self):
-        for missing, said in ((0, False), (4096, False), (6000, True), (100, False)):       # (4,096 of them are the signature)
+        for missing, said in ((0, False), (4096, False), (6000, True), (100, True), (3000, True)):       # (4,096 of them are the signature)
             with self.subTest(missing):
                 r = scan('setup.exe', self.signed(missing))
                 self.assertEqual(any('is cut off' in x[1] and x[0] == 0 for x in r['reasons']), said, r['reasons'])
+                self.assertFalse(any('tucked inside' in x[1] for x in r['reasons']), r['reasons'])
 
 
 class ShownCommands(unittest.TestCase):

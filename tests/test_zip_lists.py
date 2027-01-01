@@ -40,7 +40,7 @@ def entries(cd):
     return out
 
 
-def streamed(files):
+def streamed(files, how=zipfile.ZIP_DEFLATED):
     """A zip written to something that cannot go back: the lengths stand behind the data."""
     class Pipe(io.RawIOBase):
         def __init__(self):
@@ -54,7 +54,7 @@ def streamed(files):
             self.got += b
             return len(b)
     p = Pipe()
-    with zipfile.ZipFile(p, 'w', zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(p, 'w', how) as z:
         for n, d in files.items():
             z.writestr(n, d)
     return bytes(p.got)
@@ -157,13 +157,18 @@ class Limits(unittest.TestCase):
 
     def test_a_download_that_broke_off(self):
         files = {**NOTES, 'a.ps1': CLEAN, 'b.js': b'var a = 1;\n' * 400, 'c.bin': bytes(range(256)) * 40}
-        for how, z in (('sized', zipped(files)), ('streamed', streamed(files))):
+        for how, z in (('sized', zipped(files)), ('streamed', streamed(files)), ('not packed', streamed(files, zipfile.ZIP_STORED))):
             listed = z.index(b'PK\1\2')
             for k in list(range(40, listed - 1, 61)) + [listed + 9, listed + 70, len(z) - 30, len(z) - 5]:
                 with self.subTest(how, cut=k, of=len(z)):
                     r = rate('a.zip', z[:k])
                     self.assertLess(r['score'], 20, why(r))
                     self.assertTrue(r['incomplete'])
+
+    def test_an_app_package_that_broke_off(self):
+        z = zipped({'AppxManifest.xml': b'<Package/>', 'a.exe': b'just text', 'b.dat': os.urandom(3000), 'AppxSignature.p7x': b'PKCX'})
+        self.assertNotIn('without a signature', why(rate('a.msix', z[:2000])))
+        self.assertIn('without a signature', why(rate('a.msix', zipped({'AppxManifest.xml': b'<Package/>', 'a.exe': b'just text'}))))
 
     def test_what_is_there_of_it_is_checked(self):
         z = zipped({'run.ps1': SCRIPT, 'c.bin': os.urandom(9000)})
@@ -176,6 +181,7 @@ class Limits(unittest.TestCase):
             b = z[:z.index(b'PK\1\2')]
             self.assertFalse(G.broken_off(io.BytesIO(b), len(b)))
             self.assertTrue(G.broken_off(io.BytesIO(b[:-30]), len(b) - 30))
+            self.assertTrue(G.broken_off(io.BytesIO(b'in front' + b[:-30]), len(b) - 22))
         self.assertFalse(G.broken_off(io.BytesIO(b''), 0))
         b = zipped({'a.ps1': CLEAN})
         self.assertIn('from its own list', why(rate('a.zip', b[:b.index(b'PK\1\2')])))
