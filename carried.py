@@ -322,6 +322,8 @@ def files(texts, until=None):
 def encrypted(text, ext):
     """The same for files that the script carries encrypted, with the key in the script (locked.py)."""
     how = 'encrypted, with its key beside it'
+    if not locked.may(text):
+        return []
     return [f for f in (_file(b, how) for b in locked.opened(text, [s for s, _ in U.strings(text, ext)])) if f]
 
 

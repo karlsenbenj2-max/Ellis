@@ -414,11 +414,21 @@ def opened(text, strings):
     return list(last[1])
 
 
-def _opened(text, strings):
+def _says(low):
+    return any(w in low for w in _WORDS) or 'aes' in low and bool(_AES.search(low))
+
+
+def may(text):
+    """Is there any word or number in this script without which nothing is decrypted? (Speed: most scripts have none.)"""
     low = text.lower()
-    says = any(w in low for w in _WORDS) or 'aes' in low and bool(_AES.search(low))
-    if not says and not ('256' in low or '255' in low or '0xff' in low or 'hff' in low or '0x100' in low):
+    return _says(low) or '256' in low or '255' in low or '0xff' in low or 'hff' in low or '0x100' in low
+
+
+def _opened(text, strings):
+    if not may(text):
         return []
+    low = text.lower()
+    says = _says(low)
     if len(text) > 100_000:                                             # (the data is in the strings)
         text = _LONG.sub(' ', text)
         low = text.lower()

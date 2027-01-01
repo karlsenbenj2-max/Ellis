@@ -327,5 +327,18 @@ class Limits(unittest.TestCase):
                 K.files([text[cut_at:]])
 
 
+class Speed(unittest.TestCase):
+    def test_texts_are_collected_only_when_something_may_be_encrypted(self):
+        asked = []
+        was, K.U.strings = K.U.strings, lambda text, ext: asked.append(ext) or []
+        try:
+            self.assertEqual(K.encrypted('a = "some text" + "and more"\nprint(a)\n' * 50, 'py'), [])
+            self.assertEqual(asked, [])
+            K.encrypted('k = b % 256\n', 'py')
+            self.assertEqual(asked, ['py'])
+        finally:
+            K.U.strings = was
+
+
 if __name__ == '__main__':
     unittest.main()
