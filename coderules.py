@@ -707,7 +707,7 @@ TOLD = {'skill.md', 'agents.md', 'claude.md', 'gemini.md', 'copilot-instructions
 _BLOCK = re.compile(r'^[ \t]{0,12}(`{3,8}|~{3,8})[ \t]{0,4}([\w+-]{0,20})[^\n]{0,200}\n([\s\S]{0,40000}?)^[ \t]{0,12}\1', re.M)
 _SIGMA = re.compile(r'^logsource:[ \t]*\r?\n[\s\S]*?^detection:[ \t]*\r?$', re.M)
 _WINDOWS_BLOCK = {'', 'powershell', 'ps1', 'pwsh', 'ps', 'cmd', 'bat', 'batch', 'console', 'shell', 'sh', 'bash', 'text', 'txt'}
-LIKE = {'sconstruct': 'py', 'sconscript': 'py', 'wscript': 'py', 'gemspec': 'rb', 'gemfile': 'rb', 'rakefile': 'rb', 'rake': 'rb', 'vagrantfile': 'rb'}
+LIKE = {'jenkinsfile': 'groovy', 'sconstruct': 'py', 'sconscript': 'py', 'wscript': 'py', 'gemspec': 'rb', 'gemfile': 'rb', 'rakefile': 'rb', 'rake': 'rb', 'vagrantfile': 'rb'}
 _SHELLS = r'(?:powershell|pwsh|cmd|mshta|rundll32|regsvr32|certutil|bitsadmin|schtasks|reg|wmic|msiexec|vssadmin|wbadmin|bcdedit|netsh|net|sc)(?:\.exe)?'
 _FROM_SHELL = re.compile(r'(?:^|(?<=[\s"\'`=!@(;&|]))(?:[^\s"\'`]{0,80}[\\/])?' + _SHELLS + r'[ \t][^\n]{4,20000}', re.I | re.M)
 _SHELL_WORD = re.compile(r'(["\'`])(?:[^"\'`\n]{0,80}[\\/])?(' + _SHELLS + r')\1', re.I)
@@ -730,7 +730,7 @@ def build_kind(name):
 
 
 # Settings of tools for programmers that start what stands in them: Visual Studio, Nx, nodemon, Turborepo, dev containers, editors
-SETTINGS = {'launchsettings.json', 'project.json', 'nodemon.json', 'turbo.json', 'devcontainer.json', '.devcontainer.json', 'settings.json',
+SETTINGS = {'launchsettings.json', 'project.json', 'nx.json', 'workspace.json', 'nodemon.json', 'turbo.json', 'devcontainer.json', '.devcontainer.json', 'settings.json',
             'claude_desktop_config.json', 'mcp_config.json', 'gemini-extension.json'}
 HAND_SHELLS = SETTINGS | set(_JSON_FILES) | {'composer.json', 'deno.json', 'deno.jsonc'}       # (their commands for Linux and macOS: unixcode.handed)
 _PIECE = re.compile(r'"([^"<>]{8,20000})"|>([^<>]{8,20000})<')

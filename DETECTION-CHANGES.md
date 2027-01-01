@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.145
+
+- The commands in the project files nx.json, workspace.json and Jenkinsfile are read, as those in 30 others are.
+
 ## 2027-01-01.144
 
 - New `nearname.py`: names made to be taken for a program of Windows (svch0st.exe, scvhost.exe, explorer.exe with a letter of another alphabet).
