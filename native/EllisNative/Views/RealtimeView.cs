@@ -505,6 +505,7 @@ internal sealed class ListGridA : Grid
         VirtualizingPanel.SetVirtualizationMode(_dg, VirtualizationMode.Standard);   // cells are built per row in code
         VirtualizingPanel.SetIsVirtualizing(_dg, true);
         System.Windows.Automation.AutomationProperties.SetName(_dg, noun);
+        System.Windows.Automation.AutomationProperties.SetHelpText(_dg, keys);        // (else only under the mouse, at the foot)
         foreach (var c in cols)
         {
             var col = new FnColumnA

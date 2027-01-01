@@ -61,7 +61,7 @@ static partial class HandsWindow
         _w.Boot();
         Pump(700);
         Events();
-        foreach (var (name, test) in new (string, Action)[] { ("walk", Walk), ("marked", Marked), ("names", Names), ("small", Small), ("keys", Keys), ("sorting", Sorting), ("kept", Kept), ("dialogs", Dialogs), ("room", Room), ("moving", Moving), ("long", Long), ("rough", Rough) })
+        foreach (var (name, test) in new (string, Action)[] { ("walk", Walk), ("marked", Marked), ("names", Names), ("small", Small), ("keys", Keys), ("sorting", Sorting), ("kept", Kept), ("dialogs", Dialogs), ("room", Room), ("moving", Moving), ("long", Long), ("rough", Rough), ("access", Access) })
             if (Do(name))
             {
                 var took = Stopwatch.StartNew();
@@ -405,6 +405,78 @@ static partial class HandsWindow
         }
         Send(Key.Escape); Pump(100);
         Check("Escape ends the selection: " + k, grid.SelectedItems.Count == 0, grid.SelectedItems.Count);
+    }
+
+    /// <summary>What a mouse or the eyes get has another way too: sorting leaves the chosen rows chosen, a list tells its keys, a bar
+    /// has a name, a level that is only a sign is also said, and a notice can be copied without a mouse.</summary>
+    static void Access()
+    {
+        typeof(KeyboardNavigation).GetProperty("AlwaysShowFocusVisual", Any)?.SetValue(null, true);
+        foreach (var k in new[] { "scan", "check", "quarantine", "realtime" }) Undisturbed(() => Chosen(k));
+
+        foreach (var k in new[] { "scan", "check" })
+        {
+            _w.Go(k); Pump(100);
+            var bar = (ProgressBar)Field(View(k), "_bar");
+            Check("the progress bar has a name: " + k, Name(bar).Trim() != "", "none");
+        }
+
+        _w.Go("overview"); Pump(150); _shell.UpdateLayout();
+        var levels = new[] { "Critical. ", "High. ", "Medium. ", "Low. ", "OK. ", "Info. " };
+        foreach (var part in new[] { "_events", "_attn" })
+        {
+            var rows = ((Panel)Field(View("overview"), part)).Children.OfType<Border>().ToList();
+            var silent = rows.Where(r => !Under(r).OfType<TextBlock>().Any(t => levels.Any(l => Name(t).StartsWith(l)))).Select(r => string.Join(" / ", Under(r).OfType<TextBlock>().Select(Name))).ToList();
+            Check("the level of each line on Home is said: " + part, rows.Count > 0 && silent.Count == 0, rows.Count + " lines, " + Few(silent));
+        }
+
+        var note = _w.Notice("info", "Something happened", true); Pump(50);
+        var close = Under(note).OfType<Button>().First();
+        var copy = close.ContextMenu?.Items.OfType<MenuItem>().Select(m => m.Header as string).ToList();
+        Check("a notice's menu is on its Dismiss button too", copy != null && copy.Contains("Copy"), copy == null ? "no menu" : string.Join(",", copy));
+        if (copy != null)
+        {
+            int asked = 0, refused = 0;
+            // (the test never lets the menu itself open: it would be a window on the screen)
+            close.AddHandler(FrameworkElement.ContextMenuOpeningEvent, new ContextMenuEventHandler((_, e) => { asked++; if (e.Handled) refused++; e.Handled = true; }), true);
+            close.Focus(); Send(Key.Apps); Pump(50);
+            Check("... where the menu key asks for it", asked == 1 && refused == 0, asked + " asked, " + refused + " refused");
+        }
+        close.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Pump(300);
+    }
+
+    static void Chosen(string k)
+    {
+        _w.Go(k); Pump(100);
+        if (k == "realtime") { ((RadioButton)Field(View(k), "_tabLog")).IsChecked = true; Pump(100); }
+        var grid = Under(View(k)).OfType<DataGrid>().First(g => g.IsVisible);
+        Check("a list tells a screen reader its keys: " + k, (UIElementAutomationPeer.CreatePeerForElement(grid).GetHelpText() ?? "").Contains("Enter opens"), UIElementAutomationPeer.CreatePeerForElement(grid).GetHelpText());
+        grid.UnselectAll();
+        grid.SelectedItems.Add(grid.Items[1]); grid.SelectedItems.Add(grid.Items[3]); Pump(50);
+        var chosen = grid.SelectedItems.Cast<object>().ToHashSet();
+        grid.ScrollIntoView(grid.Items[1]); grid.UpdateLayout();
+        var cell = Under(grid).OfType<DataGridRow>().First(r => r.Item == grid.Items[1]);
+        var at = cell.Item;
+        Under(cell).OfType<DataGridCell>().First().Focus(); Pump(20);
+        Send(Key.Tab, true); Pump(20);
+        Check("sorting by keyboard starts on a heading: " + k, Focus is DataGridColumnHeader, Say(Focus));
+        Send(Key.Right); Pump(10);
+        foreach (var key in new[] { Key.Enter, Key.Space })
+        {
+            Send(key); Pump(100);
+            Check("... the chosen rows are still chosen after " + key + ": " + k, chosen.SetEquals(grid.SelectedItems.Cast<object>()), grid.SelectedItems.Count + " of " + chosen.Count);
+            Check("... and the keyboard is still on the heading: " + k, Focus is DataGridColumnHeader, Say(Focus));
+        }
+        Send(Key.Tab); Pump(50);
+        Check("... and Tab goes back to the row it left: " + k, Above<DataGridRow>(Focus)?.Item == at, Say(Focus));
+        if (k == "scan")        // (the same for the filter box, which makes the list anew in the same way)
+        {
+            var find = (TextBox)Field(View(k), "_filter");
+            find.Text = "Invoice"; Pump(300);
+            Check("... and after filtering: " + k, chosen.SetEquals(grid.SelectedItems.Cast<object>()), grid.SelectedItems.Count + " of " + chosen.Count);
+            find.Text = ""; Pump(300);
+        }
+        grid.UnselectAll();
     }
 
     /// <summary>The headings of a list: one step before the rows, the arrows go along them, Enter and Space sort.</summary>

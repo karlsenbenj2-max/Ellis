@@ -34,6 +34,7 @@ afterwards; their tags and download files keep the old numbers.
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Fixed:** In Scan results and System check, sorting or filtering the list left only one of several chosen rows chosen. Screen readers now say the level of each line on Home, and a notice can be copied with the keyboard.
 - **Fixed:** When a browser extension or a small kind of file is too large to be read in full, Ellis says so instead of only "OK".
 - **Fixed:** The System check called PawnIO, the driver of newer hardware monitors, weak although no list of weak drivers names it.
 - **Changed:** A downloaded program whose signing certificate is less than 30 days old gets less trust for its signature, and programs that pretend to come from OpenAI or Anthropic are noticed.

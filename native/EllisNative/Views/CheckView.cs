@@ -65,6 +65,7 @@ public sealed class CheckView : ViewBase
         _status = Ui.T("Looks for weak Windows settings and for suspicious things that start with Windows or run in the background. Nothing is changed.", size: 14, brush: "Ink2");
         Ui.Live(_status);
         _bar = new ProgressBar { Style = Ui.S("Bar"), Minimum = 0, Maximum = 100, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
+        System.Windows.Automation.AutomationProperties.SetName(_bar, "System check progress");
         var prog = new StackPanel { Margin = new Thickness(24, 0, 24, 12) };
         prog.Children.Add(_status);
         prog.Children.Add(_bar);

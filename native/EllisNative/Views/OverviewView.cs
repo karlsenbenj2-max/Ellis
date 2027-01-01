@@ -407,6 +407,7 @@ public sealed class OverviewView : ViewBase
             var lv = Fmt.Lvl(J.Str(e, "level"));
             var title = Ui.T(J.Str(e, "title"), "Body", wrap: false);
             title.ToolTip = title.Text;
+            System.Windows.Automation.AutomationProperties.SetName(title, Fmt.Label(lv) + ". " + title.Text);        // (the sign is silent)
             var time = Ui.Even(Ui.T(shortT, "Body", brush: "Ink2", wrap: false));
             time.ToolTip = full;
             var sign = Ui.LevelSign(lv);
@@ -433,7 +434,9 @@ public sealed class OverviewView : ViewBase
         {
             var (it, n) = (items[i], i);
             var what = new StackPanel();
-            what.Children.Add(Ui.T(it.Text, "Body"));
+            var head = Ui.T(it.Text, "Body");
+            System.Windows.Automation.AutomationProperties.SetName(head, Fmt.Label(it.Level) + ". " + it.Text);        // (the sign is silent)
+            what.Children.Add(head);
             if (!string.IsNullOrEmpty(it.Sub)) what.Children.Add(Small(it.Sub));
             var b = Ui.Btn(it.Act, () => { if (n < _items.Count) _items[n].Fn(); }, "BtnSmall");       // (what it does now, not what it did when it was made)
             System.Windows.Automation.AutomationProperties.SetHelpText(b, it.Text);

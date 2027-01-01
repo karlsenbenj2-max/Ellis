@@ -89,6 +89,7 @@ public sealed class ScanView : ViewBase
         _status = Ui.T("", size: 14, brush: "Ink2");          // (the empty list says what it will show)
         Ui.Live(_status);
         _bar = new ProgressBar { Style = Ui.S("Bar"), Minimum = 0, Maximum = 100, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
+        System.Windows.Automation.AutomationProperties.SetName(_bar, "Scan progress");
         _pathCnt = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 8, 0) };
         _pathCnt.SetResourceReference(TextBlock.ForegroundProperty, "Rust");
         DockPanel.SetDock(_pathCnt, Dock.Left);
@@ -1000,11 +1001,15 @@ internal sealed class ScGrid : DockPanel
             SelectionUnit = DataGridSelectionUnit.FullRow, HeadersVisibility = DataGridHeadersVisibility.Column,
             AutoGenerateColumns = false, CanUserResizeColumns = true, EnableRowVirtualization = true, EnableColumnVirtualization = false,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            // (otherwise WPF takes a list of its own view to be one of a single choice: sorting, filtering or a changed row then left
+            // only one of several chosen rows chosen)
+            IsSynchronizedWithCurrentItem = false,
         };
         VirtualizingPanel.SetIsVirtualizing(G, true);
         VirtualizingPanel.SetVirtualizationMode(G, VirtualizationMode.Standard);   // cells are made per item, so no recycling
         VirtualizingPanel.SetScrollUnit(G, ScrollUnit.Item);
         System.Windows.Automation.AutomationProperties.SetName(G, label);
+        System.Windows.Automation.AutomationProperties.SetHelpText(G, keys);        // (else only under the mouse, at the foot)
         _cols = cols.Select(c => new ScColumn(c, () => RowGone)).ToArray();
         foreach (var c in _cols) G.Columns.Add(c);
         void Fewer()

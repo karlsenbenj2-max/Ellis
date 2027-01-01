@@ -921,9 +921,16 @@ public sealed class MainWindow : Window
         var t = Ui.T(text ?? "", "Body");
         t.Margin = new Thickness(0, 6, 0, 6);
         Ui.Live(t, urgent: l is "critical" or "high" or "error" or "warning");
-        var copy = new MenuItem { Header = "Copy" };
-        copy.Click += (_, _) => { try { Clipboard.SetText(text ?? ""); } catch { } };
-        t.ContextMenu = new ContextMenu { Items = { copy } };
+        ContextMenu CopyMenu()
+        {
+            var copy = new MenuItem { Header = "Copy" };
+            copy.Click += (_, _) => { try { Clipboard.SetText(text ?? ""); } catch { } };
+            return new ContextMenu { Items = { copy } };
+        }
+        t.ContextMenu = CopyMenu();
+        // the text can't have the keyboard: the menu key on Dismiss has the same menu. A right click there does nothing, as before.
+        x.ContextMenu = CopyMenu();
+        x.ContextMenuOpening += (_, e) => { if (e.CursorLeft >= 0) e.Handled = true; };        // (below 0: asked for with a key)
         dp.Children.Add(t);
         tint.Child = dp;
         _notices.Children.Add(card);
