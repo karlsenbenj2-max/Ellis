@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.137'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.138'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -8733,7 +8733,7 @@ def installer_payloads(r, data, kind, ctx, depth, truncated):
         return
     subs = []
     if kind == 'pe':
-        subs += packed_javascript(r, data, ctx, depth) + office_addin(r, data, ctx, depth) + told_in_resources(r, data, ctx, depth)
+        subs += packed_javascript(r, data, ctx, depth) + office_addin(r, data, ctx, depth) + told_in_resources(r, data, ctx, depth) + inside_dotnet(r, data, ctx, depth)
     end = pe_image_end(data) if kind == 'pe' else 0
     manifest = []
     files = dotnet_bundle(data, end, manifest) if kind == 'pe' else None
@@ -10286,6 +10286,33 @@ def feed_packed(code, data, files, ctx):
         if n >= 40 and code.time_left > 0:
             code.script(body)
     return True
+
+
+def inside_dotnet(r, data, ctx, depth):
+    """The scripts and programs that a .NET program carries inside itself (netfiles.py) -> [results]; only the serious ones, as many honest
+    programs carry a library of somebody else."""
+    import netfiles
+    subs, n = [], 0
+    files, scripts = netfiles.read(data) if depth < MAX_NEST else ([], [])
+    parts = [(f'script {k}.ps1', x.encode('utf-8', 'replace')) for k, x in enumerate(scripts, 1)]
+    if scripts and ext_of(r['name']) != 'dll':
+        r['details']['made with'] = 'PowerShell, from a script'
+    parts += [(name, (at, size)) for name, at, size in files if size >= 30 and (ext_of(name) in SCRIPT or bytes(data[at:at + 2]) == b'MZ')]
+    for name, body in parts:
+        if n >= 40 or ctx_expired(ctx):
+            incomplete(r, 'not every file inside this program was checked (time or size limit)')
+            break
+        if isinstance(body, tuple):
+            body = bytes(data[body[0]:body[0] + min(body[1], 64 * MB)])
+        n += 1
+        ctx['budget'] -= len(body)
+        sub = new_result(r['path'] + '!' + name, len(body))
+        listed_hash(sub, body)
+        analyze_blob(sub, name, body, ctx, depth + 1, size=len(body))
+        finalize(sub)
+        if sub['score'] >= 45 or sub['known_malware']:
+            subs.append(sub)
+    return subs
 
 
 def told_in_resources(r, data, ctx, depth):

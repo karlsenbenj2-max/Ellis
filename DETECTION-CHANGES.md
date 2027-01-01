@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.138
+
+- New `netfiles.py`: the scripts and programs that a .NET program carries inside itself are checked, and the script of a program made from a PowerShell script
+  (PS2EXE). Only what is High by itself counts.
+
 ## 2027-01-01.137
 
 - The command that a setup made with Windows' IExpress starts is rated, and so is the script in a program made with AutoHotkey.
