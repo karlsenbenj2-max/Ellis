@@ -1348,10 +1348,11 @@ def finalize(r):
     heur = sum(p for p, t, h in rest if not h and p > 0)
     neg = sum(p for p, t, h in rest if p < 0)
     # signed: heuristics count less, most for the big known publishers, and less so when Windows had no list to see
-    # whether the certificate was withdrawn (apply_signature sets 'sig_discount' to 'part', or clears it)
+    # whether the certificate was withdrawn (apply_signature sets 'sig_discount' to 'part', or clears it), or when the
+    # certificate of a downloaded file is new ('new')
     if r['signed_valid'] and r.get('sig_discount', True):
         part = r.get('sig_discount') == 'part'
-        heur *= (0.5 if part else 0.4) if r.get('trusted_signer') else (0.7 if part else 0.6)
+        heur *= (0.5 if part else 0.4) if r.get('trusted_signer') else NEW_SIGNER[1] if r.get('sig_discount') == 'new' else (0.7 if part else 0.6)
     # What an Electron app's own code does is in other files. A signature or a known fingerprint speaks for this file
     # only, so it takes nothing off those points. The same goes for what lies outside the signed part of the file.
     # Unless the program file holds the fingerprint of that code, it matches, and a well-known publisher signed it: then
@@ -1946,7 +1947,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-02.171'          # bump whenever detection rules change
+RULES_REV = '2027-01-02.172'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -7630,7 +7631,7 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
     merge_members(r, members)
 
 
-def packed_signature(r, data):
+def packed_signature(r, data, downloaded=False):
     """A program in an archive or a setup: is it signed? Asked only when its reasons would get it reported, and only a signature
     that is right in every way counts (see memsign.py). It counts as it does for a file on the disk."""
     if r.get('sig_status') or sum(p for p, t, h in r['reasons'] if p > 0) < 20:
@@ -7641,6 +7642,7 @@ def packed_signature(r, data):
     except Exception:
         return
     if sig and sig[0] == 'Valid':
+        r['downloaded'] = r['downloaded'] or downloaded      # (the container's: see analyze_file)
         apply_signature(r, *sig)
 
 
@@ -11434,7 +11436,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
             aegis_check(r, data, size, path)
         installer_payloads(r, data, kind, ctx, depth, truncated)
         if not path and not truncated:
-            packed_signature(r, data)
+            packed_signature(r, data, ctx.get('downloaded', False))
     elif kind == 'zip':
         src = open_shared(path) if path else io.BytesIO(bytes(data))
         with src:
@@ -11805,6 +11807,7 @@ def analyze_file(path, ctx=None):
                             hash_all(r, m, f, ctx.get('cancel'))
                             cache_put(path, st, 'h', [r['sha256'], r['sha1'], r['md5']], k0)
                         ctx['hashes'] = r['sha256'], r['sha1'], r['md5']        # see scan_files: kept if the check fails
+                    ctx['downloaded'] = (zone_info(path) or {}).get('ZoneId', '') in ('3', '4')        # see packed_signature
                     if own_text(path, m, r['sha256']):
                         r['kind'] = kind
                         r['details']['part of Ellis'] = ('unchanged since its release; the rules that read text were not '
@@ -11972,12 +11975,36 @@ def open_build(r):
     return True
 
 
+# Criminals buy certificates, or get one of Microsoft's that is good for three days, and use them until they are withdrawn,
+# mostly within days. Honest makers renew theirs as well, so a new one is no reason for anything: it only speaks less for a
+# program (points taken off, and what the heuristic reasons count for), and only for one that came from the internet, which is
+# when somebody decides whether to start it. A program that was installed or updated on this PC is left as it was. Nothing
+# remembered is asked, so the same file with the same mark is rated the same, whatever was checked before it.
+NEW_SIGNER = (8, 0.8)
+
+
+# How OpenAI and Anthropic name themselves as the maker of a program. Only the whole name: other makers' programs for ChatGPT or
+# Claude have those words in their own names, and may.
+AI_MAKERS = frozenset(('openai', 'openai opco llc', 'openai llc', 'openai l l c', 'openai inc', 'anthropic', 'anthropic pbc', 'anthropic inc'))
+
+
+def ai_maker_name(x):
+    return ' '.join(str(x or '').lower().replace(',', ' ').replace('.', ' ').split())
+
+
+def names_ai_maker(r):
+    """Does this program say that OpenAI or Anthropic made it? Not asked of .NET libraries, nor where the product has the same name:
+    the .NET tools fill in the project's own name as the maker when none is given."""
+    what, comp = str(r['details'].get('program') or ''), ai_maker_name(r.get('company'))
+    return comp in AI_MAKERS and not ('.NET' in what and ('DLL' in what or comp == ai_maker_name(r['details'].get('product'))))
+
+
 WINDOWS_SIGNERS = {'Microsoft Windows', 'Microsoft Windows Publisher', 'Microsoft Corporation'}
 
 
 def apply_signature(r, st, cn, typ='', flags=None):
     """flags: see wintrust.py ('r' revocation checked, 'o' accepted though it could not be, 'm' chain ends in a
-    Microsoft root); None = not known, which
+    Microsoft root, 'n' new certificate); None = not known, which
     is treated as checked (the PowerShell fallback, which has no way to tell)."""
     r['sig_status'], r['signer'] = st, cn
     prog = r['kind'] in ('pe', 'ole')
@@ -12008,7 +12035,10 @@ def apply_signature(r, st, cn, typ='', flags=None):
         r['details']['signed by'] = cn + (' (Windows catalog)' if typ == 'Catalog' else '')
         r['trusted_signer'] = trust and trusted_signer(cn)
         r['sig_discount'] = 'part' if trust and part else trust
-        if trust:
+        if trust and r['downloaded'] and flags and 'n' in flags and not r['trusted_signer'] and not ms_name:
+            r['sig_discount'] = 'new'
+            add(r, -NEW_SIGNER[0], f'digitally signed by {cn}, with a certificate issued in the last {WT.NEW_CERT if WT else 30} days')
+        elif trust:
             add(r, -(22 if part else 25) if r['trusted_signer'] else -(12 if part else 15), f'digitally signed by {cn}')
         if part or not revoc_ok:
             # Valid as far as this PC can tell, but no revocation list for it is cached here, so a certificate
@@ -12030,10 +12060,12 @@ def apply_signature(r, st, cn, typ='', flags=None):
         if r['downloaded']:
             add(r, 10, 'downloaded from the internet without a digital signature')
     comp = (r.get('company') or '').lower()
+    if st == 'Valid' and not trusted_signer(cn) and ai_maker_name(cn) not in AI_MAKERS and not r.get('no_code') and names_ai_maker(r):
+        add(r, 10, f'says it is made by "{r["company"]}" but is signed by {cn}')
     if comp and st != 'Valid' and not r.get('no_code'):
         # The short names only as a word of their own: "Intelligent Systems" and "Pineapple Studios" are other makers.
         if any(b in comp for b in ('microsoft', 'google', 'nvidia', 'mozilla', 'g.skill')) or \
-                re.search(r'(?<![^\W\d_])(?:adobe|apple|intel|valve|discord)(?![^\W\d_])', comp):
+                re.search(r'(?<![^\W\d_])(?:adobe|apple|intel|valve|discord)(?![^\W\d_])', comp) or names_ai_maker(r):
             if open_build(r) or r.get('cuda'):
                 add(r, 4, f'is a build of {r["details"]["product"]}, which its maker gives out unsigned')
             elif r.get('filled_in'):

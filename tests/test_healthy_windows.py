@@ -118,6 +118,10 @@ class OrdinaryPrograms(unittest.TestCase):
                      (name, cmd[:-1] + '; & C:\\x\\a.ps1"'), (name, cmd.replace('%windir%', 'C:\\x', 1)), (name, cmd + ' -File C:\\x\\a.ps1')):
             self.assertTrue(checked([('Scheduled task', n, c)]), c[-60:])
 
+    def test_the_driver_of_newer_hardware_monitors_is_not_called_weak(self):
+        self.assertEqual(S.weak_driver('pawnio.sys', ''), '')               # on no list of weak drivers, and made to replace this one:
+        self.assertTrue(S.weak_driver('winring0x64.sys', ''))
+
     def test_avast_has_a_repaired_driver(self):
         sys32 = S.WINDIR + '\\system32\\drivers\\aswArPot.sys'
         for path, version, signed, weak in ((sys32, '22.1.6921.0', 'Valid', False), (sys32, '26.10.1.0', 'Valid', False), (sys32, '21.1.187.0', 'Valid', True),

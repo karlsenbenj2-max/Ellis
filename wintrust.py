@@ -17,8 +17,11 @@ flags is a string of letters, for a valid signature only:
          accepted it only when revocation was left out.
     'm'  the certificate chain ends in one of Microsoft's own root certificates. The signer's NAME proves nothing by
          itself: a root certificate a program added for the current user can vouch for any name.
+    'n'  the signer's certificate was issued less than NEW_CERT days ago. That alone says nothing bad: every honest maker renews
+         it, and Microsoft's signing service, which Python, Blender and many small makers use, gives a new one every day.
 """
 import ctypes
+import time
 from ctypes import wintypes
 
 import elevate
@@ -80,6 +83,29 @@ class _PROV_SGNR(ctypes.Structure):                       # CRYPT_PROVIDER_SGNR,
                 ('pChainContext', ctypes.c_void_p)]
 
 
+class _BLOB(ctypes.Structure):
+    _fields_ = [('n', wintypes.DWORD), ('p', ctypes.c_void_p)]
+
+
+class _CERT_INFO(ctypes.Structure):                       # up to the field needed
+    _fields_ = [('version', wintypes.DWORD), ('serial', _BLOB), ('alg', ctypes.c_char_p), ('alg_para', _BLOB), ('issuer', _BLOB),
+                ('since', wintypes.FILETIME)]
+
+
+class _CERT_CONTEXT(ctypes.Structure):                    # up to the field needed
+    _fields_ = [('kind', wintypes.DWORD), ('raw', ctypes.c_void_p), ('n', wintypes.DWORD), ('info', ctypes.POINTER(_CERT_INFO))]
+
+
+NEW_CERT = 30                                             # days
+
+
+def new_cert(cert):
+    """Was this certificate (the address of a CERT_CONTEXT) issued less than NEW_CERT days ago?"""
+    t = _CERT_CONTEXT.from_address(cert).info[0].since
+    age = time.time() - (((t.dwHighDateTime << 32) | t.dwLowDateTime) / 1e7 - 11644473600)
+    return -2 * 86400 < age < NEW_CERT * 86400            # (further ahead than two days, it is the PC's clock that is wrong)
+
+
 REVOCATION_NOT_KNOWN = 0x40 | 0x1000000                   # CERT_TRUST_REVOCATION_STATUS_UNKNOWN, .._IS_OFFLINE_REVOCATION
 CERT_CHAIN_POLICY_MICROSOFT_ROOT = 7
 MS_ROOT_CHECK_APPLICATION_ROOT = 0x00020000              # also the roots Microsoft uses for its applications
@@ -136,16 +162,16 @@ def _load():
 
 
 def _signer(wt, c32, state):
-    """(name, does the chain end in a Microsoft root?, could revocation be checked for every certificate?)"""
+    """(name, does the chain end in a Microsoft root?, could revocation be checked for every certificate?, is the certificate new?)"""
     pd = wt.WTHelperProvDataFromStateData(state)
     sg = wt.WTHelperGetProvSignerFromChain(pd, 0, False, 0) if pd else None
     pc = wt.WTHelperGetProvCertFromChain(sg, 0) if sg else None
     cert = ctypes.c_void_p.from_address(pc + ctypes.sizeof(ctypes.c_void_p)).value if pc else None
     if not cert:
-        return '', False, False
+        return '', False, False, False
     buf = ctypes.create_unicode_buffer(512)
     c32.CertGetNameStringW(cert, 4, 0, None, buf, 512)                     # CERT_NAME_SIMPLE_DISPLAY_TYPE
-    return buf.value, _ms_root(c32, sg), _revocation_known(sg)
+    return buf.value, _ms_root(c32, sg), _revocation_known(sg), new_cert(cert)
 
 
 def _revocation_known(sg):
@@ -189,8 +215,8 @@ def _trust(choice, union_ptr):
         name, fl = '', ''
         try:
             if hr == 0:
-                name, ms, known = _signer(wt, c32, wd.hWVTStateData)
-                fl = ('' if rnd else 'r' if known else 'o') + ('m' if ms else '')
+                name, ms, known, *new = _signer(wt, c32, wd.hWVTStateData)
+                fl = ('' if rnd else 'r' if known else 'o') + ('m' if ms else '') + ('n' if any(new) else '')
         finally:
             wd.dwStateAction = WTD_STATEACTION_CLOSE
             wt.WinVerifyTrust(None, ctypes.byref(VERIFY_V2), ctypes.byref(wd))

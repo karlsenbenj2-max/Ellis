@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-02.172
+
+- A program from the internet whose certificate was issued in the last 30 days: its signature takes fewer points off (8 instead of 15), and its other reasons count for 80% instead of 60%. Large publishers, Microsoft and programs that were installed on this PC are rated as before.
+- A program that says OpenAI or Anthropic made it, but is unsigned or signed by somebody else, gets points for that.
+- Fewer false alarms: the PawnIO driver, which newer hardware monitors use, is no longer called weak. It is on no list of weak drivers.
+
 ## 2027-01-02.171
 
 - Browser extensions (`extwatch.py`): what the browser's maker says about one (malware, unwanted, taken out of the store), a script that is no longer the one from the store, a script or server on a list of malware, chats or the sign-in of an AI assistant that are sent away, the protection of websites taken away to put code into them, and the page for removing extensions kept shut.

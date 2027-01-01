@@ -247,7 +247,8 @@ def _trusted(p7):
             return None
         name = ctypes.create_unicode_buffer(512)
         c.CertGetNameStringW(cert, 4, 0, None, name, 512)
-        return name.value, flags
+        import wintrust
+        return name.value, flags + ('n' if wintrust.new_cert(cert.value) else '')
     finally:
         if cert:
             c.CertFreeCertificateContext(cert)

@@ -2362,7 +2362,7 @@ VULN_DRIVERS = {'rtcore64.sys': 'MSI Afterburner (RTCore64) - abused to kill ant
                 'speedfan.sys': 'SpeedFan - exploitable', 'nvflash.sys': 'NVIDIA flash tool - exploitable', 'cpuz141.sys': 'old CPU-Z driver',
                 'hwinfo64a.sys': 'old HWiNFO driver', 'amifldrv64.sys': 'AMI flash - exploitable', 'glckio2.sys': 'ASRock RGB - exploitable',
                 'rzpnk.sys': 'Razer Synapse - exploitable old version', 'ctiio64.sys': 'ENE/CTI RGB memory driver - low-level hardware access',
-                'pawnio.sys': 'PawnIO hardware-access driver', 'inpoutx64.sys': 'InpOut - raw port access', 'msio64.sys': 'MSI - exploitable',
+                'inpoutx64.sys': 'InpOut - raw port access', 'msio64.sys': 'MSI - exploitable',
                 'directio64.sys': 'DirectIO - exploitable', 'physmem.sys': 'raw physical memory access', 'lha.sys': 'LG - exploitable'}
 
 
