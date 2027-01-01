@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.139'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.140'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -6363,12 +6363,13 @@ _HELP_SHELL = re.compile(r'^\W{0,3}(?:[^\s"]{0,200}[\\/])?(?:cmd|power' r'shell|
 def help_pages(r, data, ctx, depth):
     """What the pages in a compiled help file start, and the programs packed in it (chmfile.py). Was all of it read?"""
     import chmfile
+    # (what could not be read is said, without points: with those for the kind of file every large or damaged manual would be Medium)
     end, subs, seen = min(ctx['deadline'], time.time() + HELP_SECONDS), [], set()
     try:
         book = chmfile.Help(data)
         names = book.files()
     except ValueError:
-        incomplete(r, 'the pages in this help file could not be read')
+        incomplete(r, 'the pages in this help file could not be read', 0)
         return False
     whole = True
     for name in names:
@@ -6376,13 +6377,13 @@ def help_pages(r, data, ctx, depth):
         if ext not in chmfile.PAGES and ext not in DANGEROUS:
             continue
         if time.time() > end or ctx_expired(ctx):
-            incomplete(r, 'not every page in this help file was checked (time limit)')
+            incomplete(r, 'not every page in this help file was checked (time limit)', 0)
             whole = False
             break
         try:
             raw = book.read(name)
         except ValueError:
-            incomplete(r, 'some of the pages in this help file could not be read')
+            incomplete(r, 'some of the pages in this help file could not be read', 0)
             whole = False
             continue
         if raw[:2] == b'MZ' or ext not in chmfile.PAGES:
@@ -10351,9 +10352,12 @@ def inside_dotnet(r, data, ctx, depth):
 
 
 def told_in_resources(r, data, ctx, depth):
-    """The command that a setup made with IExpress starts, and the script of a program made with AutoHotkey (addins.py) -> [results]."""
+    """The command that a setup made with IExpress or a self-extracting archive starts, and the script of a program made with AutoHotkey
+    (addins.py) -> [results]."""
     import addins
     runs, scripts = addins.told(data, resource_part(data))
+    end = pe_image_end(data)
+    runs += addins.after_unpacking(data, end) if end else []
     for x in runs:
         one = new_result('')
         analyze_command(one, x)

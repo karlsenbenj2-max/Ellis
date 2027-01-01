@@ -110,7 +110,9 @@ class HelpFiles(unittest.TestCase):
                         b.read(name)
                 except ValueError:
                     pass
-        self.assertTrue(rate(whole[:5000])['incomplete'])
+        cut = rate(book({'/a.htm': b'<p>A manual</p>' * 90, '/b.htm': b'x' * 70000})[:5000])
+        self.assertTrue(cut['incomplete'])                 # (never "No threats found", but that alone is no warning)
+        self.assertLess(cut['score'], 20)
         self.assertLess(time.perf_counter() - start, 20)
 
     def test_sizes_that_cannot_be(self):

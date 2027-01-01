@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.140
+
+- A help file whose pages could not all be read is said to be unchecked, without points for that alone.
+- The command that a self-extracting archive made with 7-Zip or WinRAR starts after unpacking is rated.
+
 ## 2027-01-01.139
 
 - Packages for Debian and Ubuntu (.deb) are opened: the scripts of the installation and the files in them are checked.

@@ -9,6 +9,8 @@ ADDIN = 'add-in that is a program: Excel or Word runs it as soon as it is opened
 DISCORD = 'changed start file of Discord: this code runs inside Discord and can take over the account'
 EXTS = {'xll', 'wll'}
 MOST, ROOM = 2000, 64 * 1024 * 1024
+_SEVEN = re.compile(r'(?m)^\s{0,9}(RunProgram|AutoInstall|ExecuteFile|ExecuteParameters)\s{0,9}=\s{0,9}"((?:[^"\\\r\n]|\\.){1,4000})"', re.I)
+_WINRAR = re.compile(rb'(?im)^(?:pre)?setup=([^\r\n\0]{3,2000})')
 _IEXPRESS = {'RUNPROGRAM', 'POSTRUNPROGRAM', 'ADMQCMD', 'USRQCMD'}
 _PACKED = re.compile(r'(?:ASSEMBLY|NATIVE_LIBRARY|DNA|SOURCE)(?:_LZMA)?\Z')
 _ONLY_LOADS = re.compile(r'\s*(?:module\.exports\s*=\s*)?require\(\s*(?:\'[^\'\r\n]{1,400}\'|"[^"\r\n]{1,400}")\s*\)\s*;?\s*')
@@ -91,6 +93,29 @@ def told(data, part):
         elif name in ('>AUTOHOTKEY SCRIPT<', '>AHK WITH ICON<') or bytes(data[start:start + 64]).lstrip(b'\xef\xbb\xbf \r\n')[:12] == b'; <COMPILER: ':
             scripts.append(bytes(data[start:start + min(size, 8 * 1024 * 1024)]))
     return runs, scripts
+
+
+def after_unpacking(data, end):
+    """[command] that a self-extracting archive made with 7-Zip or WinRAR starts when it has unpacked itself. end: where the program itself ends.
+    (WinRAR can also pack this text; then it is not seen here.)"""
+    out, head = [], bytes(data[end:end + 1024 * 1024])
+    at = head.find(b';!@Install@!UTF-8!')
+    if at >= 0:
+        text = head[at:at + 64 * 1024].split(b';!@InstallEnd@!')[0].decode('utf-8', 'replace')
+        said = {}
+        for k, v in _SEVEN.findall(text):
+            v = re.sub(r'\\(.)', lambda m: {'n': ' ', 't': ' '}.get(m[1], m[1]), v)
+            k = k.lower()
+            if k in ('runprogram', 'autoinstall'):
+                out.append(re.sub(r'^(?:(?:hidcon|nowait|fm\d|forcenowait|shc|x\d{2}):)+', '', v))
+            else:
+                said[k] = v
+        if said.get('executefile'):
+            out.append((said['executefile'] + ' ' + said.get('executeparameters', '')).strip())
+    if b'Rar!\x1a\x07' in head:
+        for part in (head, bytes(data[max(end, len(data) - 64 * 1024):])):
+            out += [x.decode('utf-8', 'replace').strip() for x in _WINRAR.findall(part)]
+    return list(dict.fromkeys(x for x in out if x))[:50]
 
 
 def start_of_discord(path, data):
