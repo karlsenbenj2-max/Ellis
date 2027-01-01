@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.142'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.143'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2037,6 +2037,16 @@ _LIKE_A_DOT = str.maketrans(dict.fromkeys('\u2024\uff0e\ufe52\ua4f8\u0701\u0702\
 _TO_STARTUP = re.compile(r'(?:^|/)start menu/(?:programs/)?startup/[^/]', re.I)
 
 
+_MEDIA = r'webp|heic|heif|tiff?|bmp|mkv|webm|wmv|wav|flac|m4[av]|epub|mobi|psd|od[tsp]|xls[mb]|docm|pub|ics|vcf|torrent|srt|dwg'
+_PAPERS = r'pdf|docx?|xlsx?|pptx?|txt|rtf|jpe?g|png|gif|mp[34]|mov|avi|html?'
+# More names with two endings. Left out is what honest people make: data.json.js, notes.csv.py, paper.pdf.url (a link that was dragged to the
+# desktop), photo.webp.lnk. Among 2.5 million real names none was of this kind.
+_DISGUISED = re.compile(rf'\.(?:(?:{_MEDIA})[\s_.\-]*\.(?:exe|scr|com|pif|bat|cmd|jse|vbs|vbe|wsf|hta|msi|ps1|cpl|jar)'
+                        r'|(?:csv|xml|json|log|svg|eml|msg|7z)[\s_.\-]*\.(?:exe|scr|com|pif|hta|vbe|jse|cpl)'
+                        rf'|(?:{_PAPERS}|{_MEDIA})[\s_.\-]*\.(?:wsh|msix|appx|jar|msc|library-ms|search-ms|settingcontent-ms|application|appref-ms|xll))$', re.I)
+_DISGUISED_DISC = re.compile(rf'\.(?:{_PAPERS}|{_MEDIA}|csv|eml|msg)[\s_.\-]*\.(?:iso|img|vhdx?)$', re.I)
+
+
 def name_checks(r, name, prefix=''):
     path = name.replace('\\', '/')
     base = path.rsplit('/', 1)[-1].translate(_LIKE_A_DOT)
@@ -2051,6 +2061,10 @@ def name_checks(r, name, prefix=''):
             # (Iterator.zip.js: code is named after the function it holds. Nobody opens a file in there by a double click)
             base.endswith('.js') and re.search(r'[/!]node_modules/[^/]+/', '!' + (name if re.search(r'[/\\]', name) else r['path']).replace('\\', '/'))):
         add(r, 35, prefix + f'double extension "{base}": looks like a document or picture but is a program')
+    elif _DISGUISED.search(base):
+        add(r, 35, prefix + f'double extension "{base}": looks like a document or picture but is a program')
+    elif _DISGUISED_DISC.search(base):
+        add(r, 35, prefix + f'double extension "{base}": looks like a document or picture but is a disc image, which can hold a program')
     if ext_of(base) in SCRIPT_COMPILED and '__pycache__/' not in name.replace('\\', '/'):
         unread_code(r, base)                    # (Python imports a file from __pycache__ only next to its readable source)
     if re.search(r'\s{6}\S', base[-1024:]):      # same matches as \s{6,}\S, without the quadratic search on a huge name

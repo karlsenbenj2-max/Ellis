@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.143
+
+- More names with two endings count as a disguise: further kinds of pictures, films, sound and documents (photo.heic.exe), and further kinds of
+  programs, also disc images (invoice.pdf.iso, scan.jpg.jar).
+
 ## 2027-01-01.142
 
 - A 7Z or CAB archive that is shorter than it says itself broke off while it was downloaded: 5 points instead of 20, as nothing can open it.
