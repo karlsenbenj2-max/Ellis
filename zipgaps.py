@@ -62,6 +62,69 @@ def _inflated(b, at, budget):
     return at - len(d.unused_data), size, crc
 
 
+def listed(src, end):
+    """([(flags, method, crc, size, name, packed data)], their spans, all of them?) by the zip's own list, for one that zipfile does not open.
+    Windows reads many of those: it takes the sizes from the list, and from the header in front of a file only how long that header is."""
+    src.seek(max(0, end - 66_000))
+    tail = src.read(66_000)
+    at = _last_end(tail)
+    if at < 0:
+        return [], [], True
+    count, size, start = struct.unpack_from('<HII', tail, at + 10)
+    first = end - len(tail) + at - size                     # (the list stands right in front of its end, wherever the zip begins)
+    if 0xFFFFFFFF in (size, start) or count == 0xFFFF:
+        k = tail.rfind(b'PK\x06\x06', 0, at)
+        if k < 0 or k + 56 > len(tail):
+            return [], [], True
+        size, start = struct.unpack_from('<QQ', tail, k + 40)
+        first = end - len(tail) + k - size
+    if not 0 < size <= 16 * MB or first < 0:
+        return [], [], True
+    src.seek(first)
+    b, shift, out, spans, j, left = src.read(size), first - start, [], [], 0, READ_MAX
+    while b[j:j + 4] == CENTRAL and j + 46 <= len(b):
+        flags, method, _, crc, packed, full, nl, el, cl = struct.unpack_from('<HHIIIIHHH', b, j + 8)
+        where = struct.unpack_from('<I', b, j + 42)[0]
+        name, more = b[j + 46:j + 46 + nl], b[j + 46 + nl:j + 46 + nl + el]
+        j += 46 + nl + el + cl
+        if 0xFFFFFFFF in (packed, full, where):              # (numbers of eight bytes, only for those that need them)
+            k = 0
+            while k + 4 <= len(more) and more[k:k + 2] != b'\1\0':
+                k += 4 + struct.unpack_from('<H', more, k + 2)[0]
+            big = [int.from_bytes(more[x:x + 8], 'little') for x in range(k + 4, len(more) - 7, 8)] + [0, 0, 0]
+            full = big.pop(0) if full == 0xFFFFFFFF else full
+            packed = big.pop(0) if packed == 0xFFFFFFFF else packed
+            where = big.pop(0) if where == 0xFFFFFFFF else where
+        where += shift
+        if len(out) >= COUNT_MAX or left <= 0:
+            return out, spans, False
+        if not 0 <= where < end:
+            continue
+        src.seek(where)
+        h = src.read(30)
+        if len(h) < 30 or h[:4] != LOCAL:
+            continue
+        at = where + 30 + sum(struct.unpack_from('<HH', h, 26))
+        src.seek(at)
+        data = src.read(min(packed, left))
+        left -= len(data)
+        try:
+            name.decode('utf-8')
+        except ValueError:
+            flags &= ~0x800
+        out.append((flags & ~8, method, crc, full, name, data))
+        spans.append((where, at + packed))
+    return out, spans, True
+
+
+def _last_end(tail):
+    """Where the mark of the end stands whose remark reaches exactly to the end of the file, or -1."""
+    at = tail.rfind(b'PK\x05\x06')
+    while at >= 0 and not (at + 22 <= len(tail) and at + 22 + struct.unpack_from('<H', tail, at + 20)[0] == len(tail)):
+        at = tail.rfind(b'PK\x05\x06', 0, at)
+    return at
+
+
 def unlisted(src, spans, end):
     """([(flags, method, crc, size, name, packed data)], were all looked at?) for the files in src (an open file) before end
     that lie in none of the spans [(start, end)] of the listed ones."""
@@ -82,6 +145,7 @@ def unlisted(src, spans, end):
             if len(out) >= COUNT_MAX:
                 return out, False
             flags, method, crc, packed, size, name, at = h
+            at = min(at, len(b))                                            # (a length that leads past the end)
             stop = at + packed
             if flags & 8 and not packed or packed == 0xFFFFFFFF:            # the length stands behind the data
                 found = _inflated(b, at, budget) if method == 8 and budget[0] > 0 else None
@@ -102,7 +166,11 @@ def unlisted(src, spans, end):
 def broken_off(src, end):
     """Does this zip without a readable list end in the middle of a file or of its list, as a download does that broke off? Then the list, which
     stands at the end, is missing for that reason. One that ends where a file ends was made without a list."""
+    src.seek(max(0, end - 66_000))
+    if _last_end(src.read(66_000)) >= 0:                     # its end is there, so nothing broke off
+        return False
     src.seek(0)
+    room = [4 * READ_MAX]
     at, left = max(src.read(MB).find(LOCAL), 0), INFLATE_MAX         # (something may stand before the first file)
     for _ in range(100_000):
         src.seek(at)
@@ -118,9 +186,9 @@ def broken_off(src, end):
         at += start
         if flags & 8 and not packed or packed == 0xFFFFFFFF:    # the length stands behind the data
             if method == 0:                                     # (then only the note behind the data tells where that ends)
-                stop = _stored_end(src, at)
+                stop = _stored_end(src, at, room)
                 if not stop:
-                    return True
+                    return room[0] > 0
                 at = stop
                 continue
             if method != 8:
@@ -170,16 +238,24 @@ def mended(files):
     return files[:-1] + [(flags, 0, zlib.crc32(data), len(data), name, data)]
 
 
-def _stored_end(src, at):
-    """Where the next file begins after one that is not packed and whose length stands behind it, or 0."""
+def _stored_end(src, at, room):
+    """Where the next file begins after one that is not packed and whose length stands behind it, or 0. room: [how much may still be read]"""
     src.seek(at)
-    b = src.read(READ_MAX)
-    i = b.find(b'PK\x07\x08')
-    while i >= 0:
-        for form, n in (('<Q', 24), ('<I', 16)):                # (the long form first: its start looks like the short one)
-            if i + n <= len(b) and struct.unpack_from(form, b, i + 8)[0] == i:
-                return at + i + n
-        i = b.find(b'PK\x07\x08', i + 4)
+    b, done, step = b'', 0, 64 * 1024                        # done: how far b begins behind at
+    while room[0] > 0 and done < READ_MAX:
+        piece = src.read(step)
+        room[0] -= step
+        b, step = b + piece, MB
+        i = b.find(b'PK\x07\x08')
+        while i >= 0 and (i + 24 <= len(b) or not piece):
+            for form, n in (('<Q', 24), ('<I', 16)):            # (the long form first: its start looks like the short one)
+                if i + n <= len(b) and struct.unpack_from(form, b, i + 8)[0] == done + i:
+                    return at + done + i + n
+            i = b.find(b'PK\x07\x08', i + 4)
+        if not piece:
+            break
+        keep = i if i >= 0 else max(len(b) - 3, 0)
+        b, done = b[keep:], done + keep
     return 0
 
 
@@ -193,7 +269,10 @@ def rebuild(files):
     """An ordinary zip of the files that unlisted() found."""
     body, listed = bytearray(), bytearray()
     for flags, method, crc, size, name, data in files:
-        head = struct.pack('<HHHIIIIH', 20, flags, method, 0x210000, crc, len(data), size, len(name))
+        try:
+            head = struct.pack('<HHHIIIIH', 20, flags, method, 0x210000, crc, len(data), size, len(name))
+        except struct.error:                                # (one with a size that cannot be must not hide the others)
+            continue
         listed += CENTRAL + struct.pack('<H', 20) + head + struct.pack('<HHHHII', 0, 0, 0, 0, 0, len(body)) + name
         body += LOCAL + head + struct.pack('<H', 0) + name + data
     n = min(len(files), 0xFFFF)

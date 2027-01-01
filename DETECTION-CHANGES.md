@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.149
+
+- A zip that Windows opens but other readers refuse (a wrong number in one header) is read by its own list of files, so nothing in it goes
+  unchecked. One broken header no longer hides the other files of a zip without a list.
+
 ## 2027-01-01.148
 
 - Honest scripts are no longer accused: a program that is written out and gets only a word from outside (pip, ffmpeg, git), a command picked

@@ -117,6 +117,74 @@ class Hidden(unittest.TestCase):
         self.assertNotIn('hides', why(rate('a.zip', bytes(z))))
 
 
+def put(z, at, form, *values):
+    z = bytearray(z)
+    struct.pack_into(form, z, at, *values)
+    return bytes(z)
+
+
+def refused(data, name='run.ps1'):
+    """{what is wrong: a zip} that Windows opens and zipfile does not: one wrong number in the list, and one in a header."""
+    z = zipped({'readme.txt': b'just notes, nothing else here\r\n' * 30, name: data})
+    cd = z.index(b'PK\1\2')
+    second = struct.unpack_from('<I', z, z.index(b'PK\1\2', cd + 4) + 42)[0]
+    out = {}
+    for k, b in (('version', put(z, cd + 6, '<H', 99)), ('letters', put(put(z, cd + 8, '<H', 0x800), cd + 46, '<B', 0xFF))):
+        out[k] = b
+        out[k + ', first too long'] = put(b, 18, '<I', 0x7FFFFFF0)
+        out[k + ', first longer'] = put(b, 18, '<I', cd - 40)
+        out[k + ', second too short'] = put(b, second + 18, '<I', 5)
+        out[k + ', second packed oddly'] = put(b, second + 8, '<H', 0x55)
+        out[k + ', second without lengths'] = put(b, second + 14, '<III', 0, 0, 0)
+        out[k + ', second said to be encrypted'] = put(b, second + 6, '<H', 1)
+        out[k + ', second with its length behind'] = put(b, second + 6, '<HHIIII', 8, 0, 0, 0, 0, 0)
+    return out
+
+
+class Refused(unittest.TestCase):
+    def test_what_windows_opens_is_checked(self):
+        for name in ('a.zip', 'a.jar'):
+            for what, z in refused(SCRIPT).items():
+                with self.subTest(what, name=name):
+                    self.assertIn(rate(name, z)['level'], RISKY)
+        for what, z in refused(CLEAN).items():
+            with self.subTest(what):
+                self.assertLess(rate('a.zip', z)['score'], 20)
+
+    def test_the_list_says_what_is_there(self):
+        z = zipped(NOTES)
+        for front in (b'', b'something in front'):
+            files, spans, whole = G.listed(io.BytesIO(front + z), len(front + z))
+            self.assertEqual(([x[4].decode() for x in files], whole), (list(NOTES), True))
+            with zipfile.ZipFile(io.BytesIO(G.rebuild(files))) as again:
+                self.assertEqual({n: again.read(n) for n in again.namelist()}, NOTES)
+        self.assertEqual(G.listed(io.BytesIO(z[:-3]), len(z) - 3)[0], [])
+
+    def test_numbers_of_eight_bytes(self):
+        body, cd, n = parts(zipped(NOTES))
+        first = entries(cd)[0]
+        packed, full = struct.unpack_from('<II', first, 20)
+        more = struct.pack('<HHQQQ', 1, 24, full, packed, 0)
+        nl = struct.unpack_from('<H', first, 28)[0]
+        big = put(put(put(first, 20, '<II', 0xFFFFFFFF, 0xFFFFFFFF), 30, '<H', len(more)), 42, '<I', 0xFFFFFFFF)[:46 + nl] + more
+        z = body + big + b''.join(entries(cd)[1:])
+        z += end(n, len(z) - len(body), len(body))
+        with zipfile.ZipFile(io.BytesIO(G.rebuild(G.listed(io.BytesIO(z), len(z))[0]))) as again:
+            self.assertEqual({x: again.read(x) for x in again.namelist()}, NOTES)
+
+    def test_one_broken_header_does_not_hide_the_others(self):
+        body = parts(zipped({'run.ps1': SCRIPT}))[0]
+        bad = b'PK\3\4' + struct.pack('<HHHIIIIHH', 20, 8, 0, 0, 0, 0, 0, 5, 60000) + b'a.txt'
+        self.assertIn(rate('a.zip', body + bad)['level'], RISKY)
+
+    def test_many_small_ones_take_no_time(self):
+        one = b'PK\3\4' + struct.pack('<HHHIIIIHH', 20, 8, 0, 0, 0, 0, 0, 1, 0) + b'a' + b'x' + b'PK\7\x08' + struct.pack('<III', 0, 1, 1)
+        z = one * 3000 + one[:31] + bytes(40_000_000)
+        start = time.perf_counter()
+        G.broken_off(io.BytesIO(z), len(z))
+        self.assertLess(time.perf_counter() - start, 8)
+
+
 class Ordinary(unittest.TestCase):
     def hidden(self, z):
         f = io.BytesIO(z)

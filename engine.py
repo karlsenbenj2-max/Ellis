@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.148'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.149'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -7106,14 +7106,25 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
             add(r, 10, f'damaged or unusual archive ({e.__class__.__name__}) - antivirus may not see inside')
             _incomplete(r, 'the archive could not be opened, so its contents were not checked')
         src.seek(0, 2)
-        end, broken = src.tell(), False
+        end, broken, own, spans, subs = src.tell(), False, [], [], []
         if not cut:
             import zipgaps
             try:
-                broken = zipgaps.broken_off(src, end)
+                own, spans, whole = zipgaps.listed(src, end)
+                broken = not own and zipgaps.broken_off(src, end)
             except (OSError, struct.error):
                 pass
-        merge_members(r, unlisted_files(r, src, [], [], end, name, ctx, depth, cut, broken))
+        if own and depth < MAX_NEST:                           # Windows opens it all the same, so what its list names is checked
+            sub = new_result(r['path'] + '!(its files)')
+            sub['name'] = '(its files)'
+            try:
+                analyze_blob(sub, 'listed.' + (ext_of(name) or 'zip'), zipgaps.rebuild(own), ctx, depth + 1, kind='zip')
+            except Exception as e:
+                sub['error'] = str(e)[:100]
+            subs.append(finalize(sub) or sub)
+            if not whole:
+                incomplete(r, 'not every file in this archive was checked (size limit)')
+        merge_members(r, subs + unlisted_files(r, src, [], spans, end, name, ctx, depth, cut, broken))
         return
     ext = ext_of(name)
     n = len(infos)
