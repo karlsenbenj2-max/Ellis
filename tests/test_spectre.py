@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
 """Spectre: first-seen and prevalence on this PC. Fixtures are harmless header-only programs that are never run."""
+import json
 import os
+from unittest.mock import patch
 import time
 import unittest
 
@@ -34,6 +36,30 @@ class Judge(unittest.TestCase):
         with open(p, 'w') as f:
             f.write('{not json')
         self.assertEqual(SP.Prevalence(p).seen, {})
+
+    def test_old_format_and_path_limit(self):
+        p = os.path.join(_env.work_dir('prev-limit'), 'prevalence.json')
+        paths = [os.path.normcase(os.path.abspath(f'place-{i}.exe')) for i in range(SP.MAX_PATHS + 1)]
+        with open(p, 'w', encoding='utf-8') as f:
+            json.dump({'a': {'first': 123, 'paths': paths[:-1]}, 'bad': {}}, f)
+        store = SP.Prevalence(p)
+        self.assertEqual(store.record('a', paths[0]), (123, SP.MAX_PATHS))
+        self.assertEqual(store.dirty, 0)
+        self.assertEqual(store.record('a', paths[-1]), (123, SP.MAX_PATHS))
+        store.save(force=True)
+        with open(p, encoding='utf-8') as f:
+            self.assertEqual(json.load(f), {'a': {'first': 123, 'paths': paths[1:]}})
+
+    def test_multiple_batches_and_oldest_eviction(self):
+        p = os.path.join(_env.work_dir('prev-batches'), 'prevalence.json')
+        store = SP.Prevalence(p, clock=iter(range(520)).__next__)
+        for i in range(520):
+            store.record(str(i), 'café.exe')
+        with patch.object(SP, 'MAX_ENTRIES', 513):
+            store.save()
+        loaded = SP.Prevalence(p)
+        self.assertEqual(set(loaded.seen), {str(i) for i in range(7, 520)})
+        self.assertEqual(loaded.record('7', 'café.exe'), (7, 1))
 
 
 class InScans(unittest.TestCase):
