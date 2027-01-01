@@ -7,6 +7,7 @@ What was fetched is followed by its names, from the call that fetches to the cal
 `s.on('data', c => d += c)`. Both must be there, close together, and tied by a name. An ordinary program that fetches data, or one that uses
 eval for something else, gets nothing."""
 import bisect
+import functools
 import itertools
 import re
 import time
@@ -143,8 +144,35 @@ class Places:
             yield from found[bisect.bisect_left(found, at):]
 
 
+_KEPT = {}                      # speed: {function: (what it was asked, what it said)}, for this module, listeners.py and orders.py read the same text
+
+
+def _once(f):
+    """f, which looks at its arguments only and not at the clock, with its last answer kept until forget() or the next question."""
+    def g(*asked):
+        had = _KEPT.get(f)
+        if had is None or had[0] != asked:
+            had = _KEPT[f] = asked, f(*asked)
+        return had[1]
+    return functools.wraps(f)(g)
+
+
+def forget():
+    _KEPT.clear()
+
+
 def own_tables(text):
     """JOBS[what came in]: the command is one of the program's own."""
+    had = _KEPT.get(own_tables)
+    if had and had[0] == text:
+        return had[1]
+    out = _own_tables(text)
+    if out is not None:                                 # (None: the time was up. Ask again next time)
+        _KEPT[own_tables] = text, out
+    return text if out is None else out
+
+
+def _own_tables(text):
     until, cut, places = time.monotonic() + SECONDS, [], None
     for name in {m[1] for _, m in zip(range(50), _TABLE.finditer(text))}:
         places = places or Places(text)
@@ -158,7 +186,7 @@ def own_tables(text):
             if m := _TAKEN_OUT.match(text, end):
                 uses.append((at, m.end()))
             if (m or not k % 100) and time.monotonic() > until:
-                return text
+                return None
         cut += uses
     out, at = [], 0
     for start, end in sorted(cut):
@@ -198,6 +226,7 @@ _INLINE = re.compile(r'(?<![\w.])__import__\(\s{0,3}["\']([A-Za-z_]\w{0,60})(?:\
 _INLINE_AS = re.compile(r'(?<![\w.])(\w{1,40})\s{0,3}=\s{0,3}(requests|httpx|cloudscraper|urllib\.request|urllib)\s{0,3}(?=[;\n]|$)')
 
 
+@_once
 def _plain_names(ext, text):
     """The text with the usual names: import requests as r -> requests, axios["get"] -> axios.get"""
     if ext in NODE:
@@ -531,6 +560,7 @@ _LISTENS = re.compile(r'(?<![\w$.])(' + _NAME + r')\.(?:on|addEventListener)\(\s
 _LINKS = r'\s{0,3}=\s{0,3}(?:new\s{1,3}[\w$.]{1,40}|(?:io|connect|require\(\s{0,3}["\'][\w.-]{1,40}["\']\s{0,3}\))(?:\.connect)?)\s{0,3}\(([^)\n]{1,300})'
 
 
+@_once
 def _shells(text):
     """A pattern for the calls of a shell in this Node.js program, or None."""
     whole, single = ['require\\(\\s{0,3}["\'](?:node:)?child_' + 'process["\']\\s{0,3}\\)'], []

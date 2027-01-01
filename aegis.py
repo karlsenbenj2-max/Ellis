@@ -11,7 +11,7 @@ The features follow the EMBER2024 layout and pefile's reading rules, so the ship
 saw its data. The model file is pinned by SHA-256 and also carries a few reference inputs with their expected scores,
 which the tests use to check this scorer.
 """
-import os, re, sys, json, math, struct, hashlib, datetime, collections, threading
+import os, re, sys, json, math, struct, hashlib, datetime, functools, collections, threading
 from array import array
 
 MB = 1024 * 1024
@@ -102,9 +102,17 @@ def _matcher(k, v, nocase):
     return k, None, nocase, re.compile(v, re.IGNORECASE if nocase else 0)
 
 
+# Speed only: a piece that every match of the slow patterns has in it, and that is found quickly. Neither holds a newline, so a string
+# without the piece has no match, and only the others are looked at.
+_ALWAYS = {
+    'url': '://', 'ipv4_addr': r'\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]', 'ipv6_addr': r':(?::|[A-Fa-f0-9]{1,4}:)',
+    'mac_addr': r'[:-][0-9A-Fa-f]{2}[:-]', 'email_addr': r'[:-][0-9A-Fa-f]{2}[:-]', 'file_path': 'C:/', 'registry_key': r'HKCU|KH(?:EY_|LM)'}
+_ALWAYS = {k: re.compile(v) for k, v in _ALWAYS.items()}
+
+
 _STR_RX = [_matcher(k, v, False) for k, v in STRING_PATTERNS.items()] +           [_matcher(k, v, True) for k, v in _NOCASE.items()]
 STRING_KEYS = sorted(k for k, *_ in _STR_RX)
-_PRINTABLE = re.compile(rb'[\x20-\x7f]{5,}')
+_PRINTABLE = re.compile(rb'[\x20-\x7f][\x20-\x7f]{4,}')              # (the first one apart: then the search leaps to the next such byte)
 
 
 # ---------------------------------------------------------------------------------------------------- helpers
@@ -123,15 +131,40 @@ _counted = threading.local()        # speed only: byte counts that the other hal
 COUNTED_MIN, COUNTED_MAX = 4096, 2 << 20
 
 
+_image = None                       # Pillow's Image, or False without it
+
+
+def _histogram(b):
+    """256 byte counts of b (bytes). Speed only: Pillow, which draws Ellis's own icon, counts the pixels of a grey picture, and that is what
+    the bytes are to it: forty times faster than counting here. It reads no picture format for this, and nothing is missing without it."""
+    global _image
+    if _image is None:
+        try:
+            from PIL import Image as _image
+        except Exception:
+            _image = False
+    if _image and 1024 <= len(b) < 1 << 30:
+        try:
+            counts = _image.frombuffer('L', (len(b), 1), b, 'raw', 'L', 0, 1).histogram()
+            if len(counts) == 256 and sum(counts) == len(b):
+                return counts
+        except Exception:
+            pass
+    c = collections.Counter(b)
+    return [c.get(i, 0) for i in range(256)]
+
+
 def tally(b):
     """collections.Counter(b), for reading only. The rules of Ellis and Aegis both measure each section of a program: the
     first to ask leaves the counts here, the second takes them away again."""
-    if type(b) is not bytes or not COUNTED_MIN <= len(b) <= COUNTED_MAX:
+    if type(b) is not bytes or len(b) < COUNTED_MIN:
         return collections.Counter(b)
+    if len(b) > COUNTED_MAX:
+        return collections.Counter({i: n for i, n in enumerate(_histogram(b)) if n})
     kept = _counted.__dict__
     c = kept.pop(b, None)
     if c is None:
-        c = collections.Counter(b)
+        c = collections.Counter({i: n for i, n in enumerate(_histogram(b)) if n})
         room = COUNTED_MAX - len(b)
         while kept and sum(map(len, kept)) > room:
             del kept[next(iter(kept))]
@@ -150,6 +183,7 @@ def byte_counts(b):
     return [c.get(i, 0) for i in range(256)]
 
 
+@functools.lru_cache(maxsize=4096)       # (programs take most of their functions from the same few libraries)
 def murmur3_32(data, seed=0):
     """MurmurHash3 x86 32-bit, as a signed int (the value scikit-learn's FeatureHasher uses)."""
     c1, c2, h, n = 0xcc9e2d51, 0x1b873593, seed & 0xffffffff, len(data)
@@ -564,8 +598,7 @@ def string_features(b):
     if allstrings:
         joined = b''.join(allstrings)
         avlength = len(joined) / len(allstrings)
-        c = collections.Counter(joined)
-        dist = [c.get(i + 0x20, 0) for i in range(96)]
+        dist = _histogram(joined)[0x20:0x80]
         csum = len(joined)
         H = _entropy(dist, csum)
     else:
@@ -587,6 +620,13 @@ def string_features(b):
                 if j == -1:
                     break
                 i = t.find(lit, j + 1)
+        elif k in _ALWAYS:
+            part = _ALWAYS[k].search(text)
+            while part:
+                i, j = text.rfind('\n', 0, part.start()) + 1, text.find('\n', part.end())
+                j = len(text) if j == -1 else j
+                seen += rx.search(text, i, j) is not None
+                part = _ALWAYS[k].search(text, j)
         else:
             mt = rx.search(text)
             while mt:

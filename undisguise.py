@@ -421,16 +421,23 @@ def plain_ahk(text):
 _KNOWN = {}                 # (speed only: what was in the last few scripts; each is asked for its texts and then for its files)
 
 
+_LARGE = {}                     # the same for the last long script only, until its files have been looked for (carried.py)
+
+
 def opened(text, ext):
     """(strings(text, ext), what locked.opened() finds with them). A script with words for decrypting is read only once."""
     key = ext, len(text), hash(text)
-    had = _KNOWN.get(key)
+    had = _KNOWN.get(key) or _LARGE.get(key)
     if had is None:
         said, began = strings(text, ext), time.monotonic()
         found = locked.opened(text, [s for s, _ in said])
-        if len(text) > SMALL // 3 or not locked.may(text) or sum(map(len, found)) > SMALL \
+        if not locked.may(text) or sum(map(len, found)) > SMALL \
                 or time.monotonic() - began > locked.SECONDS / 2:            # (perhaps not all of it, on a busy PC: ask again next time)
             return said, found
+        if len(text) > SMALL // 3:
+            _LARGE.clear()
+            _LARGE[key] = said, found
+            return list(said), list(found)
         if len(_KNOWN) >= 32:
             _KNOWN.clear()
         had = _KNOWN[key] = said, found

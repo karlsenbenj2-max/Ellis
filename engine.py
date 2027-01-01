@@ -4922,6 +4922,7 @@ def fetched_and_run(r, ext, texts):
     for x in texts:
         for pts, why in fetchrun.signs(ext, x) + listeners.signs(ext, x) + orders.signs(ext, x) + settle.signs(ext, x) + winmem.signs(ext, x) + stash.signs(ext, x):
             out[why] = max(pts, out.get(why, 0))
+    fetchrun.forget()
     for why, pts in out.items():
         if why == fetchrun.SAVES['open'][1]:                            # (installers do this too: together with the older rules still Medium)
             pts = min(pts, max(40 - sum(x[0] for x in r['reasons'] if x[0] > 0), 0))
@@ -4932,6 +4933,7 @@ def fetched_and_run(r, ext, texts):
 def started_from_source(r, ext, name, text):
     """Rates program text (Go, Rust, C#, Java, Lua) that fetches a program and starts it (srcfetch.py)."""
     import orders
+    import fetchrun
     import settle
     import srcfetch
     import stash
@@ -4939,6 +4941,7 @@ def started_from_source(r, ext, name, text):
     for pts, why in srcfetch.signs(ext, text, name) + orders.signs(ext, text) + settle.signs(ext, text) + winmem.signs(ext, text) + stash.signs(ext, text):
         if why not in [x[1] for x in r['reasons']]:
             add(r, pts, why)
+    fetchrun.forget()
 
 
 def sent_by_a_script(r, ext, texts):
@@ -10631,6 +10634,7 @@ class AppCode:
         for pts, why in fetchrun.signs('js', text) + listeners.signs('js', text) + orders.signs('js', text):
             if pts >= 45:
                 self.does[why] = max(pts, self.does.get(why, 0))
+        fetchrun.forget()
         self.time_left -= time.perf_counter() - start
 
     def feed(self, data, ctx=None):

@@ -175,6 +175,9 @@ def _file(b):
     if len(b) < 20:
         return False
     marked = b[0] == 0x78 and (b[0] << 8 | b[1]) % 31 == 0
+    # (speed: of four kinds of packed blocks one does not exist, and one says its length twice. zlib refuses anything else.)
+    if not marked and (b[0] & 6 == 6 or b[0] & 6 == 0 and (b[1] ^ b[3] != 255 or b[2] ^ b[4] != 255)):
+        return False
     z = zlib.decompressobj(15 if marked else -15)
     try:
         x = z.decompress(b[:4096], 1 << 16)
@@ -288,24 +291,45 @@ def _chained(key, d, starts, name='AES'):
     return [x for x in ([_done(_xor(whole[:size], iv) + whole[size:], size) for iv in ivs[:3]] if ivs else [_done(whole[at:], size)]) if x]
 
 
-def _streamed(key, d, starts):
-    """The same for the ways that work like a stream: CTR, GCM, EAX and CFB."""
-    for iv, x in itertools.chain(((v, d) for v in starts), ((d[:n], d[m:]) for n, m in ((12, 12), (16, 16), (16, 32), (12, 28), (8, 8)) if len(d) > m + 8)):
+# Speed: a script has up to twelve encrypted texts, and each is tried with the same keys and starts.
+_STREAMS = {}                   # (key, start) -> [(first counter, what it makes of HEAD + 16 zero bytes)]
+STREAMS = 4000
+_FIRST = _TEXT + bytes(x[0] for x in _FILES)                            # (how a text or file can begin of which only 16 bytes are there: see _starts)
+
+
+def _streams(key, iv):
+    known = _STREAMS.get((key, iv))
+    if known is None:
         firsts = [_gcm(key, iv)] if len(iv) in (12, 16) else []
         if len(iv) == 16:
             firsts += [iv, _eax(key, iv)]
         elif 8 <= len(iv) < 16:
             firsts += [iv + bytes(16 - len(iv)), iv + bytes(15 - len(iv)) + b'\x01']
-        for first in firsts:
-            some = _counted(key, first, x[:HEAD + 16])
+        known = [(first, _counted(key, first, bytes(HEAD + 16))) for first in firsts]
+        if len(_STREAMS) >= STREAMS:
+            _STREAMS.clear()
+        _STREAMS[key, iv] = known
+    return known
+
+
+def _streamed(key, d, starts):
+    """The same for the ways that work like a stream: CTR, GCM, EAX and CFB."""
+    after = {}                                                          # (speed: the first 16 bytes of d or of its rest, encrypted with the key)
+    for iv, x in itertools.chain(((v, d) for v in starts), ((d[:n], d[m:]) for n, m in ((12, 12), (16, 16), (16, 32), (12, 28), (8, 8)) if len(d) > m + 8)):
+        streams = _streams(key, iv)
+        for first, stream in streams:
+            some = _xor(x[:HEAD + 16], stream)
             if _starts(some[:HEAD]) or len(x) < HEAD + 16 and _starts(some[:-16]):          # (GCM's mark may be at the end)
                 t = _done(_counted(key, first, x))
                 if t:
                     return [t]
         if len(iv) == 16:
-            if _starts(_xor(x[:32], blocks(key, (iv + x[:16]).ljust(32, b'\0')[:32], False))):
+            own, head = streams[1][1][:16], x[:16]                      # (own: the start itself, encrypted)
+            if head not in after:
+                after[head] = blocks(key, head.ljust(16, b'\0'), False)
+            if _starts(_xor(x[:32], own + after[head])):
                 return [t for t in [_done(_xor(x, blocks(key, (iv + x + bytes(16))[:(len(x) + 15) // 16 * 16], False)))] if t]
-            if len(x) <= SLOW // 4 and _starts(_bytewise(key, iv, x[:16])):
+            if len(x) <= SLOW // 4 and x and own and x[0] ^ own[0] in _FIRST and _starts(_bytewise(key, iv, head)):
                 return [t for t in [_done(_bytewise(key, iv, x))] if t]
     return []
 
@@ -314,6 +338,32 @@ def _bytewise(key, iv, x):
     """CFB as .NET and Python's Crypto do it unless told otherwise: a block for every byte."""
     b = iv + x
     return _xor(x, blocks(key, b''.join(b[i:i + 16] for i in range(len(x))), False)[::16])
+
+
+# Speed: a script is asked for its texts and then for its files, and these take a good part of a second each time. What they gave is kept under
+# a check sum of what was asked: the words and salts of a script (passwords, long lists of numbers) do not stay in memory for it.
+_MADE = {}
+
+
+def _once(make, how, word, salt, times):
+    at = hashlib.sha256(b'%s %d %d %d ' % (how.encode(), times, len(word), len(salt)) + word)
+    at.update(salt)
+    at = at.digest()
+    key = _MADE.get(at)
+    if key is None:
+        key = make()
+        if len(_MADE) >= 256:
+            _MADE.clear()
+        _MADE[at] = key
+    return key
+
+
+def _pbkdf2(how, word, salt, times):
+    return _once(lambda: hashlib.pbkdf2_hmac(how, word, salt, times, 48), how, word, salt, times)
+
+
+def _scrypt(word, salt):
+    return _once(lambda: hashlib.scrypt(word, salt=salt, n=16384, r=8, p=1, dklen=48), 'scrypt', word, salt, 0)
 
 
 # ---- what stands in the script
@@ -410,7 +460,10 @@ def opened(text, strings):
     """[bytes] that were encrypted in this script. strings: what the strings in it say, put together as the script does it."""
     which, last = (len(text), hash(text), hash(tuple(strings))), _LAST[:]
     if last[0] != which:
-        last = _LAST[:] = [which, _opened(text, strings)]
+        try:
+            last = _LAST[:] = [which, _opened(text, strings)]
+        finally:
+            _STREAMS.clear()                # (they are of use within one script only, and they are kept under its keys)
     return list(last[1])
 
 
@@ -493,7 +546,7 @@ def _opened(text, strings):
                         made += [(k[:32], starts + [k[32:]]), (k[:16], starts)]
         if 'scrypt' in low:
             for i, j in near[:8] if left(1) else ():
-                k = hashlib.scrypt(words[i].encode('utf-8', 'replace'), salt=words[j].encode('utf-8', 'replace'), n=16384, r=8, p=1, dklen=48)
+                k = _scrypt(words[i].encode('utf-8', 'replace'), words[j].encode('utf-8', 'replace'))
                 made += [(k[:32], starts + [k[32:]]), (k[:16], starts)]
         if 'pbkdf2' in low or 'rfc2898' in low:
             times = [n for n in dict.fromkeys([*(int(x) for x in _NUMBER.findall(text[:200_000])), 1000]) if 100 <= n <= 1_000_000][:6]
@@ -506,7 +559,7 @@ def _opened(text, strings):
             for n, (w, salt), how in itertools.product(times, dict.fromkeys(tries), hows):
                 if (rounds := rounds - 2 * n) < 0 or not left(1):
                     break
-                k = hashlib.pbkdf2_hmac(how, w.encode('utf-8', 'replace'), salt, n, 48)
+                k = _pbkdf2(how, w.encode('utf-8', 'replace'), bytes(salt), n)
                 made += [(k[:32], starts + [k[32:]]), (k[:16], starts + [k[16:32]])]
         for i, d in enumerate(datas):
             rest = work[0] - max(work[0], 0) // (len(datas) - i)            # (what the others may still use)

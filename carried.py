@@ -324,7 +324,9 @@ def encrypted(text, ext):
     how = 'encrypted, with its key beside it'
     if not locked.may(text):
         return []
-    return [f for f in (_file(b, how) for b in U.opened(text, ext)[1]) if f]
+    found = U.opened(text, ext)[1]
+    U._LARGE.clear()
+    return [f for f in (_file(b, how) for b in found) if f]
 
 
 def _numbers(s):
