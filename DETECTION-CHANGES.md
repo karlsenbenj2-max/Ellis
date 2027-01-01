@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.123
+
+- New `detour.py`: shortcuts that reach their goal by a detour. A program of Windows, a browser or an interpreter is told to open something that lies on a
+  computer on the internet or in a folder that any program can write to (45), or the shortcut takes its picture from such a computer (25).
+
 ## 2027-01-01.122
 
 - New `macrocode.py`: Office macros that fetch a template, start code in memory through odd calls of Windows, copy themselves into every new document or

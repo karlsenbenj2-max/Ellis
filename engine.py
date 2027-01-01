@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.122'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.123'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -5070,13 +5070,14 @@ def lnk_parts(b, folder=False):
                 wide = re.match(rb'(?:[^\0]\0|[^\0][^\0]|\0[^\0])*', b[at:o + size])
                 target = wide.group().decode('utf-16-le', 'replace') or target
             o += size
-        works_in = ''
-        for bit in (4, 8, 16, 32):                                  # description, relative path, working folder, arguments
+        works_in = icon = ''
+        for bit in (4, 8, 16, 32, 64):                              # description, relative path, working folder, arguments, icon
             if flags & bit:
                 s, o = text(o, flags & 128)
                 args = s.split('\0', 1)[0] if bit == 32 else args       # (Windows stops there, too)
                 works_in = s if bit == 16 else works_in
-        return (target, args, works_in) if folder else (target, args)
+                icon = s if bit == 64 else icon
+        return (target, args, works_in, icon) if folder else (target, args)
     except (struct.error, ValueError):
         return None
 
@@ -5193,7 +5194,11 @@ def analyze_lnk(r, data, ctx=None):
             strong_signs(r, (x + ' ' + args).lower(), ctx)
             encoded_commands(r, (x + ' ' + args).encode('utf-8', 'replace'), ctx)
             code_of_shortcut(r, x, args, ctx)
-    folder = (lnk_parts(b, True) or ('', '', ''))[2]
+    import detour
+    folder, icon = (lnk_parts(b, True) or ('', '', '', ''))[2:]
+    for pts, why in dict.fromkeys(y for x in targets[:5] for y in detour.signs(x, args, icon)):
+        if why not in [x[1] for x in r['reasons']]:
+            add(r, pts, why)
     if any(re.match(r'[a-z]:\\|%', x, re.I) for x in targets) and far_address(folder):
         add(r, 45, FAR_FOLDER)
     if len(names) > 1:
