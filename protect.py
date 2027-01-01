@@ -18,7 +18,7 @@ SETTINGS_FILE = os.path.join(E.APP_DIR, 'settings.json')
 LOG_FILE = os.path.join(E.APP_DIR, 'events.log')
 DEFAULTS = {'defender': True, 'online': False, 'aegis': True, 'vt_key': '', 'mb_key': '', 'auto_quarantine': True,
             'rt_files': True, 'rt_processes': True, 'rt_network': True, 'rt_persistence': True, 'rt_clickfix': True,
-            'rt_defender': True, 'rt_ransom': True, 'tripwire': False, 'notify': True, 'start_with_windows': False,
+            'rt_defender': True, 'rt_extensions': True, 'rt_ransom': True, 'tripwire': False, 'notify': True, 'start_with_windows': False,
             'realtime': False, 'show_clean': False,     # realtime: watch was on last time; show_clean: scan table toggle
             'ui_theme': 'windows',                      # 'windows' (as Windows 11's own apps), 'glass' (the usual one from 1.8.9 to 1.8.15),
                                                         # 'modern' (dark; up to 1.8.8) or 'legacy' (paper/ledger)
@@ -2101,7 +2101,8 @@ def defender_off(answer):
 
 class Monitor(threading.Thread):
     """Cheap checks in one loop: watched folders when Windows reports a change (and every 30 s anyway), new processes
-    every 2 s (with what CommandWatch noted in between), network every 10 s, start-up entries every minute, Defender status every 5 min. Calls emit(event_dict)
+    every 2 s (with what CommandWatch noted in between), network every 10 s, start-up entries every minute, browser extensions every 30 s when a browser
+    changed something (extwatch.py), Defender status every 5 min. Calls emit(event_dict)
     for anything notable.
 
     Files are scanned on a second thread, fed through a bounded queue, so a folder that suddenly fills with thousands
@@ -2111,7 +2112,7 @@ class Monitor(threading.Thread):
     CHECKS = (('files', 'rt_files', 1), ('processes', 'rt_processes', 1), ('tripwire', 'tripwire', 1),
               ('ransom', 'rt_ransom', 1), ('rewind', 'rewind', 30),
               ('clickfix', 'rt_clickfix', 2), ('network', 'rt_network', 5), ('persistence', 'rt_persistence', 30),
-              ('defender', 'rt_defender', 150), ('drives', 'rt_usb', 2))        # name, setting, every N ticks of 2 s
+              ('defender', 'rt_defender', 150), ('drives', 'rt_usb', 2), ('extensions', 'rt_extensions', 15))        # name, setting, every N ticks of 2 s
     SCAN_QUEUE_MAX = 2000                   # new files waiting to be scanned; more than this wait in the folder listing
     RETRY_DELAYS = (5, 15, 45, 120)         # seconds between tries for a file that could not be read (still locked)
     FAILS_TO_REPORT = 3                     # failures in a row before a check counts as not working
@@ -2119,6 +2120,7 @@ class Monitor(threading.Thread):
     STANDSTILL = 60                         # seconds without anyone asking for the status (asked for every 20 s)
     TRIP_RETRY = 3600                       # seconds until a refused bait file is tried again; Windows shows a notice each time
     commands = None                         # CommandWatch, once started
+    extensions, reading = None, 0.0         # extwatch.Watch, once started; since when it is at work
     judged = frozenset()                    # process numbers it handed over in the last round
     code = None                             # CodeWatch, once started
     scripts = None                          # the thread that reads the script files programs are started with
@@ -2933,6 +2935,33 @@ class Monitor(threading.Thread):
         h['ok_at'], h['fails'], h['error'] = time.time(), 0, ''
         return True
 
+    # --- browser extensions that are new or changed
+    def poll_extensions(self):
+        import extwatch
+        if self.extensions is None:
+            self.extensions = extwatch.Watch(os.path.join(E.APP_DIR, 'extensions.json'), S.audit_extensions)
+        if self.reading and time.monotonic() - self.reading > 900:
+            raise TimeoutError('reading the browser extensions takes too long')
+        if not self.reading and self.extensions.due(S.extension_stamp()):
+            self.reading = time.monotonic()
+            threading.Thread(target=self.look_at_extensions, name='monitor-extensions', daemon=True).start()
+        odd, self.extensions_odd = self.extensions_odd, None
+        if odd:
+            raise odd
+
+    extensions_odd = None
+
+    def look_at_extensions(self):
+        """Reads what is new (the first time all of them, which can take a minute) and tells it: what is harmless only in the list."""
+        background_thread(True)
+        try:
+            for level, title, detail, path in self.extensions.look():
+                self.say('info' if level == 'low' else level, title, detail, path)
+        except Exception as e:
+            self.extensions_odd = e
+        finally:
+            self.reading = 0.0
+
     # --- USB sticks and other removable drives
     def poll_drives(self):
         """The look runs on its own thread, because a card reader can take seconds to answer."""
@@ -3594,7 +3623,8 @@ CHECK_WORDS = {'files': 'the check of new files', 'processes': 'the check of pro
                'rewind': 'Rewind (saving earlier versions of your files)',
                'clickfix': 'the Run-box (ClickFix) check',
                'network': 'the network check', 'persistence': 'the start-up entry check',
-               'defender': 'the watch on Microsoft Defender', 'drives': 'the USB drive check'}
+               'defender': 'the watch on Microsoft Defender', 'drives': 'the USB drive check',
+               'extensions': 'the watch on browser extensions'}
 CORE_CHECKS = ('files', 'processes')       # without these, real-time protection is not doing its main job
 
 

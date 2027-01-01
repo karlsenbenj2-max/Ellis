@@ -402,6 +402,14 @@ public sealed class MainWindow : Window
                 Go("overview"); ((OverviewView)ViewFor("overview")).OpenWhy(); await Task.Delay(900);
                 Save(System.IO.Path.Combine(dir, "why.png"));
             }
+            Go("other"); ((ToolsView)ViewFor("other")).ShowExtensions((JsonObject)JsonNode.Parse("""
+                {"ok":true,"later":false,"items":[
+                {"name":"Free PDF Helper","level":"critical","points":100,"browsers":["Chrome"],"read":true,"says":"This is malware. Remove it in the browser now, then change the passwords you used in that browser.","why":["its browser's maker lists it as malware"],"may":["read and change every website you open","read what keeps you signed in on websites"]},
+                {"name":"Tab Tidy","level":"medium","points":35,"browsers":["Chrome","Edge"],"read":true,"says":"Ellis cannot say that it is safe. Keep it only if you know it and need it.","why":["sends your chats with an AI assistant to an address on the internet"],"may":["read and change every website you open"]},
+                {"name":"uBlock Origin Lite","level":"low","points":0,"browsers":["Chrome","Edge","Firefox"],"read":true,"says":"","why":[],"may":["read and change every website you open"]},
+                {"name":"Dark Pages","level":"low","points":0,"browsers":["Firefox"],"read":true,"says":"","why":[],"may":[]}]}
+                """)!); await Task.Delay(900);
+            Save(System.IO.Path.Combine(dir, "extensions.png"));
             Go("settings"); ((SettingsView)ViewFor("settings")).ShowAppearance(); await Task.Delay(900);
             Save(System.IO.Path.Combine(dir, "appearance.png"));
             ((SettingsView)ViewFor("settings")).Show("Save camera RAW photos too"); await Task.Delay(900);

@@ -24,7 +24,7 @@ AGENTS = {
     'Aegis': {'role': 'File scanner', 'can': 'detects', 'checks': ('files', 'drives'),
               'what': 'Scans new files, USB drives and programs you run, with the rules and the learned check.'},
     'Sentinel': {'role': 'Behaviour monitoring', 'can': 'detects',
-                 'checks': ('processes', 'clickfix', 'network', 'persistence', 'defender', 'ransom', 'tripwire'),
+                 'checks': ('processes', 'clickfix', 'network', 'persistence', 'defender', 'ransom', 'tripwire', 'extensions'),
                  'what': 'Watches programs and scripts as they start, the code PowerShell runs, start-up entries, connections and mass file changes. '
                          'It warns after something has started; it does not stop it.'},
     'Gatekeeper': {'role': 'Pauses risky programs (trial)', 'can': 'pauses', 'checks': (), 'mode': 'gatekeeper',

@@ -60,6 +60,12 @@ public sealed class ToolsView : ViewBase
     JsonObject? _temp;
     readonly Button _tmpBtn;
     readonly StackPanel _tmpOut;
+    // the extensions that are installed
+    bool _extBusy;
+    JsonObject? _ext;
+    string? _extErr;
+    readonly Button _extBtn;
+    readonly StackPanel _extList;
     // restore point
     bool _rpBusy;
     (bool ok, bool limited, DateTime when, string text, string error)? _rp;
@@ -103,6 +109,13 @@ public sealed class ToolsView : ViewBase
         page.Children.Add(Section("Check a link",
             "Paste a web address from an email, text or pop-up before you open it. It is checked on this PC against Ellis's rules and the threat lists: the link is not opened or sent anywhere.",
             null, formWrap, _linkOut));
+
+        // ---------------------------------------------------- the extensions that are installed
+        _extBtn = Ui.Btn("Check extensions", () => _ = LoadExtensions(false), "BtnPrimary");
+        _extList = DevList();
+        page.Children.Add(Section("Your browser extensions",
+            "An extension can read every page you open, and some that were fine for years turned bad with an update. Ellis reads the scripts of each one on this PC and says whether it behaves like malware. It can't remove an extension: you do that in the browser.",
+            new UIElement[] { _extBtn }, _extList));
 
         // ---------------------------------------------------- recommended add-ons
         _picksBtn = Ui.Btn("Check again", () => _ = LoadPicks());
@@ -184,6 +197,7 @@ public sealed class ToolsView : ViewBase
         if (!_loaded)
         {
             _loaded = true;
+            _ = LoadExtensions(true);
             _ = LoadPicks();
             _ = LoadDevice(false);
             _ = LoadWifi();
@@ -198,6 +212,7 @@ public sealed class ToolsView : ViewBase
 
     void RenderOther()
     {
+        RenderExtensions();
         RenderPicks();
         RenderUpdates();
         RenderDevice();
@@ -452,6 +467,50 @@ public sealed class ToolsView : ViewBase
     }
 
     // ================================================================ recommended add-ons
+
+    /// <summary>quick: only if their scripts were read before, as the first time can take half a minute.</summary>
+    async Task LoadExtensions(bool quick)
+    {
+        if (_extBusy) return;
+        _extBusy = true;
+        RenderExtensions();
+        var r = await S.Call("my_extensions", quick);
+        _extBusy = false;
+        if (J.IsOk(r) && r is JsonObject o && o["items"] is JsonArray) { _ext = J.Bool(o, "later") ? null : o; _extErr = null; }
+        else { _ext = null; _extErr = ErrOf(r); }
+        RenderExtensions();
+    }
+
+    /// <summary>Test aid: this answer of the engine, with the list in sight.</summary>
+    internal void ShowExtensions(JsonObject answer) { _ext = answer; RenderExtensions(); _extList.BringIntoView(); }
+
+    void RenderExtensions()
+    {
+        _extBtn.IsEnabled = !_extBusy;
+        _extBtn.Content = _extBusy ? "Checking…" : _ext == null ? "Check extensions" : "Check again";
+        _extList.Children.Clear();
+        if (_ext == null)
+        {
+            _extList.Children.Add(NoneRow(_extErr != null ? "Could not check: " + _extErr
+                : _extBusy ? "Reading the scripts of your extensions. The first time this can take half a minute…" : "Not checked yet."));
+            return;
+        }
+        var items = J.Arr(_ext, "items").OfType<JsonObject>().ToList();
+        if (items.Count == 0) _extList.Children.Add(NoneRow("No extensions found in the browsers on this PC."));
+        foreach (var e in items)
+        {
+            string List(string key) => ListWords(J.Arr(e, key).Select(x => x?.ToString() ?? "").ToList());
+            var level = J.Str(e, "level");
+            bool read = J.Bool(e, "read"), low = level == "low";
+            var chip = level switch { "critical" => ChipEl("bad", "Malware"), "high" => ChipEl("bad", "Remove"), "medium" => ChipEl("warn", "Check"),
+                                      _ => read ? ChipEl("ok", "OK") : ChipEl("unknown", "Not read") };
+            var why = J.Arr(e, "why").Select(x => x?.ToString() ?? "").ToList();
+            var may = List("may");
+            _extList.Children.Add(DevRow(chip, What(J.Str(e, "name"),
+                (low && read ? "" : low ? "Ellis did not get to read its scripts. Check again. " : J.Str(e, "says") + (why.Count > 0 ? " Why: " + string.Join("; ", why) + ". " : " "))
+                + "In " + List("browsers") + ".", may != "" ? "It may " + may + "." : "It has no wide rights."), null));
+        }
+    }
 
     async Task LoadPicks()
     {

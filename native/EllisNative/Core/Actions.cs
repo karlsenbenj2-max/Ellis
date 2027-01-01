@@ -456,6 +456,7 @@ public static class Pending
         ("rt_processes", "Programs and scripts as they start (checks ones in your user folders and what PowerShell runs)"),
         ("rt_usb", "USB drives when you plug them in (autorun files, shortcut tricks)"),
         ("rt_persistence", "New start-up entries, scheduled tasks, services and forced browser extensions"),
+        ("rt_extensions", "Browser extensions: new ones, ones that changed, and ones that behave like malware"),
         ("rt_clickfix", "Commands run from the Run box (the fake-CAPTCHA \"ClickFix\" trick)"),
         ("rt_network", "Unsigned programs from user folders going online, and connections to known malware servers"),
         ("rt_defender", "Microsoft Defender being switched off"),

@@ -30,6 +30,7 @@ Almost everything Ellis keeps is in `%LOCALAPPDATA%\Ellis`, inside your own Wind
 - the scan cache
 - when you last ran a scan or check and its result in short (`state.json`), and which changed tripwire files you were already told about (`baits.json`)
 - when each program was first seen on this PC and where its copies are (`prevalence.json`, used by Spectre; turn it off in Settings)
+- what the extensions in your browsers looked like (`extensions.json`: name, version, rights and what Ellis thought of each), to notice when one changes. Used while real-time protection is on; turn it off on the Real-time protection page
 - quarantined files, which are stored scrambled so they can't run by accident, with where each one was and the web address it came from, if Windows had noted that
 - the signed daily-check record
 - Gatekeeper's lists of the programs you blocked, the programs you allowed and the programs it has paused (paths, SHA-256, verdicts, reasons and times), in `%LOCALAPPDATA%\Ellis\gatekeeper.json`

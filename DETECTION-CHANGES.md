@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-02.171
+
+- Browser extensions (`extwatch.py`): what the browser's maker says about one (malware, unwanted, taken out of the store), a script that is no longer the one from the store, a script or server on a list of malware, chats or the sign-in of an AI assistant that are sent away, the protection of websites taken away to put code into them, and the page for removing extensions kept shut.
+- What a page's script hands to the background, and the background sends on, is followed. Scripts that other scripts name are read too, also those of well-known extensions.
+
 ## 2027-01-02.170
 
 - Fetched shell scripts that are run with words of their own, from further places in loops and functions, and in long or late Makefile lines.

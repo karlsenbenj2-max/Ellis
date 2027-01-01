@@ -284,6 +284,7 @@ PROTECTIVE_SETTINGS = {'defender': 'the Microsoft Defender double-check', 'auto_
                        'rt_network': 'the watch on network connections', 'rt_persistence': 'the watch on start-up entries',
                        'rt_clickfix': 'the watch for pasted commands', 'rt_defender': 'the watch on Microsoft Defender',
                        'rt_ransom': 'the ransomware watch', 'rt_usb': 'the watch on USB drives',
+                       'rt_extensions': 'the watch on browser extensions',
                        'realtime': 'real-time protection',
                        'rewind': 'Rewind (saving earlier versions of your files)',
                        'aegis': 'the Aegis learned check', 'tripwire': 'the ransomware tripwire files',
@@ -3440,6 +3441,9 @@ class Api:
     def open_settings(self, page):
         with at_full_speed():
             return self._guard(self._c.tools.open_settings, page)
+
+    def my_extensions(self, quick=False):
+        return self._guard(self._c.tools.my_extensions, bool(quick))
 
     def security_picks(self):
         return self._guard(self._c.tools.security_picks)

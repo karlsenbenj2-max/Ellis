@@ -1385,6 +1385,21 @@ class Tools:
         os.startfile(uri)
         return {'ok': True, 'uri': uri}
 
+    # ------------------------------------------------------------------ the extensions that are installed
+    _extensions = None                  # what they looked like the last time
+
+    def my_extensions(self, quick=False):
+        """Which extensions are in which browser, and is one of them malware. quick: only when that takes no longer than a second, since their
+        scripts were read before."""
+        import engine as E
+        import extwatch
+        import syscheck as S
+        known = self._extensions or extwatch.remembered(os.path.join(E.APP_DIR, 'extensions.json'))
+        if quick and not known:
+            return {'ok': True, 'later': True, 'items': []}
+        items, self._extensions = extwatch.overview(S.audit_extensions, known)
+        return {'ok': True, 'later': False, 'items': items}
+
     # ------------------------------------------------------------------ recommended add-ons
     @staticmethod
     def security_picks():

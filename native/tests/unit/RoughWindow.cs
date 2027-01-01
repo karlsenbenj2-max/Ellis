@@ -25,7 +25,7 @@ static partial class HandsWindow
     static void Rough()
     {
         _w.Content = new Grid();                              // (the real one lies in the test's own window)
-        try { foreach (var part in new Action[] { LargeText, Presses, Unapplied, Returning, LongNames, Gone, Misread, DayAndNight }) part(); }
+        try { foreach (var part in new Action[] { LargeText, Presses, Unapplied, Returning, LongNames, Gone, Misread, DayAndNight, Extensions }) part(); }
         finally { _w.Content = null; }
     }
 
@@ -165,6 +165,26 @@ static partial class HandsWindow
         back.Invoke(setup, null); Pump(50);
         Check("Back in Setup keeps the folder and the ticks", (string)Field(setup, "_page") == "location" && dir.Text == @"C:\Users\Public\Ellis test" && launch.IsChecked == false, dir.Text);
         setup.Close();
+    }
+
+    /// <summary>The extensions that are installed (Tools): what is malware says so first, and a list that was not read yet says that.</summary>
+    static void Extensions()
+    {
+        string Item(string name, string level, bool read, string why) => $$"""{"name":"{{name}}","level":"{{level}}","points":0,"browsers":["Chrome","Edge"],"read":{{(read ? "true" : "false")}},"says":"Said about it.","why":[{{why}}],"may":["read every page"]}""";
+        Answer("my_extensions", """{"ok":true,"later":true,"items":[]}""");
+        var tools = new ToolsView(); var on = new UserControl { Content = tools };
+        _w.ShowOverlay(on); tools.Shown(); Pump(300);
+        var list = (StackPanel)Field(tools, "_extList"); var go = (Button)Field(tools, "_extBtn");
+        string Read() { _shell.UpdateLayout(); return string.Join(" | ", Under(list).OfType<TextBlock>().Select(t => t.Text)); }
+        Check("the first time, extensions are read only when asked", Read() == "Not checked yet." && (string)go.Content == "Check extensions", Read());
+        Answer("my_extensions", $$"""{"ok":true,"later":false,"items":[{{Item("Bad", "critical", true, "\"listed\"")}},{{Item("Odd", "medium", true, "")}},{{Item("Fine", "low", true, "")}},{{Item("Late", "low", false, "")}}]}""");
+        go.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); Pump(300);
+        var text = Read();
+        Check("... then each says what it is", new[] { "Malware", "Said about it. Why: listed.", "In Chrome and Edge.", "It may read every page.", "OK", "Not read", "did not get to read" }.All(text.Contains)
+            && text.IndexOf("Bad", StringComparison.Ordinal) < text.IndexOf("Fine", StringComparison.Ordinal), text);
+        Answer("my_extensions", """{"ok":false,"error":"odd"}"""); _ = (Task)typeof(ToolsView).GetMethod("LoadExtensions", Any).Invoke(tools, new object[] { false }); Pump(300);
+        Check("... and that it could not be done", Read().Contains("Could not check: odd"), Read());
+        _w.HideOverlay(); Pump(50);
     }
 
     static void LongNames()

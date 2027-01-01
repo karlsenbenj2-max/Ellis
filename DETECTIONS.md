@@ -101,6 +101,7 @@ Some programs aren't malware but do things many people don't want. Ellis labels 
 - screens offering to install other software during setup (bundled offers)
 - code that changes *another* browser's homepage or search engine (the setting names together with that browser's profile folder)
 - a browser policy that force-installs extensions you can't remove
+- a browser extension that sends your passwords, keys, cookies, visited pages or chats with an AI assistant to somebody else, takes away the protection of websites and puts code from a server into them, keeps you from opening the page on which it is removed, has a script that is no longer the one from the store, or is listed as malware
 - several pieces of alarming "errors found, buy now to fix" wording (scareware style)
 
 Each reason adds only 8 or 10 points. One alone stays Low; two can already make a file Medium, for example the two 10-point ones, or two together with a missing signature. A potentially unwanted file is never quarantined by itself. Whether to keep it is your call.

@@ -13,6 +13,7 @@ from unittest import mock
 from tests import _env
 import engine as E
 import fetchrun as F
+import extwatch as W
 import pagethief as T
 import syscheck as S
 from tests.test_deep_system_check import write
@@ -111,9 +112,9 @@ class Extensions(unittest.TestCase):
         self.assertEqual(S.extension_code(path + 'x'), [])
 
     def test_only_scripts_inside_the_folder(self):
-        self.assertEqual(S.extension_scripts({'background': {'scripts': ['../a.js', 'c:/b.js', '/ok.js', 5]}, 'content_scripts': [{'js': ['b/c.js']}]}), ['ok.js', 'b/c.js'])
+        self.assertEqual(W._main_scripts({'background': {'scripts': ['../a.js', 'c:/b.js', '/ok.js', 5]}, 'content_scripts': [{'js': ['b/c.js']}]}), (['ok.js'], ['b/c.js']))
         for x in ({}, {'background': 'x'}, {'background': {'scripts': 5}}, {'content_scripts': [5]}):
-            self.assertEqual(S.extension_scripts(x), [])
+            self.assertEqual(W._main_scripts(x), ([], []))
 
     def test_hostile_files_do_not_take_long(self):
         for x in ("chrome.coo~~kies.getAll({},c=>fetch(u,{body:d}));", "addEventListener('key~~down',e=>{b+=e.key;fetch(", "querySelectorAll('input[type=pass~~word]')", "x.setData('a',b);{40}",

@@ -2122,57 +2122,73 @@ def unread_extension(browser, eid, s, problem, d=''):
                    d, 'Remove it on the extensions page of the browser if you do not recognise it.')
 
 
-def extension_scripts(man):
-    """The scripts that an extension runs by itself, as its manifest names them: in the background and in pages."""
-    out = []
-    try:
-        back = man.get('background') or {}
-        out += [back.get('service_worker')] + list(back.get('scripts') or [])
-        for x in man.get('content_scripts') or []:
-            out += list(x.get('js') or [])
-    except (AttributeError, TypeError):
-        pass
-    return list(dict.fromkeys(x.lstrip('/').replace('\\', '/') for x in out if isinstance(x, str) and '..' not in x and ':' not in x))[:40]
-
-
 def extension_code(where, man=None, until=None):
     """[(points, reason)] for what the scripts of an installed extension do. `where`: its folder, or its .xpi file (Firefox). Only reads."""
-    import fetchrun
-    import pagethief
-    found, box, until = {}, None, until or time.monotonic() + 3
-    try:
-        if os.path.isfile(where):
-            box = zipfile.ZipFile(where)
-            if box.getinfo('manifest.json').file_size > 1 << 20:
-                return []
-            man = json.loads(box.read('manifest.json').decode('utf-8-sig'))
-        elif not os.path.isfile(os.path.join(where, 'manifest.json')):      # the folder above those of the versions
-            where = max(glob.glob(os.path.join(glob.escape(where), '*', 'manifest.json')), key=os.path.getmtime, default='')[:-len('manifest.json')]
-        for name in extension_scripts(man or {}):
-            if time.monotonic() > until:
-                break
-            try:
-                if box:
-                    data = box.read(name) if box.getinfo(name).file_size <= 4 << 20 else b''
-                else:
-                    with open(os.path.join(where, *name.split('/')), 'rb') as f:
-                        data = f.read(4 << 20)
-            except (OSError, KeyError, RuntimeError, ValueError, NotImplementedError, zipfile.BadZipFile, zlib.error):
-                continue
-            text = data.decode('utf-8', 'replace')
-            for pts, why in pagethief.signs(text) + fetchrun.signs('js', text):
-                if pts >= 35:
-                    found[why] = max(pts, found.get(why, 0))
-    except (OSError, KeyError, RuntimeError, ValueError, AttributeError, NotImplementedError, zipfile.BadZipFile, zlib.error):
-        pass
-    finally:
-        if box:
-            box.close()
-    return sorted(((p, w) for w, p in found.items()), reverse=True)
+    import extwatch
+    where = version_folder(where)
+    return extwatch.code(where, man, until) if where else []
 
 
-def audit_extensions():
-    code_until = time.monotonic() + 20            # (reading the scripts of all extensions together)
+def version_folder(where, used=''):
+    """The folder with the files of an extension, when `where` may be the one above those of its versions. used: what the browser noted as the one in use."""
+    if not where or os.path.isfile(where) or os.path.isfile(os.path.join(where, 'manifest.json')):
+        return where
+    if isinstance(used, str) and '..' not in used and os.path.isfile(os.path.join(where, name := os.path.basename(used.replace('/', '\\')), 'manifest.json')):
+        return os.path.join(where, name)
+    return max(glob.glob(os.path.join(glob.escape(where), '*', 'manifest.json')), key=os.path.getmtime, default='')[:-len('manifest.json') - 1]
+
+
+NOT_READ = 'Ellis did not get to read its scripts this time'
+
+
+def _looked_at(key, where, man, known, until, records):
+    """(what the scripts of an extension do and whether they are still those of the store, what its files look like). Taken from `known` when its
+    files and the rules are still the same (extwatch.Watch asks often)."""
+    import extwatch
+    look = extwatch.mark(where) if records is not None else ''
+    was = (known or {}).get(key) or {}
+    if look and was.get('mark') == look and was.get('rules') == extwatch.rules() and isinstance(was.get('code'), list):
+        try:
+            return [(int(p), str(w)) for p, w in was['code']], look
+        except (TypeError, ValueError):
+            pass
+    if time.monotonic() > until:
+        return [(0, NOT_READ)], ''
+    until = min(time.monotonic() + (3 if records is None else 12), until)
+    found = extension_code(where, man, until)
+    if os.path.isdir(where) and (odd := extwatch.altered(where, until)):
+        found.append((60, f'{extwatch.ALTERED} ({odd[0][:80]}' + (f' and {len(odd) - 1} more)' if len(odd) > 1 else ')')))
+    return sorted(found, reverse=True), look
+
+
+def _extension_level(pts, sure, disabled):
+    lvl = 'critical' if sure else 'high' if pts >= 45 else 'medium' if pts >= 25 else 'low'
+    return lvl if not disabled or lvl == 'low' else 'medium' if sure else 'low'
+
+
+def extension_stamp():
+    """Something that is different as soon as a browser added, changed or removed an extension. Takes a few thousandths of a second."""
+    out = []
+    for _, rel in BROWSERS:
+        root = os.path.normpath(os.path.join(LOCAL, rel))
+        for p in [root] + [os.path.join(root, x) for x in (os.listdir(root) if os.path.isdir(root) else ())]:
+            for name in ('Secure Preferences', 'Extensions'):
+                try:
+                    out.append((p, name, os.stat(os.path.join(p, name)).st_mtime_ns))
+                except OSError:
+                    continue
+    for p in glob.glob(os.path.join(APPDATA, r'Mozilla\Firefox\Profiles\*\extensions.json')):
+        try:
+            out.append((p, '', os.stat(p).st_mtime_ns))
+        except OSError:
+            continue
+    return out
+
+
+def audit_extensions(records=None, known=None):
+    """records: a list that gets what each extension looks like, for extwatch.Watch; known: what it looked like at the last look."""
+    import extwatch
+    code_until = time.monotonic() + (20 if records is None else 240)      # (reading the scripts of all extensions together)
     out = []
     for br, rel in BROWSERS:
         root = os.path.normpath(os.path.join(LOCAL, rel))
@@ -2270,18 +2286,22 @@ def audit_extensions():
                             pts += 25
                             why.insert(0, f'uses the ID of a well-known extension ({GOOD_EXT[eid]}) but did not come '
                                           'from the store - a way to pass as the real one')
-                    if not (eid in GOOD_EXT and pts <= 10):
-                        for more, reason in extension_code(d, man, min(time.monotonic() + 3, code_until)):
-                            pts += more
-                            why.insert(0, reason)
-                    if s.get('state') == 0 and not s.get('disable_reasons'):
-                        pass
+                    # (the code of a well-known one is read too: several of those were taken over and turned bad with an update)
+                    key = f'{br}|{pname}|{eid}'
+                    code, look = _looked_at(key, version_folder(d, s.get('path')) or d, man, known, code_until, records)
+                    strong = sorted(code + extwatch.maker_says(s))
+                    for more, reason in strong:
+                        pts += more
+                        why.insert(0, reason)
+                    worst = max((x[0] for x in strong), default=0)
                     disabled = bool(s.get('disable_reasons')) or s.get('state') == 0
-                    lvl = 'high' if pts >= 45 else 'medium' if pts >= 25 else 'low'
-                    if disabled and lvl != 'low':
-                        lvl = 'low'
+                    lvl = _extension_level(pts, worst >= extwatch.SURE, disabled)
+                    if records is not None:
+                        records.append({'key': key, 'browser': f'{br} ({pname})', 'name': name, 'version': str(man.get('version')), 'perms': perms,
+                                        'everywhere': all_sites, 'loc': loc, 'level': lvl, 'points': worst, 'why': [x[1] for x in strong[::-1]] or
+                                        [x for x in why if x not in RISKY_PERMS], 'path': d, 'mark': look, 'rules': extwatch.rules(), 'code': code})
                     out.append(finding('Browser extensions', lvl, f'{br} ({pname}): {name}{" [disabled]" if disabled else ""}',
-                                       f'ID: {eid}\nVersion: {man.get("version")}\nSource: {LOCATIONS.get(loc, loc)}\n'
+                                       f'{extwatch.verdict(lvl, worst)}\n\nID: {eid}\nVersion: {man.get("version")}\nSource: {LOCATIONS.get(loc, loc)}\n'
                                        f'Permissions: {", ".join(perms[:25])}\nSites: {", ".join(hosts[:10])}\n\n'
                                        + ('Why it is flagged: ' + '; '.join(why) if why else 'Nothing unusual.'),
                                        d, 'Remove extensions you do not recognise or no longer use.'))
@@ -2309,11 +2329,19 @@ def audit_extensions():
                     pts += 30
                 if a.get('location') != 'app-profile':
                     pts += 10
-                code = extension_code(a.get('path') or '', None, min(time.monotonic() + 3, code_until))
+                key = f'Firefox|{os.path.basename(prof)}|{a.get("id")}'
+                own, look = _looked_at(key, a.get('path') or '', None, known, code_until, records)
+                code = sorted(own + extwatch.firefox_says(a), reverse=True)
                 pts += sum(x[0] for x in code)
-                lvl = 'high' if pts >= 45 else 'medium' if pts >= 25 else 'low'
+                worst = max((x[0] for x in code), default=0)
+                lvl = _extension_level(pts, worst >= extwatch.SURE, False)
+                if records is not None:
+                    records.append({'key': key, 'browser': 'Firefox', 'name': nm, 'version': str(a.get('version')), 'perms': perms,
+                                    'everywhere': any(x in ('<all_urls>', '*://*/*') for x in origins), 'loc': a.get('location'), 'level': lvl,
+                                    'points': worst, 'why': [x[1] for x in code], 'path': a.get('path', ''), 'mark': look,
+                                    'rules': extwatch.rules(), 'code': own})
                 out.append(finding('Browser extensions', lvl, f'Firefox: {nm}',
-                                   f'ID: {a.get("id")}\nLocation: {a.get("location")}\nSigned: {a.get("signedState")}\n'
+                                   f'{extwatch.verdict(lvl, worst)}\n\nID: {a.get("id")}\nLocation: {a.get("location")}\nSigned: {a.get("signedState")}\n'
                                    f'Permissions: {", ".join(perms)}\nSites: {", ".join(origins[:10])}'
                                    + (f'\n\nWhy it is flagged: {"; ".join(x[1] for x in code)}' if code else ''), a.get('path', '')))
             except Exception:
