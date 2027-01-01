@@ -83,7 +83,7 @@ SCRIPT_MORE = set('cjs lua au3 ahk'.split())
 # Text files that hold commands for another program: scheduled tasks, builds, style sheets, packages and editors
 HANDS_OVER = set('wsb user plist xml provxml csproj vbproj fsproj vcxproj proj targets props xsl xslt ps1xml msc json code-workspace '
                  'ts mts cts php rb pl gradle groovy sh bash cdxml xaml jsonc'.split())
-# The same kinds of script in compiled form, which Ellis cannot read (see unread_code)
+# The same kinds of script in compiled form, which Ellis cannot read, or only in part (see unread_code)
 SCRIPT_COMPILED = set('a3x pyc jsc'.split())
 # Text files that open in a Windows tool and can make it run or fetch something. They are read by their own small
 # rules (analyze_launcher_file); they are not "dangerous" types, because an ordinary one is harmless.
@@ -1880,7 +1880,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.165'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.166'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -10675,6 +10675,37 @@ def inside_dotnet(r, data, ctx, depth):
     return subs
 
 
+def autoit_places(data, kind, ext):
+    """[(start, end)] where a file can hold a script of AutoIt's: in a program a resource, or what lies right behind it."""
+    import autoitfile
+    mark = autoitfile.MARK
+    if kind != 'pe':
+        at = data.find(mark, 0, 64 * MB if ext == 'a3x' else 16 * MB)
+        return [(at, min(len(data), at + 64 * MB))] if at >= 0 else []
+    import addins
+    try:
+        found = addins.resources(data, resource_part(data))
+    except struct.error:
+        found = []
+    out = [(start, start + size) for what, name, start, size in found if what == 10 and size > 40 and (
+        name == 'SCRIPT' or bytes(data[start:start + len(mark)]) == mark)]
+    end = pe_image_end(data)
+    at = data.find(mark, end, end + 64 * KB) if 0 < end < len(data) else -1
+    return list(dict.fromkeys(out))[:20] + ([(at, len(data))] if at >= 0 else [])
+
+
+def autoit_scripts(r, data, kind, ext):
+    """([script], True if nothing was left out) of a program made with AutoIt or of an .a3x file (autoitfile.py)."""
+    places = autoit_places(data, kind, ext)
+    if not places:
+        return [], False
+    import autoitfile
+    scripts, whole, others = autoitfile.read(data, places)
+    if scripts:
+        r['details']['made with'] = 'AutoIt, from a script' + ('' if whole else ', of which not everything could be read')
+    return scripts, whole and not others
+
+
 def told_in_resources(r, data, ctx, depth):
     """The command that a setup made with IExpress or a self-extracting archive starts, and the script of a program made with AutoHotkey
     (addins.py) -> [results]."""
@@ -10689,12 +10720,14 @@ def told_in_resources(r, data, ctx, depth):
         if one['score'] >= 45:
             add(r, min(one['score'], 60), 'setup that runs a harmful command: ' + max(one['reasons'], key=lambda y: y[0])[1][:120])
     subs = []
-    for body in scripts[:4] if depth < MAX_NEST else ():
+    if scripts and depth < MAX_NEST:
         r['details']['made with'] = 'AutoHotkey, from a script'
+    scripts = [('script.ahk', x) for x in scripts[:4]] + [('script.au3', x) for x in (autoit_scripts(r, data, 'pe', '')[0] if depth < MAX_NEST else ())]
+    for name, body in scripts if depth < MAX_NEST else ():
         ctx['budget'] -= len(body)
-        sub = new_result(r['path'] + '!script.ahk', len(body))
+        sub = new_result(r['path'] + '!' + name, len(body))
         listed_hash(sub, body)
-        analyze_blob(sub, 'script.ahk', body, ctx, depth + 1, size=len(body))
+        analyze_blob(sub, name, body, ctx, depth + 1, size=len(body))
         finalize(sub)
         subs.append(sub)
     return subs
@@ -11357,6 +11390,13 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         import webcode
         if rule_hit(CLICKFIX_RULE, t) and not webcode.about_the_trick(t):       # ClickFix instructions saved as text
             add(r, 20, 'text tells you to paste a command into Win+R or a terminal (ClickFix scam)')
+    if kind == 'other' or ext == 'a3x' and kind != 'pe':
+        scripts, whole = autoit_scripts(r, data, kind, ext)
+        for x in scripts:
+            ctx['budget'] -= len(x)
+            carried_files(r, x, name + '.au3', analyze_script(r, x, name + '.au3', ctx), ctx, depth)
+        if whole and ext == 'a3x':
+            r.pop('unread_code', None)                  # (all of it was read, and its checksums are right)
     if kind == 'other' and ext not in DRESSED_EXT:
         written_as_text(r, data, name, ctx, depth)
         script_as_text(r, data, name, ctx, depth)

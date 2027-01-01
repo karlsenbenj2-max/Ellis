@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.166
+
+- The script inside programs made with AutoIt and inside .a3x files is unpacked and rated like an .au3 file. Written from public descriptions of the format; not yet tried on a genuine file. What cannot be read completely still says so.
+
 ## 2027-01-01.165
 
 - .NET programs that unscramble a hidden part, add it to themselves as a module and start it are rated Medium (25 points). Honest programs are packed like this too, so it is no warning by itself.
