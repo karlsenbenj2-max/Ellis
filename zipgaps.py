@@ -62,9 +62,10 @@ def _inflated(b, at, budget):
     return at - len(d.unused_data), size, crc
 
 
-def listed(src, end):
+def listed(src, end, names=None):
     """([(flags, method, crc, size, name, packed data)], their spans, all of them?) by the zip's own list, for one that zipfile does not open.
-    Windows reads many of those: it takes the sizes from the list, and from the header in front of a file only how long that header is."""
+    Windows reads many of those: it takes the sizes from the list, and from the header in front of a file only how long that header is.
+    names: a set that gets the names of all files in the list, also of those that are too many to be taken out here."""
     src.seek(max(0, end - 66_000))
     tail = src.read(66_000)
     at = _last_end(tail)
@@ -82,11 +83,17 @@ def listed(src, end):
         return [], [], True
     src.seek(first)
     b, shift, out, spans, j, left = src.read(size), first - start, [], [], 0, READ_MAX
+    whole = True
     while b[j:j + 4] == CENTRAL and j + 46 <= len(b):
         flags, method, _, crc, packed, full, nl, el, cl = struct.unpack_from('<HHIIIIHHH', b, j + 8)
         where = struct.unpack_from('<I', b, j + 42)[0]
         name, more = b[j + 46:j + 46 + nl], b[j + 46 + nl:j + 46 + nl + el]
         j += 46 + nl + el + cl
+        if names is not None:
+            names.add(name)
+        if len(out) >= COUNT_MAX or left <= 0:
+            whole = False
+            continue
         if 0xFFFFFFFF in (packed, full, where):              # (numbers of eight bytes, only for those that need them)
             k = 0
             while k + 4 <= len(more) and more[k:k + 2] != b'\1\0':
@@ -96,8 +103,6 @@ def listed(src, end):
             packed = big.pop(0) if packed == 0xFFFFFFFF else packed
             where = big.pop(0) if where == 0xFFFFFFFF else where
         where += shift
-        if len(out) >= COUNT_MAX or left <= 0:
-            return out, spans, False
         if not 0 <= where < end:
             continue
         src.seek(where)
@@ -114,7 +119,7 @@ def listed(src, end):
             flags &= ~0x800
         out.append((flags & ~8, method, crc, full, name, data))
         spans.append((where, at + packed))
-    return out, spans, True
+    return out, spans, whole
 
 
 def _last_end(tail):
@@ -247,7 +252,8 @@ def _stored_end(src, at, room):
         room[0] -= step
         b, step = b + piece, MB
         i = b.find(b'PK\x07\x08')
-        while i >= 0 and (i + 24 <= len(b) or not piece):
+        while i >= 0 and (i + 24 <= len(b) or not piece) and room[0] > 0:
+            room[0] -= 1000                                 # (a file full of such marks would take long)
             for form, n in (('<Q', 24), ('<I', 16)):            # (the long form first: its start looks like the short one)
                 if i + n <= len(b) and struct.unpack_from(form, b, i + 8)[0] == done + i:
                     return at + done + i + n

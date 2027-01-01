@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.158
+
+- A number field in a Word document could keep a scan busy for hours; also four other slow spots in presentations, tables and zip files.
+- Mails inside winmail.dat, old Excel and PowerPoint files with other stream names, and macro sheets or slides in folders with other names are read.
+- A zip with an odd list and very many files is no longer said to hide files.
+
 ## 2027-01-01.157
 
 - .NET programs: one that loads a decrypted, fetched or base64 program into memory and starts it is noticed whatever way it starts it. Files in

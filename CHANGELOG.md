@@ -23,6 +23,8 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Fixed:** a small Word document made for it could make a scan hang. Four other slow spots in presentations, tables and zip files are gone as well.
+- **Improved:** more hidden places in winmail.dat, old Excel and PowerPoint files and macro sheets are read.
 - **Improved:** .NET programs: hidden programs inside are unpacked and checked, and loading one into memory to start it is noticed in many more forms.
 - **Added:** when a bait file was touched, Rewind keeps the versions it holds for 30 days, also when it is full.
 - **Fixed:** a bait file that was changed while Ellis was closed sets off the alarm at the next start, and the alarm no longer waits for the list of programs.

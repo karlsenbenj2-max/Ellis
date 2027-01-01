@@ -1880,7 +1880,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.157'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.158'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -6314,8 +6314,8 @@ def analyze_ole(r, data, name, ctx=None):
                    for x in _MACRO_LATE):
                 add(r, 30, 'macro runs by itself when the document is closed or a new one is made, and can launch '
                            f'programs or download ({", ".join(act[:3])})')
-    if ext not in ('msi', 'msp', 'mst') and b'W\0o\0r\0k\0b\0o\0o\0k\0' in b:
-        for v in ole_big_streams(b, 2, small=True, name='workbook'):
+    if ext not in ('msi', 'msp', 'mst'):
+        for v in ole_big_streams(b, 20, small=True, want=lambda n, head: n.lower() in ('workbook', 'book')):      # (Book: Excel 5 and 95)
             officeways.told(r, [x for x in [officeways.old_workbook(v)] if x], ctx)
     if b'Excel 4.0' in b or b'\x85\x00' in b[:4096] and b'Macro' in b:
         add(r, 10, 'may contain old Excel 4.0 (XLM) macros')
@@ -6611,12 +6611,13 @@ _DDE_NAMES = (r'(?:cmd|power' r'shell|pwsh|ms' r'hta|rund' r'll32|regs' r'vr32|[
 _DDE_SERVICE = re.compile(r'(?:.*[\\/])?' + _DDE_NAMES + r'(?:\.exe)?', re.I | re.S)
 _DDE_TOPIC = re.compile(r'[\\/]' + _DDE_NAMES + r'\.exe\b', re.I)
 _DDE_FIELD = re.compile('\x13\\s{0,20}dde(?:auto)?(?![a-z])\\s{0,20}([^\x14\x15]{0,2000})', re.I)
-_DDE_QUOTE = re.compile('\x13\\s{0,20}quote\\s{1,20}((?:\\d{1,5}[\\s"]{0,5}){1,1000})(?:\x14[^\x13\x15]{0,2000})?\x15', re.I)
+_DDE_QUOTE = re.compile('\x13\\s{0,20}quote\\s{1,20}((?:\\d{1,5}[\\s"]{1,5}){0,999}\\d{1,5}[\\s"]{0,5})(?:\x14[^\x13\x15]{0,2000})?\x15', re.I)
 _DDE_WORDS = re.compile(r'\s{0,20}(?:"((?:\\.|[^"\\]){0,1000})"|(\S{1,1000}))\s{0,20}(.*)', re.S)
 _FIELD_XML = re.compile(r'<(?:\w{1,20}:)?(?:fldchar\b[^<>]{0,300}?fldchartype\s{0,5}=\s{0,5}["\'](begin|separate|end)|instrtext\b[^<>]{0,300}>([^<]{0,4000})|'
                         r'fldsimple\b[^<>]{0,300}?instr\s{0,5}=\s{0,5}(?:"([^"<>]{0,4000})"|\'([^\'<>]{0,4000})\'))', re.I)
 _DDE_LINK = re.compile(r'<(?:\w{1,20}:)?ddelink\b([^<>]{0,8000})>', re.I)
-_DDE_CELL = re.compile(r'(?:^|[,;\t"])\s{0,20}[=+@-][^,;\t\r\n|]{0,200}?\b(' + _DDE_NAMES + r'(?:\.exe)?|msexcel)\s{0,5}\|\s{0,5}([^!\r\n]{1,2000})!', re.I | re.M)
+_DDE_CELL = re.compile(r'\b(' + _DDE_NAMES + r'(?:\.exe)?|msexcel)\s{0,5}\|\s{0,5}', re.I)
+_DDE_CELL_START = re.compile(r'(?:\A|")\s{0,20}[=+@-]')
 _DDE_BOOK = re.compile(rb'(?:.*[^a-z])?(' + _DDE_NAMES.encode() + rb'(?:\.exe)?|msexcel)', re.I | re.S)
 _DDE_ASKED = re.compile(rb'\x03(?:(?<=[A-Za-z2]\x03)([\x20-\x7e]{1,255})|\0(?<=[A-Za-z2]\0\x03\0)((?:[\x20-\x7e]\0){1,255}))')
 DDE_LINKS = 5000                        # so many are read in one document
@@ -6636,6 +6637,19 @@ def dde_fields(text):
             yield None, m[1]
         elif w:
             yield (w[1] or w[2] or '').replace('\\\\', '\\'), w[3].replace('\\\\', '\\')
+
+
+def dde_cells(text):
+    """(service, what it is asked for) for every formula in a table in text that asks another program: =program|'what'!A1"""
+    for m in _DDE_CELL.finditer(text):
+        end = text.find('!', m.end(), m.end() + 2001)
+        if end <= m.end() or '\n' in (topic := text[m.end():end]) or '\r' in topic:
+            continue
+        before = text[max(0, m.start() - 225):m.start()]                  # the cell so far; it begins behind one of these signs
+        at = max(before.rfind(x) for x in ',;\t\r\n|')
+        unknown = m.start() > 225 if at < 0 else before[at] == '|'                     # (then only a quote can begin it)
+        if _DDE_CELL_START.search('x' * unknown + before[at + 1:]):
+            yield m[1], topic
 
 
 def dde_check(r, found, ctx=None):
@@ -7070,7 +7084,7 @@ def analyze_zip(r, src, name, ctx, depth, cut=0):
             other.close()                                           # whatever happened in between, no copy stays
 
 
-def unlisted_files(r, src, infos, spans, end, name, ctx, depth, cut=0, broken=False):
+def unlisted_files(r, src, infos, spans, end, name, ctx, depth, cut=0, broken=False, known=()):
     """Files in the zip that its own list does not mention (see zipgaps.py), checked as a zip of their own: [result] or []."""
     import zipgaps
     try:
@@ -7085,7 +7099,8 @@ def unlisted_files(r, src, infos, spans, end, name, ctx, depth, cut=0, broken=Fa
         found = zipgaps.mended(found)
     listed = {zi.orig_filename for zi in infos}
     names = [x[4].decode('utf-8' if x[0] & 0x800 else 'cp437', 'replace') for x in found]
-    risky = [x for x in names if ext_of(x) in DANGEROUS and x not in listed]
+    # (known: names in a list that zipfile does not read. Such a file is opened here as well, but nothing hides it)
+    risky = [x for x, y in zip(names, found) if ext_of(x) in DANGEROUS and x not in listed and y[4] not in known]
     if risky and not cut and not broken:                   # (the list stands at the end of a zip, so it is missing when the end is)
         add(r, 25, f'hides {len(risky)} program/script file(s) from its own list of files, e.g. "{risky[0][-60:]}": some programs '
                    f'unpack them, others do not show them')
@@ -7120,11 +7135,11 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
             add(r, 10, f'damaged or unusual archive ({e.__class__.__name__}) - antivirus may not see inside')
             _incomplete(r, 'the archive could not be opened, so its contents were not checked')
         src.seek(0, 2)
-        end, broken, own, spans, subs = src.tell(), False, [], [], []
+        end, broken, own, spans, subs, known = src.tell(), False, [], [], [], set()
         if not cut:
             import zipgaps
             try:
-                own, spans, whole = zipgaps.listed(src, end)
+                own, spans, whole = zipgaps.listed(src, end, known)
                 broken = not own and zipgaps.broken_off(src, end)
             except (OSError, struct.error):
                 pass
@@ -7138,7 +7153,7 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
             subs.append(finalize(sub) or sub)
             if not whole:
                 incomplete(r, 'not every file in this archive was checked (size limit)')
-        merge_members(r, subs + unlisted_files(r, src, [], spans, end, name, ctx, depth, cut, broken))
+        merge_members(r, subs + unlisted_files(r, src, [], spans, end, name, ctx, depth, cut, broken, known))
         return
     ext = ext_of(name)
     n = len(infos)
@@ -7195,11 +7210,11 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
                     break
                 try:
                     with zf.open(zi) as fh:
-                        t = fh.read(8 * MB).decode('utf-8', 'replace').lower()
+                        t = fh.read(8 * MB)
                 except Exception:
                     continue
                 ctx['budget'] -= len(t)
-                if remote_relationship(t):
+                if remote_relationship(t.decode('utf-16' if t[:2] in (b'\xff\xfe', b'\xfe\xff') else 'utf-8', 'replace').lower()):
                     add(r, 30, 'Office document loads a remote template/object from the internet when opened')
                     break
         office_dde(r, zf, infos, ctx)
@@ -9707,17 +9722,21 @@ def dropped_files(r, data, ctx, depth):
     b, missed = bytes(data[:OLE_READ]), []
     streams = ole_big_streams(b, 41, missed=missed, name='\x01ole10native')
     room = 64 * MB
-    if 'PowerPoint Document'.encode('utf-16-le') in b[:16 * MB] and len(streams) < 41:
+    if len(streams) < 41:
         for v in ole_big_streams(b, 2, name='powerpoint document'):
             officeways.told(r, officeways.old_shapes(v), ctx)
-            for m in itertools.islice(re.finditer(rb'\x10\x00\x11\x10....(....)(?=x)', v, re.S), 40):
-                if room <= 0 or ctx_expired(ctx):
+            view = memoryview(v)
+            for k, m in enumerate(re.finditer(rb'\x10\x00\x11\x10....(....)(?=[\x08\x18\x28\x38\x48\x58\x68\x78])|\x00\x00\x11\x10(....)(?=\xd0\xcf\x11\xe0)', v, re.S)):
+                if k >= 40 or room <= 0 or ctx_expired(ctx):
                     missed.append(0)
                     break
-                try:
-                    inner = zlib.decompressobj().decompress(v[m.end():], min(struct.unpack('<I', m[1])[0] + 1, room))
-                except zlib.error:
-                    continue
+                if m[2]:                                    # (not packed)
+                    inner = v[m.end():m.end() + min(struct.unpack('<I', m[2])[0], room)]
+                else:
+                    try:                                    # (without the two bytes in front and the checksum, which need not be right)
+                        inner = zlib.decompressobj(-15).decompress(view[m.end() + 2:], min(struct.unpack('<I', m[1])[0] + 1, room))
+                    except zlib.error:
+                        continue
                 room -= len(inner)
                 if inner[:8] == b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1':
                     streams += ole_big_streams(inner, 4, missed=missed, name='\x01ole10native')
@@ -11148,7 +11167,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
             odf_macros(r, [get_text(data, 16 * MB, True)], ctx)
     if ext in ('mht', 'mhtml') and kind == 'web':
         analyze_saved_page(r, data, ctx, depth)
-    if kind == 'other' and bytes(data[:4]) == b'\x78\x9f\x3e\x22':            # winmail.dat
+    if bytes(data[:4]) == b'\x78\x9f\x3e\x22':            # winmail.dat, also one whose last attachment makes the whole look like a zip
         if depth > MAX_NEST:
             bomb(r, f'archives nested more than {MAX_NEST} levels deep')
         else:
@@ -11158,14 +11177,16 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
             if not whole or len(data) > MAIL_READ:
                 incomplete(r, 'not everything in this winmail.dat could be read, so not all of it was checked', 0)
             if files:
+                before = r['members']
                 check_attached(r, [(n, lambda d=d: d) for n, d in files], ctx, depth)
+                r['members'] = (r['members'] + before)[:50]
     if ext in ('uue', 'uu') and kind == 'other':
         if depth > MAX_NEST:
             bomb(r, f'archives nested more than {MAX_NEST} levels deep')
         else:
             analyze_uue(r, data, ctx, depth)
     if ext in ('csv', 'tsv') and kind == 'other':
-        dde_check(r, _DDE_CELL.findall(get_text(data, 8 * MB)), ctx)
+        dde_check(r, dde_cells(get_text(data, 8 * MB)), ctx)
     if ext == 'ipynb' and kind == 'other' and (truncated or size > BOOK_READ):
         incomplete(r, 'this notebook is too large to be checked', LARGE)
     elif ext in ('pth', 'ipynb') and kind == 'other' and not truncated and (code := python_inside(data, ext)):

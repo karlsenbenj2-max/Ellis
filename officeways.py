@@ -20,7 +20,7 @@ FAR_START = 'starts a program that lies on a share of an unknown computer on the
 _ELEMENT = re.compile(r'<(?:\w{1,20}:)?hlink\w{0,12}\b([^<>]{0,4000})>', re.I)
 _RELATION = re.compile(r'<(?:\w{1,20}:)?relationship\b([^<>]{0,9000})>', re.I)
 _VALUE = re.compile(r'([\w:]{1,40})\s{0,5}=\s{0,5}(?:"([^"]{0,8000})"|\'([^\']{0,8000})\')')
-_FORMULA = re.compile(r'<(?:\w{1,20}:)?f\b[^<>]{0,300}>([^<]{1,9000})<', re.I)
+_FORMULA = re.compile(r'<(?:\w{1,20}:)?f\b[^<>]{0,300}>([^<]{1,100000})<', re.I)          # (8,192 signs, each of which can be written as &#00065;)
 _BY_ITSELF = re.compile(r'(?:_xlnm\.)?auto_(?:open|close|activate|deactivate)', re.I)
 _STARTS = re.compile(r'(?<![\w.])(?:ex' r'ec|(?:call|register)\s{0,5}\(\s{0,5}"(?:url' r'mon|shell32|kernel32|wininet|advpack|zipfldr)[^"]{0,20}")\s{0,5}[(,]', re.I)
 _WRITES = re.compile(r'(?<![\w.])formula(?:\.fill)?\s{0,5}\(', re.I)
@@ -32,6 +32,8 @@ _ODF_LINK = re.compile(r'<[\w:-]{1,40}dde-(?:source|connection-decl)\b([^<>]{0,9
 _OFFICE_TEXT = re.compile(r'progid\s{0,5}=\s{0,5}"(?:word|excel|powerpoint)\.|urn:schemas-microsoft-com:office|schemas\.microsoft\.com/office/|oasis:names:tc:opendocument', re.I)
 _TOKEN = re.compile(rb'[\x22\x42\x62][\x01-\x1e][\x6e\x95\x96]\x00')          # a macro sheet's call of: start, register, call
 _OLD_ACTION = re.compile(rb'\xf3\x0f\x10\x00\x00\x00.{8}\x02.{7}..\xba\x0f(....)', re.S)
+_TO_THE_END = re.compile(rb'(?:[^\0].|\0[^\0]){0,8000}', re.S)
+_PART = re.compile(r'<(?:\w{1,20}:)?(?:override|default)\b([^<>]{0,9000})>', re.I)
 _BARE_HOST = re.compile(r'\d{1,3}(?:\.\d{1,3}){3}')
 _LAUNCH_FILE = re.compile(rb'/F\s{0,9}\(((?:\\.|[^\\)]){1,1000})\)', re.S)
 
@@ -76,9 +78,8 @@ def shapes(slide, relations):
         v = _values(m)
         targets[v.get('id', '')] = v.get('target', '')
     out = []
-    for m in _ELEMENT.findall(slide)[:5000]:
-        v = _values(m)
-        action, target = v.get('action', '').lower(), urllib.parse.unquote(targets.get(v.get('id', ''), ''))
+    for action, target in dict.fromkeys((v.get('action', '').lower()[:30], targets.get(v.get('id', ''), '')) for v in map(_values, _ELEMENT.findall(slide))):
+        target = urllib.parse.unquote(target)
         if action.startswith('ppaction://program') and target:
             target = re.sub(r'^file:/{0,3}(?=[a-z]:|[^/\\])', '', target, flags=re.I)
             if far_program(target):
@@ -95,7 +96,8 @@ def old_shapes(stream):
     out = []
     for m in _OLD_ACTION.finditer(stream):
         n = struct.unpack('<I', m[1])[0]
-        target = re.sub(r'^file:/{0,3}(?=[a-z]:|[^/\\])', '', stream[m.end():m.end() + min(n, 16_000)].decode('utf-16-le', 'ignore'), flags=re.I)
+        # (a command ends at the first zero, so records that reach into each other are not read again and again)
+        target = re.sub(r'^file:/{0,3}(?=[a-z]:|[^/\\])', '', _TO_THE_END.match(stream, m.end(), min(m.end() + min(n, 16_000), len(stream)))[0].decode('utf-16-le', 'ignore'), flags=re.I)
         if far_program(target):
             out.append((45, SHAPE_FAR, ''))
         elif _shell(target):
@@ -131,6 +133,7 @@ def _token_sheet(b, by_itself):
 def old_workbook(stream):
     """The same for the stream of an .xls: its records say which sheets are macro sheets and which names run by themselves."""
     i, sheets, by_itself, formulas = 0, 0, False, []
+    name_at = 14 if stream[:2] == b'\x09\x08' and stream[4:6] == b'\0\5' else 15              # (Excel 5 and 95 have one byte less in front of a name)
     while i + 4 <= len(stream):
         kind, n = struct.unpack_from('<HH', stream, i)
         body = stream[i + 4:i + 4 + n]
@@ -139,7 +142,7 @@ def old_workbook(stream):
             sheets += body[5] == 1
         elif kind == 0x18 and n >= 16 and body[3]:
             flags = struct.unpack_from('<H', body)[0]
-            name = body[15:15 + body[3]]
+            name = body[name_at:name_at + body[3]]
             by_itself |= bool(flags & 0x20 and name[:1] in (b'\1', b'\2', b'\x0a', b'\x0b')) or bool(_BY_ITSELF.match(name.decode('latin1')))
         elif kind in (6, 0x206, 0x406) and len(formulas) < 50_000:
             formulas.append(body)
@@ -183,32 +186,48 @@ def package(r, zf, infos, ctx):
             return b''
         try:
             with zf.open(zi) as fh:
-                b = fh.read(min(8 * MB, left[0]))
+                b = fh.read(min(16 * MB, left[0]))
         except Exception:
             return b''                                      # (said when the files inside are opened)
+        if len(b) < zi.file_size:
+            E.incomplete(r, 'not every part of this document was read (time/size limit)', 0)
         left[0] -= len(b)
         ctx['budget'] -= len(b)
         return b
 
     def text(name):
-        b = read(name)
+        return as_text(read(name))
+
+    def as_text(b):
         return b.decode('utf-16' if b[:2] in (b'\xff\xfe', b'\xfe\xff') else 'utf-8', 'replace')
 
+    # What a part is, the list of kinds says; its name and folder can be anything
+    kinds, ends = {}, {}
+    for v in map(_values, _PART.findall(text('[content_types].xml'))):
+        if 'partname' in v:
+            kinds[urllib.parse.unquote(v['partname']).lower().lstrip('/')] = v.get('contenttype', '').lower()
+        else:
+            ends[v.get('extension', '').lower()] = v.get('contenttype', '').lower()
+    kinds = {name: kinds.get(name) or ends.get(name.rpartition('.')[2], '') for name in parts}
+    books = [x for x in parts if x in ('xl/workbook.xml', 'xl/workbook.bin') or '.main' in kinds[x] and ('spreadsheetml' in kinds[x] or 'ms-excel' in kinds[x])]
     found, by_itself = [], None
     for name in parts:
         if E.ctx_expired(ctx) or left[0] <= 0:
             E.incomplete(r, 'not every part of this document was read (time/size limit)', 0)
             break
-        m = re.fullmatch(r'ppt/(slides|slidelayouts|slidemasters)/([^/]{1,200})\.xml', name)
-        if m:
+        if 'presentationml.slide' in kinds[name] or re.fullmatch(r'ppt/(?:slides|slidelayouts|slidemasters)/[^/]{1,200}\.xml', name):
             slide = text(name)
             if 'ppaction://' in slide:
-                found += shapes(slide, text(f'ppt/{m[1]}/_rels/{m[2]}.xml.rels'))
-        elif name.startswith('xl/macrosheets/') and name.endswith(('.xml', '.bin')):
+                folder, _, own = name.rpartition('/')
+                found += shapes(slide, text(f'{folder}/_rels/{own}.rels'.lstrip('/')))
+        elif 'macrosheet' in kinds[name] or name.startswith('xl/macrosheets/') and name.endswith(('.xml', '.bin')):
             if by_itself is None:
-                by_itself = any(_BY_ITSELF.search(read(x).replace(b'\0', b'').decode('latin1')) for x in ('xl/workbook.xml', 'xl/workbook.bin'))
-            got = (macro_sheet([html.unescape(x) for x in _FORMULA.findall(text(name))[:50_000]], by_itself) if name.endswith('.xml') else
-                   _token_sheet(read(name), by_itself))
+                by_itself = any(_BY_ITSELF.search(read(x).replace(b'\0', b'').decode('latin1')) for x in books[:5])
+            if not by_itself:                                   # (only what runs by itself counts)
+                continue
+            b = read(name)
+            got = (macro_sheet([html.unescape(x) for x in _FORMULA.findall(as_text(b))[:50_000]], by_itself)
+                   if b[:2] in (b'\xff\xfe', b'\xfe\xff') or b.lstrip(b'\xef\xbb\xbf \t\r\n')[:1] == b'<' else _token_sheet(b, by_itself))
             found += [got] if got else []
         elif name == 'docprops/custom.xml':
             got = add_in(text(name))
@@ -237,6 +256,6 @@ def flat(r, text, office, ctx):
         if 'opendocument' in low[:20_000]:
             E.dde_check(r, links(text), ctx)
     if '|' in text:
-        E.dde_check(r, E._DDE_CELL.findall(html.unescape(re.sub(r'(?<=>)(?=[=+@-])|(?<=:f' r'mla=["\'])|(?<=:Formula=["\'])', '\n', text))), ctx)
+        E.dde_check(r, E.dde_cells(html.unescape(re.sub(r'(?<=>)(?=[=+@-])|(?<=:f' r'mla=["\'])|(?<=:Formula=["\'])', '\n', text))), ctx)
     if 'xmlpackage' in low and E.remote_relationship(low):
         E.add(r, 30, 'Office document loads a remote template/object from the internet when opened')
