@@ -77,6 +77,8 @@ def signs(ext, text):
         why = None
         if (f := _FILE.search(step)) and reads.search(step, 0, f.start()):
             why = PICTURE
+            if ext == 'php' and re.search(r'\b(?:include|require)(?:_once)?\b[^;\n]{0,300}\.svg["\']\s{0,3}\)?\s{0,3}$', step, re.I):
+                continue
         elif kept and _KEEPS.search(step) and not _REMOVES.search(step):
             why = REGISTRY
         if names and not why:
@@ -97,5 +99,5 @@ def signs(ext, text):
             for m in rx.finditer(step[:400]):
                 n = m[1]
                 if len(names) < 40 or n in names:
-                    names[n] = (here, why, re.compile((r'\$' if ext in ('ps1', 'php') else r'(?<![\w$.])') + re.escape(n) + r'\b', re.I if ext in ('ps1', 'vbs') else 0))
+                    names[n] = (here, why, re.compile((r'\$' if ext in ('ps1', 'php') else r'(?<![\w$.])') + re.escape(n) + (r'\b(?!(?:\.\w{1,40})?\)?["\']?\\)' if ext == 'ps1' and why == REGISTRY else r'\b'), re.I if ext in ('ps1', 'vbs') else 0))
     return out + [(45, x) for x in sorted(found)]

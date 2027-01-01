@@ -37,7 +37,7 @@ _OPENS = {'go': r'\b(?:net|tls)\.Dial(?:Timeout|TCP)?\s{0,3}\(', 'rs': r'\bTcpSt
 _OPENS = {k: re.compile(x) for k, x in _OPENS.items()}
 _STARTS = {'go': _p(r'\bex~~ec\.Command(?:Context)?\s{0,3}\((?=[^)\n]{0,60}?' + _SHELL + ')'), 'rs': _p(r'\bCom~~mand::new\s{0,3}\(\s{0,3}' + _SHELL),
            'cs': _p(_SHELL), 'java': _p(r'\b(?:Pro~~cessBuilder|ex~~ec)\s{0,3}\((?=[^)\n]{0,60}?' + _SHELL + ')')}
-_GIVEN = {'go': re.compile(r'\.Std(?:in|out)\s{0,3}=\s{0,3}([^\n;]{1,200})'), 'rs': re.compile(r'\.(?:args?|stdin)\s{0,3}\(([^\n;]{1,200})'),
+_GIVEN = {'go': re.compile(r'\.Stdin\s{0,3}=\s{0,3}([^\n;]{1,200})'), 'rs': re.compile(r'\.(?:args?|stdin)\s{0,3}\(([^\n;]{1,200})'),
           'cs': re.compile(r'\.(?:Arguments\s{0,3}=|StandardInput\.Write(?:Line)?\s{0,3}\()\s{0,3}([^\n;]{1,300})'),
           'java': re.compile(r'\.write\s{0,3}\(([^\n;]{1,200})')}
 _READS = re.compile(r'\.read_line\s{0,3}\(\s{0,3}&mut\s{1,3}(\w{1,60})|\.read(?:_to_string|_to_end)?\s{0,3}\(\s{0,3}&mut\s{1,3}(\w{1,60})')
@@ -53,6 +53,9 @@ def _is_order(part, trail):
 def _shell_gets(text, start, end, run, trail):
     near = text[start:end]
     trail.follow(near)
+    for x in re.findall(r'(?<![\w$.])(\w{1,60})\s{0,3}=\s{0,3}(?=(\[[^\n]{1,400}))', near):
+        if F.fixed(x[1]):
+            trail.got.discard(x[0])
     return any(_is_order(F._call(near, m.end(), 1500), trail) for _, m in zip(range(30), run.finditer(near)))
 
 
@@ -167,7 +170,7 @@ def may(data):
 
 def signs(ext, text):
     """[(points, reason)] for one program."""
-    text, until = text[:F.MOST], time.monotonic() + F.SECONDS
+    text, until = F.own_tables(text[:F.MOST]), time.monotonic() + F.SECONDS
     if ext in F.PYTHON:
         out = _python(text, until)
     elif ext in F.NODE:

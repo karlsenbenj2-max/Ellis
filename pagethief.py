@@ -56,6 +56,9 @@ _NEEDS = {_COOKIES: '.cookies.getAll', _ONE_COOKIE: '.cookies.get', _HISTORY: '.
           _OFF: '.management.', _PROXY: 'proxy.settings.set('}
 
 
+_COPYING = re.compile(r'readText|readSync|getSelection|clipboardData|["\'](?:copy|cut|paste)["\']|\bon(?:copy|cut|paste)\b|\.replace(?:All)?\(')
+
+
 def _open_address(call, text, at):
     return F._where(call, text, at) in ('hidden', 'bare', 'open')
 
@@ -87,6 +90,8 @@ def signs(text):
     if not any(x in text for x in _WORDS):
         return []
     text, until, out = text[:F.MOST], time.monotonic() + F.SECONDS, {}
+    if '==UserScript==' in text and len(own := {x.lower() for x in re.findall(r'@(?:match|include)\s{1,20}(\S{1,300})', text)}) and len(host := {(re.match(r'https?://([\w.-]{4,200})/', x) or ('', ''))[1] for x in own}) == 1 and '' not in host:
+        text = re.sub(r'https?://' + re.escape(next(iter(host))) + r'(?=[/"\'`])', '', text, flags=re.I)
 
     def each(rx, most=40):
         if _NEEDS.get(rx, '') not in text:               # (a plain word is found many times faster than a pattern)
@@ -140,7 +145,9 @@ def signs(text):
             break
     for m in each(_PASSWORDS):
         names = {y[1] for y in _VALUE.finditer(text, m.start(), m.start() + NEAR)}
-        if _goes_out(text, m.start(), names, _FIELD):
+        part = text[max(m.start() - 120, 0):m.start() + 600]
+        own = {x for y in re.findall(r'(?:forEach|map)\(\s{0,3}(?:async\s{1,3})?(?:function\s{0,3})?\(?\s{0,3}(\w{1,40})|\bof\b|(?:const|let|var)\s{1,3}(\w{1,40})\s{1,3}of\b|(\w{1,40})\s{0,3}=\s{0,3}(?:\w{1,20}\.)?(?=querySelectorAll)', part) for x in y if x} | {'e', 'ev', 'event', 'this'}
+        if _goes_out(text, m.start(), names, re.compile(r'(?<![\w$.])(?:' + '|'.join(map(re.escape, own)) + r')(?:\.\w{1,20}){0,2}\.value\b')):
             out[PASSWORDS] = 50
             break
     if _EXTENSION.search(text):
@@ -151,7 +158,7 @@ def signs(text):
                 break
     for m in each(_PUTS):
         near = text[max(m.start() - 2500, 0):m.end() + 500]
-        if _LOOKS.search(near) and (not m[1] or re.search(r'(?<![\w$.])' + re.escape(m[1]) + r'\s{0,3}=\s{0,3}["\']' + _ADDRESS + r'["\']', text)):
+        if _LOOKS.search(near) and _COPYING.search(near) and (not m[1] or re.search(r'(?<![\w$.])' + re.escape(m[1]) + r'\s{0,3}=\s{0,3}["\']' + _ADDRESS + r'["\']', text)):
             out[SWAPS] = 50
             break
     for m in each(_PROXY):

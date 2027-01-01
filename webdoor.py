@@ -127,6 +127,7 @@ def _theirs(kind, text):
         if len(out) == before:
             break
     if kind == 'php':
+        out = {v for v in out if not re.search(r'\b(?:in_array|array_key_exists)\s?\(\s?' + re.escape(v) + r'\s?,[^;{\n]{1,200}\)\s?\)?\s?\{?[^;\n]{0,120}\b(?:die|exit|return|wp_die|http_response_code|throw)\b', text)}
         names = {var for var, value in sets if _KNOWN.match(_folded(value))}
     return out, names
 
@@ -161,6 +162,10 @@ def signs(ext, text):
         for m in rx.finditer(text):
             # An opening ` is one with an even number of them before it on its line
             if m['run'] == '`' and text.count('`', text.rfind('\n', 0, m.start()) + 1, m.start()) % 2:
+                continue
+            if m['run'] == '`' and re.search(r'\b(?:from|into|update|table|join|describe|columns|index|by|where|and|set)\s{1,5}$', text[max(0, m.start() - 20):m.start()], re.I):
+                continue
+            if kind == 'asp' and '.run' in m['run'].lower() and not re.search(r'wscript|shell', text, re.I):
                 continue
             if (m['sent'] or m['var'] in theirs) and not _GUARDED.search(text, m.start(), min(len(text), m.end() + 1)):
                 # (in Python, a server for tests or notebooks runs code it is sent on purpose)

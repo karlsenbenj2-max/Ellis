@@ -184,7 +184,7 @@ def started(name, text):
 
 _FETCH = r'(?<![\w.-])(?:cu~~rl|wg~~et|i~~wr|i~~rm|inv~~oke-(?:web~~request|rest~~method))(?:\.exe)?\b'
 _SHELL = r'(?:/\S{1,40}/)?(?:env\s{1,3})?(?:ba|z|k|da)?sh|c~~md|po~~wer~~shell|p~~wsh|no~~de|pyt~~hon3?|bun|deno|i~~ex|invoke-exp~~ression|osa~~script|ph~~p|per~~l|ru~~by'
-_RUNS = [_p(_FETCH + r'[^\n|]{0,4000}(?:\|[^\n|]{0,2000}){0,4}\|\s{0,500}(?:su~~do\s{1,5}(?:-\w\s{1,5}){0,3})?(?:' + _SHELL + r')(?:\.exe)?(?=$|[\s;&|"\')])(?!\s{1,5}-(?:c|e|m|p)\b)'),
+_RUNS = [_p(_FETCH + r'[^\n|]{0,4000}(?:\|[^\n|]{0,2000}){0,4}\|\s{0,500}(?:su~~do\s{1,5}(?:-\w\s{1,5}){0,3})?(?:' + _SHELL + r')(?:\.exe)?(?=$|[\s;&|"\')])(?!\s{1,5}-(?:c|e|m|p|pe|ne|pi|lne|ane)\b)'),
          _p(r'\b(?:ba|z|k|da)?sh\s{1,5}(?:-c\s{1,5}["\']?\s{0,5}\$|<)\(\s{0,5}' + _FETCH),
          _p(r'\b(?:e~~val|sou~~rce)\s{1,5}["\']?(?:\$|<)\(\s{0,5}' + _FETCH),
          _p(r'\b(?:i~~ex|invoke-exp~~ression)\b[^\n]{0,60}' + _FETCH)]

@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.148
+
+- Honest scripts are no longer accused: a program that is written out and gets only a word from outside (pip, ffmpeg, git), a command picked
+  from the script's own table, a table name in back quotes, a drawing that a page includes, a folder read from the registry, the sign-in in a
+  header sent to its own server, buttons that show a password or copy an address. Of 90 honest samples 38 set off a warning before, 8 do now.
+
 ## 2027-01-01.147
 
 - What was found inside a program (script of AutoHotkey, files in a .NET program, an Excel add-in, JavaScript) was lost when anything at all lay

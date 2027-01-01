@@ -103,11 +103,11 @@ def _after_a_password(text):
     if not (forms or sent):
         return []
     out = [] if forms else [(20, SENDS)]                # (engine.py counts the form itself)
-    if _VALUE.search(text):
+    if (v := _VALUE.search(text)) and not any(_base(h) == _base(x) for h in forms | sent for x in re.findall(r'@([\w.-]{3,200})', v[0].lower())):
         out.append((25, FILLED))
     title = _TITLE.search(text)
     for who, rx, own in _BRANDS if title else ():
-        if rx.search(title[1]):
+        if rx.search(re.sub(r'(?i)\b(?:for)\s{1,3}[\w ]{1,30}', ' ', title[1])):
             if all(any(h == o or h.endswith('.' + o) for o in own) for h in forms | sent):
                 return []                               # (a page of the company itself, saved here)
             out.append((25, BRAND % who))
@@ -134,7 +134,7 @@ def signs(name, text):
         else:
             if any(_outside(_host(x)) for x in hidden):
                 out.append((25, HIDDEN))
-            if any(re.search(r'[?#&/=]' + _MAIL + r'(?:$|[&#/])', urllib.parse.unquote(x)) for x in links):
+            if any(re.search(r'[?#&/=](?![\w.+-]{1,64}@' + re.escape(_base(_host(x))) + r')' + _MAIL + r'(?:$|[&#/])', urllib.parse.unquote(x)) for x in links):
                 out.append((25, TO_YOU))
     if not picture and _SCRIPT.search(text):
         for m in itertools.islice(_ENCODED.finditer(text), 200):

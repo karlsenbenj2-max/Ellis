@@ -51,6 +51,8 @@ def _reaches(body, run, given, whole):
             names.add(m[1])
     for _, x in zip(range(40), run.finditer(body)):
         call = F._call(body, x.end(), 1500)
+        if F.fixed(call):
+            continue
         first = call.split('=>')[0]                     # (what the answer is given to is no command)
         if said and said.search(first) or F._uses(first, names):
             return True
@@ -58,6 +60,7 @@ def _reaches(body, run, given, whole):
 
 
 def _chat(text, js, until):
+    text = F.own_tables(text)
     run = F._shells(text) if js else F._PY_SHELL
     if not (_JS_CHAT if js else _PY_CHAT).search(text) or not run.search(text):
         return 0
@@ -162,6 +165,8 @@ def _swaps(text, js, until):
     for _, p in zip(range(MOST), _PUTS[js].finditer(text)):
         if time.monotonic() > until:
             break
+        if js and not any(re.search(r'\bif\b|\?|&&|\.replace\(|\.test\(', text[c.end():p.end() + 300]) for c in _COPIED.finditer(text, max(p.start() - 3000, 0), p.start())):
+            continue
         part, names = F._call(text, p.end(), 600), set(mine)
         for x in _SET.finditer(text, max(p.start() - 2000, 0), p.start()):
             if F._uses(x[2], names):

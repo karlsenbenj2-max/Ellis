@@ -36,7 +36,7 @@ NODE, PYTHON = {'js', 'mjs', 'cjs', 'ts', 'mts', 'cts'}, {'py', 'pyw', 'pth', 'i
 _LIBS = r'(?:axios|got|superagent|needle|phin|bent|undici|node-?_?fetch|request|ky|https?|follow-redirects)'
 _JS_FETCH = _p(r'(?<![\w$.])(?:' + _LIBS + r'|fetch|GM_xmlhttpRequest|GM\.xmlHttpRequest|require\(\s{0,3}["\'](?:node:)?' + _LIBS + r'["\']\s{0,3}\)(?:\.https?)?)(?:\.(?:get|post|request|default|fetch))?\s{0,3}\(', re.I)
 _JS_RUN = _p(r'(?<![\w$])(?:ev~~al\)?|Func~~tion(?:(?:\.constructor|\["constructor"\])\)?)?|vm\.(?:run\w{4,20}|compileFunction)|Script)\s{0,3}\('
-             r'|["\']vm["\']\s{0,3}\)\.(?:run\w{4,20}|compileFunction)\s{0,3}\(|\._com~~pile\s{0,3}\(|\.constructor\.constructor\s{0,3}\(|\b(?:tabs|scripting)\.executeScript\s{0,3}\(|(?<=then\()\s{0,3}ev~~al\s{0,3}\)')
+             r'|["\']vm["\']\s{0,3}\)\.(?:run\w{4,20}|compileFunction)\s{0,3}\(|\._com~~pile\s{0,3}\(|\.constructor\.constructor\s{0,3}\(|\b(?:tabs|scripting)\.executeScript\s{0,3}\((?=[\s\S]{0,800}?(?:\bcode\b|\beval\b|Function\b|[\"\']script[\"\']))|(?<=then\()\s{0,3}ev~~al\s{0,3}\)')
 _PY_FETCH = _p(r'(?<![\w.])(?:(?:requests|httpx|cloudscraper|session|sess|client)\.(?:get|post)|(?:urllib\d?\.)?(?:request\.)?urlopen|\w{1,20}\.urlopen|\w{1,20}\.getresponse|\w{1,20}\.recv)\s{0,3}\(')
 _PY_RUN = _p(r'(?<![\w.])(?:builtins\.|__buil~~tins__\.)?(?:ex~~ec|ev~~al)\s{0,3}\(|\bmar~~shal\.loads\s{0,3}\(|\btarget\s{0,3}=\s{0,3}(?:ex~~ec|ev~~al)\s{0,3},\s{0,3}args\s{0,3}='
              r'|\bgetattr\(\s{0,3}(?:builtins|__buil~~tins__)\s{0,3},\s{0,3}["\']ex~~ec["\']\s{0,3}\)\s{0,3}\(|__dict__\[\s{0,3}["\']ex~~ec["\']\s{0,3}\]\s{0,3}\(')
@@ -60,8 +60,30 @@ _ADDRESS = re.compile(r'https?://([^/\s"\'`:$)\\]{1,200})', re.I)
 _IP = re.compile(r'(?!127\.|10\.|192\.168\.|0\.0\.0\.0|172\.(?:1[6-9]|2\d|3[01])\.)\d{1,3}(?:\.\d{1,3}){3}$')
 _HIDES = re.compile(r'\batob\s{0,3}\(|["\']base64["\']|\bb(?:64|32|85)decode\b|\bfromCharCode\b|\bfromhex\b|\[::-1\]|\.reverse\(\)|\brot_?13\b|\bunhexlify\b', re.I)
 # Where makers keep code that is meant to be loaded: old install lines, plugins, scripts for a web page. The other rules still see these.
-_MAKERS = re.compile(r'(?:^|\.)(?:unpkg\.com|jsdelivr\.net|cdnjs\.cloudflare\.com|esm\.sh|skypack\.dev|deno\.land|pypa\.io|python-poetry\.org|pypi\.org|npmjs\.(?:org|com)|github\.com|github\.io'
+_MAKERS = re.compile(r'(?:^|\.)(?:maven\.org|apache\.org|python\.org|nodejs\.org|nuget\.org|rubygems\.org|rust-lang\.org|dot\.net|docker\.com|unpkg\.com|jsdelivr\.net|cdnjs\.cloudflare\.com|esm\.sh|skypack\.dev|deno\.land|pypa\.io|python-poetry\.org|pypi\.org|npmjs\.(?:org|com)|github\.com|github\.io'
                      r'|githubusercontent\.com|gitlab\.com|bitbucket\.org|googleapis\.com|gstatic\.com|google\.com|microsoft\.com|packagecontrol\.io|localhost|example)$', re.I)
+
+
+
+_HEADERS = re.compile(r'\bheaders["\']?\s{0,3}[:=]\s{0,3}\{(?:[^{}]|\{[^{}]{0,300}\}){0,1500}\}', re.I)
+_SHELLS_ = re.compile(r'(?:.*[\\/])?(?:sh|bash|zsh|dash|ksh|cmd|powershell|pwsh|python[\d.]*w?|node|perl|ruby|php|bun|deno|wscript|cscript|mshta|rundll32|regsvr32|msiexec|start|explorer|reg|sc|schtasks|wmic|net|netsh|bitsadmin|certutil|installutil|msbuild|regasm|regsvcs|cmstp|forfiles|curl|wget|env|sudo|nohup|xargs|ssh|wsl|java|eval|exec)(?:\.exe)?$', re.I)
+_PROGRAM_ = re.compile(r'\s{0,5}\[?\s{0,5}(?:(sys\.executable)\s{0,3},\s{0,3}["\']-m["\']|["\']([^"\'\n ]{1,200})["\'])\s{0,3}(?=[,\]])')
+
+
+def fixed(part):
+    """Does a call start a program that stands in it, and no shell? Then what comes in is only a word for that program."""
+    m = _PROGRAM_.match(part)
+    return bool(m and (m[1] or not _SHELLS_.match(m[2])) and not re.search(r'\bshell\s{0,3}[=:]\s{0,3}(?:True|true)\b', part))
+
+
+_TABLE = re.compile(r'(?<![\w$.])([A-Za-z_$][\w$]{0,60})\s{0,3}=\s{0,3}\{\s{0,20}(?:["\'][^"\'\n]{1,80}["\']|\w{1,60})\s{0,3}:\s{0,3}["\'\[]')
+
+
+def own_tables(text):
+    """JOBS[what came in]: the command is one of the program's own."""
+    for name in {m[1] for _, m in zip(range(50), _TABLE.finditer(text))}:
+        text = re.sub(r'(?<![\w$.])' + re.escape(name) + r'(?:\[\s{0,3}(?!["\'])[^\[\]\n]{1,200}\]|\.get\(\s{0,3}(?!["\'])[^()\n]{1,100}\))', 'own_entry_', text)
+    return text
 
 
 def _where(arg, text, at):
@@ -71,7 +93,7 @@ def _where(arg, text, at):
         for found in re.finditer(r'(?<![\w$.])' + re.escape(m[1]) + r'\s{0,3}=(?!=)\s{0,3}([^;\n]{1,400})', text[max(at - 20000, 0):at]):
             pass
         arg = found[1] if found else ''
-    if _HIDES.search(arg):
+    if _HIDES.search(re.sub(r'\bheaders["\']?\s{0,3}[:=]\s{0,3}\{(?:[^{}]|\{[^{}]{0,300}\}){0,1500}\}', '', arg)):
         return 'hidden'
     if not (m := _ADDRESS.search(arg)):
         return ''
@@ -164,6 +186,8 @@ def _runs_it(text, m, run, names=None):
     chain = True
     for _, runs, x in steps[:300]:
         if runs:
+            if run is not _JS_RUN and run is not _PY_RUN and x[0].endswith('(') and fixed(_call(after, x.end(), 1500)):
+                continue
             if x[0].endswith(')') or _uses(_call(after, x.end(), 1500) if x[0].endswith('(') else after[x.end():x.end() + 200], names):
                 return True
         elif x[1]:
@@ -178,7 +202,7 @@ def _runs_it(text, m, run, names=None):
 
 # A file is saved: (path, what is written). And something is started.
 _JS_SAVE = re.compile(r'\b(?:writeFile(?:Sync)?|outputFile(?:Sync)?|createWriteStream|Bun\.write)\s{0,3}\(')
-_JS_START = _p(r'(?<![\w$])(?:(?:[\w$]{1,30}|\))\.)?(?:ex~~ec|exec~~File|sp~~awn|fork|ex~~ecSync|exec~~FileSync|sp~~awnSync|execa|require|import)\s{0,3}\(')
+_JS_START = _p(r'(?<![\w$])(?<!/\.)(?<!/[gimsuy]\.)(?!require\(\s{0,3}[\"\'][^\"\'\n]{1,200}\.json[\"\'])(?:(?:[\w$]{1,30}|\))\.)?(?:ex~~ec|exec~~File|sp~~awn|fork|ex~~ecSync|exec~~FileSync|sp~~awnSync|execa|require|import)\s{0,3}\(')
 _PY_SAVE = _p(r'\bopen\s{0,3}\(|\burlre~~trieve\s{0,3}\(|(?<![\w.])(\w{1,60})\.write_(?:bytes|text)\s{0,3}\(')
 _PY_START = _p(r'\bsubpro~~cess\.\w{2,20}\s{0,3}\(|\bos\.(?:sys~~tem|popen|start~~file|exec\w{1,3}|spawn\w{1,3})\s{0,3}\(|(?<![\w.])(?:Popen|check_call|check_output)\s{0,3}\(')
 _PY_FILE = _p(r'(?<![\w.])(?:(?:requests|httpx|cloudscraper|session|sess|client)\.(?:get|post)|(?:urllib\d?\.)?(?:request\.)?url(?:open|re~~trieve)|\w{1,20}\.(?:urlopen|urlre~~trieve|getresponse))\s{0,3}\(')
@@ -206,7 +230,7 @@ def _saves_it(text, m, js):
     """Is what this call fetches saved as a file that is started afterwards?"""
     save, start = (_JS_SAVE, _JS_START) if js else (_PY_SAVE, _PY_START)
     after = text[m.start():m.end() + NEAR]
-    if not (starts := [_call(after, x.end(), 800) for _, x in zip(range(50), start.finditer(after))]):
+    if not (starts := [_call(after, x.end(), 800) for _, x in zip(range(50), start.finditer(after)) if not _CARRIES.match(_call(after, x.end(), 800))]):
         return False
     names = set()
     _runs_it(text, m, _NOTHING, names)
@@ -242,6 +266,7 @@ def _saves_it(text, m, js):
     return False
 
 
+_CARRIES = re.compile(r'\s{0,5}\[?\s{0,5}["\'](?:ffmpeg|ffprobe|tar|unzip|7za?|git|convert|magick|pdftotext|gzip|gunzip)(?:\.exe)?["\']\s{0,3},')
 _NOTHING = re.compile(r'(?!)')
 
 
@@ -267,13 +292,16 @@ _ASKS = re.compile(r'\b(?:fetch|request|axios|got|urlopen|Request)\s{0,3}\(')
 _WRITES = re.compile(r'\.(?:write|end|send)\s{0,3}\(')
 
 
+_OWN_SIGN = re.compile(r'["\']?\bauthorization["\']?\s{0,3}:\s{0,3}[^\n}]{1,300}', re.I)
+
+
 def _sent(text, p):
     """What goes out with the call at p: all that stands in it, and what is written to it afterwards."""
     if p[0].endswith('(') or 'urlopen(' in p[0]:
         start = text.index('(', p.start()) + 1
     else:                                               # method: "POST", inside fetch(...)
         start = next((x.end() for x in reversed(list(_ASKS.finditer(text, 0, p.start()))) if x.end() + len(_call(text, x.end())) >= p.end()), p.start())
-    out = _call(text, start)
+    out = _OWN_SIGN.sub('', _call(text, start))
     after = text[start + len(out):][:400]
     return '\n'.join([out] + [_call(after, x.end()) for x in _WRITES.finditer(after)])
 
@@ -408,6 +436,7 @@ def _shells(text):
 def _obeys(text, js, until):
     if not any(x in text for x in (_START_WORDS[0][:1] if js else _START_WORDS[1])):
         return []
+    text = own_tables(text)
     run, got = _shells(text) if js else _PY_SHELL, set()
     for _, x in zip(range(100), run.finditer(text)):
         if time.monotonic() > until:
@@ -430,7 +459,7 @@ def _seeks(text):
     """Does it go through the folders of the user for files with such names, and send what it finds?"""
     for _, m in zip(range(20), _WALKS.finditer(text)):
         near = text[max(m.start() - 600, 0):m.end() + 1500]
-        if len({x.lower() for x in _SOUGHT.findall(near)}) < 2 or not _HOME.search(near):
+        if len({x.lower() for x in _SOUGHT.findall(re.sub(r'\brandom\.seed\b|\benviron\b[^\n]{0,80}', '', near))}) < 2 or not _HOME.search(near):
             continue
         for p in _POST.finditer(near):
             sent = _sent(near, p)
