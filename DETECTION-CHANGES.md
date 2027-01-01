@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.119
+
+- New `setupscript.py`: the scripts that installers are built from (Inno Setup, NSIS, WiX) are rated by what the finished installer would start, fetch and
+  write into the registry. Only what no ordinary installer does counts.
+
 ## 2027-01-01.118
 
 - New `regfile.py`: registry files (`.reg`) are read entry by entry, also values that stand there as numbers or are cut into lines, and each entry is rated with the

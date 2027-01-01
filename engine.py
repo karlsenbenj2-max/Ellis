@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.118'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.119'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4577,6 +4577,26 @@ def handed_commands(r, data, name, ctx=None):
     code = C.code_in(name, text)
     for pts, why in (C.csharp_signs(code) or C.table_signs(code, C.CS_RULES)) if code else ():
         add(r, pts, why)
+
+
+def installer_source(r, data, ext, ctx):
+    """The script an installer is built from, rated by what the finished installer would do."""
+    import setupscript
+    found, own = setupscript.lines(ext, get_text(data, 4 * MB, True))
+    rated = new_result('')
+    for k in range(0, len(found), 2000):
+        if k and ctx and ctx_expired(ctx):
+            incomplete(r, 'not all of the steps in this file were checked (time limit)')
+            break
+        rate_code(rated, '\n'.join(found[k:k + 2000]), ctx=ctx)
+    if any(x[1].startswith('runs text it') for x in rated['reasons']) and setupscript.unseen(found):
+        own.append((20, 'builds an installer that fetches code and runs it without a window'))
+    have = {x[1] for x in r['reasons']}
+    # Only what no ordinary installer does: fetching, services, the firewall and the like are everyday work for one
+    for pts, why in dict.fromkeys([(x[0], x[1]) for x in rated['reasons'] if x[0] >= 45 or x[1].startswith(('makes a hidden script', 'tries to switch off', 'runs text it'))] + own):
+        if why not in have:
+            have.add(why)
+            add(r, pts, why)
 
 
 def ordered(r, data, name):
@@ -10596,6 +10616,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     if kind in ('other', 'web'):
         opened_file(r, data, name)
         ordered(r, data, name)
+    if kind in ('other', 'web') and ext in ('iss', 'isl', 'nsi', 'nsh', 'nsis', 'wxs', 'wxi'):
+        installer_source(r, data, ext, ctx)
     if kind in ('other', 'web') and (ext in HANDS_OVER or hands_a_shell(data, name)):
         handed_commands(r, data, name, ctx)
     if kind in ('other', 'web', 'script'):
