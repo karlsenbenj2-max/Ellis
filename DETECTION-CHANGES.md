@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.120
+
+- New `webdoor.py`: back doors for web servers in PHP, ASP, ASP.NET, JSP, Perl, Ruby and Python. What a visitor sends is followed through variables and
+  through function names that are put together. A command counts only when it begins with what was sent, because honest pages with a hole in them put a
+  visitor's words behind a program of their own. Also pictures with such a page inside, and server settings that run pictures as code.
+
 ## 2027-01-01.119
 
 - New `setupscript.py`: the scripts that installers are built from (Inno Setup, NSIS, WiX) are rated by what the finished installer would start, fetch and

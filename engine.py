@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.119'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.120'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -4577,6 +4577,23 @@ def handed_commands(r, data, name, ctx=None):
     code = C.code_in(name, text)
     for pts, why in (C.csharp_signs(code) or C.table_signs(code, C.CS_RULES)) if code else ():
         add(r, pts, why)
+
+
+def web_door(r, data, name, ext, kind):
+    """A back door for a web server (webdoor.py): a page, a picture with a page inside it, or the settings that have such a picture run."""
+    import webdoor
+    if kind in ('pe', 'zip') or len(data) > 8 * MB:
+        return
+    found = []
+    if ext in ('jpg', 'jpeg', 'png', 'gif', 'ico', 'bmp', 'webp'):
+        found = webdoor.hidden_page(data)
+    elif ext in webdoor.EXTS and kind in ('other', 'web', 'script'):
+        found = webdoor.signs(ext, get_text(data, 2 * MB, True))
+    elif name.lower().endswith(('htaccess', '.user.ini', 'php.ini', 'httpd.conf', 'apache2.conf')):
+        found = webdoor.server_settings(name, get_text(data, MB, True))
+    for pts, why in found:
+        if why not in [x[1] for x in r['reasons']]:
+            add(r, pts, why)
 
 
 def installer_source(r, data, ext, ctx):
@@ -10616,6 +10633,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     if kind in ('other', 'web'):
         opened_file(r, data, name)
         ordered(r, data, name)
+    web_door(r, data, name, ext, kind)
     if kind in ('other', 'web') and ext in ('iss', 'isl', 'nsi', 'nsh', 'nsis', 'wxs', 'wxi'):
         installer_source(r, data, ext, ctx)
     if kind in ('other', 'web') and (ext in HANDS_OVER or hands_a_shell(data, name)):
