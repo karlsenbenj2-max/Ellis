@@ -1961,7 +1961,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-02.173'          # bump whenever detection rules change
+RULES_REV = '2027-01-02.174'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -5705,7 +5705,8 @@ def analyze_web(r, data, name, ctx=None, depth=0):
                 add(r, 20, f'web page opens a Windows tool through a "{found[0]}:" link with a file on another computer, which '
                            f'can send your Windows sign-in there')
                 break
-    if ext_of(name) == 'svg' and re.search(r'<script|onload\s*=|javascript:', _EMPTY_SCRIPT.sub('', t)):
+    # (also with the name of a namespace before it, and what starts with an animation: both run like the plain ones)
+    if ext_of(name) == 'svg' and re.search(r'<(?:[\w.-]{1,40}:)?script|on(?:load|begin)\s*=|javascript:', _EMPTY_SCRIPT.sub('', t)):
         add(r, 20, 'picture (.svg) that contains script code')
     # (not to a server on this very PC, as on the page of somebody who is writing one; the address has to end there, so not with an @ and another name behind it)
     if '<input' in t and re.search(r'type\s*=\s*["\']?password', t) and re.search(r'action\s*=\s*(["\'])https?:(?!//(?:localhost|127\.0\.0\.1)(?::\d{1,5})?(?:[/?#]|\1))', t):
