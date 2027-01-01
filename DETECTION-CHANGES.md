@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.125
+
+- `wrapping.py`: what a zip file is told by how it is put together now counts for TAR, 7z, RAR and CAB archives too: a lone script with the name of a document (25), a
+  shortcut next to hidden programs (45), archives in archives in archives (25), notes that tell you to turn the protection off (20).
+
 ## 2027-01-01.124
 
 - `pagethief.py`: browser extensions that send the list of visited pages (45), the forms or sign-in headers of every page (50), a picture of the page again

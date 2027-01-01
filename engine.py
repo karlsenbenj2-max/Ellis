@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.124'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.125'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -7608,8 +7608,22 @@ class _Room:
         return True
 
 
+def put_together(r, files, notes, members, locked=0):
+    """Rates how an archive that is not a zip file is put together (wrapping.py). files: [(name, hidden)], notes: {name: text}."""
+    import wrapping
+    if len(files) < 2000:
+        r['chain'] = wrapping.depth(files, members)
+        for pts, why in wrapping.signs(r.get('name') or '', files, lambda x: notes.get(x, ''), members, locked) + wrapping.chain(r['chain']):
+            add(r, pts, why)
+
+
+def is_note(name, size):
+    return size <= 64 * KB and ext_of(name) in ('txt', 'nfo')
+
+
 def analyze_tar(r, fobj, ctx, depth, partial=False, packed=1):
     members, declared, n, skipped, looked, room = [], 0, 0, 0, 0, _Room(ctx=ctx)
+    files, notes = [], {}
     if partial:
         incomplete(r, 'only the start of this tar archive was checked')
     try:
@@ -7620,6 +7634,8 @@ def analyze_tar(r, fobj, ctx, depth, partial=False, packed=1):
                     incomplete(r, f'stopped after {n - 1:,} entries (time/size limit)')
                     break
                 declared += ti.size
+                if tar_file(ti) and len(files) < 2000:
+                    files.append((ti.name, False))
                 name_checks(r, ti.name, 'inside archive: ')
                 if '..' in ti.name.split('/') or ti.name.startswith('/'):
                     add(r, 20, f'entry "{ti.name[:60]}" would be written outside the extraction folder')
@@ -7631,6 +7647,8 @@ def analyze_tar(r, fobj, ctx, depth, partial=False, packed=1):
                 if tar_file(ti) and not named and ti.size >= 12:
                     f = tf.extractfile(ti)              # a harmless name: a small file gets a quick look, of a large one the start
                     head = f.read(2 * MB if ti.size <= 2 * MB else 20) if f else b''
+                    if is_note(ti.name, ti.size) and len(notes) < 50:
+                        notes[ti.name] = get_text(head, 64 * KB, True)
                     named = is_program_start(head)
                     if not named and 0 < len(head) == ti.size:
                         ctx['budget'] -= ti.size
@@ -7676,6 +7694,8 @@ def analyze_tar(r, fobj, ctx, depth, partial=False, packed=1):
     if declared > 20 * GB and declared > 200 * packed:       # packed: the size of the file it came in
         bomb(r, f'tar archive declares {human(declared)} of contents')
     r['details']['entries'] = f'{n:,}'
+    if not partial:
+        put_together(r, files, notes, members)
     merge_members(r, members)
 
 
@@ -8907,7 +8927,7 @@ def analyze_libarchive(r, path, kind, ctx, depth, others=None):
     timer.start()
     enough = time.time() + left * 0.6   # from then on files are only listed: the names, and whether it needs a password, still count
     members, dangerous_names, declared, n, stopped, err, skipped = [], [], 0, 0, '', '', 0
-    rooms, looked = (_Room(ctx=ctx), _Room(800, ctx)), 0
+    rooms, looked, files, notes = (_Room(ctx=ctx), _Room(800, ctx)), 0, [], {}
     src = _Capped(p.stdout, cap)
     try:
         with tarfile.open(fileobj=io.BufferedReader(src, 1 * MB), mode='r|') as tf:
@@ -8924,6 +8944,8 @@ def analyze_libarchive(r, path, kind, ctx, depth, others=None):
                 declared += ti.size
                 mname = ti.name
                 mext = ext_of(mname)
+                if len(files) < 2000:
+                    files.append((mname, 'hidden' in (ti.pax_headers or {}).get('SCHILY.fflags', '').split(',')))
                 same = [mname] + others.get(n, [])
                 for one in same:
                     name_checks(r, one, 'inside archive: ')
@@ -8950,6 +8972,8 @@ def analyze_libarchive(r, path, kind, ctx, depth, others=None):
                         continue
                     f = tf.extractfile(ti)          # a harmless name: a small file gets a quick look, of a large one the start
                     head = f.read(2 * MB if ti.size <= 2 * MB else 20) if f else b''
+                    if is_note(mname, ti.size) and len(notes) < 50:
+                        notes[mname] = get_text(head, 64 * KB, True)
                     room, small = rooms[1], ti.size <= 2 * MB and not is_program_start(head)
                     if small and _nothing_to_check(mname, head):
                         ctx['budget'] -= len(head)
@@ -9040,6 +9064,8 @@ def analyze_libarchive(r, path, kind, ctx, depth, others=None):
                       + (f' ({stopped})' if stopped else ' (damaged or unusual entries)'))
     if dangerous_names:
         add(r, 5, f'contains {len(dangerous_names)} program/script file(s), e.g. {dangerous_names[0][:60]}')
+    if n and not (stopped or err or r['bomb']):
+        put_together(r, files, notes, members, 'encrypt' in msg or 'passphrase' in msg or 'password' in msg)
     merge_members(r, members)
 
 

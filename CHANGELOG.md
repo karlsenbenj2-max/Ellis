@@ -21,6 +21,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **New:** finds AutoHotkey and AutoIt scripts that record what you type and send it away.
 - **New:** finds PowerShell, VBScript, AutoHotkey and AutoIt scripts that send your saved passwords away by mail, FTP or in a roundabout way.
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
+- **Better:** the tricks with zip files that hide a program are also found in 7z, RAR, TAR and CAB files.
 - **New:** finds more kinds of browser extensions that spy on you.
 - **New:** finds shortcuts that misuse harmless programs to open something foreign.
 - **New:** finds Office macros that fetch templates, copy or mail themselves. Workbooks whose macros only do office work no longer cause a warning.
