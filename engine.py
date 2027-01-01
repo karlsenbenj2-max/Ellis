@@ -1880,7 +1880,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.151'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.152'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -11135,6 +11135,17 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
             odf_macros(r, [get_text(data, 16 * MB, True)], ctx)
     if ext in ('mht', 'mhtml') and kind == 'web':
         analyze_saved_page(r, data, ctx, depth)
+    if kind == 'other' and bytes(data[:4]) == b'\x78\x9f\x3e\x22':            # winmail.dat
+        if depth > MAX_NEST:
+            bomb(r, f'archives nested more than {MAX_NEST} levels deep')
+        else:
+            import tnef
+            r['details']['type'] = 'attachments packed by Outlook (winmail.dat)'
+            files, whole = tnef.files(bytes(data[:MAIL_READ]))
+            if not whole or len(data) > MAIL_READ:
+                incomplete(r, 'not everything in this winmail.dat could be read, so not all of it was checked', 0)
+            if files:
+                check_attached(r, [(n, lambda d=d: d) for n, d in files], ctx, depth)
     if ext in ('uue', 'uu') and kind == 'other':
         if depth > MAX_NEST:
             bomb(r, f'archives nested more than {MAX_NEST} levels deep')

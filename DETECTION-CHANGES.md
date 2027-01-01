@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.152
+
+- Attachments that Outlook packed into a winmail.dat are taken out and checked, also when that file is attached to a saved mail.
+
 ## 2027-01-01.151
 
 - More ways in which an Office document starts something: a PowerPoint shape that runs a command, old Excel macro sheets that run by themselves,

@@ -23,6 +23,7 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Added:** attachments inside a `winmail.dat` from Outlook are opened and checked.
 - **Added:** PowerPoint shapes that run a command, old Excel macro sheets that run by themselves, and add-ins that a document brings along are noticed.
 - **Added:** files dropped into Word, Excel and PowerPoint documents are opened and checked.
 - **Fixed:** zip archives with a wrong number in a header, which Windows opens anyway, are checked in full.
