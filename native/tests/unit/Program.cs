@@ -564,9 +564,15 @@ static class Program
         var one = EngineClient.UnpackTo(info, Zip, Path.Combine(root, "r0"));
         File.Delete(Path.Combine(one, "app", "f7.txt"));
         File.WriteAllText(Path.Combine(one, "app", "f8.txt"), "");
+        var half = Path.Combine(root, "r0", "engine-" + info.Hash[..12] + ".part-99999");
+        Directory.CreateDirectory(Path.Combine(half, "app")); File.WriteAllText(Path.Combine(half, "app", "x"), "left by a start that ended early");
         EngineClient.UnpackTo(info, Zip, Path.Combine(root, "r0"));
         Check("a missing engine file is put back", File.Exists(Path.Combine(one, "app", "f7.txt")));
         Check("a cut-off engine file is put back", new FileInfo(Path.Combine(one, "app", "f8.txt")).Length == 208);
+        Check("the half-made folder of a start that ended early is cleared away", !Directory.Exists(half));
+        const long M = 1024 * 1024;
+        Check("Setup asks for room for the engine as well", !Ellis.Setup.Installer.Room(150 * M, 80 * M, 76 * M) && Ellis.Setup.Installer.Room(180 * M, 80 * M, 76 * M));
+        Check("... only once per drive, and not when Windows does not say", Ellis.Setup.Installer.Room(100 * M, 80 * M, 0) && Ellis.Setup.Installer.Room(0, 80 * M, 76 * M));
         bool refused = false;
         try { EngineClient.UnpackTo(info, () => new MemoryStream(new byte[5]), Path.Combine(root, "other")); } catch (InvalidOperationException) { refused = true; }
         Check("a package that is not the one in the list is not unpacked", refused && !Directory.Exists(Path.Combine(root, "other", "engine-" + info.Hash[..12])));

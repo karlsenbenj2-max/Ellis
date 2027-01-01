@@ -758,16 +758,18 @@ class Core:
             return {}
 
     def _save_state(self):
+        """False when it could not be written."""
         with self.lock:
             if self.state_unread:
                 kept = self._load_state()
                 if self.state_unread:
-                    return
+                    return False
                 self.state.update({k: v for k, v in kept.items() if k not in self.state})
             try:
                 P._write_synced(STATE_FILE, json.dumps(self.state, indent=1))
+                return True
             except (OSError, ValueError):
-                pass
+                return False
 
     def _save_settings(self):
         with self.lock:
@@ -2192,6 +2194,9 @@ ConvertTo-Json -Compress -InputObject $o
             log_crash('update result')
         if self.auto_stop.wait(300):                 # first look 5 minutes after start, not during sign-in
             return
+        if not getattr(self, '_update_busy', False):
+            import updater as U
+            U.clean(self.UPDATE_DIR, 3600)           # the installer of the update before: done with, and large
         while True:
             try:
                 self._auto_intel()
@@ -3784,6 +3789,11 @@ def switch_to_windows_look(core):
     does any look that is chosen after this."""
     if core.state.get('windows_look_offered') or core.state_unread or P._unread['settings']:
         return
+    # noted before the look changes: an Ellis that cannot note it would change a look chosen after this at every start
+    core.state['windows_look_offered'] = True
+    if core._save_state() is False:
+        del core.state['windows_look_offered']
+        return
     s = core.settings
     old = s.get('ui_theme')
     # an Ellis that had its change to Glass and shows Modern was put back to Modern by hand
@@ -3793,10 +3803,10 @@ def switch_to_windows_look(core):
             core._save_settings()
         except OSError:                         # not saved: as it was, and tried again at the next start
             s['ui_theme'] = old
+            del core.state['windows_look_offered']
+            core._save_state()
             return
         core.notice('info', f'Ellis has a new look. The one from before is still there: Settings, Appearance, {old.capitalize()}.')
-    core.state['windows_look_offered'] = True
-    core._save_state()
 
 
 def tell_missing_rules(core):

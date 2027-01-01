@@ -1504,6 +1504,7 @@ def remove_old_tripwires():
             pass
 
 
+TRIP_ALARM = 'RANSOMWARE TRIPWIRE: a hidden bait file was changed or deleted'        # (also how an earlier version's is found again)
 TRIP_BODY = b'PK\x03\x04' + b'Ellis ransomware tripwire. If this file changes, something is encrypting your files.\n' * 40
 
 
@@ -1544,12 +1545,49 @@ def bait_changed(p):
         return False
 
 
+def baits_from_before():
+    """Once, at the first start of an Ellis that compares its bait files with what it wrote (up to 1.8.15 it did not): which of them
+    say nothing new. One that is empty or all zeros and was never written to since it was made lost its contents in a power cut, as
+    versions up to 1.8.15 did not wait for the disk: it is made again. One whose change the earlier version gave the alarm for
+    already (that is in the history) is noted. baits.json is there after this, so neither ever counts again."""
+    if os.path.exists(_baits_told()):
+        return
+    told, rows = {}, None
+    for p in tripwire_paths():
+        if not bait_changed(p):
+            continue
+        try:
+            st = os.stat(p)
+            made = getattr(st, 'st_birthtime', st.st_ctime)
+            if st.st_size <= len(TRIP_BODY) and abs(st.st_mtime - made) < 10:
+                with open(p, 'rb') as f:
+                    blank = not f.read().strip(b'\0')
+                if blank:
+                    os.chmod(p, 0o666)
+                    os.remove(p)
+                    log_event('info', f'tripwire: the bait file {p} was empty since it was made (a power cut), so it is made again')
+                    continue
+            changed = datetime.datetime.fromtimestamp(st.st_mtime).isoformat(timespec='seconds')
+            rows = history_read() if rows is None else rows
+            if any(e.get('title') == TRIP_ALARM and os.path.normcase(str(e.get('path'))) == os.path.normcase(p)
+                   and str(e.get('time')) >= changed for e in rows):
+                told[os.path.normcase(p)] = [st.st_size, st.st_mtime_ns]
+        except (OSError, ValueError, OverflowError):
+            pass
+    try:
+        with open(_baits_told(), 'w', encoding='utf-8') as f:
+            json.dump(told, f)
+    except OSError:
+        pass                                        # at the next start, then
+
+
 def tripwire_setup(dirs=None):
     """Makes the bait files, in all folders or only in `dirs`. Returns (bait files, folders that refused one): a folder
     Ellis may not write to must not cost the others their bait."""
     import ctypes
     if dirs is None:
         remove_old_tripwires()
+        baits_from_before()
     made, failed = [], []
     for d in tripwire_dirs() if dirs is None else [d for d in dirs if os.path.isdir(d)]:
         p = os.path.join(d, TRIP_NAME)
@@ -3112,7 +3150,7 @@ class Monitor(threading.Thread):
                     sus = [f'{x["name"]} ({x["path"]})' for x in procs.values() if x['path'] and E.user_writable(x['path'])]
                 except Exception as e:
                     sus = [f'(the list could not be read: {e.__class__.__name__})']
-                self.say('critical', 'RANSOMWARE TRIPWIRE: a hidden bait file was changed or deleted',
+                self.say('critical', TRIP_ALARM,
                          f'{p}\n\nSomething modified a file that nothing should ever touch. If you did not do it, '
                          f'unplug from the internet and shut down now.'
                          + (f'\n\nRewind holds earlier versions of {kept:,} of your files and {kept_for}, '

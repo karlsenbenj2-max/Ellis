@@ -113,9 +113,16 @@ public sealed class EngineClient : IDisposable
         s.Position = 0;
         using var zip = new ZipArchive(s, ZipArchiveMode.Read);
         Directory.CreateDirectory(root);
+        // Half-made folders of a start that ended early: on a full disk each further try left another one. Nobody is making one now (UnpackTo).
+        foreach (var part in Directory.GetDirectories(root, "engine-*.part-*"))
+            try { Directory.Delete(part, true); } catch { }
         var tmp = dir + ".part-" + Environment.ProcessId;
-        if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
-        zip.ExtractToDirectory(tmp);
+        try { zip.ExtractToDirectory(tmp); }
+        catch
+        {
+            try { Directory.Delete(tmp, true); } catch { }
+            throw;
+        }
         // Really on the disk before the folder counts as complete: a PC that crashes right after an update could be left with
         // files of the right size and nothing in them, and the next start would fail.
         Parallel.ForEach(Directory.GetFiles(tmp, "*", SearchOption.AllDirectories), new ParallelOptions { MaxDegreeOfParallelism = 4 }, f =>

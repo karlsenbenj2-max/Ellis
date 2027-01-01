@@ -10,6 +10,7 @@ An installer is used only when:
 - it is named exactly Ellis-Setup-<version>.exe and comes from this repository's release for that version, and
 - its SHA-256 matches the line for it in that release's SHA256.txt (written and checked by the release build).
 Anything else is refused and the partial download is deleted."""
+import errno
 import hashlib
 import http.client
 import json
@@ -18,6 +19,7 @@ import re
 import shutil
 import ssl
 import tempfile
+import time
 import urllib.error
 import urllib.request
 
@@ -36,10 +38,16 @@ _VERSION = re.compile(r'^v?(\d{1,4})\.(\d{1,4})\.(\d{1,4})$')
 
 
 CUT_SHORT = 'The download was cut short. Check your connection and try again.'
+NO_ROOM = 'There is not enough free space on the disk for the new installer. Free some space, then try again.'
 
 
 class UpdateError(Exception):
     """A plain-words reason the check or download could not be completed."""
+
+
+def _full(e):
+    """Did Windows say that the disk is full?"""
+    return getattr(e, 'errno', None) == errno.ENOSPC or getattr(e, 'winerror', None) in (39, 112)
 
 
 def parse_version(v):
@@ -143,8 +151,11 @@ def download(info, dest_root, progress=None, cancel=None):
     want = expected_hash(sums, setup['name'])
     if not want:
         raise UpdateError("The release's SHA256.txt does not list the installer, so it can't be checked.")
-    os.makedirs(dest_root, exist_ok=True)
-    folder = tempfile.mkdtemp(prefix='update-', dir=dest_root)
+    try:
+        os.makedirs(dest_root, exist_ok=True)
+        folder = tempfile.mkdtemp(prefix='update-', dir=dest_root)
+    except OSError as e:
+        raise UpdateError(NO_ROOM if _full(e) else f'The folder for the download could not be made: {e.strerror or e}') from e
     path = os.path.join(folder, setup['name'])
     ok = False
     try:
@@ -178,6 +189,8 @@ def download(info, dest_root, progress=None, cancel=None):
         ok = True
         return path
     except (OSError, ValueError, http.client.HTTPException) as e:       # UpdateError is neither, so it passes straight through
+        if _full(e):
+            raise UpdateError(NO_ROOM) from e
         raise UpdateError(f'The download failed ({e.__class__.__name__}). Check your connection and try again.') from e
     finally:
         if not ok:
@@ -205,12 +218,14 @@ def launch(path, sha256, args=()):
         return subprocess.Popen([path, *args], cwd=os.path.dirname(path), close_fds=True)
 
 
-def clean(dest_root):
-    """Removes earlier downloaded installers (they are only needed while Setup runs)."""
+def clean(dest_root, older=0):
+    """Removes earlier downloaded installers (they are only needed while Setup runs; the file of one that still runs stays).
+    older: only those from at least so many seconds ago."""
     try:
         for n in os.listdir(dest_root):
-            if n.startswith('update-'):
-                shutil.rmtree(os.path.join(dest_root, n), ignore_errors=True)
+            p = os.path.join(dest_root, n)
+            if n.startswith('update-') and not (older and time.time() - os.stat(p).st_mtime < older):
+                shutil.rmtree(p, ignore_errors=True)
     except OSError:
         pass
 

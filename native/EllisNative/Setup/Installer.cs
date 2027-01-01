@@ -51,6 +51,22 @@ public sealed class Installer
         catch { return 0; }
     }
 
+    /// <summary>Is there room for the engine too, on the drive the data folder is on? True when that cannot be told.</summary>
+    bool EngineFits(string folder)
+    {
+        try
+        {
+            var info = EngineInfo.Load();
+            if (Directory.Exists(System.IO.Path.Combine(Inst.DataDirPath, "native", "engine-" + info.Hash[..12]))) return true;
+            bool same = string.Equals(System.IO.Path.GetPathRoot(System.IO.Path.GetFullPath(Inst.DataDirPath)), System.IO.Path.GetPathRoot(folder), StringComparison.OrdinalIgnoreCase);
+            return Room(Inst.FreeBytes(Inst.DataDirPath), info.Files.Values.Sum(), same ? Total : 0);
+        }
+        catch { return true; }
+    }
+
+    /// <summary>free: 0 when Windows did not say. program: 0 when it goes to another drive.</summary>
+    public static bool Room(long free, long engine, long program) => free <= 0 || free >= engine + program + 16L * 1024 * 1024;
+
     void Task(string key, string state) { lock (_lock) foreach (var t in _p.Tasks) if (t.Key == key) t.State = state; }
 
     void Note(string text) { lock (_lock) _p.Notes.Add(text); }
@@ -114,6 +130,9 @@ public sealed class Installer
             if (Total <= 0 || !File.Exists(Payload)) throw new SetupError("This copy of Setup is damaged (its program file is missing). Download it again.");
             if (Inst.InstallDirProblem(folder) is { } problem) throw new SetupError(problem);
             if (Inst.FreeBytes(folder) < Total + 16L * 1024 * 1024) throw new SetupError($"Not enough free space. Ellis needs {Inst.FmtSize(Total)}.");
+            // The first start unpacks the engine into the data folder. Without room for it the old version would be gone and the new one
+            // could not start: then there is no protection at all. (The engine of this version may be there already: a repair.)
+            if (register && Total > 0 && !EngineFits(folder)) throw new SetupError($"Not enough free space. Ellis needs {Inst.FmtSize(Total + EngineSize())}.");
             if (!Close(folder))
                 throw new SetupError("Ellis is still running from this folder and could not be closed. Quit it from its tray icon and try again.");
             Task("copy", "run");

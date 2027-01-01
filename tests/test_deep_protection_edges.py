@@ -85,6 +85,7 @@ class BaitAndDrive(Base):
     def test_a_folder_that_is_gone_while_its_drive_is_there_is_an_alarm(self):
         os.chmod(self.bait, 0o666)
         os.remove(self.bait)
+        os.remove(P._baits_told())
         os.rmdir(self.dir)
         self.m.poll_tripwire()
         self.assertEqual(len(self.said), 1)

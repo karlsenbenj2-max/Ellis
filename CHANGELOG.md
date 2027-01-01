@@ -21,6 +21,10 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Fixed:** right after an update, the ransomware tripwire could raise an alarm over a bait file that an earlier power cut had emptied, or one it had already warned about.
+- **Fixed:** Setup checks that there is room for the whole of Ellis before it replaces the version you have. On a nearly full disk, the old one could be gone and the new one unable to start.
+- **Fixed:** an update that finds the disk full says so instead of "Check your connection", and the installer of the last update no longer stays on the disk.
+- **Fixed:** if Ellis cannot save its notes, it no longer changes its look at every start.
 - **New look: Windows.** Ellis now looks and behaves like Windows 11's own apps: flat, in Windows' text sizes and colours, light or dark as Windows is set. An Ellis with the usual look of before gets it once and says so; whoever chose Legacy or another colour keeps that. Glass, Modern and Legacy stay in Settings, Appearance.
 - **Improved:** Setup, the uninstaller and the first-run pages have the same new look as the window.
 - **New Home:** one card with the state of the protection, then what needs attention, then a list of how things stand, each line leading to its page. The box "This PC" is gone; the data folder stands in Settings, Data and about.
