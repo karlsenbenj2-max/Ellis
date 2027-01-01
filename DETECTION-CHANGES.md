@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.160
+
+- Speed only, no result changes: the plain pieces of the script rules are looked for in one pass, and a rule searches only around them. Scripts, web pages and packages are checked 14 to 40 % faster.
+
 ## 2027-01-01.159
 
 - Exceptions for honest scripts closed that others could hide behind: places of Google, GitHub and Amazon where anybody can put a file, a remark in front

@@ -418,6 +418,25 @@ def plain_ahk(text):
     return text.replace('`"', '""').replace("`'", "''").replace('`%', '%').replace(':=', ' =')
 
 
+_KNOWN = {}                 # (speed only: what was in the last few scripts; each is asked for its texts and then for its files)
+
+
+def opened(text, ext):
+    """(strings(text, ext), what locked.opened() finds with them). A script with words for decrypting is read only once."""
+    key = ext, len(text), hash(text)
+    had = _KNOWN.get(key)
+    if had is None:
+        said, began = strings(text, ext), time.monotonic()
+        found = locked.opened(text, [s for s, _ in said])
+        if len(text) > SMALL // 3 or not locked.may(text) or sum(map(len, found)) > SMALL \
+                or time.monotonic() - began > locked.SECONDS / 2:            # (perhaps not all of it, on a busy PC: ask again next time)
+            return said, found
+        if len(_KNOWN) >= 32:
+            _KNOWN.clear()
+        had = _KNOWN[key] = said, found
+    return list(had[0]), list(had[1])
+
+
 def _step(text, ext):
     """[(how, text)] one layer below this text."""
     small, out = len(text) <= SMALL, []
@@ -429,7 +448,7 @@ def _step(text, ext):
     if small and len(list(itertools.islice(_SUMS.finditer(text), 8))) == 8:
         text = _SUMS.sub(_sum, text)
     keys = [bytes([n]) for n in dict.fromkeys(map(_number, _KEY.findall(text))) if 0 < n < 256][:10] if mixes else []
-    strings = _strings(text, ext)
+    strings, unlocked = opened(text, ext)
     if mixes and _LONG_KEY.search(text):
         keys += [x.encode() for x, _ in strings if 2 <= len(x) <= 64 and x.isascii()][:20]
     if small and ext in ('bat', 'cmd'):
@@ -511,7 +530,7 @@ def _step(text, ext):
             elif max(nums) < 0x10000:
                 t = ''.join(map(chr, nums))
                 out += [('as numbers', t)] if _is_text(t) else []
-    for b in locked.opened(text, [s for s, _ in strings]):
+    for b in unlocked:
         how = 'encrypted, with its key beside it'                       # (first: there is room for so many layers only)
         out[:0] = _from_bytes(b, how, keys) + [(how + ', ' + x, t) for x, t in _decoded(b[:LAYER].decode('latin1').strip(), keys)]
     if small:

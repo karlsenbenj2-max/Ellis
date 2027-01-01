@@ -1880,7 +1880,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.159'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.160'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -3182,18 +3182,42 @@ def needed_literals(pattern):
         ka, kb = (min(map(len, a)), -len(a)), (min(map(len, b)), -len(b))
         return a if ka >= kb else b
 
+    def only(op, av):
+        """All that this part can be, when that is a few plain texts, else None."""
+        if op is sc.LITERAL:
+            return {chr(av)}
+        if op is sc.SUBPATTERN and not (av[1] or av[2]):
+            return row(av[3])
+        if op is sc.BRANCH:
+            ways = [row(x) for x in av[1]]
+            if all(x is not None for x in ways):
+                return set().union(*ways)
+
+    def row(seq):
+        out = {''}
+        for op, av in seq:
+            more = only(op, av)
+            if more is None or len(out) * len(more) > 32:
+                return None
+            out = {a + b for a in out for b in more}
+        return out
+
     def need(seq):
-        best, run = None, []
+        best, run = None, {''}
 
         def end_run():
             nonlocal best, run
-            if run:
-                best = better(best, frozenset((''.join(run),)))
-                run = []
+            if '' not in run:
+                best = better(best, frozenset(run))
+            run = {''}
         for op, av in seq:
-            if op is sc.LITERAL:
-                run.append(chr(av))
-                continue
+            more = only(op, av)
+            if more is not None:                    # (parts that stand side by side are one piece: "i(?:wr|rm)" is "iwr" or "irm")
+                if len(run) * len(more) > 32:
+                    end_run()
+                if len(more) <= 32:
+                    run = {a + b for a in run for b in more}
+                    continue
             end_run()
             if op is sc.SUBPATTERN:
                 if not (av[1] or av[2]):            # no flags switched on or off inside the group
@@ -3214,7 +3238,9 @@ def needed_literals(pattern):
 
 _BLANKS = 100                                       # as long as a run of blanks can be for spots()
 _LONG_BLANKS = re.compile(r'(?<!\s)\s{%d}' % _BLANKS)
+_TWO_BLANKS = re.compile(r'\s\s')
 SPOTS_FROM = 64 * KB                                # a shorter text is searched as fast without
+APART_FROM = 2 * KB                                 # the same for the parts of one pattern (present)
 
 
 def widest(pattern):
@@ -3257,7 +3283,35 @@ def widest(pattern):
     return (n, bool(blanks)) if n <= 5000 else None
 
 
-_NEEDED, _WIDEST = {}, {}
+def branches(pattern):
+    """Speed only. The patterns a|b|c consists of: it is in a text exactly when one of them is. Only [pattern] when it is no such
+    row, or when a part could mean something else without the others (flags, references to groups)."""
+    parts, start, i, deep = [], 0, 0, 0
+    while i < len(pattern):
+        c = pattern[i]
+        if c == '\\':
+            if pattern[i + 1:i + 2].isdigit():
+                return [pattern]
+            i += 1
+        elif c == '[':                              # (a ] right at the start of a class is one of its letters)
+            i += 2 if pattern[i + 1:i + 2] == '^' else 1
+            i += pattern[i:i + 1] == ']'
+            while i < len(pattern) and pattern[i] != ']':
+                i += 2 if pattern[i] == '\\' else 1
+        elif c == '(':
+            deep += 1
+            if pattern[i + 1:i + 2] == '?' and pattern[i + 2:i + 3] not in (':', '=', '!', '<', '>'):
+                return [pattern]
+        elif c == ')':
+            deep -= 1
+        elif c == '|' and not deep:
+            parts.append(pattern[start:i])
+            start = i + 1
+        i += 1
+    return parts + [pattern[start:]]
+
+
+_NEEDED, _WIDEST, _BRANCHES = {}, {}, {}
 
 
 def _places_of(x, t, seen):
@@ -3272,11 +3326,11 @@ def _places_of(x, t, seen):
     return at
 
 
-def spots(rx, t, seen):
+def spots(rx, t, seen, least=None):
     """Speed only. [(start, stop, last place where a match can start)]: the parts of a long text that hold every match of the
     regex, because each match has one of its plain pieces in it (needed_literals) and is not longer than widest(). None when
-    that cannot be said, or would save nothing."""
-    if seen is None or len(t) < SPOTS_FROM:
+    that cannot be said, or would save nothing. least: how long the text has to be for that."""
+    if seen is None or len(t) < (SPOTS_FROM if least is None else least):
         return None
     key = rx.pattern
     lits, wide = _NEEDED.get(key, 0), _WIDEST.get(key, 0)
@@ -3288,17 +3342,21 @@ def spots(rx, t, seen):
         return None
     wide, tidy = wide
     if tidy and 'blanks' not in seen:
-        seen['blanks'] = _LONG_BLANKS.search(t) is not None
+        # (a run of 100 has two neighbours among every 50th letter, and looking at those alone is much faster)
+        seen['blanks'] = _TWO_BLANKS.search(t[::_BLANKS // 2]) is not None and _LONG_BLANKS.search(t) is not None
     if tidy and seen['blanks']:
         return None
-    at, most = [], min(5000, len(t) // (4 * wide + 1000))
+    ahead = 600 if '(?=' in key or '(?!' in key else 2             # (what a match looks at behind its end)
+    at, most = [], min(5000, len(t) // (3 * wide + 2 * ahead + 100))
     for x in lits:
+        if ('of', x) not in seen and t.count(x) > most:             # (speed only: they need not be looked for one by one)
+            return None
         at += _places_of(x, t, seen)
         if len(at) > most:
             return None
     out = []
     for i in sorted(at):
-        a, b = max(i - wide, 0), min(i + wide + 600, len(t))        # (and what a match looks at behind its end)
+        a, b = max(i - wide, 0), min(i + wide + ahead, len(t))
         if out and a <= out[-1][1]:
             out[-1][1:] = b, i
         else:
@@ -3321,15 +3379,79 @@ def present(rx, t, seen=None):
     if lits is None:
         hit = True
     elif seen is not None and len(t) >= SPOTS_FROM:
-        hit = any(_places_of(x, t, seen) for x in lits)
+        hit = any(_has(x, t, seen) for x in lits)
     else:
         hit = any(x in t for x in lits)
-    if hit:
-        parts = spots(rx, t, seen)
-        hit = rx.search(t) is not None if parts is None else any(rx.search(t, a, b) for a, b, _ in parts)
+    if hit and len(t) < APART_FROM:
+        hit = rx.search(t) is not None
+    elif hit:
+        # Each part of a|b|c by itself: most of them have no plain piece in the text, and the others only in a few places.
+        row = _BRANCHES.get(key)
+        if row is None:
+            row = _BRANCHES[key] = [re.compile(x) for x in branches(key)] if rx.flags == re.UNICODE else [rx]
+        own = {} if seen is None else seen
+        hit = any(_in_text(x, t, own) for x in row)
     if seen is not None:
         seen[key] = hit
     return hit
+
+
+_ALL_PIECES = []
+
+
+def _all_pieces():
+    """The plain pieces (from four letters on) that the rules for scripts ask for, as text and as bytes."""
+    if not _ALL_PIECES:
+        import coderules as C
+        every = SCRIPT_RULES + [DOWNLOAD_AND_STARTS, (0, '', SCRIPT_FETCHED), *C.RULES, *C.PY_RULES, *C.JS_RULES]
+        words = frozenset(x for *_, rx in every for way in _gate(rx) for _, lits in way for x in lits if len(x) >= 4 and x.isascii())
+        _ALL_PIECES.append((words, frozenset(x.encode() for x in words)))
+    return _ALL_PIECES[0]
+
+
+_NO_WORDS = frozenset(), frozenset()
+
+
+def _one_pass(t, seen):
+    """(the plain pieces that were looked for all at once, those of them that are in the text). Looking for each of 900 took a
+    third of the time of a long script. Not for a short text or the first few questions about one, and nothing without YARA: then
+    each piece is looked for by itself."""
+    got = seen.get(('words',))
+    if got is None:
+        if len(seen) * len(t) < 40_000 or len(t) < 1000:
+            return _NO_WORDS
+        got = None
+        try:
+            import yararules
+            asked, words = _all_pieces()
+            got = yararules.words_in(t.encode('utf-8', 'surrogatepass'), words, False)
+        except Exception:
+            pass
+        got = seen['words',] = _NO_WORDS if got is None else (asked, frozenset(x.decode() for x in got))
+    return got
+
+
+def _has(x, t, seen):
+    """x in t, for a plain text; `seen` keeps the answer."""
+    asked, found = _one_pass(t, seen)
+    if x in asked:
+        return x in found
+    hit = seen.get(('in', x))
+    if hit is None:
+        hit = seen['in', x] = x in t
+    return hit
+
+
+def _in_text(rx, t, seen):
+    """For present(): rx.search(t) is not None, looked for only where the plain pieces are."""
+    key = rx.pattern
+    lits = _NEEDED.get(key, 0)
+    if lits == 0:
+        lits = _NEEDED[key] = needed_literals(key)
+    if lits is not None and not any(_has(x, t, seen) for x in lits):
+        return False
+    parts = spots(rx, t, seen, APART_FROM)
+    return rx.search(t) is not None if parts is None else any(rx.search(t, a, b) for a, b, _ in parts)
 
 
 class Near:
@@ -3364,7 +3486,7 @@ class Near:
             key = 'at', step
             found = seen.get(key)
             if found is None:
-                near = spots(rx, t, seen)
+                near = spots(rx, t, seen, APART_FROM)
                 if near is None:
                     found = [(m.start(), m.end(1)) for m in step.finditer(t)]
                 else:
@@ -3428,11 +3550,14 @@ def _may_hit(rx, t, seen):
         for n, lits in sets:
             hit = seen.get(n)
             if hit is None:
-                hit = False
-                for x in lits:
-                    if x in t:
-                        hit = True
-                        break
+                hit, (asked, found) = False, _one_pass(t, seen) if len(t) >= 1000 else _NO_WORDS
+                if asked:
+                    hit = not found.isdisjoint(lits) or any(x not in asked and x in t for x in lits)
+                else:
+                    for x in lits:
+                        if x in t:
+                            hit = True
+                            break
                 seen[n] = hit
             if not hit:
                 break
@@ -3444,7 +3569,7 @@ def _may_hit(rx, t, seen):
 def rule_hit(rx, t, seen=None):
     """Whether one SCRIPT_RULES pattern (a regex, a Near chain, or a tuple of either) is found in the text. `seen` is
     an optional dict kept for one text, so a pattern shared by several chains is looked for once (Near.search)."""
-    if seen is not None and len(t) < SPOTS_FROM and not _may_hit(rx, t, seen):
+    if seen is not None and (len(t) < SPOTS_FROM or _one_pass(t, seen)[0]) and not _may_hit(rx, t, seen):
         return False
     if isinstance(rx, tuple):
         return any(rule_hit(x, t, seen) for x in rx)
