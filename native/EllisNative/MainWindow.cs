@@ -76,7 +76,8 @@ public sealed class MainWindow : Window
         SourceInitialized += (_, _) => Theme.TitleBar(this);
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, e) =>
         {
-            if (e.Category == Microsoft.Win32.UserPreferenceCategory.General) Dispatcher.BeginInvoke(() => { Theme.Reapply(); Buddy.Tick(); });
+            // (light or dark; a contrast theme switched on or off; its colours)
+            if (e.Category is Microsoft.Win32.UserPreferenceCategory.General or Microsoft.Win32.UserPreferenceCategory.Accessibility or Microsoft.Win32.UserPreferenceCategory.Color) Dispatcher.BeginInvoke(() => { Theme.Reapply(); Buddy.Tick(); });
         };
     }
 
@@ -793,9 +794,10 @@ public sealed class MainWindow : Window
         if (st == null) return;
         bool lost = S.Lost && !S.EngineGone;            // then what was last heard is not known to be true any more
         bool on = J.Bool(st, "realtime_on") && !lost, quiet = J.Bool(st, "quiet");
-        var problem = S.Protection().problems.FirstOrDefault();
+        var prot = S.Protection();
+        var problem = prot.state == "partial" ? prot.problems.FirstOrDefault() : null;      // ("checking" is none)
         _watchDot.Fill = Theme.Brush(lost || on && problem != null ? "High" : on ? "Ok" : "Critical");
-        var line = lost ? "Ellis is not answering" : (on ? "Real-time protection on" : "Real-time protection off") + (on && quiet ? " · quiet mode" : "");
+        var line = lost ? "Ellis is not answering" : !on ? "Real-time protection off" : "Real-time protection on" + (problem != null ? ", with a problem" : "") + (quiet ? " · quiet mode" : "");
         // (on Home the large line above the buttons is read out)
         if (S.View == "overview" || _watch.Text == "") _watch.Text = line; else Ui.Say(_watch, line);
         _watch.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");

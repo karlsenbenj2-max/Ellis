@@ -34,7 +34,7 @@ public class GlowCard : Border
     protected override void OnRender(DrawingContext dc)
     {
         base.OnRender(dc);
-        if (Theme.Current != "glass" || ActualWidth < 4 || ActualHeight < 4) return;
+        if (Theme.Current != "glass" || Theme.Contrast || ActualWidth < 4 || ActualHeight < 4) return;
         double r = Math.Max(0, CornerRadius.TopLeft - 0.5);
         dc.DrawRoundedRectangle(_face, _rim, new Rect(0.5, 0.5, ActualWidth - 1, ActualHeight - 1), r, r);
     }

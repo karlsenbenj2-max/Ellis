@@ -15,6 +15,7 @@ namespace Ellis.Core;
 /// tick. Float and Sheet are for what
 /// covers other text (lists that drop down, notices, questions): never see-through. Bare is for what only needs a colour of its own
 /// where the ground has none.
+/// While one of Windows' contrast themes is on, every look gives way to its colours (see <see cref="Contrast"/>).
 /// </summary>
 public static class Theme
 {
@@ -130,6 +131,35 @@ public static class Theme
     /// <summary>As if Windows were set so: for the pictures and the tests. Null: as it is set.</summary>
     public static bool? DarkForPictures;
 
+    /// <summary>As if this contrast theme were on, for the tests: the colours of windows, text and links.</summary>
+    public static string[]? ContrastForPictures;
+
+    /// <summary>One of Windows' contrast themes is on: then its few colours are the only ones, whatever look was chosen. Who switches
+    /// that on can't read others.</summary>
+    public static bool Contrast { get; private set; }
+
+    static string[]? ContrastColours()
+    {
+        if (ContrastForPictures != null) return ContrastForPictures;
+        if (!SystemParameters.HighContrast) return null;
+        static string Hex(Color c) => $"#{c.R:x2}{c.G:x2}{c.B:x2}";
+        return new[] { Hex(SystemColors.WindowColor), Hex(SystemColors.WindowTextColor), Hex(SystemColors.HotTrackColor) };
+    }
+
+    /// <summary>Flat, every edge drawn in the colour of the text, and links and the main button in the colour of links. A risk has no
+    /// colour of its own then: it is always named in words or by a sign too.</summary>
+    static Dictionary<string, string> InContrast(string window, string text, string link)
+    {
+        var pal = new Dictionary<string, string>
+        {
+            ["Raised"] = "#14" + text[1..], ["Raised2"] = "#20" + text[1..], ["Hover"] = "#1c" + text[1..], ["Sel"] = "#30" + text[1..], ["SelLine"] = text,
+            ["Rust"] = link, ["RustHover"] = text, ["OnRust"] = window, ["Danger"] = text, ["OnDanger"] = window, ["Backdrop"] = "#99000000", ["Logo"] = "#d9532c",
+        };
+        foreach (var k in new[] { "Side", "Paper", "Surface", "Float", "Sheet", "Bare", "Ground", "Caption", "Page", "Face", "Field" }) pal[k] = window;
+        foreach (var k in new[] { "Ink", "Ink2", "Ink3", "Line", "Line2", "Line3", "Rim", "Edge", "Foot", "Stroke", "Ok", "Critical", "High", "Medium", "Low", "Info" }) pal[k] = text;
+        return pal;
+    }
+
 #if DEBUG
     /// <summary>--snap-look glass-ocean: the pictures show this look, whatever the settings say (the Legacy ones stay Legacy).</summary>
     static readonly string[]? LookForPictures = Environment.GetCommandLineArgs().SkipWhile(x => x != "--snap-look").Skip(1).FirstOrDefault()?.Split('-');
@@ -149,13 +179,15 @@ public static class Theme
 #else
         bool dark = DarkForPictures ?? WindowsDark();
 #endif
-        bool flat = v == "windows";
-        var key = v + (v != "legacy" ? "-" + a.key : "") + (dark && (flat || v == "legacy") ? "-dark" : "");
+        var contrast = ContrastColours();
+        bool flat = v == "windows" || contrast != null, glass = v == "glass" && contrast == null;
+        var key = v + (v != "legacy" ? "-" + a.key : "") + (dark && (flat || v == "legacy") ? "-dark" : "") + (contrast != null ? "-" + string.Join("", contrast) : "");
         if (key == _appliedKey) return;
         _appliedKey = key;
-        Current = v; Accent = a.key;
-        var pal = new Dictionary<string, string>(flat ? dark ? WinDark : WinLight : v == "modern" ? Modern : v == "glass" ? Glass : dark ? LegacyDark : LegacyLight);
-        if (flat)
+        Current = v; Accent = a.key; Contrast = contrast != null;
+        var pal = contrast != null ? InContrast(contrast[0], contrast[1], contrast[2]) : new Dictionary<string, string>(flat ? dark ? WinDark : WinLight : v == "modern" ? Modern : v == "glass" ? Glass : dark ? LegacyDark : LegacyLight);
+        if (contrast != null) { }
+        else if (flat)
         {
             (pal["Rust"], pal["RustHover"], pal["OnRust"]) = dark ? (a.rust, a.hover, a.on) : (OnLight[a.key].rust, OnLight[a.key].hover, "#ffffff");
             pal["SelLine"] = "#66" + pal["Rust"][1..];
@@ -168,6 +200,7 @@ public static class Theme
         }
         foreach (var (k, same) in new[] { ("Float", "Raised"), ("Sheet", "Surface"), ("Bare", "Paper"), ("Caption", "Side"), ("Rim", "Line"), ("Face", "Raised"), ("Main", "Rust"), ("MainRim", "Rust"), ("Ground", "Paper"), ("Page", "Bare"), ("Edge", "Rim"), ("Field", "Paper"), ("Foot", "Line3"), ("Stroke", "Ink3") })
             pal.TryAdd(k, pal[same]);
+        pal.TryAdd("Danger", "#c42b1c"); pal.TryAdd("OnDanger", "#ffffff");       // (the same red in light and dark: in dark, Critical is a pale colour for text)
         var res = Application.Current.Resources;
         foreach (var (k, hex) in pal)
         {
@@ -176,7 +209,7 @@ public static class Theme
             res[k] = b;
             res[k + "Color"] = c;
         }
-        if (v == "glass")
+        if (glass)
         {
             // the light falls from the top left: a bright upper edge, and a face that is a little lighter above. The glass is smoked:
             // it calms the light behind it, so that text can be read on its brightest spot too (Readable in MoreWindow.cs)
@@ -189,13 +222,13 @@ public static class Theme
         }
         // (Windows 11: 4 for what can be pressed and the cards of a page, 8 for what lies over the page)
         foreach (var (k, win, usual, round) in new[] { ("RCard", 4, 10, 18), ("RBtn", 4, 6, 16), ("RNav", 4, 7, 14), ("RField", 4, 6, 11), ("RSheet", 8, 12, 22) })
-            res[k] = new CornerRadius(flat ? win : v == "glass" ? round : usual);
+            res[k] = new CornerRadius(flat ? win : glass ? round : usual);
         // the page beside the menu: in the Windows look a sheet of its own, with a rounded corner under the title bar
         res["RPage"] = new CornerRadius(flat ? 8 : 0, 0, 0, 0);
         res["BPage"] = flat ? new Thickness(1, 1, 0, 0) : new Thickness(1, 0, 0, 0);
         // tints used for hovers and badges
-        byte soft = (byte)(flat ? 0x0d : v == "glass" ? 0x1c : 0x22);
-        Tint(res, "RustSoft", pal["Rust"], (byte)(v == "glass" ? 0x15 : soft));
+        byte soft = (byte)(flat ? 0x0d : glass ? 0x1c : 0x22);
+        Tint(res, "RustSoft", pal["Rust"], (byte)(glass ? 0x15 : soft));
         foreach (var k in new[] { "Critical", "High", "Medium", "Ok", "Info" }) Tint(res, k + "Soft", pal[k], soft);
         Changed?.Invoke();
     }
@@ -253,7 +286,7 @@ public static class Theme
     /// <summary>Makes the window's title bar part of the app: Windows still draws it (so dragging, snapping and the
     /// three buttons work as everywhere else), but in the app's own background, text and border colours instead of
     /// the system's. The colours need Windows 11; Windows 10 gets its dark title bar for a dark theme and is
-    /// otherwise left as it is. Call again when the theme changes.</summary>
+    /// otherwise left as it is. With a contrast theme the title bar is Windows' own. Call again when the theme changes.</summary>
     public static void TitleBar(Window w)
     {
         try
@@ -265,9 +298,10 @@ public static class Theme
             int Ref(Color c) => c.R | (c.G << 8) | (c.B << 16);                    // COLORREF is 0x00BBGGRR
             int dark = (paper.R + paper.G + paper.B) / 3 < 128 ? 1 : 0;
             DwmSetWindowAttribute(h, 20, ref dark, sizeof(int));                   // DWMWA_USE_IMMERSIVE_DARK_MODE
-            int c = Ref(paper); DwmSetWindowAttribute(h, 35, ref c, sizeof(int));  // DWMWA_CAPTION_COLOR
-            int t = Ref(ink); DwmSetWindowAttribute(h, 36, ref t, sizeof(int));    // DWMWA_TEXT_COLOR
-            int b = Ref(line); DwmSetWindowAttribute(h, 34, ref b, sizeof(int));   // DWMWA_BORDER_COLOR
+            const int own = -1;                                                    // DWMWA_COLOR_DEFAULT
+            int c = Contrast ? own : Ref(paper); DwmSetWindowAttribute(h, 35, ref c, sizeof(int));  // DWMWA_CAPTION_COLOR
+            int t = Contrast ? own : Ref(ink); DwmSetWindowAttribute(h, 36, ref t, sizeof(int));    // DWMWA_TEXT_COLOR
+            int b = Contrast ? own : Ref(line); DwmSetWindowAttribute(h, 34, ref b, sizeof(int));   // DWMWA_BORDER_COLOR
         }
         catch { }                                                                  // purely cosmetic: never stop the app for it
     }
@@ -293,6 +327,6 @@ public static class Theme
         catch { return false; }
     }
 
-    /// <summary>Call when Windows switches light/dark (the Windows look and Legacy follow it).</summary>
+    /// <summary>Call when Windows switches light/dark (the Windows look and Legacy follow it) or a contrast theme (all do).</summary>
     public static void Reapply() { _appliedKey = ""; Apply(Current, Accent); }
 }

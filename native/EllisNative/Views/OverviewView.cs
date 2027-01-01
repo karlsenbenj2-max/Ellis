@@ -132,13 +132,9 @@ public sealed class OverviewView : ViewBase
 
         var all = Ui.Stack(Ui.Card(hero, new Thickness(20, 16, 20, 16)), _attnPart, Ui.HSec("Security at a glance", new Thickness(0, 24, 0, 8)), stand, lastHead, Ui.Card(_events, new Thickness(0)));
         all.Margin = new Thickness(24, 0, 24, 24);
-        all.MaxWidth = 1000;
-        all.HorizontalAlignment = HorizontalAlignment.Left;
-        // (as wide as the page lets it be, up to its 1000: with "Left" alone it would be as wide as its longest line)
         var page = new StackPanel();
-        page.SizeChanged += (_, e) => all.Width = Math.Min(1000, Math.Max(0, e.NewSize.Width - 48));
         page.Children.Add(Header("Home", null));
-        page.Children.Add(all);
+        page.Children.Add(Wide(all));
         Content = Scroller(page);
 
         S.EventArrived += ev =>
@@ -335,9 +331,11 @@ public sealed class OverviewView : ViewBase
         bool on = J.Bool(st, "realtime_on");
         bool defOff = J.Str(st, "defender_mode") == "off";
         var prot = S.Protection();
+        bool lost = S.Lost && !S.EngineGone;            // then what was last heard is not known to be true any more
         // the big words say the state; this line only what is to add to them
         _status.Text = prot.state is "protected" or "checking" ? ""
             : S.EngineGone ? Store.GoneText
+            : lost ? prot.problems[0]
             : !on ? "New downloads, start-up changes and pasted commands are not being checked."
             : defOff ? "No antivirus is active."
             : prot.problems.FirstOrDefault() is { Length: > 0 } p0 ? p0 : "Real-time protection needs attention.";
@@ -359,7 +357,7 @@ public sealed class OverviewView : ViewBase
 
         var mode = S.ShieldMode();
         _orb.Set(mode, routine || S.Scanning || S.Checking);
-        Ui.Say(_readout, Store.ShieldWords[mode]);
+        Ui.Say(_readout, lost ? "Ellis is not answering" : Store.ShieldWords[mode]);
 
         // needs attention
         var items = _items = AttentionItems(st);
@@ -371,8 +369,11 @@ public sealed class OverviewView : ViewBase
         RenderStreak();
 
         // real-time protection, last scan, quarantine
-        _rtN.Text = S.EngineGone || !on ? "Off" : prot.state == "protected" ? "On" : prot.state == "checking" ? "" : "On, with a problem";
-        _rt.Text = on ? "New downloads, programs that start and start-up entries are checked." : "Nothing is being watched.";
+        _rtN.Text = lost ? "Not known" : S.EngineGone || !on ? "Off" : prot.state == "protected" ? "On" : prot.state == "checking" ? "" : "On, with a problem";
+        _rt.Text = lost ? "Ellis is not answering. Before that it was " + (on ? "on." : "off.")
+            : !on ? "Nothing is being watched."
+            : prot.state == "partial" && !prot.problems.All(p => p.Contains("antivirus")) ? "Not everything is being checked. Needs attention, above, says why."
+            : "New downloads, programs that start and start-up entries are checked.";
         var ls = J.Obj(st, "last_scan");
         var lbl = J.Str(ls, "label");
         var said = ls == null ? "Nothing on this PC has been scanned." : (string.IsNullOrEmpty(lbl) ? "" : lbl + ": ") + Fmt.LastScanText(ls);
@@ -422,6 +423,7 @@ public sealed class OverviewView : ViewBase
     /// <summary>Only when something in the list is different: Home is drawn often, and a button that is made anew loses the focus.</summary>
     void RenderAttention(List<Attn> items)
     {
+        using var keep = Ui.KeepKeyboard(_attn);
         _attn.Children.Clear();
         if (items.Count == 0)
         {

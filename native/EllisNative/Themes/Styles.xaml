@@ -145,10 +145,9 @@
     </Setter>
   </Style>
   <Style x:Key="BtnDanger" TargetType="Button" BasedOn="{StaticResource BtnPrimary}">
-    <!-- the same red in light and dark: in dark, Critical is a pale colour for text -->
-    <Setter Property="Background" Value="#c42b1c"/>
-    <Setter Property="BorderBrush" Value="#c42b1c"/>
-    <Setter Property="Foreground" Value="#ffffff"/>
+    <Setter Property="Background" Value="{DynamicResource Danger}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource Danger}"/>
+    <Setter Property="Foreground" Value="{DynamicResource OnDanger}"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
@@ -677,6 +676,8 @@
     <Setter Property="Padding" Value="10,0"/>
     <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
     <Setter Property="BorderThickness" Value="0,0,0,1"/>
+    <!-- (ListKeys lets a heading have the keyboard) -->
+    <Setter Property="FocusVisualStyle" Value="{StaticResource FocusIn}"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="DataGridColumnHeader">
@@ -687,10 +688,14 @@
             </StackPanel>
           </Border>
           <ControlTemplate.Triggers>
-            <Trigger Property="SortDirection" Value="Descending"><Setter TargetName="arrow" Property="Visibility" Value="Visible"/></Trigger>
+            <Trigger Property="SortDirection" Value="Descending">
+              <Setter TargetName="arrow" Property="Visibility" Value="Visible"/>
+              <Setter Property="AutomationProperties.HelpText" Value="Sorted, descending"/>
+            </Trigger>
             <Trigger Property="SortDirection" Value="Ascending">
               <Setter TargetName="arrow" Property="Visibility" Value="Visible"/>
               <Setter TargetName="arrow" Property="Data" Value="M0,4 L4,0 L8,4 Z"/>
+              <Setter Property="AutomationProperties.HelpText" Value="Sorted, ascending"/>
             </Trigger>
             <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource Ink}"/></Trigger>
           </ControlTemplate.Triggers>
@@ -699,7 +704,7 @@
     </Setter>
   </Style>
   <Style TargetType="DataGridRow">
-    <!-- before the column headings: they can't have the keyboard, and Shift+Tab would take them for the whole list and skip it -->
+    <!-- before the column headings: they have the keyboard only by way of ListKeys, and Shift+Tab would take them for the whole list and skip it -->
     <Setter Property="KeyboardNavigation.TabNavigation" Value="Local"/>
     <Setter Property="KeyboardNavigation.TabIndex" Value="0"/>
     <Setter Property="Background" Value="Transparent"/>

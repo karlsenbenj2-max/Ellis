@@ -21,6 +21,10 @@ All notable changes to Ellis. Each version's installer is built from the matchin
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **New:** Ellis follows Windows' contrast themes: whatever look you chose, it then uses the colours of the theme.
+- **New:** lists can be sorted with the keyboard: Tab to the headings, arrow keys to move, Enter or Space to sort. A screen reader says how the list is sorted.
+- **Fixed:** Home said "On" and "checked" when Ellis had stopped answering or one of the checks was off. It now says what is known.
+- **Improved:** the cards of every page end at the same place.
 - **Fixed:** false alarms on add-ons that answer other programs on the PC, on notes that install a tool the way its maker says, on donation buttons that copy an address, on PCs that a company sends to its own proxy, on sign-in pages for a server on this PC, and on the copy of Windows kept for Windows Sandbox.
 - **Fixed:** a tiny, specially made file could keep a scan busy for a very long time or take gigabytes of memory (saved Python objects, disk images, Windows images).
 - **Improved:** harmful parts hidden behind hundreds of harmless ones are found in saved Python objects, AI models, Blender scenes, Access databases, disk images, winmail.dat and registry files. What is too much to read is said.

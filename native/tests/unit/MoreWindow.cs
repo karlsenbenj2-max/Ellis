@@ -63,6 +63,8 @@ static class MoreWindow
         WhatToDo((ScanView)View("scan"), (CheckView)View("check"));
         Score((OverviewView)View("overview"), (CheckView)View("check"));
         Shield(w, (OverviewView)View("overview"));
+        Trouble(w, (OverviewView)View("overview"));
+        Follows(w);
         Still((OverviewView)View("overview"));
         ManyEvents((RealtimeView)View("realtime"));
         Size(w);
@@ -242,6 +244,27 @@ static class MoreWindow
                 Need("OnRust", On(card, "Main"), "the main button"); Need("OnRust", On(card, "Main", true), "the main button's foot"); Need("OnRust", Theme.Color("RustHover"), "the main button under the mouse");
                 Check($"{look} in {a.name} can be read", bad.Count == 0, string.Join(", ", bad));
             }
+        // Windows' contrast themes: their colours (those of Windows 11) in place of every look's
+        var contrast = typeof(Theme).GetField("ContrastForPictures", Any);
+        Check("a contrast theme can be tried", contrast != null);
+        foreach (var (name, c) in new[] { ("Aquatic", new[] { "#202020", "#ffffff", "#75e9fc" }), ("Desert", new[] { "#fffaef", "#3d3d3d", "#1c5e75" }), ("Dusk", new[] { "#2d3236", "#ffffff", "#70ebde" }), ("Night sky", new[] { "#000000", "#ffffff", "#8080ff" }) })
+            foreach (var look in new[] { "windows", "glass", "modern", "legacy" })
+            {
+                contrast?.SetValue(null, c);
+                Theme.Apply(look);
+                var window = (Color)ColorConverter.ConvertFromString(c[0]);
+                var bad = new List<string>();
+                foreach (var f in new[] { "Ground", "Side", "Page", "Surface", "Float", "Sheet", "Face", "Field", "Raised", "Raised2", "Sel", "Hover" })
+                    foreach (var t in new[] { "Ink", "Ink2", "Ink3", "Critical", "High", "Medium", "Ok", "Info" })
+                        if (Ratio(Theme.Color(t), On(window, f)) is var r and < 4.5 || Theme.Brush(f) is not SolidColorBrush) bad.Add($"{t} on {f}");
+                foreach (var f in new[] { "Ground", "Page", "Surface", "Sheet" }) if (Ratio(Theme.Color("Rust"), On(window, f)) < 4.5) bad.Add("Rust on " + f);
+                foreach (var (t, f) in new[] { ("OnRust", "Main"), ("OnRust", "RustHover"), ("OnDanger", "Danger") }) if (Ratio(Theme.Color(t), On(window, f)) < 4.5) bad.Add(t + " on " + f);
+                foreach (var e in new[] { "Rim", "Edge", "Stroke", "Foot", "Line" }) if (Ratio(Theme.Color(e), window) < 3) bad.Add("the edge " + e);
+                Check($"{look} gives way to the contrast theme {name}", bad.Count == 0 && Theme.Color("Ink").Equals((Color)ColorConverter.ConvertFromString(c[1])) && Theme.Current == look, string.Join(", ", bad));
+            }
+        contrast?.SetValue(null, null);
+        night?.SetValue(null, false); Theme.Reapply();
+        Check("... and comes back when it is switched off", Theme.Current == "legacy" && Theme.Color("Paper") == (Color)ColorConverter.ConvertFromString("#f6f4ef"), Theme.Color("Paper"));
         // the Windows look follows Windows' light and dark mode
         night?.SetValue(null, false); Theme.Apply("windows"); var day = Theme.Color("Surface");
         night?.SetValue(null, true); Theme.Apply("windows");
@@ -820,6 +843,58 @@ static class MoreWindow
             Check("the menu's marker is at " + k, mark.Visibility == Visibility.Visible && Math.Abs(at - line) < 0.6, at + " and " + line);
         }
         Method(w, "Go").Invoke(w, new object[] { "overview" }); Pump(300);
+    }
+
+    /// <summary>A window that is open changes with Windows' light and dark mode, and with a contrast theme.</summary>
+    static void Follows(Ellis.MainWindow w)
+    {
+        var (look, accent) = (Theme.Current, Theme.Accent);
+        Color Ground() => ((w.Content as Panel)?.Background as SolidColorBrush)?.Color ?? default;
+        try
+        {
+            Theme.DarkForPictures = false; Theme.Apply("windows"); Theme.Reapply(); Pump(50); var day = Ground();
+            Theme.DarkForPictures = true; Theme.Reapply(); Pump(50); var night = Ground();
+            Check("an open window follows light and dark", day.R > 200 && night.R < 80 && night.A == 255, day + " " + night);
+            typeof(Theme).GetField("ContrastForPictures", Any)?.SetValue(null, new[] { "#000000", "#ffffff", "#8080ff" }); Theme.Reapply(); Pump(50);
+            Check("... and a contrast theme", Ground() == Colors.Black, Ground());
+        }
+        finally { Theme.DarkForPictures = null; typeof(Theme).GetField("ContrastForPictures", Any)?.SetValue(null, null); Theme.Apply(look, accent); Theme.Reapply(); Pump(50); }
+    }
+
+    /// <summary>Home and the foot of the menu while something is wrong with the protection, and when the engine has gone quiet.</summary>
+    static void Trouble(Ellis.MainWindow w, OverviewView home)
+    {
+        string Text(string f) => ((TextBlock)Field(home, f)).Text;
+        string Foot() => ((TextBlock)Field(w, "_watch")).Text;
+        string Tile() => System.Windows.Automation.AutomationProperties.GetName((DependencyObject)Field(home, "_rtTile"));
+        void Draw() { Method(home, "RenderOverview").Invoke(home, null); Method(w, "RenderSide").Invoke(w, null); }
+        var st = S.State;
+        var (on, prot) = (st["realtime_on"]?.DeepClone(), st["protection"]?.DeepClone());
+        try
+        {
+            st["realtime_on"] = true;
+            st["protection"] = JsonNode.Parse("""{"state":"partial","problems":["The check of new programs is switched off in Settings."]}""");
+            Draw();
+            Check("the menu's foot names a problem in words, not only by a colour", Foot().Contains("problem"), Foot());
+            Check("Home does not say that everything is checked when it is not", !Text("_rt").Contains("are checked") && Tile().Contains(Text("_rt")), Text("_rt"));
+            st["protection"] = JsonNode.Parse("""{"state":"partial","problems":["Ellis could not confirm that an antivirus is active."]}""");
+            Draw();
+            Check("... but it does when only the antivirus is unknown", Text("_rt").Contains("are checked"), Text("_rt"));
+            st["protection"] = JsonNode.Parse("""{"state":"checking","problems":["Checking which antivirus is active."]}""");
+            Draw();
+            Check("... and waiting for the first answer is no problem", !Foot().Contains("problem"), Foot());
+            foreach (var was in new[] { true, false })
+            {
+                st["realtime_on"] = was;
+                st["protection"] = JsonNode.Parse(was ? """{"state":"protected","problems":[]}""" : """{"state":"off","problems":["Real-time protection is off."]}""");
+                S.Lost = true;
+                Draw();
+                Check("without answers Home says that nothing is known, last heard: " + was, Text("_readout") == "Ellis is not answering" && Text("_rtN") == "Not known" && Text("_status").Contains("out of date") && Tile().Contains("Not known"),
+                    Text("_readout") + " | " + Text("_status") + " | " + Tile());
+                S.Lost = false;
+            }
+        }
+        finally { S.Lost = false; st["realtime_on"] = on; if (prot == null) ((JsonObject)st).Remove("protection"); else st["protection"] = prot; Draw(); }
     }
 
     /// <summary>With Windows' animations switched off everything is at its place at once. The answer is changed only inside this test

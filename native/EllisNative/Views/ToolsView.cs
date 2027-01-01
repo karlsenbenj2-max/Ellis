@@ -165,7 +165,7 @@ public sealed class ToolsView : ViewBase
         var head = Header("Tools", null);
         DockPanel.SetDock(head, Dock.Top);
         root.Children.Add(head);
-        root.Children.Add(Scroller(page, 1100));
+        root.Children.Add(Scroller(Wide(page)));
         Content = root;
 
         _updTimer.Tick += (_, _) =>

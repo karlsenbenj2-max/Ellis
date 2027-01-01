@@ -29,10 +29,19 @@ public abstract class ViewBase : UserControl, IView
         return dp;
     }
 
-    /// <summary>A page that scrolls as a whole (Overview, Harden, Settings, Tools...).</summary>
-    protected static ScrollViewer Scroller(UIElement content, double maxWidth = double.PositiveInfinity)
+    /// <summary>As wide as the window lets it be, up to 1000 (and its margins of 24), at the left. The cards of all pages end at the same
+    /// place then, whatever stands in them: with HorizontalAlignment.Left they would be as wide as their longest line.</summary>
+    protected static Grid Wide(FrameworkElement content)
     {
-        if (content is FrameworkElement fe && !double.IsInfinity(maxWidth)) { fe.MaxWidth = maxWidth; fe.HorizontalAlignment = HorizontalAlignment.Left; }
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = 1048 });
+        g.Children.Add(content);
+        return g;
+    }
+
+    /// <summary>A page that scrolls as a whole (Overview, Harden, Settings, Tools...).</summary>
+    protected static ScrollViewer Scroller(UIElement content)
+    {
         return new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
     }
 }

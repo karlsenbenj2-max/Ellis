@@ -55,13 +55,12 @@ public sealed partial class SettingsView : ViewBase
         FinderEnd();
 
         // the heading, the tabs and the search stay at the top, the apply bar at the bottom
-        _scroll = Scroller(_page, 1000);
-        var top = new StackPanel { MaxWidth = 1000, HorizontalAlignment = HorizontalAlignment.Left };
-        top.Children.Add(Header("Settings", null));
-        top.Children.Add(FinderBar());
+        _scroll = Scroller(Wide(_page));
+        var head = new StackPanel();
+        head.Children.Add(Header("Settings", null));
+        head.Children.Add(FinderBar());
+        var top = Wide(head);
         var root = new DockPanel();
-        // as wide as the page below it, up to its 1000
-        root.SizeChanged += (_, e) => top.Width = Math.Min(1000, e.NewSize.Width);
         DockPanel.SetDock(top, Dock.Top);
         root.Children.Add(top);
         var bar = Pending.ApplyBar();

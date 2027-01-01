@@ -61,7 +61,7 @@ static class HandsWindow
         _w.Boot();
         Pump(700);
         Events();
-        foreach (var (name, test) in new (string, Action)[] { ("walk", Walk), ("marked", Marked), ("names", Names), ("small", Small), ("keys", Keys), ("kept", Kept), ("dialogs", Dialogs), ("room", Room), ("moving", Moving), ("long", Long) })
+        foreach (var (name, test) in new (string, Action)[] { ("walk", Walk), ("marked", Marked), ("names", Names), ("small", Small), ("keys", Keys), ("sorting", Sorting), ("kept", Kept), ("dialogs", Dialogs), ("room", Room), ("moving", Moving), ("long", Long) })
             if (Do(name))
             {
                 var took = Stopwatch.StartNew();
@@ -265,6 +265,8 @@ static class HandsWindow
             var missed = want.Where(x => !seen.Contains(x)).Select(Say).ToList();
             Check("Tab reaches everything: " + k, missed.Count == 0, Few(missed));
             Check("... and comes round again: " + k, on.Count > 5 && on[^1] == on[0] && back[^1] == back[0], on.Count + " and " + back.Count + " " + Say(on[^1]) + " / " + Say(back[^1]) + " after " + Say(back.Count > 1 ? back[^2] : null));
+            int heads = on.Take(on.Count - 1).Count(x => x is DataGridColumnHeader), full = want.OfType<DataGrid>().Count(g => g.Items.Count > 0);
+            Check("... its headings are one step too: " + k, heads == full, heads + " steps, " + full + " lists with rows");
             int lists = on.Count(x => x is DataGridCell), grids = want.Count(x => x is DataGrid);
             Check("... a list is one step: " + k, lists == grids, lists + " steps in " + grids + " lists");
             var turned = back.Take(back.Count - 1).Reverse().Select(Stop).ToList();
@@ -403,6 +405,71 @@ static class HandsWindow
         }
         Send(Key.Escape); Pump(100);
         Check("Escape ends the selection: " + k, grid.SelectedItems.Count == 0, grid.SelectedItems.Count);
+    }
+
+    /// <summary>The headings of a list: one step before the rows, the arrows go along them, Enter and Space sort.</summary>
+    static void Sorting()
+    {
+        typeof(KeyboardNavigation).GetProperty("AlwaysShowFocusVisual", Any)?.SetValue(null, true);      // (see Marked)
+        foreach (var k in new[] { "scan", "check", "quarantine", "realtime" })
+        {
+            _w.Go(k); Pump(100);
+            if (k == "realtime") { ((RadioButton)Field(View(k), "_tabLog")).IsChecked = true; Pump(100); }
+            var grid = Under(View(k)).OfType<DataGrid>().First(g => g.IsVisible);
+            grid.UnselectAll();
+            Keyboard.Focus(Under(grid).OfType<DataGridCell>().First());
+            Send(Key.Down); Pump(50);
+            var row = Above<DataGridRow>(Focus)?.Item;
+            string On() => (Focus as DataGridColumnHeader)?.Column.Header as string;
+            string Help() => Focus is UIElement u ? UIElementAutomationPeer.CreatePeerForElement(u)?.GetHelpText() : null;
+            string Order() => string.Join(",", grid.Columns.Select(c => c.SortDirection?.ToString()[..1] ?? "-"));
+            var cols = grid.Columns.Where(c => c.Visibility == Visibility.Visible).Select(c => (string)c.Header).ToList();
+            var was = Order();
+
+            Send(Key.Tab, true); Pump(20);
+            Check("Shift+Tab goes from a row to the heading that the list is sorted by: " + k, (Focus as DataGridColumnHeader)?.SortDirection != null, Say(Focus));
+            Check("... which says so: " + k, Help() == "Sorted, descending" && Name(Focus as DependencyObject) == On(), Help() + " " + Name(Focus as DependencyObject));
+            Send(Key.End); Pump(10); var last = On();
+            Send(Key.Right); Pump(10);
+            Check("... End and the right arrow stop at the last heading: " + k, last == cols[^1] && On() == last, last + " " + On());
+            for (int i = 0; i < cols.Count + 2; i++) { Send(Key.Left); Pump(5); }
+            Check("... the left arrow at the first: " + k, On() == cols[0], On());
+            Send(Key.Right); Pump(10);
+            Check("... and nothing was sorted or selected on the way: " + k, On() == cols[1] && Order() == was && grid.SelectedItem == row, On() + " " + Order());
+
+            var by = ((DataGridColumnHeader)Focus).Column;
+            Send(Key.Enter); Pump(50);
+            var first = by.SortDirection; var top = grid.Items[0];
+            Check("Enter sorts by the heading, and the keyboard stays on it: " + k, first != null && On() == cols[1] && grid.Columns.Count(c => c.SortDirection != null) == 1 && Help() == "Sorted, " + first.ToString().ToLowerInvariant(), Order() + " " + Say(Focus) + " " + Help());
+            Send(Key.Space); Pump(50);
+            Check("... Space turns it round: " + k, by.SortDirection != null && by.SortDirection != first && On() == cols[1], by.SortDirection);
+            Check("... the words for it are right: " + k, ListKeysWords(by) == "Sorted by " + cols[1] + ", " + by.SortDirection.ToString().ToLowerInvariant(), ListKeysWords(by));
+            Send(Key.Delete); Pump(20);
+            Check("... Delete does nothing to the rows from there: " + k, On() == cols[1], Say(Focus));
+            var head = (DataGridColumnHeader)Focus;
+            var marked = Look(head);
+            Send(Key.Tab); Pump(20);
+            Check("Tab goes on to the row it came from: " + k, Above<DataGridRow>(Focus)?.Item == row && row != null, Say(Focus));
+            Check("... and the heading was marked while it had the keyboard: " + k, marked.Length > 0 && !marked.SequenceEqual(Look(head)));
+            Check("... and a click on a heading would not take the keyboard from it: " + k, !head.Focusable);
+            Send(Key.Tab, true); Pump(20); Send(Key.Down); Pump(20);
+            Check("... the down arrow goes there too: " + k, Above<DataGridRow>(Focus)?.Item == row, Say(Focus));
+        }
+        Mouse_();
+    }
+
+    static string ListKeysWords(DataGridColumn c) => (string)typeof(Ellis.MainWindow).Assembly.GetType("Ellis.Views.ListKeys").GetMethod("SortWords", Any)?.Invoke(null, new object[] { c });
+
+    /// <summary>Sorting with the mouse is as it was, and leaves the keyboard alone.</summary>
+    static void Mouse_()
+    {
+        _w.Go("quarantine"); Pump(100);
+        var grid = Under(View("quarantine")).OfType<DataGrid>().First();
+        var head = Under(grid).OfType<DataGridColumnHeader>().First(h => (h.Column?.Header as string) == "Name");
+        Under(grid).OfType<DataGridCell>().First().Focus();
+        typeof(ButtonBase).GetMethod("OnClick", Any).Invoke(head, null); Pump(50);
+        Check("a click on a heading sorts", head.SortDirection == System.ComponentModel.ListSortDirection.Ascending, head.SortDirection);
+        Check("... and the keyboard is not on the heading", Above<DataGridColumnHeader>(Focus) == null, Say(Focus));
     }
 
     /// <summary>Pages are drawn again all the time. What has the keyboard must keep it.</summary>

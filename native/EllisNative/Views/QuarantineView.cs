@@ -42,7 +42,7 @@ public sealed class QuarantineView : ViewBase
                 new ListGridA.Col("Name", null, 1, m => J.Str(m, "name"), m => Ui.Mid(J.Str(m, "name"))),
                 new ListGridA.Col("Original location", null, 1, m => J.Str(m, "original_path"), m =>
                 {
-                    var t = Ui.Mid(Fmt.ParentOf(J.Str(m, "original_path")), mono: true);
+                    var t = Ui.Mid(Fmt.ParentOf(J.Str(m, "original_path")));
                     t.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
                     return t;
                 }, Star: 0.9),

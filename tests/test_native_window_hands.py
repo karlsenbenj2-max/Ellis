@@ -28,7 +28,7 @@ class HandsWindow(unittest.TestCase):
         self.run_parts('walk,marked,names,small')
 
     def test_keys_and_where_the_keyboard_stays(self):
-        self.run_parts('keys,kept,dialogs')
+        self.run_parts('keys,sorting,kept,dialogs')
 
     def test_small_windows_movement_and_many_switches(self):
         self.run_parts('room,moving,long')

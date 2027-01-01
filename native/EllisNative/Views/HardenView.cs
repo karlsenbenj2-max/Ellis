@@ -29,7 +29,7 @@ public sealed class HardenView : ViewBase
         _undo = Ui.Btn("Undo", () => _ = Once(Undo));
         var header = Header("Harden Windows", null, _apply, _undo);
 
-        var page = new StackPanel { Margin = new Thickness(24, 0, 24, 24), MaxWidth = 860, HorizontalAlignment = HorizontalAlignment.Left };
+        var page = new StackPanel { Margin = new Thickness(24, 0, 24, 24) };
         var lede = Ui.T("Turns on protections Windows already has but leaves off. Ellis writes a PowerShell script, saves your current settings first, and Windows asks for administrator permission before anything changes. Some items need a restart.", "Lede");
         lede.Margin = new Thickness(0);
         page.Children.Add(lede);
@@ -49,13 +49,15 @@ public sealed class HardenView : ViewBase
         foot.Children.Add(_status);
         var folder = Ui.Link("Open script folder", () => QuarantineView.OpenFolder("hardening"));
         folder.VerticalAlignment = VerticalAlignment.Center;
+        folder.Margin = new Thickness(0, 0, 0, 4);          // (on one line with the words before it)
         foot.Children.Add(folder);
         page.Children.Add(foot);
 
         var root = new DockPanel();
-        DockPanel.SetDock(header, Dock.Top);
-        root.Children.Add(header);
-        root.Children.Add(Scroller(page));
+        var top = Wide(header);
+        DockPanel.SetDock(top, Dock.Top);
+        root.Children.Add(top);
+        root.Children.Add(Scroller(Wide(page)));
         Content = root;
     }
 

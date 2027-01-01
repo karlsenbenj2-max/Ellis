@@ -5,6 +5,8 @@ using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
@@ -84,7 +86,7 @@ public sealed class ScanView : ViewBase
         _sv.Closed += () => SvShow(false);
 
         // ---- progress (.progress)
-        _status = Ui.T("Only files that need a look are listed.", size: 14, brush: "Ink2");
+        _status = Ui.T("", size: 14, brush: "Ink2");          // (the empty list says what it will show)
         Ui.Live(_status);
         _bar = new ProgressBar { Style = Ui.S("Bar"), Minimum = 0, Maximum = 100, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
         _pathCnt = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 8, 0) };
@@ -102,18 +104,19 @@ public sealed class ScanView : ViewBase
 
         // ---- toolbar
         _tally = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, MinWidth = 140 };
-        _filter = new TextBox { Tag = "Filter by name or folder", Width = 220, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Filter results" };
+        _filter = new TextBox { Tag = "Filter by name or folder", Width = 220, Margin = new Thickness(0, 4, 10, 4), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Filter results" };
         System.Windows.Automation.AutomationProperties.SetName(_filter, "Filter results by name or folder");
         _filter.TextChanged += (_, _) => { _filterT.Stop(); _filterT.Start(); };
         _filterT.Tick += (_, _) => { _filterT.Stop(); _filterText = _filter.Text.Trim(); _grid!.Refilter(); S.Mark("scan"); };
-        _clean = new CheckBox { Content = "Show low-risk files", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+        _clean = new CheckBox { Content = "Show low-risk files", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 4, 10, 4) };
         _clean.Checked += (_, _) => CleanChanged();
         _clean.Unchecked += (_, _) => CleanChanged();
         _quar = Ui.Btn("Quarantine selected", () => _ = Actions.QuarantineFlow(_grid!.Selected()));
         _quar.IsEnabled = false;
+        _quar.Margin = new Thickness(0, 4, 0, 4);                          // (with little room it stands below the field)
         var tools = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         tools.Children.Add(_filter); tools.Children.Add(_clean); tools.Children.Add(_quar);
-        var toolbar = new DockPanel { Margin = new Thickness(24, 10, 12, 8), LastChildFill = false };
+        var toolbar = new DockPanel { Margin = new Thickness(24, 6, 12, 4), LastChildFill = false };
         DockPanel.SetDock(tools, Dock.Right);
         toolbar.Children.Add(_tally);
         toolbar.Children.Add(tools);
@@ -126,7 +129,7 @@ public sealed class ScanView : ViewBase
             var want = narrow ? Dock.Top : Dock.Left;
             if (DockPanel.GetDock(_tally) != want) DockPanel.SetDock(_tally, want);
             if (DockPanel.GetDock(tools) != (narrow ? Dock.Left : Dock.Right)) DockPanel.SetDock(tools, narrow ? Dock.Left : Dock.Right);
-            _tally.Margin = narrow ? new Thickness(0, 0, 0, 6) : new Thickness(0);
+            _tally.Margin = narrow ? new Thickness(0, 4, 0, 2) : new Thickness(0);
         };
         toolbar.SetResourceReference(Panel.BackgroundProperty, "Bare");
 
@@ -674,8 +677,93 @@ internal static class ListKeys
         var cols = g.Columns.Where(c => c.Visibility == Visibility.Visible).OrderBy(c => c.DisplayIndex).ToList();
         if (cols.Count == 0 || Above<DataGridCell>((back ? cols[0] : cols[^1]).GetCellContent(row)) is not { } cell) return;
         e.Handled = true;
+        if (back && ToHeading(g)) return;
         cell.MoveFocus(new TraversalRequest(back ? FocusNavigationDirection.Previous : FocusNavigationDirection.Next));
     }
+
+    // ---- the column headings. As in File Explorer they are one step of the Tab key, before the rows; the arrow keys go from one to
+    // the next, Enter or Space sorts. A heading can have the keyboard only while it has it, so that a click on one leaves it in the row.
+
+    static List<DataGridColumnHeader> Headings(DataGrid g)
+    {
+        var all = new List<DataGridColumnHeader>();
+        void Look(DependencyObject d)
+        {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++)
+            {
+                var c = VisualTreeHelper.GetChild(d, i);
+                if (c is DataGridColumnHeader h) { if (h.IsVisible && h.Column is { CanUserSort: true, Visibility: Visibility.Visible }) all.Add(h); }
+                else if (c is not DataGridRow) Look(c);
+            }
+        }
+        Look(g);
+        return all.OrderBy(h => h.Column.DisplayIndex).ToList();
+    }
+
+    /// <summary>The keyboard goes to the heading that the list is sorted by.</summary>
+    static bool ToHeading(DataGrid g)
+    {
+        if (g.Items.Count == 0) return false;
+        var all = Headings(g);
+        return (all.FirstOrDefault(h => h.SortDirection != null) ?? all.FirstOrDefault()) is { } to && Take(to);
+    }
+
+    static bool Take(DataGridColumnHeader h)
+    {
+        h.LostKeyboardFocus -= Gone;
+        h.LostKeyboardFocus += Gone;
+        h.Focusable = true;
+        return h.Focus();
+    }
+
+    static void Gone(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (e.NewFocus == null) return;                                    // (another program is in front; it comes back to here)
+        var h = (DataGridColumnHeader)sender;
+        h.LostKeyboardFocus -= Gone;
+        h.ClearValue(UIElement.FocusableProperty);
+    }
+
+    /// <summary>A key pressed on a heading. False: the keyboard is not on one.</summary>
+    public static bool Heading(DataGrid g, KeyEventArgs e, Action<DataGridColumn> sort)
+    {
+        if (Above<DataGridColumnHeader>(e.OriginalSource as DependencyObject) is not { } h) return false;
+        bool shift = Keyboard.Modifiers == ModifierKeys.Shift;
+        if (Keyboard.Modifiers != ModifierKeys.None && !(shift && e.Key == Key.Tab)) return true;
+        switch (e.Key)
+        {
+            case Key.Tab when shift: h.MoveFocus(new TraversalRequest(FocusNavigationDirection.Previous)); break;
+            case Key.Tab:
+            case Key.Down: ToRow(g); break;
+            case Key.Left or Key.Right or Key.Home or Key.End:
+                var all = Headings(g);
+                int i = all.IndexOf(h);
+                if (all.Count > 0) Take(all[Math.Clamp(e.Key switch { Key.Left => i - 1, Key.Right => i + 1, Key.Home => 0, _ => all.Count - 1 }, 0, all.Count - 1)]);
+                break;
+            case Key.Enter or Key.Space: if (!e.IsRepeat) sort(h.Column); break;
+            case Key.Up or Key.PageUp or Key.PageDown or Key.Delete: break;       // (these are about the rows)
+            default: return true;
+        }
+        e.Handled = true;
+        return true;
+    }
+
+    /// <summary>From the headings to the row that had the keyboard last, or the selected one, or the first.</summary>
+    static void ToRow(DataGrid g)
+    {
+        if (g.Items.Count == 0 || g.Columns.Count == 0) return;
+        Cell(g, new[] { g.CurrentItem, g.SelectedItem }.FirstOrDefault(x => x != null && g.Items.Contains(x)) ?? g.Items[0])?.Focus();
+    }
+
+    /// <summary>Has a screen reader say how the list is sorted now. (A heading it comes to says so itself, see Styles.xaml.)</summary>
+    public static void SaySort(DataGrid g, DataGridColumn by)
+    {
+        if (!AutomationPeer.ListenerExists(AutomationEvents.Notification)) return;
+        UIElementAutomationPeer.CreatePeerForElement(g)?.RaiseNotificationEvent(AutomationNotificationKind.ActionCompleted,
+            AutomationNotificationProcessing.MostRecent, SortWords(by), "EllisSort");
+    }
+
+    public static string SortWords(DataGridColumn by) => "Sorted by " + by.Header + (by.SortDirection == ListSortDirection.Descending ? ", descending" : ", ascending");
 
     /// <summary>The cell that had the keyboard last, or the first one of the selected row; the list itself can't have it.</summary>
     public static UIElement? Row(DataGrid g)
@@ -693,7 +781,7 @@ internal static class ListKeys
         return g.ItemContainerGenerator.ContainerFromItem(item) is DataGridRow row ? Above<DataGridCell>(col.GetCellContent(row)) : null;
     }
 
-    /// <summary>The Tab key comes back to the row where it left the list, not to the first one.</summary>
+    /// <summary>The Tab key comes to the headings first, and with Shift back to the row where it left the list, not to the first one.</summary>
     public static void Return(DataGrid g)
     {
         object? last = null;
@@ -701,6 +789,7 @@ internal static class ListKeys
         g.PreviewGotKeyboardFocus += (_, e) =>
         {
             if (e.NewFocus is not DataGridCell to || e.OldFocus is not DependencyObject from || Above<DataGrid>(from) == g || !Keyboard.IsKeyDown(Key.Tab)) return;
+            if ((Keyboard.Modifiers & ModifierKeys.Shift) == 0 && ToHeading(g)) { e.Handled = true; return; }
             var item = last != null && g.Items.Contains(last) ? last : g.SelectedItem;
             last = null;
             if (item == null || Above<DataGridRow>(to)?.Item == item || Cell(g, item) is not { } cell) return;
@@ -1077,10 +1166,16 @@ internal sealed class ScGrid : DockPanel
     void OnSorting(object? sender, DataGridSortingEventArgs e)
     {
         e.Handled = true;
-        if (e.Column is not ScColumn c) return;
+        SortBy(e.Column);
+    }
+
+    void SortBy(DataGridColumn col)
+    {
+        if (col is not ScColumn c) return;
         if (_sortKey == c.Def.Key) _sortDir = -_sortDir;
         else { _sortKey = c.Def.Key; _sortDir = c.Def.Dir; }
         ApplySort();
+        ListKeys.SaySort(G, c);
     }
 
     void ApplySort()
@@ -1108,7 +1203,7 @@ internal sealed class ScGrid : DockPanel
 
     void OnKey(object sender, KeyEventArgs e)
     {
-        if (e.OriginalSource is TextBox) return;
+        if (e.OriginalSource is TextBox || ListKeys.Heading(G, e, SortBy)) return;
         switch (e.Key)
         {
             case Key.Tab: ListKeys.Leave(G, e); return;

@@ -23,9 +23,10 @@ public sealed class BlockedView : ViewBase
     {
         var header = Header("Blocked programs", null, _refresh = Ui.Btn("Refresh", () => _ = S.RefreshGate()));
         var page = new DockPanel();
-        DockPanel.SetDock(header, Dock.Top);
-        page.Children.Add(header);
-        page.Children.Add(Scroller(_body, 860));
+        var top = Wide(header);
+        DockPanel.SetDock(top, Dock.Top);
+        page.Children.Add(top);
+        page.Children.Add(Scroller(Wide(_body)));
         Content = page;
     }
 

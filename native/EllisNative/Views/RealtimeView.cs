@@ -62,7 +62,7 @@ public sealed class RealtimeView : ViewBase
         var header = Header("Real-time protection", null, swRow);
 
         // ---- top part: sub line, layers, options
-        var top = new StackPanel { MaxWidth = 1040, HorizontalAlignment = HorizontalAlignment.Left };
+        var top = new StackPanel();
         _sub = Ui.T("", "Body");
         _sub.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         _sub.Margin = new Thickness(0, 0, 0, 6);
@@ -90,7 +90,7 @@ public sealed class RealtimeView : ViewBase
             i++;
         }
         top.Children.Add(Ui.Card(opts, new Thickness(18, 10, 18, 10)));
-        var topScroll = new ScrollViewer { Content = top, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
+        var topScroll = new ScrollViewer { Content = Wide(top), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
 
         // ---- the event log
         _grid = new ListGridA("event", "No events yet. They appear here as they happen.",
@@ -518,9 +518,7 @@ internal sealed class ListGridA : Grid
         _dg.Sorting += (_, e) =>
         {
             e.Handled = true;
-            if (e.Column is not FnColumnA c) return;
-            if (c == _sortCol) _sortDir = -_sortDir; else { _sortCol = c; _sortDir = c.DefDir; }
-            ApplySort();
+            SortBy(e.Column);
         };
         _dg.SelectionChanged += (_, _) => { if (!_quiet) Changed(); };
         _dg.PreviewKeyDown += OnKey;
@@ -542,23 +540,13 @@ internal sealed class ListGridA : Grid
         _rows.CollectionChanged += (_, _) => _empty.Visibility = _rows.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
         _dg.LoadingRow += (_, _) => _empty.Visibility = Visibility.Collapsed;
 
-        var foot = new DockPanel { Margin = new Thickness(0) };
-        var fb = new Border { Child = foot, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(24, 7, 16, 8) };
+        var foot = new StackPanel { Orientation = Orientation.Horizontal };
+        var fb = new Border { Child = foot, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(24, 7, 16, 8), ToolTip = keys };
         fb.SetResourceReference(Border.BorderBrushProperty, "Line2");
-        // the counts keep their room; the key hint fills what is left and trims with "…" (full text as a tooltip)
         _footN = Ui.T("", wrap: false, size: 12, brush: "Ink2");
         _footSel = Ui.T("", wrap: false, size: 12, brush: "Ink2");
         _footSel.Margin = new Thickness(16, 0, 0, 0);
-        var left = new StackPanel { Orientation = Orientation.Horizontal };
-        left.Children.Add(_footN); left.Children.Add(_footSel);
-        DockPanel.SetDock(left, Dock.Left);
-        foot.Children.Add(left);
-        var k = Ui.T(keys, wrap: false, size: 12, brush: "Ink3");
-        k.TextTrimming = TextTrimming.CharacterEllipsis;
-        k.Margin = new Thickness(16, 0, 0, 0);
-        k.TextAlignment = TextAlignment.Right;
-        k.ToolTip = keys;
-        foot.Children.Add(k);
+        foot.Children.Add(_footN); foot.Children.Add(_footSel);
         SetRow(fb, 1);
         Children.Add(fb);
         UpdateFoot();
@@ -568,6 +556,14 @@ internal sealed class ListGridA : Grid
     {
         while (d != null && d is not DataGridRow) d = d is Visual || d is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
         return d as DataGridRow;
+    }
+
+    void SortBy(DataGridColumn col)
+    {
+        if (col is not FnColumnA c) return;
+        if (c == _sortCol) _sortDir = -_sortDir; else { _sortCol = c; _sortDir = c.DefDir; }
+        ApplySort();
+        ListKeys.SaySort(_dg, c);
     }
 
     void ApplySort()
@@ -600,6 +596,7 @@ internal sealed class ListGridA : Grid
 
     void OnKey(object sender, KeyEventArgs e)
     {
+        if (ListKeys.Heading(_dg, e, SortBy)) return;
         switch (e.Key)
         {
             case Key.Tab: ListKeys.Leave(_dg, e); break;
@@ -774,7 +771,7 @@ internal static class DetailA
     public static TextBlock Path(string text)
     {
         var t = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontFamily = Ui.Mono, FontSize = 12, ToolTip = text, Margin = new Thickness(0, 0, 0, 8) };
-        t.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+        t.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         return t;
     }
 
