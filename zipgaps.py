@@ -99,6 +99,76 @@ def unlisted(src, spans, end):
     return out, whole
 
 
+def broken_off(src, end):
+    """Does this zip without a readable list end in the middle of a file or of its list, as a download does that broke off? Then the list, which
+    stands at the end, is missing for that reason. One that ends where a file ends was made without a list."""
+    at, left = 0, INFLATE_MAX
+    for _ in range(100_000):
+        src.seek(at)
+        b = src.read(30 + 1024)
+        if len(b) < 30:
+            return 0 < len(b) and (LOCAL.startswith(b[:4]) or CENTRAL.startswith(b[:4]))
+        if b[:4] == CENTRAL:                                    # (only the end of the list is missing)
+            return not _has_end(src, at, end)
+        h = _header(b, 0) if b[:4] == LOCAL else None
+        if not h:
+            return b[:4] == LOCAL and len(b) < 30 + struct.unpack_from('<H', b, 26)[0]
+        flags, method, _, packed, _, _, start = h
+        at += start
+        if flags & 8 and not packed or packed == 0xFFFFFFFF:    # the length stands behind the data
+            if method != 8:
+                return False
+            src.seek(at)
+            d = zlib.decompressobj(-15)
+            try:
+                while not d.eof:
+                    piece = d.unconsumed_tail or src.read(64 * 1024)
+                    if not piece:
+                        return True
+                    left -= len(d.decompress(piece, MB)) + 1000
+                    if left <= 0:
+                        return False
+            except zlib.error:
+                return False
+            at = src.tell() - len(d.unused_data)
+            src.seek(at)
+            b = src.read(28)
+            nexts = [x for x in (b.find(LOCAL), b.find(CENTRAL)) if x >= 0]
+            if not nexts:                                       # (that length alone takes 12 to 24 bytes)
+                return len(b) < 28 and len(b) not in (12, 16, 20, 24)
+            at += min(nexts)
+        else:
+            at += packed
+            if at > end:
+                return True
+    return False
+
+
+def mended(files):
+    """The same files, the last one with only as much of it as is there: it can be read then like any other."""
+    flags, method, crc, size, name, data = files[-1]
+    if flags & 1 or method not in (0, 8):
+        return files
+    if method == 8:
+        d = zlib.decompressobj(-15)
+        try:
+            part = d.decompress(data, READ_MAX)
+        except zlib.error:
+            return files
+        if d.eof or d.unconsumed_tail:
+            return files
+        data = part
+    elif len(data) >= size:
+        return files
+    return files[:-1] + [(flags, 0, zlib.crc32(data), len(data), name, data)]
+
+
+def _has_end(src, at, end):
+    src.seek(max(at, end - 66_000))
+    tail = src.read(66_000)
+    return 0 <= tail.rfind(b'PK\x05\x06') <= len(tail) - 22     # (22: the whole of it)
+
+
 def rebuild(files):
     """An ordinary zip of the files that unlisted() found."""
     body, listed = bytearray(), bytearray()

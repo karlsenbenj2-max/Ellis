@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.140'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.141'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -7030,7 +7030,7 @@ def analyze_zip(r, src, name, ctx, depth, cut=0):
             other.close()                                           # whatever happened in between, no copy stays
 
 
-def unlisted_files(r, src, infos, spans, end, name, ctx, depth, cut=0):
+def unlisted_files(r, src, infos, spans, end, name, ctx, depth, cut=0, broken=False):
     """Files in the zip that its own list does not mention (see zipgaps.py), checked as a zip of their own: [result] or []."""
     import zipgaps
     try:
@@ -7041,13 +7041,15 @@ def unlisted_files(r, src, infos, spans, end, name, ctx, depth, cut=0):
         incomplete(r, 'not every file that this archive leaves out of its own list was checked (size limit)')
     if not found:
         return []
+    if cut or broken:
+        found = zipgaps.mended(found)
     listed = {zi.orig_filename for zi in infos}
     names = [x[4].decode('utf-8' if x[0] & 0x800 else 'cp437', 'replace') for x in found]
     risky = [x for x in names if ext_of(x) in DANGEROUS and x not in listed]
-    if risky and not cut:                   # (the list stands at the end of a zip, so it is missing when the end is)
+    if risky and not cut and not broken:                   # (the list stands at the end of a zip, so it is missing when the end is)
         add(r, 25, f'hides {len(risky)} program/script file(s) from its own list of files, e.g. "{risky[0][-60:]}": some programs '
                    f'unpack them, others do not show them')
-    what = '(the part that was read)' if cut else '(not in its list)'
+    what = '(the part that was read)' if cut else '(the part that is there)' if broken else '(not in its list)'
     sub = new_result(f'{r["path"]}!{what}')
     sub['name'] = what
     try:
@@ -7076,7 +7078,14 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
             add(r, 10, f'damaged or unusual archive ({e.__class__.__name__}) - antivirus may not see inside')
             _incomplete(r, 'the archive could not be opened, so its contents were not checked')
         src.seek(0, 2)
-        merge_members(r, unlisted_files(r, src, [], [], src.tell(), name, ctx, depth, cut))
+        end, broken = src.tell(), False
+        if not cut:
+            import zipgaps
+            try:
+                broken = zipgaps.broken_off(src, end)
+            except (OSError, struct.error):
+                pass
+        merge_members(r, unlisted_files(r, src, [], [], end, name, ctx, depth, cut, broken))
         return
     ext = ext_of(name)
     n = len(infos)

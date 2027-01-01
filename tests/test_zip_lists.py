@@ -155,6 +155,31 @@ class Limits(unittest.TestCase):
                 self.assertLess(time.perf_counter() - t, 3)
                 self.assertLessEqual(len(found), G.COUNT_MAX)
 
+    def test_a_download_that_broke_off(self):
+        files = {**NOTES, 'a.ps1': CLEAN, 'b.js': b'var a = 1;\n' * 400, 'c.bin': bytes(range(256)) * 40}
+        for how, z in (('sized', zipped(files)), ('streamed', streamed(files))):
+            listed = z.index(b'PK\1\2')
+            for k in list(range(40, listed - 1, 61)) + [listed + 9, listed + 70, len(z) - 30, len(z) - 5]:
+                with self.subTest(how, cut=k, of=len(z)):
+                    r = rate('a.zip', z[:k])
+                    self.assertLess(r['score'], 20, why(r))
+                    self.assertTrue(r['incomplete'])
+
+    def test_what_is_there_of_it_is_checked(self):
+        z = zipped({'run.ps1': SCRIPT, 'c.bin': os.urandom(9000)})
+        self.assertIn(rate('a.zip', z[:-5000])['level'], RISKY)
+        z = zipped({'c.txt': b'x', 'run.ps1': SCRIPT + b'\r\n# ' + os.urandom(3000).hex().encode()})        # (the last one, only half of it there)
+        self.assertIn(rate('a.zip', z[:-1500])['level'], RISKY)
+
+    def test_a_whole_one_without_a_list_did_not_break_off(self):
+        for z in (zipped(NOTES), streamed(NOTES)):
+            b = z[:z.index(b'PK\1\2')]
+            self.assertFalse(G.broken_off(io.BytesIO(b), len(b)))
+            self.assertTrue(G.broken_off(io.BytesIO(b[:-30]), len(b) - 30))
+        self.assertFalse(G.broken_off(io.BytesIO(b''), 0))
+        b = zipped({'a.ps1': CLEAN})
+        self.assertIn('from its own list', why(rate('a.zip', b[:b.index(b'PK\1\2')])))
+
     def test_what_was_not_read_is_said(self):
         head = b'PK\3\4' + struct.pack('<HHHIIIIHH', 20, 0, 0, 0, 0, 1, 1, 1, 0) + b'ab'
         self.assertFalse(G.unlisted(io.BytesIO(head * (G.COUNT_MAX + 1)), [], len(head) * (G.COUNT_MAX + 1))[1])

@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.141
+
+- An archive whose download broke off is no longer said to hide files from its own list: that list stands at the end and is missing for that
+  reason. What is there is checked as before; a complete archive without a list still counts.
+
 ## 2027-01-01.140
 
 - A help file whose pages could not all be read is said to be unchecked, without points for that alone.
