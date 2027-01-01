@@ -28,6 +28,7 @@ _WORDS = [x.replace('~~', '') for x in (
     'eval(', 'taskkill', 'attrib ', 'add-mp', 'set-mp', 'windows\\')]
 # where a script makes letters of numbers, and what it may do to them there
 _MAKES = re.compile(r'fromcharcode|fromcodepoint|\bchr[wb$]?\s?\(|\[char(?:\[\])?\]|\bstring\.char\b|:char\(|\bbytes\(|\bbytearray\(|\.getstring\(|\.chr\b|\bpack\s?\(|\bchr\b', re.I)
+_MADE = ('chr', 'char', 'fromcodepoint', 'bytes(', 'bytearray(', '.getstring(', 'pack')      # (speed only: without any of these _MAKES finds nothing)
 _OF_LETTERS = re.compile(r'charcodeat|codepointat|\basc[wb]?\s?\(|\bord\s?\(|\[int\]\s?\[?|\[byte|\[char|getbytes|toarray|bytearray|encode\(|:byte\(|\bbytes\(|unpack', re.I)
 _WORKS = re.compile(r'\^|xor|[\w)\]]\s?[-+*/%]\s?[\w($]|\bmod\b|charat|\bmid\(|indexof|translate|maketrans|\bstep\b', re.I)
 _ODD = re.compile(r'[^\w\s.,:/\\\'"-]')
@@ -53,7 +54,27 @@ _X = re.compile(b'|'.join(re.escape(x) for x in sorted({_apart_x(w.encode()).tra
 _S = re.compile(b'|'.join(re.escape(x) for x in sorted({_AWAY(w.encode()) for w in _FORMS}, key=len, reverse=True)))
 _SEEN = re.compile('|'.join((r'(?<![a-z])' if w[0].isalpha() else '') + re.escape(w) for w in _WORDS), re.I)      # (not by chance in the middle of letters)
 _GOOD = frozenset(b'\t\r\n' + bytes(range(32, 127)))
+_GOOD_BYTES = bytes(_GOOD)
 _TURNED = [bytes((n >> k | n << 8 - k) & 255 for n in range(256)) for k in range(1, 8)]
+
+
+def small_letters(text):
+    """The text in small letters, for a quick look whether a word is there at all before a pattern with re.I looks for it: what such a
+    pattern takes for an "i" or an "s" is one here too. (For re.I the dotted capital I, the i without a dot and the long s are letters of a to z.)"""
+    low = text.lower()
+    return low if text.isascii() else low.replace('\u0131', 'i').replace('\u017f', 's').replace('\u0307', '')
+
+
+def makes_letters(text):
+    """Whether a script makes letters of numbers anywhere."""
+    low = small_letters(text)
+    return any(x in low for x in _MADE) and bool(_MAKES.search(text))
+
+
+def seen(text):
+    """_SEEN.search, asked only when one of the words is there at all."""
+    low = small_letters(text)
+    return _SEEN.search(text) if any(w in low for w in _WORDS) else None
 
 
 def _int(x):
@@ -63,10 +84,10 @@ def _int(x):
 
 def _good(b, word=True):
     """The text these bytes are when it is one from beginning to end and holds a word of a command, or ''."""
-    if len(b) < 10 or sum(c in _GOOD for c in b) < 0.97 * len(b):
+    if len(b) < 10 or len(b) - len(b.translate(None, _GOOD_BYTES)) < 0.97 * len(b):
         return ''
     t = b.decode('latin1')
-    return t if not word or _SEEN.search(t) else ''
+    return t if not word or seen(t) else ''
 
 
 def _narrow(n):
@@ -228,12 +249,12 @@ def _bytes_of(s):
     return None
 
 
-def commands(text, strings):
-    """[text] put right again. strings: what the strings in the script say, put together as the script does it."""
+def commands(text, strings, bare=None):
+    """[text] put right again. strings: what the strings in the script say, put together as the script does it. bare: _bare(text), if known."""
     pairs = _alphabets(dict.fromkeys(strings))
-    if not pairs and not _MAKES.search(text):
+    if not pairs and not makes_letters(text):
         return []
-    bare = _bare(text)
+    bare = _bare(text) if bare is None else bare
     places = _places(bare)
     if not places and not pairs:
         return []
@@ -249,7 +270,7 @@ def commands(text, strings):
     for s in strings:
         if len(data) >= 2 * TEXTS:
             break
-        if len(s) < 10 or s.isalpha() and len(s) < 40 or _SEEN.search(s):
+        if len(s) < 10 or s.isalpha() and len(s) < 40 or seen(s):
             continue
         n = _bytes_of(s)
         if n:

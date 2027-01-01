@@ -21,10 +21,15 @@ WORK = 1_500_000                # letters gone through for one script, all tries
 HITS = 6                        # readable orders of one text (a wrong one can put half of the command right)
 
 # where a script takes letters from places that it works out
+_IN_PLACES = (r'\[[^\[\]\n"\']{0,40}(?:[-+*/%:]|\bin\b)[^\[\]\n"\']{0,40}\]|\w\[\s?\w{1,20}\[', r'\w\[\s?\$?\w{1,20}\s?\]')
 _TAKES = re.compile(
     r'charat\s?\(|charcodeat|\bmid[b$]?\s?\(|strreverse|\bsubstr|\.chars\s?\(|\.reverse\s?\(|\breversed\s?\(|\[array\]::reverse|-join\s?\(?\s?[$\[(]|\bslice\s?\('
-    r'|\[[^\[\]\n"\']{0,40}(?:[-+*/%:]|\bin\b)[^\[\]\n"\']{0,40}\]|\w\[\s?\w{1,20}\[|\benumerate\s?\(|\bzip\s?\(|\w\[\s?\$?\w{1,20}\s?\]')
+    r'|' + _IN_PLACES[0] + r'|\benumerate\s?\(|\bzip\s?\(|' + _IN_PLACES[1])
+# (speed only: the same where none of these words is there, and then only the brackets are left to look for)
+_TAKES_WORDS = ('charat', 'charcodeat', 'mid', 'reverse', 'substr', '.chars', '-join', 'slice', 'enumerate', 'zip')
+_TAKES_PLACES = re.compile('|'.join(_IN_PLACES))
 _BACK = re.compile(r'revers|\[::\s?-\s?1|--|\bstep\s{0,3}-|\.\.\s?0|\.\.-', re.I)
+_BACK_WORDS = ('rever', '[::', '--', 'tep', '..')                      # (speed only: without any of these _BACK finds nothing)
 # ... and puts them together again
 _PUTS = re.compile(r'\+=|\bjoin\b|&\s?(?:mid|strrev|\w{1,20}\()|\bappend\s?\(|\.push\s?\(|[\])]\s?[+&]\s?\w|\w\[[^\]\n]{1,40}\]\s?=[^=]|\[[^\]\n]{0,20}::|\bconcat\b|\.\=')
 NEAR = 200                      # letters before and after such a place
@@ -176,8 +181,10 @@ def _turned(s, numbers):
 
 def _near(bare):
     """The parts of a script (without its data) where it takes letters from places and puts them together."""
-    out = []
-    for m in itertools.islice(_TAKES.finditer(bare), 2000):
+    words, out = any(x in bare for x in _TAKES_WORDS), []
+    if not words and '[' not in bare:
+        return []
+    for m in itertools.islice((_TAKES if words else _TAKES_PLACES).finditer(bare), 2000):
         a, z = max(m.start() - NEAR, 0), m.end() + NEAR
         if out and a <= out[-1][1]:
             out[-1][1] = z
@@ -196,15 +203,16 @@ def _lists(text, strings):
     return [list(q) for q in sorted(dict.fromkeys(q for q in rows if 3 <= len(q) <= LONGEST), key=len, reverse=True)[:TEXTS]]
 
 
-def commands(text, strings):
-    """[text] put in order again. strings: what the strings in the script say, put together as the script does it."""
-    bare = O._QUOTED.sub(' ', O._bare(text)).lower()
+def commands(text, strings, bare=None):
+    """[text] put in order again. strings: what the strings in the script say, put together as the script does it. bare: ownloop's
+    _bare(text), if known."""
+    bare = O._QUOTED.sub(' ', O._bare(text) if bare is None else bare).lower()
     near = _near(bare)
     if not near:
         return []
     many = _together(strings)
     strings = list(dict.fromkeys(strings))
-    makes = bool(O._MAKES.search(bare))
+    makes = O.makes_letters(bare)
     data = [s for s in strings if 12 <= len(s) <= LONGEST and s.isascii() and len(set(s)) > 7 and not O._LIST.fullmatch(s)]
     # (a list of numbers makes a text only where the script makes letters of numbers)
     lists = _lists(text, strings)
@@ -216,7 +224,7 @@ def commands(text, strings):
     numbers = [k for k in dict.fromkeys(map(O._int, itertools.islice(O._ALONE.findall('\n'.join([*near, bare] if len(bare) < SHORT else near)), 3000))) if 1 < k < 1000][:12]
     numbers = list(dict.fromkeys([*(k for _, k in many[:4]), *numbers]))
     pairs = [[(int(a), int(b)) for a, b in re.findall(r'(\d+)\s*,\s*(\d+)', m[0])] for m in itertools.islice(_PAIRS.finditer(text), 4)]
-    if _BACK.search(bare):
+    if any(x in bare for x in _BACK_WORDS) and _BACK.search(bare):
         turned = [s[::-1] for s in data if not isinstance(s, str) or not _reads(s) or _IN_64.match(s)]
     else:
         turned = []

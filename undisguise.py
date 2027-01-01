@@ -49,14 +49,17 @@ _LISTED = re.compile(r'\s{0,40},\s{0,40}')
 _GAPS = {**dict.fromkeys(('php', 'pl'), re.compile(r'\s{0,40}\.\s{0,40}')), 'lua': re.compile(r'\s{0,40}\.\.\s{0,40}'), 'ahk': re.compile(r'\s{0,40}\.\s{0,40}|[ \t]{1,9}')}
 _ADDS_DOT = re.compile(r'(\$?\w{1,40})\s{0,3}(?:(\.=)|=\s{0,3}(\$?\w{1,40})\s{0,3}\.\.?)\s{0,3}(?=["\'])')
 # Execute "..." and eval("..."): the text is code itself, in one piece
+_RUNS = ('exec', 'eval', 'iex', 'invoke-expression', 'load', 'function')      # (speed only: without any of these _RUN_AS_CODE finds nothing)
 _RUN_AS_CODE = {s: re.compile(r'\b(?:execute(?:global)?|eval|exec|iex|invoke-expression|loadstring|load|function)\s{0,3}\(?\s{0,3}(?=["\'])(?:' + '|'.join(_BODY[q, s] for q in '"\'') + ')', re.I) for s in (True, False)}
 _WORDS_DOT = re.compile(r'\$?\w{1,40}(?:\s{0,3}\.\.?\s{0,3}\$?\w{1,40}){1,200}|%\w{1,40}%(?:%\w{1,40}%){1,200}')
 _JOINED = re.compile(r'[\s)\]]{0,10}(?:\.join\(\s{0,3}(?:""|\'\'|``)|\]\.join(?=[ \t]{0,3}[);\r\n])|-join\s{0,3}(?:""|\'\'))', re.I)
 _JOINS = re.compile(r'(?:-join[\s(\[@]{0,10}|(?:""|\'\')\.join\(\s{0,3}[\[(]\s{0,3}|\bjoin\(\s{0,3}array\(\s{0,3}|\b(?:implode|join)\(\s{0,3}(?:""|\'\')\s{0,3},\s{0,3}(?:\[|array\()?\s{0,3}|\btable\.concat\(\s{0,3}\{\s{0,3})$', re.I)
 _JOINS_ALL = re.compile(r'(?<![\w.])join\s{0,3}\(?\s{0,3}$')            # Perl: join("", "a", "b")
-_ADDS = re.compile(r'(\$?\w{1,40})\s{0,3}(?:(\+=|&=)|=\s{0,3}(\$?\w{1,40})\s{0,3}[+&])\s{0,3}(?=["\'])')
-_SETS = re.compile(r'(?<![\w$.])(\$?[a-z_]\w{0,39})\s{0,3}=\s{0,3}(?=["\'@])', re.I)
-_WORDS = re.compile(r'\$?\w{1,40}(?:\s{0,3}[+&]\s{0,3}\$?\w{1,40}){1,200}')
+# (speed only: a name is never read shorter than it is, "{1,40}+", because what follows it cannot stand inside a name)
+_ADDS = re.compile(r'(\$?\w{1,40}+)\s{0,3}(?:(\+=|&=)|=\s{0,3}(\$?\w{1,40}+)\s{0,3}[+&])\s{0,3}(?=["\'])')
+_ADDS_NEAR = re.compile(r'[+&]=?\s{0,3}["\']')                         # (speed only: every match of _ADDS ends with this)
+_SETS = re.compile(r'(?<![\w$.])(\$?[a-z_]\w{0,39}+)\s{0,3}=\s{0,3}(?=["\'@])', re.I)
+_WORDS = re.compile(r'\$?\w{1,40}+(?:\s{0,3}[+&]\s{0,3}\$?\w{1,40}){1,200}')
 _BASE64 = re.compile(r'[A-Za-z0-9+/_=\s-]{16,}\Z')
 _HEX = re.compile(r'(?:(?:0x|\\x|%)?[0-9a-fA-F]{2}[\s,:-]{0,2}){8,}\Z')
 _NUMBERS = re.compile(r'(?<![\w.])(?:(?:0x[0-9a-fA-F]{1,4}|\d{1,5})\s{0,3},\s{0,3}){9,}+(?:0x[0-9a-fA-F]{1,4}|\d{1,5})?')
@@ -74,7 +77,7 @@ _MOVED = re.compile(r'(?:\bchr[wb$]?|fromcharcode|\[char\])\s{0,3}\(?\s{0,3}\(?\
                     r'[\w$.]{1,40}(?:[(\[][^()\n]{0,60}[)\]])?\s{0,3}\)?\s{0,3}([-+])\s{0,3}(\d{1,3})\b', re.I)
 _ROT13 = re.compile(r'(?<![a-z0-9])rot_?13\b', re.I)
 _LISTS = re.compile(r'(?<![\w$.])(\$?[a-z_]\w{0,39})\s{0,3}=\s{0,3}(?:\[|@?\(|array\()\s{0,10}(?=["\'])', re.I)
-_PICK = r'(?<![\w$.])\$?[a-z_]\w{0,39}[\[(]\s?(?:0x[0-9a-f]{1,4}|\d{1,4})\s?[\])]'
+_PICK = r'(?<![\w$.])\$?[a-z_]\w{0,39}+[\[(]\s?(?:0x[0-9a-f]{1,4}|\d{1,4})\s?[\])]'
 _PICKS = re.compile(_PICK + r'(?:\s{0,3}[+&]\s{0,3}' + _PICK + r'){1,300}', re.I)
 _ONE_PICK = re.compile(r'(\$?\w{1,40})[\[(]\s?(0x[0-9a-f]{1,4}|\d{1,4})', re.I)
 _FILLED = {'py': re.compile(r'\{(\w{1,40})\}'), 'js': re.compile(r'\$\{(\w{1,40})\}'), 'ps1': re.compile(r'(?:\$\{?(?=\w)|\$\((?=\$\w))(\$?\w{1,40})[)}]?')}
@@ -83,11 +86,12 @@ _BACKTICKS = re.compile(r'`[^`]{0,4000}+`')
 _NUM = r'(?:&h[0-9a-f]{1,4}|0x[0-9a-f]{1,4}|\d{1,5})'
 _SUMS = re.compile(r'(?<![\w.)\]"\'&])' + _NUM + r'(?:\s{0,2}(?:[+*/^-]|\bxor\b)\s{0,2}' + _NUM + r'){1,6}(?=\s{0,3}[),\]])', re.I)
 _SUM = re.compile('(' + _NUM + r')|([+*/^-]|xor)', re.I)
-_ONE_CUT = (r'(?:\bmid[$b]?\(\s?\$?\w{1,40}\s?,\s?\d{1,6}\s?(?:,\s?\d{1,6}\s?)?\)|(?<![\w$.])\$?\w{1,40}(?:\.(?:substr(?:ing)?|slice|charat|chars)\(\s?\d{1,6}\s?(?:,\s?\d{1,6}\s?)?\)|'
+_ONE_CUT = (r'(?:\bmid[$b]?\(\s?\$?\w{1,40}\s?,\s?\d{1,6}\s?(?:,\s?\d{1,6}\s?)?\)|(?<![\w$.])\$?\w{1,40}+(?:\.(?:substr(?:ing)?|slice|charat|chars)\(\s?\d{1,6}\s?(?:,\s?\d{1,6}\s?)?\)|'
             r'\[\d{1,6}(?::\d{1,6})?\]))')
 _CUTS = re.compile(_ONE_CUT + r'(?:\s{0,3}[+&]\s{0,3}(?:_\s{0,3}\n\s{0,20})?' + _ONE_CUT + r'){0,2000}', re.I)
 _CUT = re.compile(r'\b(mid)[$b]?\(\s?(\$?\w{1,40})\s?,\s?(\d{1,6})\s?(?:,\s?(\d{1,6}))?|(\$?\w{1,40})(?:\.(\w{4,9})\(\s?(\d{1,6})\s?(?:,\s?(\d{1,6}))?|\[(\d{1,6})(?::(\d{1,6}))?\])', re.I)
 _EVERY = re.compile(r'\bstep\s{1,3}([2-9])\b|\+=\s{0,2}([2-9])\b|\[\s?\d?\s?:\s?:\s?([2-9])\s?\]|(?:%|\bmod\b)\s{0,2}([2-9])\b|\+\s{0,2}([2-9])\s{0,2}(?:$|[);])', re.I | re.M)
+_EVERY_NEAR = re.compile(r'[+%:=dDpP]\s{0,3}[2-9]')                    # (speed only: every match of _EVERY holds this)
 # How a command begins that somebody may want to hide (a text of every second letter is nonsense nearly always)
 _TELLS = re.compile(r'\b(?:power~~shell|pwsh|cmd(?:\.exe)?\s{1,3}/|ms~~hta|rundll~~32|regsvr~~32|cert~~util|bits~~admin|sch~~tasks|[wc]script|vss~~admin|wb~~admin|bcd~~edit|netsh|msi~~exec|wmic|curl|'
                     r'reg(?:\.exe)?\s{1,3}(?:add|delete|save)|net1?(?:\.exe)?\s{1,3}(?:user|stop|localgroup)|sc(?:\.exe)?\s{1,3}(?:stop|config|create|delete))\b|https?://'.replace('~~', ''), re.I)
@@ -312,7 +316,7 @@ def _strings(text, ext):
             if m.end() in at:
                 values.setdefault(m[1].lower(), []).append(at[m.end()])
                 grown[m[1].lower()] = [at[m.end()]]
-        for m in (_ADDS_DOT if ext in _GAPS else _ADDS).finditer(text):
+        for m in (_ADDS_DOT.finditer(text) if ext in _GAPS else _ADDS.finditer(text) if _ADDS_NEAR.search(text) else ()):
             name = m[1].lower()
             if m.end() in at and (m[2] or m[3].lower() == name):
                 grown.setdefault(name, []).append(at[m.end()])
@@ -420,18 +424,20 @@ def _step(text, ext):
     if ext == 'ahk':
         text = plain_ahk(text)
     low = text.lower() if small else ''                                 # (speed only: which words are there at all)
+    sure = ownloop.small_letters(text) if small else ''
+    mixes = '^' in sure or 'xor' in sure
     if small and len(list(itertools.islice(_SUMS.finditer(text), 8))) == 8:
         text = _SUMS.sub(_sum, text)
-    keys = [bytes([n]) for n in dict.fromkeys(map(_number, _KEY.findall(text))) if 0 < n < 256][:10] if small else []
+    keys = [bytes([n]) for n in dict.fromkeys(map(_number, _KEY.findall(text))) if 0 < n < 256][:10] if mixes else []
     strings = _strings(text, ext)
-    if small and _LONG_KEY.search(text):
+    if mixes and _LONG_KEY.search(text):
         keys += [x.encode() for x, _ in strings if 2 <= len(x) <= 64 and x.isascii()][:20]
     if small and ext in ('bat', 'cmd'):
         t = batch(text)
         if t and t != text:
             out.append(('names for its pieces', t))
         out += [('written line by line', x) for x in written(text) if len(x) > 15]
-    backwards = small and _REVERSED.search(text)
+    backwards = small and ('rev' in sure or '[::-1]' in text or '[-1..' in text or '..0]' in text) and _REVERSED.search(text)
     swaps = []
     if 'replace' in low or small and 'gsub' in text:
         for m in itertools.islice(_SWAPS.finditer(text), 200):
@@ -446,11 +452,11 @@ def _step(text, ext):
                 swaps.append((a, b))
     swaps = list(dict.fromkeys(swaps))[:20]
     moved = [n if s == '+' else -n for s, n in dict.fromkeys((s, int(n)) for s, n in _MOVED.findall(text)) if 0 < n < 200][:5] if 'chr' in low or 'char' in low else []
-    rot = small and _ROT13.search(text)
-    every = sorted({int(next(filter(None, m.groups()))) for m in itertools.islice(_EVERY.finditer(text), 500)})[:4] if small else []
+    rot = 'rot' in sure and _ROT13.search(text)
+    every = sorted({int(next(filter(None, m.groups()))) for m in itertools.islice(_EVERY.finditer(text), 500)})[:4] if small and _EVERY_NEAR.search(text) else []
     if ext in SLASHED and _CODES.search(text):                          # "\\x70\\x6f..."
         out += [('as character codes', x) for m in _parts(text, True, False) if _CODES.search(m[0]) and _is_text(x := _value(m[0], SLASHED[ext])) and len(x) < len(m[0]) / 2]
-    for m in itertools.islice(_RUN_AS_CODE[ext in SLASHED].finditer(text), 200) if small else ():
+    for m in itertools.islice(_RUN_AS_CODE[ext in SLASHED].finditer(text), 200) if any(x in sure for x in _RUNS) else ():
         s = re.sub(r'^[^"\']*', '', m[0])
         if (m[1] or m[2]) and len(s) >= 18 and _is_text(x := _value(s, SLASHED.get(ext, ''))):
             out.append(('code in a text', x))
@@ -510,9 +516,9 @@ def _step(text, ext):
         out[:0] = _from_bytes(b, how, keys) + [(how + ', ' + x, t) for x, t in _decoded(b[:LAYER].decode('latin1').strip(), keys)]
     if small:
         had = {x for _, x in out}
-        said = [s for s, _ in strings]
-        out += [('put right letter by letter', x) for x in ownloop.commands(text, said) if x not in had]
-        out += [('letters put back in order', x) for x in shuffled.commands(text, said) if x not in had]
+        said, bare = [s for s, _ in strings], ownloop._bare(text)
+        out += [('put right letter by letter', x) for x in ownloop.commands(text, said, bare) if x not in had]
+        out += [('letters put back in order', x) for x in shuffled.commands(text, said, bare) if x not in had]
     return out
 
 
