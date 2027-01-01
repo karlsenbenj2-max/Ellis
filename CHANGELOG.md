@@ -34,6 +34,7 @@ afterwards; their tags and download files keep the old numbers.
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Improved:** filler, odd spellings and long detours hide less in shell scripts, PHP pages, mails, Visual Basic files and sign-in pages.
 - **New:** versions have names. This one is Ellis Topaz 5.0. See [Names](#names).
 - **New:** Ellis follows Windows' contrast themes: whatever look you chose, it then uses the colours of the theme.
 - **New:** lists can be sorted with the keyboard: Tab to the headings, arrow keys to move, Enter or Space to sort. A screen reader says how the list is sorted.

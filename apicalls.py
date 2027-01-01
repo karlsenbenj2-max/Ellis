@@ -11,7 +11,7 @@ import itertools
 import re
 
 _WMI = ('__filterto' + 'consumerbinding', re.compile(r'\b(commandline|activescript)event' + r'consumer\b'), re.compile(r'\.put_?\s?\(|\.put_\b|\bspawn' + r'instance_\b|\.create' + r'instance\('))
-MOST = 500                                              # calls looked at in one script
+MOST = 5000                                             # calls looked at in one script
 START_UP = r'%appdata%\Microsoft\Windows\Start Menu\Programs\Startup'
 _KNOWN = {
     '@tempdir': '%temp%', '@appdatadir': '%appdata%', '@localappdatadir': '%localappdata%', '@appdatacommondir': '%programdata%', '@userprofiledir': '%userprofile%',

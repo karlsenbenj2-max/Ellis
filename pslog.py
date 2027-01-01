@@ -304,10 +304,16 @@ class StartLog(ScriptLog):
         rid, at, pid = _num(v[0]), (_num(v[3]) - EPOCH) / 1e7, _num(v[4])
         v, n = self._values(self._user, h)              # the same buffer: v of before is gone
         d = _text(v[2]) if v and n > 2 else ""
-        g = lambda name: (re.search(r"(?m)^\s*" + name + r"=(.*?)\r?$", d) or ("", ""))[1]
-        # the command line can hold line breaks, and the name of the next field too: it goes on until the last place that has it
-        m = re.search(r"(?s)\n\s*HostApplication=(.*)\r?\n\s*EngineVersion=", d)
-        return Start(rid, at, pid, g("HostName"), m[1] if m else "")
+        return Start(rid, at, pid, *_started(d))
+
+
+def _started(d):
+    """(host, command line) in the text of such an event. The command line can hold line breaks, and the name of the next field too: it goes on until the
+    last place that has it, and to the end when the text was too long for the log and that place is missing."""
+    host, m, end = re.search(r"(?m)^[ \t]*HostName=(.*?)\r?$", d), re.search(r"\n[ \t]*HostApplication=", d), None
+    for end in re.finditer(r"\r?\n[ \t]*EngineVersion=", d[m.end():]) if m else ():
+        pass
+    return host[1] if host else "", (d[m.end():][:end.start()] if end else d[m.end():]) if m else ""
 
 
 class Joiner:

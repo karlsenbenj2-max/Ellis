@@ -10,6 +10,7 @@ import base64
 import binascii
 import bz2
 import codecs
+import collections
 import lzma
 import posixpath
 import re
@@ -45,10 +46,11 @@ _BRACED = re.compile(r'\$\{([!#]?)(\w+|[@*])((?:[^{}\n]|\$\{\w{1,40}\}){0,300})\
 _ANSI = re.compile(r"\$'((?:[^'\\]|\\.)*+)'", re.S)
 _ESCAPE = re.compile(r'\\(?:x([0-9a-fA-F]{1,2})|0?([0-7]{1,3})|u([0-9a-fA-F]{1,4})|(.))', re.S)
 _SET = re.compile(r'([A-Za-z_]\w{0,80})(?:\[[^\]]{0,60}\])?(\+?)=(.*)\Z', re.S)
-_FUNCTION = re.compile(r'^[ \t]*(?:function[ \t]+)?([\w-]{1,60})[ \t]*(?:\([ \t]*\))?[ \t]*\{[ \t]*\n(.{0,8000}?)\n\}', re.S | re.M)
+_FUNCTION = re.compile(r'^[ \t]*+(?:function[ \t]+)?([\w-]{1,60}+)[ \t]*+(?:\([ \t]*\))?[ \t]*+\{[ \t]*+\n', re.M)
 _URL = re.compile(r'(?:(?:https?|ftp)://)?((?:[\w-]+\.)+[\w-]+|\d{8,10}|0x[0-9a-f]{8}|localhost|\[[0-9a-f:]+\])(?::\d+)?(?:[/?]|\Z)', re.I)
-_OWN_NET = re.compile(r'(?:127|10)\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|0\.0\.0\.0|localhost|\[|.*\.(?:local|lan|internal|test|localhost)\Z')
-_HIDEOUT = re.compile(r'/dev/shm/|(?:/tmp|/var/tmp|/var/run|/run)/(?:.*/)?\.[^/.]|/dev/\.')
+# (numbers only: 10.example.com is a name like any other, and not every address in brackets is at home)
+_OWN_NET = re.compile(r'(?:(?:127|10)\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|0\.0\.0\.0)[\d.]*\Z|localhost\Z|\[(?:::1?\]|f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:)|.*\.(?:local|lan|internal|test|localhost)\Z', re.I)
+_HIDEOUT, _OPEN_ROOM, _DOTTED = re.compile(r'/dev/shm/|/dev/\.'), re.compile(r'(?:/tmp|/var/run|/run)(?=/)'), re.compile(r'/\.[^/.]')
 _PROCESSORS = re.compile(r'(?<![a-z0-9])(mips(?:el|64)?|mpsl|arm(?:v?[4-8]\w{0,2})?|x86(?:_64)?|i[3-6]86|sh4|ppc|m68k|spc|sparc|arc|powerpc)(?![a-z0-9])', re.I)
 _STAYS = re.compile(_p(r'/etc/cr~~on|/var/spool/cr~~on|\.(?:bashrc|profile|bash_profile|bash_login|zshrc|zprofile|zshenv)\Z|/etc/(?:profile|rc\.local|bash\.bashrc|rc\d?\.d/|init\.d/|init/|update-motd)|/systemd/|/Launch(?:Agents|Daemons)/|/autostart/'))
 _SCHEDULE = re.compile(r'^[ \t]*(?:@\w{1,12}|(?:[\d*/,-]{1,20}[ \t]+){4}[\d*/,\w-]{1,20})[ \t]+(?:root[ \t]+)?', re.M)
@@ -70,7 +72,8 @@ _GOOD_PRELOAD = re.compile(r'jemalloc|tcmalloc|mimalloc|arm(?:mem|v)|faketime|sn
 _MATTERS = re.compile(_p(r'/dev/(?:tcp|udp|shm)|\b(?:cu~~rl|wg~~et|nc|ncat|netcat|soc~~at|telnet|xx~~d|rev|osa~~script|cron~~tab|mkf~~ifo|dd|ev~~al|base~~64|gunzip|rm|ch~~mod|tar|source|ba~~sh|sh|zsh)\b|ld\.so|--no-pre'
                          r'|^\s{0,20}(?:export\s)?\w{1,40}=[^\n]{0,400}$|^\s{0,20}\.?/|\$\w{1,30}\$\w'), re.M)
 
-_SURE = re.compile(_p(r'/dev/(?:tcp|udp)/|\b(?:cu~~rl|wg~~et)\b[^\n]*(?:\|\s{0,5}(?:sudo\s)?(?:ba|z)?sh\b|http)|base~~64[^\n]*\||\bnc\b[^\n]*-\w*e'))
+# (a word, and what must stand somewhere behind it on the same line)
+_SURE = [(re.compile(_p(a)), re.compile(b)) for a, b in ((r'/dev/(?:tcp|udp)/', ''), (r'\b(?:cu~~rl|wg~~et)\b', r'\|\s{0,5}(?:sudo\s)?(?:ba|z)?sh\b|http'), (r'base~~64', r'\|'), (r'\bnc\b', r'-\w{0,20}e'))]
 
 GO_TO = 'fetches code from a bare address on the internet and runs it at once'
 RUNS_ODD = 'fetches code from a site that is often abused and runs it at once'
@@ -90,6 +93,11 @@ class _Command:
 
     def __init__(self, words=()):
         self.words, self.to, self.wait, self.here = list(words), [], None, None
+
+
+def _hideout(path):
+    """Is this a folder where nobody looks? (/var/tmp is found by its end.)"""
+    return bool(_HIDEOUT.search(path) or (m := _OPEN_ROOM.search(path)) and _DOTTED.search(path, m.end()))
 
 
 def _unescaped(s):
@@ -136,6 +144,11 @@ def _letters(s):
 def _host(url):
     m = _URL.match(url)
     return m[1].lower() if m else ''
+
+
+def _bare(host):
+    """A number on the internet instead of a name."""
+    return re.fullmatch(r'[\d.]{7,}|0x[0-9a-f]+|\[.*', host) is not None and not _OWN_NET.match(host)
 
 
 class _Shell:
@@ -351,8 +364,12 @@ class _Shell:
         self.depth += 1
         self.hiding += made
         try:
-            for m in _FUNCTION.finditer(text):
-                self.functions[m[1]] = m[2]
+            at = 0
+            while '{' in text and (m := _FUNCTION.search(text, at)):
+                end = text.find('\n}', m.end(), m.end() + 8002)
+                at = m.end() if end < 0 else end + 2
+                if end >= 0:
+                    self.functions[m[1]] = text[m.end():end]
             cmd, pipe = _Command(), []
             for kind, x in self.tokens(text):
                 if kind == 'word':
@@ -438,7 +455,7 @@ class _Shell:
         self.files[p] = text
         if len(self.files) > 3000:
             raise _Enough
-        if p.endswith(_p('ld.so.pre~~load')) and text.strip() and not _GOOD_PRELOAD.search(text):
+        if p.endswith(_p('ld.so.pre~~load')) and any(not _GOOD_PRELOAD.search(x) or _hideout(x) for x in re.split(r'[\s:]+', text.strip()) if x):
             self.add(50, 'loads a library of its own into every program')
         elif _STAYS.search(p):
             self.staying(text)
@@ -461,11 +478,11 @@ class _Shell:
                 continue
             if self.stays:
                 self.add(50, AGAIN)
-            if re.fullmatch(r'[\d.]+|0x[0-9a-f]+', host):
+            if re.fullmatch(r'[\d.]+|0x[0-9a-f]+|\[.*', host):
                 self.add(55, GO_TO)
             elif any(x in host for x in self.abused):
                 self.add(50, RUNS_ODD)
-            elif path and _HIDEOUT.search(self.path(path)):
+            elif path and _hideout(self.path(path)):
                 self.add(50, HIDES_FILE)
             elif re.match(r'http://', url, re.I):
                 self.add(15, RUNS_OPEN)
@@ -534,7 +551,7 @@ class _Shell:
         if name in _ENDS:
             return self.last
         if name == 'for' and len(args) > 2 and args[1] == 'in':
-            self.env[args[0]] = args[2]
+            self.env[args[0]] = next((x for x in args[2:] if _bare(_host(x))), args[2])      # (one turn is followed: that of a bare address)
             self.kinds.update(x.lower() for y in args[2:] for x in _PROCESSORS.findall(y))
         elif name in ('export', 'local', 'declare', 'readonly', 'typeset'):
             for m in filter(None, map(_SET.match, a)):
@@ -584,7 +601,7 @@ class _Shell:
             return stdin
         elif name in self.functions:
             self.calls[name] = self.calls.get(name, 0) + 1
-            if self.calls[name] > 12:                                       # (functions that call each other would never end)
+            if self.calls[name] > 500:                                      # (functions that call each other would never end)
                 return None
             kept = {str(i): self.env.get(str(i), '') for i in range(1, 10)}
             self.env.update({str(i): x for i, x in enumerate(args[:9], 1)})
@@ -636,11 +653,19 @@ class _Shell:
         return s[:VALUE]
 
     def shell(self, args, stdin):
+        value = False
         for i, x in enumerate(args):
+            if value:                                                       # (the word behind -o: bash -eo pipefail -c ...)
+                value = False
+                continue
             if re.fullmatch(r'-\w*c', x) and i + 1 < len(args):
                 rest = [y for y in args[i + 1:] if not y.startswith('-')]
                 self.started(rest[0] if rest else '')
                 return self.last
+            if re.fullmatch(r'-\w*s\w*|-|/dev/stdin|/dev/fd/0|/proc/self/fd/0', x):     # (the script comes in, the words behind it are for the script)
+                self.started(stdin or '')
+                return self.last
+            value = re.fullmatch(r'[-+]\w*[oO]|--rcfile|--init-file', x) is not None
             if not x.startswith(('-', '+')):
                 if self.of(x) is not None:
                     self.started(self.of(x), x)
@@ -835,7 +860,7 @@ def signs(text, abused=()):
     try:
         s.run(_shorter(text))
     except (_Enough, RecursionError):                                   # (then at least the last lines that can matter, with new strength)
-        for part in (_shorter(text[-MOST // 10:]), '\n'.join(x for x in text[:3_000_000].split('\n') if len(x) < 3000 and _SURE.search(x))[:MOST // 10]):
+        for part in (_shorter(text[-MOST // 10:]), '\n'.join(x for x in text[:3_000_000].split('\n') if len(x) < 3000 and any((m := a.search(x)) and b.search(x, m.end()) for a, b in _SURE))[:MOST // 10]):
             s.work, s.until, s.depth, s.hiding = WORK // 4, time.monotonic() + SECONDS / 3, 0, 0
             try:
                 s.run(part)
@@ -857,11 +882,35 @@ def signs(text, abused=()):
 
 
 # A command for a shell inside a build file or program code: something fetched that goes to a shell, or a connection a shell is tied to
-_HANDED = re.compile(_p(r'\b(?:cu~~rl|wg~~et)\b[^\n]{0,2000}?(?:\|\s{0,20}(?:su~~do\s{1,5})?(?:/\S{1,20}/)?(?:ba|z|k|da)?sh\b)|'
-                        r'\becho\s[^\n]{8,16000}?\|\s{0,5}base~~64\s{1,3}-[^\n]{1,80}?\|\s{0,5}(?:su~~do\s{1,5})?(?:ba|z|k|da)?sh\b|'
-                        r'\b(?:ba|z|k|da)?sh\b(?:(?!\b(?:ba|z|k|da)?sh\b)[^\n]){0,200}?/dev/t~~cp/|\b(?:ba|z|k|da)?sh\s{1,5}-c\s[^\n]{0,40}\$\(\s{0,5}(?:cu~~rl|wg~~et)\b'), re.I)
+# The first two are put together out of their two ends: tried from every beginning, a line full of beginnings takes minutes
+_ENDS_OF = re.compile(_p(r'(?P<line>\n)|(?P<fetch>\b(?:cu~~rl|wg~~et)\b)|(?P<echo>\becho(?=\s))|(?P<sh>\|\s{0,20}(?:su~~do\s{1,5})?(?:/\S{1,20}/)?(?:ba|z|k|da)?sh\b)|'
+                          r'(?P<code>\|\s{0,5}base~~64\s{1,3}-(?=[^\n]{1,80}?(?P<end>\|\s{0,5}(?:su~~do\s{1,5})?(?:ba|z|k|da)?sh\b)))'), re.I)
+_HANDED = re.compile(_p(r'\b(?:ba|z|k|da)?sh\b(?:(?!\b(?:ba|z|k|da)?sh\b)[^\n]){0,200}?/dev/t~~cp/|\b(?:ba|z|k|da)?sh\s{1,5}-c\s[^\n]{0,40}\$\(\s{0,5}(?:cu~~rl|wg~~et)\b'), re.I)
 _HANDED_FAST = re.compile(_p(r'\b(?:cu~~rl|wg~~et)\b|/dev/t~~cp/|\bbase~~64\s{1,3}-').encode())
 _TEXT_ENDS = re.compile(r'(?<!\\)["`]|(?<!\\)\'(?=\s{0,5}(?:[,)\]}]|$))')
+
+
+def _handed_at(text):
+    """(start, end) of the first such command, or None."""
+    fetches, echoes, best = collections.deque(), collections.deque(), None
+    for m in _ENDS_OF.finditer(text):
+        kind, at = m.lastgroup if m.lastgroup != 'end' else 'code', m.start()
+        if kind == 'line':
+            fetches.clear()
+            echoes.clear()
+        elif kind == 'fetch':
+            fetches.append((at, m.end()))
+        elif kind == 'echo':
+            echoes.append((at, m.end() + 1))
+        else:
+            much, least, first = (fetches, 0, 2000) if kind == 'sh' else (echoes, 8, 16000)
+            while much and at - much[0][1] > first:
+                much.popleft()
+            if much and at - much[0][1] >= least:
+                best = much[0][0], m.end('end') if kind == 'code' else m.end()
+                break
+    other = _HANDED.search(text)
+    return min(filter(None, (best, other and other.span())), default=None)
 
 
 def names_a_fetch(data):
@@ -871,10 +920,10 @@ def names_a_fetch(data):
 
 def may_hand(data):
     """Is there such a command in this small file? For the quick look at what an archive holds."""
-    return names_a_fetch(data) and _HANDED.search(bytes(data).decode('utf-8', 'replace')) is not None
+    return names_a_fetch(data) and _handed_at(bytes(data).decode('utf-8', 'replace')) is not None
 
 
-def handed(data, abused=(), most=50, prose=False):
+def handed(data, abused=(), most=500, prose=False):
     """[(points, reason)] for the commands for Linux or macOS in a build file or in program code. Only what is serious by itself counts.
     prose: a text for a reader, in which a line that begins like a remark is a heading or a point of a list."""
     if not names_a_fetch(data):
@@ -883,11 +932,11 @@ def handed(data, abused=(), most=50, prose=False):
     for line in bytes(data).decode('utf-8', 'replace').split('\n'):
         if time.monotonic() > until:
             break
-        if len(line) > 20_000 or not prose and line.lstrip()[:2] in ('//', '# ', '* ', '--') and not line.startswith('//go:generate ') or not (m := _HANDED.search(line)):
+        if not prose and line.lstrip()[:2] in ('//', '# ', '* ', '--') and not line.startswith('//go:generate ') or not (m := _handed_at(line)):
             continue
-        x = line[m.start():]
-        end = _TEXT_ENDS.search(line, m.end())
-        for y in {x, line[m.start():end.start()] if end else x}:
+        line = line[m[0]:m[1] + 20_000]                                     # (a line can be a whole program)
+        end = _TEXT_ENDS.search(line, m[1] - m[0])
+        for y in {line, line[:end.start()] if end else line}:
             if y not in seen and len(seen) < most:
                 seen.add(y)
                 for pts, why in signs(y.replace('\\"', '"'), abused)[0]:

@@ -6,6 +6,7 @@ that send the keys of a programmer away. Nothing is run and nothing is fetched: 
 What was fetched is followed by its names, from the call that fetches to the call that runs: `const {data} = await axios.get(u)`, `.then(r =>`,
 `s.on('data', c => d += c)`. Both must be there, close together, and tied by a name. An ordinary program that fetches data, or one that uses
 eval for something else, gets nothing."""
+import bisect
 import itertools
 import re
 import time
@@ -113,23 +114,51 @@ def _not_own(text, start, end):
     return _GIVEN_TO.search(before) is not None or _ARROW.match(text, end) is not None and _IN_LIST.search(before) is not None
 
 
-def own_tables(text):
-    """JOBS[what came in]: the command is one of the program's own."""
-    until, cut = time.monotonic() + SECONDS, []
-    for name in {m[1] for _, m in zip(range(50), _TABLE.finditer(text))}:
-        uses, sets, at, size = [], 0, text.find(name), len(name)        # (a plain word is found many times faster than a pattern)
-        while at >= 0:
+_WORD = re.compile(r'(?<![\w$.])[\w$]{1,61}+')
+MISSES = 300_000
+
+
+class Places:
+    """Where names stand as words of their own. A plain word is found many times faster than a pattern; but in one endless word, or a text made of parts of
+    the names, nearly every find is none: after so many of those every word is looked up once, for all names together."""
+
+    def __init__(self, text):
+        self.text, self.left, self.words = text, MISSES, None
+
+    def of(self, name):
+        text, size, at = self.text, len(name), self.text.find(name) if self.left else -2
+        while at >= 0 and self.left:
             end = at + size
             if not (at and (text[at - 1].isalnum() or text[at - 1] in '_$.')) and not (text[end:end + 1].isalnum() or text[end:end + 1] in ('_', '$')):
-                sets += _IS_SET.match(text, end) is not None
-                if sets > 1 or _not_own(text, at, end):
-                    uses = []
-                    break
-                if m := _TAKEN_OUT.match(text, end):
-                    uses.append((at, m.end()))
-                    if time.monotonic() > until:
-                        return text
+                yield at
+            else:
+                self.left -= 1
             at = text.find(name, end)
+        if at != -1:
+            if self.words is None:
+                self.words = {}
+                for m in _WORD.finditer(text):
+                    self.words.setdefault(m[0], []).append(m.start())
+            at, found = max(at, 0), self.words.get(name, ())
+            yield from found[bisect.bisect_left(found, at):]
+
+
+def own_tables(text):
+    """JOBS[what came in]: the command is one of the program's own."""
+    until, cut, places = time.monotonic() + SECONDS, [], None
+    for name in {m[1] for _, m in zip(range(50), _TABLE.finditer(text))}:
+        places = places or Places(text)
+        uses, sets = [], 0
+        for k, at in enumerate(places.of(name)):
+            end = at + len(name)
+            sets += _IS_SET.match(text, end) is not None
+            if sets > 1 or _not_own(text, at, end):
+                uses = []
+                break
+            if m := _TAKEN_OUT.match(text, end):
+                uses.append((at, m.end()))
+            if (m or not k % 100) and time.monotonic() > until:
+                return text
         cut += uses
     out, at = [], 0
     for start, end in sorted(cut):
@@ -195,11 +224,14 @@ def _plain_names(ext, text):
 
 def _passes_on(text, after, names, run):
     """Does a function of the program itself get it, and run it?"""
+    places, done = None, set()
     for _, x in zip(range(100), re.finditer(r'(?<![\w$.])(' + _NAME + r')\s{0,3}\(', after)):
-        if x[1] in _NO_FUNCTION or not _uses(_call(after, x.end(), 600), names):
+        if x[1] in _NO_FUNCTION or x[1] in done or not _uses(_call(after, x.end(), 600), names):
             continue
-        made = re.search(r'(?<![\w$.])(?:(?:function|def)\s{1,5}' + re.escape(x[1]) + r'\s{0,3}\(([^()\n]{1,200})\)|' + re.escape(x[1])
-                         + r'\s{0,3}=\s{0,3}(?:async\s{0,3})?(?:function\s{0,3}\w{0,30}\s{0,3})?\(?([^()=\n]{1,200})\)?\s{0,3}(?:=>|\{))', text)
+        done.add(x[1])
+        places = places or Places(text)
+        made = next((y for at in places.of(x[1]) if (y := _HAS_ONE.match(text, at + len(x[1])))
+                     and (y[2] or re.search(r'(?<![\w$.])(?:function|def)\s{1,5}$', text[max(at - 15, 0):at]))), None)
         if made:
             given, body = set(_NAMES.findall(made[1] or made[2])), text[made.end():made.end() + 1500]
             if any(_uses(_call(body, y.end(), 1500) if y[0].endswith('(') else body[y.end():y.end() + 200], given) for _, y in zip(range(20), run.finditer(body))):
@@ -207,6 +239,7 @@ def _passes_on(text, after, names, run):
     return False
 
 
+_HAS_ONE = re.compile(r'\s{0,3}\(([^()\n]{1,200})\)|\s{0,3}=\s{0,3}(?:async\s{0,3})?(?:function\s{0,3}\w{0,30}\s{0,3})?\(?([^()=\n]{1,200})\)?\s{0,3}(?:=>|\{)')
 _NO_FUNCTION = set('if for while switch catch function return await async print require import def elif with str len open typeof'.split())
 
 
@@ -392,7 +425,7 @@ def _sent(text, p):
 _MADE_OF = re.compile(r'(?:\bfor\s{1,3}(' + _NAME + r')\s{1,3}in\s{1,3}|(?<![\w$.])(' + _NAME + r')\s{0,3}=(?![=>])\s{0,3})(?=([^;\n]{3,500}))')
 
 
-def _spots(text, rx, most=50):
+def _spots(text, rx, most=300):
     """The places where this pattern fits, looked for only round its telling words: far quicker in a large file."""
     out = {}
     for word in _KEY_WORDS:

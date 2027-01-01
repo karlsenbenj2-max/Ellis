@@ -44,11 +44,13 @@ def _follow(given, names, rx=None):
     return names
 
 
-def _copies(text, me):
+def _copies(text, me, until):
     """[(names, how it is written)] of the places to which the program copies itself."""
-    out, given = [], [(m[1], m[2]) for _, m in zip(range(3000), _GIVEN.finditer(text))]
+    out, given = [], [(m[1], m[2]) for _, m in zip(range(20_000), _GIVEN.finditer(text))]
     mine = _follow(given, (), me)
-    for _, m in zip(range(50), _COPY.finditer(text)):
+    for m in _COPY.finditer(text):
+        if time.monotonic() > until:
+            break
         args = F._call(text, m.end(), 600)
         first = F._first(args)
         second = F._first(args[len(first) + 1:])
@@ -91,7 +93,7 @@ def _script(text):
     """[(points, reason)] for a script of Windows."""
     if not _ME.search(text) or not (_STARTS_IT.search(text) or _START_FOLDER.search(text)):
         return []
-    lines = [x for x in text.split('\n')[:20_000] if len(x) < 4000]
+    lines = [y for x in text.split('\n')[:20_000] for y in ([x] if len(x) < 4000 else [z[:4000] for z in re.split(r'[;&]', x)[:20_000]])]      # (a whole script on one line)
     given = [(m[1].lower(), m[2]) for m in map(_HOLDS.match, lines) if m]
     mine, copy, stays = {n for n, v in given if _ME.search(v) and not _COPIES.search(v)}, set(), False
     for line in lines:
@@ -124,14 +126,14 @@ def signs(ext, text):
     if not kind or not _SELF[kind].search(text) or not (_RUN_KEY.search(text) or _STARTUP.search(text) or _TOOL.search(text)):
         return []
     until, key = time.monotonic() + F.SECONDS, _RUN_KEY.search(text)
-    for names, where in _copies(text, _SELF[kind]):
+    for names, where in _copies(text, _SELF[kind], until):
         if time.monotonic() > until:
             break
         stays = bool(_STARTUP.search(where))
         if not stays and names:
-            stays = bool(key) and any(_named(F._call(text, m.end(), 600), names) for _, m in zip(range(50), _SETS.finditer(text)))
-            stays = stays or any(_named(text[m.start():m.end() + 400].split('\n')[0], names) for _, m in zip(range(50), _TOOL.finditer(text)))
+            stays = bool(key) and any(_named(F._call(text, m.end(), 600), names) for _, m in zip(range(5000), _SETS.finditer(text)))
+            stays = stays or any(_named(text[m.start():m.end() + 400].split('\n')[0], names) for _, m in zip(range(5000), _TOOL.finditer(text)))
         if stays:
-            hides = any(_named(text[m.start():m.end() + 300].split('\n')[0], names) for _, m in zip(range(50), _HIDE.finditer(text)))
+            hides = any(_named(text[m.start():m.end() + 300].split('\n')[0], names) for _, m in zip(range(5000), _HIDE.finditer(text)))
             return [(25, STAYS)] + ([(20, HIDES)] if hides else [])
     return []

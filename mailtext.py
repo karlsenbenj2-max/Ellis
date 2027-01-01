@@ -6,6 +6,7 @@ Honest mails are full of half of this: a shop's links go through a counting serv
 So only a lie about a well known brand counts, or a link to a bare number. Nothing is opened or asked on the internet."""
 import html
 import re
+import time
 from email.utils import parseaddr
 
 import loginpage as L
@@ -15,9 +16,14 @@ NUMBER = 'mail with a link that shows a website but opens a bare address on the 
 SENDER = 'mail that says it is from %s but was sent from another address'
 FAILED = 'mail in the name of %s that failed the check of its sender'
 LOGIN = 'mail that brings its own login page'
-MOST = 2 * 2 ** 20
-_LINK = re.compile(r'<a\b([^<>]{1,6000})>((?:(?!</?a\b)[\s\S]){1,2000})</a', re.I)
-_HREF = re.compile(r'\bhref\s{0,5}=\s{0,5}(?:"([^"]{1,5000})"|\'([^\']{1,5000})\'|([^\s"\'>]{1,5000}))', re.I)
+MOST, SECONDS = 16 * 2 ** 20, 3                          # letters of one text, and time for its links
+_OPENS = re.compile(r'<a(?=[\s/])', re.I)
+_ENDS = re.compile(r'</?a\b', re.I)
+# What stands in such a tag: a > between the quotes of a value does not end it
+_INSIDE = re.compile(r'(?:[^<>=]++|=\s{0,20}+(?:"[^"]*+"|\'[^\']*+\')|=)*+(?=>)')
+_VALUE = re.compile(r'(?<![^\s"\'/])([^\s"\'<>/=]{1,200}+)\s{0,20}+=\s{0,20}+(?:"([^"]*+)"|\'([^\']*+)\'|([^\s"\'>]{1,5000}+))')
+_NOTE = re.compile(r'<!--[\s\S]*?-->')
+_UNSEEN = re.compile(r'<(\w{1,20})\b[^<>]{0,1000}\b(?:display\s{0,3}:\s{0,3}none|font-size\s{0,3}:\s{0,3}0(?![.\d]*[1-9]))[^<>]{0,1000}>[^<>]{0,5000}</\1\s{0,3}>', re.I)
 _TAGS = re.compile(r'<[^<>]{0,3000}>')
 _SHOWN = re.compile(r'(?:https?://)?((?:[a-z0-9-]{1,63}\.){1,6}[a-z]{2,24})(?:[/?#:][^\s]{0,1000})?', re.I)
 _FREE = {'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'yahoo.com', 'aol.com', 'gmx.de', 'gmx.net', 'gmx.com', 'web.de', 'mail.com', 'mail.ru', 'yandex.ru',
@@ -47,17 +53,37 @@ def _like(host, brand):
     return any(x.split('.')[0] in host for x in brand[2])
 
 
-def links(page):
-    """[(points, reason)] for links whose text lies."""
-    import coderules as C
-    out = {}
-    for _, m in zip(range(50_000), _LINK.finditer(page[:MOST])):
-        href = _HREF.search(m[1])
-        shown = re.sub(r'[\s\u200b-\u200f\u00ad]+', ' ', html.unescape(_TAGS.sub('', m[2]))).strip()
-        shown = _SHOWN.fullmatch(shown)
-        if not href or not shown:
+def _every(page, cut):
+    """(where it goes, what it shows) of every link."""
+    at, until = 0, time.monotonic() + SECONDS
+    while m := _OPENS.search(page, at):
+        inside = _INSIDE.match(page, m.end(), m.end() + 30_000)
+        at = inside.end() + 1 if inside else m.end()
+        if time.monotonic() > until:
+            cut.append(1)
+            break
+        if not inside:
             continue
-        host, said = L._host(html.unescape(href[1] or href[2] or href[3]).strip()), shown[1].lower()
+        href = next((x[2] or x[3] or x[4] for x in _VALUE.finditer(inside[0]) if x[1].lower() == 'href'), None)
+        end = _ENDS.search(page, at, at + 200_000)
+        text = page[at:end.start() if end else at + 2000]
+        if href:
+            # (with and without what the tags hide: what looks hidden here may be shown after all)
+            for x in {text, _UNSEEN.sub('', _NOTE.sub('', text))} if '<' in text else (text,):
+                yield href[:5000], re.sub(r'\s+', ' ', re.sub(r'[\u200b-\u200f\u2060\ufeff\u00ad]+', '', html.unescape(_TAGS.sub('', x)))).strip()
+
+
+def links(page, cut=None):
+    """[(points, reason)] for links whose text lies. cut: gets an entry when not all of them were looked at."""
+    import coderules as C
+    out, cut = {}, [] if cut is None else cut
+    if len(page) > MOST:
+        cut.append(1)
+    for href, shown in _every(page[:MOST], cut):
+        shown = _SHOWN.fullmatch(shown) if len(shown) < 2500 else None
+        if not shown:
+            continue
+        host, said = L._host(html.unescape(href).strip()), shown[1].lower()
         if not host or '.' not in host or L._base(host) == L._base(said):
             continue
         number, brand = re.fullmatch(C.PUBLIC_IP, host), _brand_of(said)

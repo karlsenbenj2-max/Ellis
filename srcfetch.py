@@ -14,7 +14,7 @@ import fetchrun as F
 
 BY_ITSELF = 'fetches a program from the internet and starts it as soon as somebody uses or builds this code'
 PAGE = 'web page that runs whatever a visitor sends it as a command on this PC'
-NEAR = 3000
+NEAR, CALLS = 3000, 5000
 _p = F._p
 _FETCH = {
     'go': _p(r'\bhttp\.(?:Get|Post|NewRequest(?:WithContext)?)\s{0,3}\('),
@@ -152,7 +152,7 @@ def signs(ext, text, name=''):
             pts, why = F.SAVES[where][0] if where != 'open' else 20, F.SAVES[where][1]
         best[why] = max(pts, best.get(why, 0))
 
-    for _, m in zip(range(F.CALLS), _FETCH[kind].finditer(text)):
+    for _, m in zip(range(CALLS), _FETCH[kind].finditer(text)):
         if time.monotonic() > until:
             break
         if F._in_remark(text, m.start()):

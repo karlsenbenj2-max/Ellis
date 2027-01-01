@@ -144,8 +144,8 @@ def sent(text, spots, what, strict=False, until=0):
     """Is what is named at one of these places (matches) sent away? what: the pattern of it."""
     until = until or time.monotonic() + F.SECONDS
     known = None
-    queue, seen = [(m.start(), m.end(), what, frozenset()) for m in spots[:12]], set()
-    while queue and time.monotonic() < until and len(seen) < 60:
+    queue, seen, more = [(m.start(), m.end(), what, frozenset()) for m in spots], set(), 0
+    while queue and time.monotonic() < until:
         a, b, rx, got = queue.pop(0)
         if (a // 200, got) in seen:
             continue
@@ -166,7 +166,7 @@ def sent(text, spots, what, strict=False, until=0):
                     if i in which and trail.in_(first):
                         return True
                     args = args[len(first) + 1:]
-        if len(queue) + len(seen) > 40:
+        if more > 30:
             continue
         # What is used further away: a table at the top of the file, and what a function gives back.
         far = set()
@@ -180,5 +180,6 @@ def sent(text, spots, what, strict=False, until=0):
         for name in far:
             for _, m in zip(range(12), re.finditer(r'(?<!def )(?<!function )(?<![\w$.])' + re.escape(name) + r'(?![\w$])', text)):
                 if not start <= m.start() < b:
-                    queue.append((m.start(), m.end(), None, frozenset({name})))
+                    queue.insert(0, (m.start(), m.end(), None, frozenset({name})))
+                    more += 1
     return False

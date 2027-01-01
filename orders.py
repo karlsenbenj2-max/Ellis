@@ -5,6 +5,7 @@ calls a page of the program. Python, Node.js, Go, Rust, C#, Java and Kotlin. Not
 
 Many programs listen to a network and start programs. It counts only when what came in is itself the command: a page that starts "git log" with a
 word from the visitor is careless, but no door for everybody. fetchrun.py knows the same for answers of web addresses, listeners.py for chats."""
+import itertools
 import re
 import time
 
@@ -28,7 +29,7 @@ _ROUTE = re.compile(r'@\w{1,40}\.(?:route|get|post|put|websocket)\s{0,3}\(')
 _JS_IN = _p(r'(?<![\w$.])(' + _N + r')\s{0,3}=\s{0,3}(?:new\s{1,3}(?:net|tls)\.(?:Socket|TLSSocket)|(?:net|tls)\.(?:connect|createConnection)|(?:' + _N + r'|require\(["\']mqtt["\']\))\.connect)\s{0,3}\(')
 _JS_ROUTE = re.compile(r'\.(?:get|post|put|all|use)\s{0,3}\(\s{0,3}["\'/`]|\bcreateServer\s{0,3}\(')
 _HOST = re.compile(r'\b(?:wss?|mqtts?|tcp|https?)://([\w.-]{1,200})', re.I)
-_HERE = re.compile(r'localhost$|127\.|10\.|192\.168\.|0\.0\.0\.0|172\.(?:1[6-9]|2\d|3[01])\.', re.I)
+_HERE = re.compile(r'(?:localhost|(?:127\.|10\.|192\.168\.|0\.0\.0\.0|172\.(?:1[6-9]|2\d|3[01])\.)[\d.]*)$', re.I)      # (not 10.example.com)
 
 # The compiled languages: what opens a connection, what starts a shell, and where a shell gets its orders.
 _SHELL = r'["\'](?:[^"\'\n]{0,80}[\\/])?(?:c~~md|power~~shell|pw~~sh|ba~~sh|sh)(?:\.exe)?["\']'
@@ -73,6 +74,7 @@ def _body(text, m):
 
 _TO = re.compile(r'\b(?:wss?|mqtts?|tcp)://([\w.-]{1,200})|\bconnect(?:_async)?\s{0,3}\(\s{0,3}["\']([\w.-]{1,200})["\']', re.I)
 _TO_NAME = re.compile(r'\b(?:wss?|mqtts?|tcp)://(?:["\']\s{0,3}\+\s{0,3}|\{)(\w{1,60})|\b(?:connect(?:_async)?|create_connection|WebSocketApp)\s{0,3}\(\s{0,3}\(?\s{0,3}(\w{1,60})\s{0,3}[,)]')
+_IS = re.compile(r'\s{0,3}=(?!=)\s{0,3}([^\n]{1,300})')
 _ASKS_FOR = re.compile(r'getenv|environ|argv|input\s{0,3}\(|config|settings|args\b', re.I)
 
 
@@ -82,8 +84,9 @@ def _far(text):
     text = F._REMARKS.sub('', text)
     text = re.sub(r'\borigin\b["\']?\s{0,3}[=:][^\n,)]{0,200}', '', text, flags=re.I)
     here = [bool(_HERE.match(m[1] or m[2])) for _, m in zip(range(200), _TO.finditer(text))]
+    places = F.Places(text)
     for name in {m[1] or m[2] for _, m in zip(range(50), _TO_NAME.finditer(text))}:
-        for value in re.findall(r'(?<![\w.])' + re.escape(name) + r'\s{0,3}=(?!=)\s{0,3}([^\n]{1,300})', text)[:20]:
+        for value in itertools.islice((m[1] for at in places.of(name) if (m := _IS.match(text, at + len(name)))), 20):
             said = re.match(r'[rf]?["\'](?:\w{2,6}://)?([\w.-]{1,200})(?::\d{1,5})?[/"\']', value)
             if said or not _ASKS_FOR.search(value):
                 here.append(bool(said and _HERE.match(said[1])))

@@ -22,7 +22,7 @@ _JS = re.compile(r'\.(?:[cm]?js|jsx|[cm]?ts|tsx|json)$', re.I)
 
 def _bun(data):
     at = data.rfind(_BUN)
-    for _ in range(4):                                     # (the engine itself holds these words as well)
+    for _ in range(20_000):                                # (the engine itself holds these words as well, and anybody can write them behind it)
         if at < 64:
             return []
         for head in (32, 24, 40, 48):

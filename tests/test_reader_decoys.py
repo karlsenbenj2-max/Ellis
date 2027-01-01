@@ -159,7 +159,9 @@ class Said(unittest.TestCase):
     def test_macros_behind_a_heap_of_remarks(self):
         data = b"' nothing\r\n" * 400_000 + b'Sub a()\r\nEnd Sub\r\n'
         self.assertFalse(rate('a.bas', b'Sub a()\r\nEnd Sub\r\n').get('incomplete'))
-        self.assertTrue(rate('a.bas', b'Sub b()\r\nEnd Sub\r\n' + data).get('incomplete'))
+        self.assertFalse(rate('a.bas', b'Sub b()\r\nEnd Sub\r\n' + data).get('incomplete'))          # (remarks are left out, the rest is read)
+        code = b'Sub b()\r\n' + b'x = x + 1\r\n' * 600_000 + b'End Sub\r\n'
+        self.assertTrue(rate('a.bas', code).get('incomplete'))
 
 
 class Time(unittest.TestCase):

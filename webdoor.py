@@ -7,6 +7,7 @@ counts when it begins with what the visitor sent: then the visitor picks the pro
 import base64
 import binascii
 import re
+import time
 
 from srcfetch import PAGE
 
@@ -14,7 +15,7 @@ SAVES = 'web page that saves any file a visitor sends, under a name of their cho
 NAMES = 'web page that runs any file a visitor names'
 AS_CODE = 'has a web server run pictures or other harmless looking files as program code'
 MOST = 2 * 2 ** 20
-SETS = 4000
+SETS, SECONDS = 4000, 2
 PHP = {'php', 'phtml', 'pht', 'php3', 'php4', 'php5', 'php7', 'php8', 'phps', 'inc', 'module'}
 ASP = {'asp', 'aspx', 'ashx', 'asmx', 'ascx', 'asax', 'cshtml', 'cer', 'asa'}
 JSP = {'jsp', 'jspx', 'jspf', 'jhtml'}
@@ -27,7 +28,7 @@ _KIND = {**dict.fromkeys(PHP, 'php'), **dict.fromkeys(ASP, 'asp'), **dict.fromke
 EXTS = frozenset(_KIND)
 # What a visitor sent
 _SENT = {
-    'php': r'\$_(?:GET|POST|REQUEST|COOKIE)\b|\$_SERVER\s?\[\s?["\']HTTP_\w{1,60}["\']|\$HTTP_(?:GET|POST)_VARS|\$HTTP_RAW_POST_DATA|\bfile_get_contents\(\s?["\']php://input["\']|\bgetallheaders\('
+    'php': r'\$_(?:GET|POST|REQUEST|COOKIE)\b|\$_SERVER\s?\[\s?["\'](?:HTTP_\w{1,60}|QUERY_STRING|PATH_INFO|REQUEST_URI)["\']|\$HTTP_(?:GET|POST)_VARS|\$HTTP_RAW_POST_DATA|\bfile_get_contents\(\s?["\']php://input["\']|\bgetallheaders\('
            r'|\bfilter_input\(\s?INPUT_(?:GET|POST|COOKIE)\s?,\s?["\'][^"\'\n]{1,60}["\']\s?\)',      # (with a filter behind it, it is checked)
     'asp': r'(?<![\w.])(?:\w{1,30}\.)?Request(?:\.(?:Item|Form|QueryString|Headers|Params|Cookies|ServerVariables))?\s?[\[(]|\bRequest\.BinaryRead\s?\(',
     'jsp': r'\brequest\.get(?:Parameter|Header|InputStream|Reader|QueryString)\s?\(|\$\{\s?param\.',
@@ -71,7 +72,17 @@ _REMARK = re.compile(r'(?<=[\s;{}])(?://|#(?!\{))|/\*')
 _GUARDED = re.compile(r'\b(?:in_array|escapeshell(?:arg|cmd)|intval|is_numeric|ctype_\w+|array_key_exists|method_exists|basename|md5|sha1|hash|shlex\.quote|quotemeta|whitelist|allowed\w*)\b|\(int\)', re.I)
 _ASKED_FIRST = re.compile(r'\b(?:in_array|array_key_exists)\s?\(\s?(\$\w{1,60})(?=\s?,)')
 _OR_ENDS = re.compile(r'\s?,[^;{\n]{1,200}\)\s?\)?\s?\{?[^;\n]{0,120}\b(?:die|exit|return|wp_die|http_response_code|throw)\b')
+_ENDS = re.compile(r'\b(?:die|exit|return|wp_die|http_response_code|throw)\b')
 _ANY = {k: _p(v) for k, v in _SENT.items()}
+# Input that gets its names without a line that says "$c = $_GET[...]": a loop over all of it, and functions that make a variable of every field
+_ALL_OF = r'(?:(?:@|\(array\)|(?:array_(?:keys|values|merge|filter|reverse|slice|unique|map))\s?\()\s{0,9}(?:["\'][^"\'\n]{1,60}["\']\s?,\s{0,3})?){0,4}'
+_EACH = _p(r'\bforeach\s?\(\s{0,9}(?P<all>' + _ALL_OF + r'(?:(?P<sent>' + _SENT['php'] + r')|(?P<var>\$\w{1,60})(?![\w(]|->|::))?[^;{}]{0,300}?)\s{1,9}as\s{1,9}(?:(?P<key>\$\w{1,60})\s{0,9}=>\s{0,9})?&?\s?(?P<one>\$\w{1,60})\s{0,9}\)')
+_UNPACKS = _p(r'\b(?P<how>extract|parse_str|mb_parse_str)\s?\(\s{0,9}' + _ALL_OF + r'(?:(?P<sent>' + _SENT['php'] + r')|(?P<var>\$\w{1,60})(?![\w(]|->|::))(?P<rest>[^;{}]{0,200})')
+_QUOTED = re.compile(r'"(?:[^"\\]|\\.)*+"?|\'(?:[^\'\\]|\\.)*+\'?|\?>(?:(?!<\?)[\s\S])*+|[{}]')
+_MAKES = re.compile(r'\bfunction\b\s{0,3}&?\s?\w{0,60}\s{0,3}\([^{};]{0,2000}?\)[^{};]{0,300}?(?=\{)', re.I)
+_OUT_OF = re.compile(r'\b(?:preg_match(?:_all)?|exec|system|passthru|parse_str|sscanf|openssl_\w{2,40}|getopt)\s?\([^;]{0,400}?,\s{0,3}(\$\w{1,60})\s{0,3}[,)]', re.I)
+_BROUGHT = re.compile(r'\b(?:include|require)(?:_once)?\b|\bglobal\s', re.I)
+_OF_PHP = {'$this', '$GLOBALS', '$_GET', '$_POST', '$_REQUEST', '$_COOKIE', '$_SERVER', '$_FILES', '$_ENV', '$_SESSION', '$argv', '$argc'}
 
 
 def _without_remarks(text):
@@ -116,9 +127,64 @@ def _folded(x):
     return word
 
 
-def _theirs(kind, text):
+def _closes(text, at):
+    """Where the block ends in which the place at stands. Brackets in quotes and outside the code are none."""
+    deep = 0
+    for m in _QUOTED.finditer(text, at):
+        deep += (m[0] == '{') - (m[0] == '}')
+        if deep < 0:
+            return m.start()
+    return len(text)
+
+
+def _body(text, at):
+    """Where the body of a loop ends whose head ends at this place."""
+    at += len(text[at:at + 2000]) - len(text[at:at + 2000].lstrip())
+    if text[at:at + 1] == '{':
+        return _closes(text, at + 1) + 1
+    end = text.lower().find('endforeach', at) if text[at:at + 1] == ':' else text.find(';', at)
+    return end + 1 if end >= 0 else len(text)
+
+
+def _without(text, spans):
+    out, at = [], 0
+    for a, z in sorted(spans):
+        if a >= at:
+            out += [text[at:a], ';']
+            at = z
+    return ''.join(out) + text[at:]
+
+
+def _unsaid(text, theirs):
+    """(points, code, names), one by one: the rest of a block in which these names hold what a visitor sent, without functions (they have names of their own)."""
+    until = time.monotonic() + SECONDS                              # (what is done with each of them counts as well)
+    found = [m for rx in (_UNPACKS, _EACH) for m in rx.finditer(text) if m['sent'] or m['var'] in theirs]
+    for k, m in enumerate(found):
+        if k > 300 or time.monotonic() > until:                     # (so many: all the others at once)
+            last = found[k:]
+            yield 60, text[min(x.start() for x in last):], {y for x in last if x.re is _EACH for y in (x['one'], x['key']) if y}
+            return
+        rest = text[m.end():_closes(text, m.end())]
+        rest = _without(rest, [(x.end(), _closes(rest, x.end() + 1) + 1) for x in _MAKES.finditer(rest)])
+        if m.re is _EACH and not (m['key'] and re.search(r'\$\{?' + re.escape(m['key']) + r'\b\}?\s{0,3}=(?!=)', rest)):      # ($$name = $value: does what extract() does)
+            if _GUARDED.search(re.sub(r'array_\w+', '', m['all'])):
+                continue
+            names, pts = {m['one'], m['key']} - {None}, 60
+            # (in the body of another loop that gives the name something of the page's own, it is that)
+            rest = _without(rest, [(x.end(), _body(rest, x.end())) for x in _EACH.finditer(rest) if not (x['sent'] or x['var'] in theirs or x['var'] in names) and names & {x['one'], x['key']}])
+        elif m.re is _UNPACKS and m['how'].lower() != 'extract' and (x := re.search(r',\s{0,3}(\$\w{1,60})\s{0,3}\)', m['rest'])):
+            names, pts = {x[1]}, 60
+        else:                                                       # every name that the page does not fill itself afterwards
+            filled = lambda part: {x[1] for x in _SET['php'].finditer(part) if x[1] not in re.findall(r'\$\w+', x[2])} | {x[1] for x in _OUT_OF.finditer(part)}
+            own = filled(rest) | {y for x in _EACH.finditer(rest) if not x['sent'] for y in (x['one'], x['key'])}
+            own |= filled(text[:m.start()]) if m.re is _UNPACKS and 'EXTR_SKIP' in m['rest'] else set()
+            names, pts = set(re.findall(r'\$\w{1,60}', rest)) - own - _OF_PHP, 40 if _BROUGHT.search(text) else 60
+        yield pts, rest, names
+
+
+def _theirs(kind, text, known=()):
     """The variables that begin with what a visitor sent, and (PHP) those that hold the name of a function that runs things."""
-    out, names = set(), set()
+    out, names = set(known), set()
     sets = [(m[1], m[2]) for _, m in zip(range(SETS), _SET[kind].finditer(text))]
     for _ in range(3):
         before = len(out)
@@ -132,7 +198,7 @@ def _theirs(kind, text):
             break
     if kind == 'php':
         asked = (m for m in _ASKED_FIRST.finditer(text) if m[1] in out)
-        out -= {m[1] for _, m in zip(range(SETS), asked) if _OR_ENDS.match(text, m.end())}
+        out -= {m[1] for _, m in zip(range(SETS), asked) if _ENDS.search(re.split(r'[;\n]', text[m.end():m.end() + 340], maxsplit=1)[0]) and _OR_ENDS.match(text, m.end())}
         names = {var for var, value in sets if _KNOWN.match(_folded(value))}
     return out, names
 
@@ -155,14 +221,8 @@ def _php_calls(text, theirs, names):
     return False
 
 
-def signs(ext, text):
-    """[(points, reason)]"""
-    kind = _KIND.get(ext)
-    if not kind or not (_ANY[kind].search(text[:MOST])):
-        return []
-    text = _without_remarks(text[:MOST]) if kind in ('php', 'jsp', 'js') else text[:MOST]
-    theirs, names = _theirs(kind, text)
-    out = []
+def _runs(kind, text, theirs):
+    """Does code or a command begin with what a visitor sent?"""
     for rx in (_FIRST[kind], _FIRST_CMD[kind]):
         at = ticks = 0
         for m in rx.finditer(text):
@@ -179,13 +239,29 @@ def signs(ext, text):
             if kind == 'asp' and '.run' in m['run'].lower() and not re.search(r'wscript|shell', text, re.I):
                 continue
             if (m['sent'] or m['var'] in theirs) and not _GUARDED.search(text, m.start(), min(len(text), m.end() + 1)):
-                # (in Python, a server for tests or notebooks runs code it is sent on purpose)
-                return [(45 if kind == 'py' else 60, PAGE)]
+                return True
+    return False
+
+
+def signs(ext, text):
+    """[(points, reason)]"""
+    kind = _KIND.get(ext)
+    if not kind or not (_ANY[kind].search(text[:MOST])):
+        return []
+    text = _without_remarks(text[:MOST]) if kind in ('php', 'jsp', 'js') else text[:MOST]
+    theirs, names = _theirs(kind, text)
+    out = []
+    if _runs(kind, text, theirs):
+        return [(45 if kind == 'py' else 60, PAGE)]                 # (in Python, a server for tests or notebooks runs code it is sent on purpose)
     if kind == 'asp' and re.search(r'\bCreateObject\(\s?"WSc' r'ript\.Shell"', text, re.I) and re.search(r'\.(?:ex' r'ec|run)\s?\(\s?"[^"\n]{0,60}cmd(?:\.exe)?\s{1,3}/c[^"\n]{0,20}"\s?&\s?request', text, re.I):
         return [(60, PAGE)]
     if kind == 'php':
         if _php_calls(text, theirs, names):
             return [(60, PAGE)]
+        for pts, rest, known in _unsaid(text, theirs) if 'foreach' in text or 'extract' in text or 'parse_str' in text else ():
+            known, called = _theirs(kind, rest, known)
+            if _runs(kind, rest, known) or _php_calls(rest, known, called):
+                return [(pts, PAGE)]
         for m in re.finditer(r'\b(?:file_put_contents|fwrite|fputs)\s?\(([^;\n]{1,400})', text):
             name, _, body = m[1].partition(',')
             a, b = _TAKES['php'].match(name.strip()), _TAKES['php'].match(body.strip())

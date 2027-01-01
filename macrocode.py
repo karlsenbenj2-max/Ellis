@@ -38,11 +38,22 @@ _MORE = _p(r'\bdeclare\s|\bgetobject\b|\bsh~~ell\b|\.(?:run|ex~~ec|shellex~~ecut
            r'https?:|\\\\[\w.]{3,60}\\|\.(?:exe|bat|cmd|com|scr|dll|vbs|vbe|jse?|wsf|wsh|hta|ps1|lnk|msi|cpl|reg|jar|dotm|xlam?)\b|\bchrw?\$?\(\s{0,3}\d{1,3}\s{0,3}\)\s{0,3}&\s{0,3}chrw?|&h[0-9a-f]{2},')
 
 
+_NO_CODE = re.compile(r"(?mi)^[ \t\r]*+(?:(?:'|rem\b)[^\n]*+)?(?:\n|\Z)")
+
+
+def core(code):
+    """(the text of macros that is worth a look, is that all of it?). Of a very long one without empty lines and remarks; if that is still too much, both its
+    ends. (A remark that goes on in the next line leaves that line here: too much is read then, not too little.)"""
+    if len(code) <= MOST:
+        return code, True
+    code = _NO_CODE.sub('', code.replace('\r\n', '\n').replace('\r', '\n'))
+    return (code, True) if len(code) <= MOST else (code[:MOST // 2] + '\n' + code[-MOST // 2:], False)
+
+
 def signs(code):
     """[(points, reason)] for the text of macros, in small letters."""
     import engine as E
-    code = code[:MOST]
-    out = []
+    code, out = core(code)[0], []
     auto = bool(_AUTO.search(code))
     if any(E.far_address(m[1]) for m in _TEMPLATE.finditer(code)):
         out.append((45, TEMPLATE))

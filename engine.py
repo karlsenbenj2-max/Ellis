@@ -1892,7 +1892,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-02.169'          # bump whenever detection rules change
+RULES_REV = '2027-01-02.170'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -6396,6 +6396,9 @@ def ole_objects(r, b, name=''):
 
 def macro_signs(r, src):
     import macrocode
+    src, whole = macrocode.core(src)
+    if not whole:
+        incomplete(r, 'the macros in this file are too long, so not all of them were checked')
     for pts, why in macrocode.signs(src):
         if why not in [x[1] for x in r['reasons']]:
             add(r, pts, why)
@@ -10268,7 +10271,7 @@ def analyze_eml(r, data, ctx, depth):
             disp = str(part.get('Content-Disposition') or '').lower()
             if not name and (ctype.startswith('text/') and 'attachment' not in disp and sniff(known[-1][1], '') not in _NOT_OF_A_PAGE
                              or 'pkcs7' in ctype or 'pgp' in ctype):
-                if ctype.startswith('text/') and len(texts) < 50:
+                if ctype.startswith('text/'):
                     texts.append(_mail_text(part, known[-1][1]))
                 continue                                    # the message itself, or a signature
             todo.append((name or f'attachment {len(todo) + 1}', part))
@@ -10295,8 +10298,11 @@ def _mail_text(part, blob):
 def mail_says(r, texts, about, todo):
     """Rates the text of a mail (mailtext.py). When it has a form, a script or the like in it, it is also rated like a page (added to todo)."""
     import mailtext
-    for pts, why in dict.fromkeys(about + [y for x in texts for y in mailtext.links(x)]):
+    cut = []
+    for pts, why in dict.fromkeys(about + [y for x in texts for y in mailtext.links(x, cut)]):
         add(r, pts, why)
+    if cut:
+        incomplete(r, 'the text of this e-mail is too long, so not all of its links were checked')
     page = mailtext.page(texts)
     if page:
         todo.append((MAIL_BODY, lambda: page))
@@ -10387,7 +10393,7 @@ def analyze_msg(r, data, ctx, depth):
     import mailtext
     from email.parser import HeaderParser
     about = [y for p in parts.values() if '007d' in p for y in mailtext.sender(HeaderParser().parsestr(p['007d'][:200_000].lstrip()))]
-    texts = [p[k] for p in parts.values() for k in ('1000', '1013') if k in p][:50]
+    texts = [p[k] for p in parts.values() for k in ('1000', '1013') if k in p]
     had = bool(files)
     mail_says(r, texts, about, files)
     check_attached(r, files, ctx, depth)
@@ -11527,12 +11533,14 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
                     add(r, pts, why)
         elif ext in oddfiles.EXTS:
             incomplete(r, 'only the start of this file was checked', 0)
-    if kind == 'other' and ext in ('bas', 'vba', 'cls', 'frm') and re.search(rb'(?i)\b(?:sub|function)\b', data[:4 * MB]):      # macros saved as text
-        if size > 4 * MB:
-            incomplete(r, 'only the start of this file was checked', 0)
-        text = get_text(data, 4 * MB, True)
-        rate_code(r, text, 'vbs', ctx)
-        macro_signs(r, text.lower())
+    if kind == 'other' and ext in ('bas', 'vba', 'cls', 'frm'):                      # macros saved as text
+        import macrocode
+        text, whole = macrocode.core(get_text(data, 32 * MB, True))                  # (without the remarks that fill a very long one)
+        if re.search(r'(?i)\b(?:sub|function)\b', text):
+            rate_code(r, text, 'vbs', ctx)
+            macro_signs(r, text.lower())
+        if not whole or size > 32 * MB:
+            incomplete(r, 'the macros in this file are too long, so not all of them were checked')
     if kind in ('other', 'web') and ext in ('iss', 'isl', 'nsi', 'nsh', 'nsis', 'wxs', 'wxi'):
         installer_source(r, data, ext, ctx)
     if kind in ('other', 'web') and (ext in HANDS_OVER or hands_a_shell(data, name)):

@@ -18,18 +18,18 @@ _OPEN = re.compile(r'(?:%(?:temp|tmp|appdata|localappdata|public|programdata)%|\
 _BARE = re.compile(r'\\te?mp\\|\\users\\public\\', re.I)
 _INTERPRETER = re.compile(r'(?:python|pythonw|node|java|javaw|php|php-win|perl|wperl|ruby|rubyw|lua|luajit|deno|bun)(?:\d{1,3}(?:\.\d{1,2})?)?\.exe', re.I)
 _BROWSER = re.compile(r'(?:chrome|msedge|brave|opera|vivaldi|chromium|launcher)\.exe', re.I)
-_FAR_FILE = re.compile(r'(?:https?|file):/{2,5}[^\s"]{3,1000}|\\\\[^\s\\"]{3,255}\\[^"]{1,500}', re.I)
+_FAR_FILE = re.compile(r'(?:https?|file):/{2,5}[^\s"]{3,1000}|\\\\[^\s\\"]{3,255}\\[^"\s]{1,500}', re.I)
 
 
 def _far(text):
     import engine as E
-    return any(E.far_address(x) for x in _FAR_FILE.findall(text)[:20])
+    return any(E.far_address(x) for x in _FAR_FILE.findall(text)[:5000])
 
 
 def signs(target, args, icon=''):
     """[(points, reason)]"""
     import engine as E
-    target, args = target or '', (args or '')[:30_000]
+    target, args = target or '', re.sub(r'\s{9,}', ' ', args or '')[:70_000]        # (what starts far behind blanks is run as well)
     name, out = re.split(r'[\\/]', target.strip('" '))[-1].lower(), []
     if name == 'pcal' 'ua.exe' and re.search(r'(?:^|\s)-a\s', args, re.I):
         out.append((45, FAR) if _far(args) else (45, STARTS) if _OPEN.search(args) else None)

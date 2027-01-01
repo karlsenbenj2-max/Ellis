@@ -7,6 +7,7 @@ what an honest one does not do: carry the name of a well-known company but send 
 for, hide its form in encoded text, or be a picture. A page that sends to the site it was saved from gets nothing."""
 import base64
 import binascii
+import html
 import itertools
 import re
 import urllib.parse
@@ -21,6 +22,10 @@ HIDDEN = 'web page that opens a website and hides its address'
 TO_YOU = 'web page that sends you on to a website with your address in the link'
 MOST = 4 * 2 ** 20
 
+_TAG = re.compile(r'<(input|form)\b', re.I)
+_INSIDE = re.compile(r'(?:[^<>=]++|=\s{0,20}+(?:"[^"]*+"|\'[^\']*+\')|=)*+')          # (a > between the quotes of a value does not end the tag)
+_ATTRIBUTE = re.compile(r'(?<![^\s"\'/])([^\s"\'<>/=]{1,200}+)\s{0,20}+=\s{0,20}+(?:"([^"]*+)"|\'([^\']*+)\'|([^\s"\'>]{1,5000}+))')
+_BY_ITSELF = re.compile(r'\bonload\b|\bonbegin\b|set(?:timeout|interval)|domcontentloaded|requestanimationframe|[})]\s{0,9}\)?\s{0,9}\(\s{0,9}\)', re.I)
 _PASS = re.compile(r'<input\b[^>]{0,600}?\btype\s{0,5}=\s{0,5}["\']?pass' r'word\b', re.I)
 _ACTION = re.compile(r'<form\b[^>]{0,600}?\baction\s{0,5}=\s{0,5}["\']?(https?://[^"\'\s>]{3,1000})', re.I)
 _NAMED = re.compile(r'\b([A-Za-z_$][\w$]{0,40})\s{0,3}[:=]\s{0,3}["\'`](https?://[^"\'`\s]{3,1000})["\'`]')
@@ -89,15 +94,34 @@ def _plain(coded):
         return ''
 
 
+def _plainly(text):
+    """The page with only the telling things in the tags of its forms, as a browser reads them: neither many other things in front of them nor a letter
+    written as a number hides one."""
+    out, at = [], 0
+    while m := _TAG.search(text, at):
+        inside = _INSIDE.match(text, m.end())
+        out.append(text[at:m.start()])
+        at = inside.end()
+        if text[at:at + 1] != '>':                          # (never closed: left as it is, and not read again from every beginning in it)
+            out.append(text[m.start():at])
+            continue
+        has = {}
+        for x in _ATTRIBUTE.finditer(inside[0]):
+            if x[1].lower() in ('type', 'value', 'action', 'name', 'id'):
+                has.setdefault(x[1].lower(), html.unescape(x[2] or x[3] or x[4] or '').strip()[:1000].replace('"', "'"))
+        out.append('<' + m[1] + ''.join(f' {k}="{v}"' for k, v in has.items()))
+    return ''.join(out) + text[at:]
+
+
 def _targets(text):
     """The hosts outside that a form or a script of this page sends to: (of forms, of scripts)."""
-    forms = [m[1] for m in itertools.islice(_ACTION.finditer(text), 50)]
-    names = {m[1]: m[2] for m in itertools.islice(_NAMED.finditer(text), 500)}
+    forms = [m[1] for m in itertools.islice(_ACTION.finditer(text), 5000)]
+    names = {m[1]: m[2] for m in itertools.islice(_NAMED.finditer(text), 20_000)}
     sent = []
-    for m in itertools.islice(_POSTS.finditer(text), 100):
+    for m in itertools.islice(_POSTS.finditer(text), 5000):
         url, name = next(((a, b) for a, b in zip(m.groups()[::2], m.groups()[1::2]) if a or b), ('', ''))
         sent.append(url or names.get(name, ''))
-    sent += [m[1] for m in itertools.islice(_AJAX.finditer(text), 50)]
+    sent += [m[1] for m in itertools.islice(_AJAX.finditer(text), 5000)]
     home = {_base(_host(next(filter(None, m.groups())))) for m in itertools.islice(_FROM.finditer(text), 10)}
     pick = lambda urls: {h for h in map(_host, urls) if h and _outside(h) and _base(h) not in home}
     return pick(forms), pick(sent)
@@ -120,21 +144,33 @@ def _after_a_password(text):
     return out
 
 
+def _at_once(text):
+    """Does a picture that also knows clicks go somewhere without one? When the line stands outside every function, or something but a click calls it."""
+    for m in itertools.islice(re.finditer(r'<script\b[^<>]{0,2000}>([\s\S]*?)(?:</script|\Z)', text, re.I), 200):
+        for x in itertools.islice(re.finditer(_GO, m[1], re.I), 50):
+            before = re.sub(r'"[^"\n]{0,1000}"|\'[^\'\n]{0,1000}\'', '', m[1][:x.start()])
+            if before.count('{') <= before.count('}') or _BY_ITSELF.search(text):
+                return True
+    return False
+
+
 def signs(name, text):
     """[(points, reason)] for one web page or picture."""
     text = text[:MOST]
     picture = name.lower().endswith(('.svg', '.svgz'))
     out = []
-    if 'assword' in text or 'ASSWORD' in text:
-        if _PASS.search(text):
-            out = [(45, PICTURE)] if picture else _after_a_password(text)
-    if 'location' in text or 'refresh' in text.lower():
+    low = text.lower()
+    if '<input' in low and _PASS.search(plain := _plainly(text)):
+        out = [(45, PICTURE)] if picture else _after_a_password(plain)
+        if out and not picture and '&#' in text and not _PASS.search(text) and (20, SENDS) not in out:
+            out.append((20, SENDS))                                 # (engine.py does not see a field whose kind is written that way)
+    if 'location' in text or 'refresh' in low:
         hidden = [_plain(m[1]) for m in itertools.islice(_GOES_HIDDEN.finditer(text), 20)]
         goes = list(itertools.islice(_GOES.finditer(text), 50))
         links = [m[2] + (_plain(m[3]) if m[3] else '') for m in goes] + [m[1] for m in itertools.islice(_REFRESH.finditer(text), 5)] + hidden
         links = [x for x in links if _outside(_host(x))]
         if picture:
-            if links and _SCRIPT.search(text) and not _ON_CLICK.search(text):
+            if links and _SCRIPT.search(text) and (not _ON_CLICK.search(text) or _at_once(text)):
                 out.append((25, GOES))
         else:
             if any(_outside(_host(x)) for x in hidden):
@@ -142,9 +178,9 @@ def signs(name, text):
             if any(re.search(r'[?#&/=](?![\w.+-]{1,64}@' + re.escape(_base(_host(x))) + r')' + _MAIL + r'(?:$|[&#/])', urllib.parse.unquote(x)) for x in links):
                 out.append((25, TO_YOU))
     if not picture and _SCRIPT.search(text):
-        for m in itertools.islice(_ENCODED.finditer(text), 200):
+        for m in itertools.islice(_ENCODED.finditer(text), 20_000):
             page = _plain(m[1])
-            if '<' in page and _PASS.search(page):
+            if '<input' in page.lower() and _PASS.search(page := _plainly(page)):
                 forms, sent = _targets(page)
                 if forms or sent:
                     out += [(20 if forms else 0, 'local web page with a password form that sends to a website (phishing)'), (25, PACKED)] + _after_a_password(page)

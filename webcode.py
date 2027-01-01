@@ -116,6 +116,21 @@ def _rate(x, ext, ctx, hidden, how=''):
     return [x for x in r['reasons'] if x[0] > 0 and (known is None or x[1] in known)]
 
 
+_NOT_SEEN = re.compile(r'<(\w{1,20})\b[^<>]{0,1000}?(?:\bdisplay\s{0,3}:\s{0,3}none|\bvisibility\s{0,3}:\s{0,3}hidden|\bopacity\s{0,3}:\s{0,3}0(?![.\d]*[1-9])|'
+                    r'\bfont-size\s{0,3}:\s{0,3}[0-3](?:\.\d{1,9})?(?:px|pt)|\shidden(?=[\s>=]))[^<>]{0,1000}>', re.I)
+
+
+def _visible(text):
+    """The page without the parts that its own tags hide: words that nobody sees do not make an article."""
+    out, at = [], 0
+    while m := _NOT_SEEN.search(text, at):
+        out.append(text[at:m.start()])
+        at = text.find('</' + m[1], m.end())
+        if at < 0:
+            return ''.join(out)
+    return ''.join(out) + text[at:]
+
+
 def about_the_trick(shown):
     """Is this a long text that explains the trick instead of playing it? It calls it by what it is, several times over. (A page that
     copies something with its own code is never asked.)"""
@@ -128,7 +143,7 @@ def only_shown(r, text):
     hidden, or the page names the keys to paste with (those are the same words in every language). text: in lower case."""
     why = {x[1] for x in r['reasons']}
     shown = E.shown_text(text)
-    trick, article = E.SCRIPT_RULES[12][1] in why, not _COPIES.search(text) and about_the_trick(shown)
+    trick, article = E.SCRIPT_RULES[12][1] in why, not _COPIES.search(text) and about_the_trick(shown) and about_the_trick(E.shown_text(_visible(text)))
     if article:
         why.discard(E.SCRIPT_RULES[1][1])                               # (the command in the article, word for word)
     if not _A_PAGE.search(text) or why & _NOT_SHOWN or any(x.startswith((HIDDEN, BUILDS)) for x in why) or E._SCRIPT_HOST.search(text) or 'vbscript' in text:
@@ -192,7 +207,9 @@ def _ordinary(r, low, code):
     sets = {}
     for m in itertools.islice(_SET.finditer(code), 5000):
         sets.setdefault(m[1], []).append(m[2])
-    for at in itertools.islice(_COPIES.finditer(code), 50):
+    for k, at in enumerate(_COPIES.finditer(code)):
+        if k >= 2000:                                                   # (who copies that many things?)
+            return False
         m = _COPY_THIS.match(code, at.start())
         said = [m[1]] if m and m[1] else sets.get(m[2], []) if m else []
         if len(said) != 1 or '${' in said[0]:
@@ -207,10 +224,13 @@ def _copied(r, low, code, plain, hidden, ctx):
     found, how_hidden = [], {}
     commands = [(bool(how), how, x) for how, x in dict.fromkeys(hidden + plain) if len(x) < 100_000 and _COMMAND.match(x)]
     lure = E.SCRIPT_RULES[12][1] in {x[1] for x in r['reasons']}
-    for is_hidden, how, x in commands[:60]:
-        if E.out_of_time(ctx):
+    todo = [x for x in commands if x[0] or lure]
+    todo.sort(key=lambda x: not ('://' in x[2] or E.present(_SHELL, x[2].lower())))     # (those that can do the most first: many small ones hide none)
+    for k, (is_hidden, how, x) in enumerate(todo):
+        if k >= 300 or E.out_of_time(ctx):
+            E.incomplete(r, 'not all of the commands in this page were checked (too many)')
             break
-        why = _rate(x, '', ctx, is_hidden, how) if is_hidden or lure else []
+        why = _rate(x, '', ctx, is_hidden, how)
         found += why
         if why and is_hidden:
             how_hidden[how] = None
@@ -239,7 +259,8 @@ def _saved(r, text, code, values, plain, hidden, ctx, depth):
     found = []
     for ext, name in list(scripts.items())[:4]:
         n = len(found)
-        for how, x in list(dict.fromkeys(hidden + plain))[:100]:
+        texts = sorted(dict.fromkeys(hidden + plain), key=lambda x: not ('://' in x[1] or E.present(_SHELL, x[1].lower())))
+        for how, x in texts[:300]:
             if E.out_of_time(ctx):
                 break
             found += _rate(x, ext, ctx, bool(how), how)

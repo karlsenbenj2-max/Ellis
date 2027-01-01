@@ -4,6 +4,13 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-02.170
+
+- Fetched shell scripts that are run with words of their own, from further places in loops and functions, and in long or late Makefile lines.
+- Web pages in PHP that run what a visitor sends, also when the value takes a detour through another variable.
+- Mails whose links lie about where they go, also late in the mail or between many other tags. What was too long to read is said.
+- Visual Basic files behind very long remarks, and sign-in pages whose fields are written in unusual ways.
+
 ## 2027-01-02.169
 
 - Fewer false alarms: an add-on that answers programs on the same PC is no longer taken for a back door on a website; a tool installed the way its maker says, in notes for an AI assistant; a button that copies an address for donations; a company that sends its PCs to its own proxy or name servers; a sign-in page for a server on this PC; and the copy of Windows that Windows keeps for Windows Sandbox and containers.
