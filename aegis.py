@@ -139,6 +139,11 @@ def tally(b):
     return c
 
 
+def forget_counts():
+    """For the end of a file: what nobody took away again, up to 2 MB, stayed for as long as the thread that checked it."""
+    _counted.__dict__.clear()
+
+
 def byte_counts(b):
     """256 byte counts of b."""
     c = tally(b)

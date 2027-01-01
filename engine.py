@@ -1692,6 +1692,33 @@ def cache_rest(after=600, save_every=3600):
     return True
 
 
+_heap = {'used': 0.0, 'tidied': 0.0}
+
+
+def _let_go():
+    """The end of one file: nothing counted for it stays with this thread, and heap_rest is told."""
+    # (not there: nothing was counted. It can be in sys.modules without this name: another thread is still importing it)
+    forget = getattr(sys.modules.get('aegis'), 'forget_counts', None)
+    if forget:
+        forget()
+    _heap['used'] = time.monotonic()
+
+
+def heap_rest(after=60):
+    """After checking files, Windows keeps memory ready that Ellis has given back, in case it is wanted again (about 5 MB). Once no
+    file has been checked for `after` seconds, Windows is asked to let go of it: under a thousandth of a second, and only when a
+    file was checked since the last time. Nothing is moved to the disk or taken from what is in use."""
+    used = _heap['used']
+    if not IS_WINDOWS or used <= _heap['tidied'] or time.monotonic() - used < after:
+        return False
+    _heap['tidied'] = used
+    import ctypes
+    k32 = ctypes.WinDLL('kernel32')
+    k32.HeapSetInformation.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_size_t]
+    what = (ctypes.c_uint32 * 2)(1, 0)              # HEAP_OPTIMIZE_RESOURCES_INFORMATION: version 1, no flags
+    return bool(k32.HeapSetInformation(None, 3, what, ctypes.sizeof(what)))         # all heaps, HeapOptimizeResources
+
+
 def _entry(e):
     return json.loads(e) if isinstance(e, str) else e
 
@@ -11783,7 +11810,10 @@ def analyze_file(path, ctx=None):
                         r['details']['part of Ellis'] = ('unchanged since its release; the rules that read text were not '
                                                          'used on it, because it contains them')
                     else:
-                        _analyze_once(r, m, ctx, path, size, kind)
+                        try:
+                            _analyze_once(r, m, ctx, path, size, kind)
+                        finally:
+                            _let_go()
                         known = known_file(m, size)
                         if known:
                             r['details']['known file'] = known
@@ -11810,6 +11840,7 @@ def analyze_file(path, ctx=None):
     if not r['error']:
         stream_checks(r, path, ctx)
     ioc_checks(r, path)
+    _let_go()                       # (the checks of the code beside a program and of hidden streams came after the first one)
     return r
 
 
