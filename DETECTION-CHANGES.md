@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.151
+
+- More ways in which an Office document starts something: a PowerPoint shape that runs a command, old Excel macro sheets that run by themselves,
+  an add-in from a bare address, DDE links in Word and Excel files that are plain XML, web pages or text, and in OpenDocument files.
+- Internet shortcuts and PDFs that start a program on a share of an unknown computer count for more.
+
 ## 2027-01-01.150
 
 - Files dropped into Word, Excel and PowerPoint documents (old and new formats) are taken out and checked like files in an archive. Before, only

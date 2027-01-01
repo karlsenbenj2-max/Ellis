@@ -14,6 +14,7 @@ import elevate as V
 import diskimage
 import pypack
 import seal
+import officeways
 IS_WINDOWS = os.name == 'nt'
 try:
     import wintrust as WT                    # in-process Authenticode checks (offline)
@@ -1879,7 +1880,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.150'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.151'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -5031,6 +5032,8 @@ def analyze_script(r, data, name, ctx=None):
                     add(r, 10, 'internet shortcut that starts a program or script on this PC instead of opening a website')
             elif u.startswith(('file:', '\\\\', '//')) or re.match(r'^\\\\', u):
                 add(r, 25, 'points to a network share - opening the folder can leak your Windows login hash')
+                if ext in ('url', 'website') and officeways.far_program(u):
+                    add(r, 25, officeways.FAR_START)
             elif u.startswith('http'):
                 judge_url(r, u, 'opens', True)
     if ext in ('url', 'website'):
@@ -5792,6 +5795,8 @@ def analyze_pdf(r, data, ctx=None, depth=0):
         add(r, 8, 'PDF contains JavaScript')
     if b'/Launch' in b:
         add(r, 25, 'PDF can launch programs (/Launch)')
+        if officeways.launched(b):
+            add(r, 25, officeways.FAR_START)
     if b'/EmbeddedFile' in b and re.search(rb'\.(exe|scr|js|vbs|hta|bat|cmd|lnk|dll)\)', b, re.I):
         add(r, 25, 'PDF has an embedded program or script file')
     if link:
@@ -6309,6 +6314,9 @@ def analyze_ole(r, data, name, ctx=None):
                    for x in _MACRO_LATE):
                 add(r, 30, 'macro runs by itself when the document is closed or a new one is made, and can launch '
                            f'programs or download ({", ".join(act[:3])})')
+    if ext not in ('msi', 'msp', 'mst') and b'W\0o\0r\0k\0b\0o\0o\0k\0' in b:
+        for v in ole_big_streams(b, 2, small=True, name='workbook'):
+            officeways.told(r, [x for x in [officeways.old_workbook(v)] if x], ctx)
     if b'Excel 4.0' in b or b'\x85\x00' in b[:4096] and b'Macro' in b:
         add(r, 10, 'may contain old Excel 4.0 (XLM) macros')
     if u16_variant(b'Ole10Native') in b and re.search(rb'\.(exe|scr|js|vbs|hta|bat|cmd|lnk)\x00', b, re.I):
@@ -6755,6 +6763,17 @@ def odf_parts(r, zf, infos, ctx):
     odf_macros(r, texts, ctx)
 
 
+def xml_fields(t):
+    """The fields in the XML of a Word document as one text, in which \\x13, \\x14 and \\x15 begin, divide and end a field."""
+    import html
+    fields = []
+    for m in _FIELD_XML.finditer(t):
+        kind, part, simple = m[1], m[2], m[3] or m[4]
+        fields.append({'begin': '\x13', 'separate': '\x14', 'end': '\x15'}[kind.lower()] if kind else
+                      '\x13' + html.unescape(simple) + '\x15' if simple else html.unescape(part or ''))
+    return ''.join(fields)
+
+
 def office_dde(r, zf, infos, ctx):
     """The DDE fields of a .docx and the DDE links of an .xlsx or .xlsb."""
     import html
@@ -6777,12 +6796,7 @@ def office_dde(r, zf, infos, ctx):
             continue
         t = raw.decode('utf-16' if raw[:2] in (b'\xff\xfe', b'\xfe\xff') else 'utf-8', 'replace')
         if name.startswith('word/'):
-            fields = []
-            for m in _FIELD_XML.finditer(t):
-                kind, part, simple = m[1], m[2], m[3] or m[4]
-                fields.append({'begin': '\x13', 'separate': '\x14', 'end': '\x15'}[kind.lower()] if kind else
-                              '\x13' + html.unescape(simple) + '\x15' if simple else html.unescape(part or ''))
-            dde_check(r, dde_fields(''.join(fields)), ctx)
+            dde_check(r, dde_fields(xml_fields(t)), ctx)
         else:
             at = [{k.lower(): html.unescape(a or b) for k, a, b in re.findall(r'\b(ddeservice|ddetopic)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', m[1], re.I)}
                   for m in _DDE_LINK.finditer(t)]
@@ -7189,6 +7203,9 @@ def _analyze_zip(r, src, name, ctx, depth, copies, cut=0):
                     add(r, 30, 'Office document loads a remote template/object from the internet when opened')
                     break
         office_dde(r, zf, infos, ctx)
+        officeways.package(r, zf, infos, ctx)
+    elif 'content.xml' in names_low and 'mimetype' in names_low:
+        officeways.package(r, zf, infos, ctx)
     if any(x.startswith('basic/') for x in names_low) and 'content.xml' in names_low:
         odf_parts(r, zf, infos, ctx)
     if ext == 'jar' or any(x.endswith('.class') for x in names_low[:400]) or 'meta-inf/mods.toml' in names_low \
@@ -11113,6 +11130,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         script_as_text(r, data, name, ctx, depth)
     if kind in ('web', 'other') and ext in OFFICE | {'mht', 'mhtml', 'xml'}:
         packed_macros(r, data, ctx)
+        officeways.flat(r, get_text(data, 16 * MB, True), ext in OFFICE, ctx)
         if ext[:3] == 'fod' or ext == 'xml' and b'opendocument' in bytes(data[:4 * KB]):
             odf_macros(r, [get_text(data, 16 * MB, True)], ctx)
     if ext in ('mht', 'mhtml') and kind == 'web':
