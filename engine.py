@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.149'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.150'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -9683,6 +9683,60 @@ def _carved_packages(b, limit=8):
     return out
 
 
+def dropped_files(r, data, ctx, depth):
+    """Files somebody dropped into an Office document (an icon in it; a double-click opens them): taken out and checked like files in an
+    archive. In a .docx, .xlsx or .pptx each lies in a small Compound File of its own, in a .doc or .xls in a stream of the document, in a .ppt
+    packed inside the presentation."""
+    b, missed = bytes(data[:OLE_READ]), []
+    streams = ole_big_streams(b, 41, missed=missed, name='\x01ole10native')
+    room = 64 * MB
+    if 'PowerPoint Document'.encode('utf-16-le') in b[:16 * MB] and len(streams) < 41:
+        for v in ole_big_streams(b, 2, name='powerpoint document'):
+            for m in itertools.islice(re.finditer(rb'\x10\x00\x11\x10....(....)(?=x)', v, re.S), 40):
+                if room <= 0 or ctx_expired(ctx):
+                    missed.append(0)
+                    break
+                try:
+                    inner = zlib.decompressobj().decompress(v[m.end():], min(struct.unpack('<I', m[1])[0] + 1, room))
+                except zlib.error:
+                    continue
+                room -= len(inner)
+                if inner[:8] == b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1':
+                    streams += ole_big_streams(inner, 4, missed=missed, name='\x01ole10native')
+    members = []
+    for k, v in enumerate(streams):
+        pack = _ole_package(v[4:])
+        if not pack or not pack[1]:
+            continue
+        name, blob, short = pack
+        if depth >= MAX_NEST:
+            incomplete(r, 'a file dropped into this document was not opened (nested too deep)', 0)
+            return
+        if k >= 40 or ctx['budget'] <= 0 or ctx_expired(ctx):
+            missed.append(0)
+            break
+        ctx['budget'] -= len(blob)
+        name_checks(r, name, 'dropped into the document: ')
+        sub = new_result(r['path'] + '!' + name, len(blob))
+        sub['name'] = name
+        listed_hash(sub, blob)
+        try:
+            analyze_blob(sub, name, blob, ctx, depth + 1, size=len(blob))
+        except Exception as e:
+            sub['error'] = str(e)[:100]
+        finalize(sub)
+        members.append(sub)
+        if (sub['kind'] in ('pe', 'script', 'lnk', 'urlfile') or ext_of(name) in DANGEROUS) and not any('embedded program' in x[1] for x in r['reasons']):
+            add(r, 25, 'document has an embedded program or script')
+        if short:
+            missed.append(0)
+    if members:
+        r['details']['files dropped into it'] = ', '.join(x['name'] for x in members[:5])[:200]
+    if missed:
+        incomplete(r, 'not every file dropped into this document could be checked', 0)
+    merge_members(r, members)
+
+
 def analyze_rtf(r, data, ctx, depth):
     """Objects embedded in an RTF document: a file dropped into it (Word shows an icon; a double-click runs it) or
     another document. Each is taken out of its hex text and checked like a file in an archive."""
@@ -11009,6 +11063,8 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     elif kind == 'ole':
         if ext in OFFICE or ext in ('msi', 'msp', 'mst') or not analyze_msg(r, data, ctx, depth):
             analyze_ole(r, data, name, ctx)
+            if ext not in ('msi', 'msp', 'mst'):
+                dropped_files(r, data, ctx, depth)
         if ext_of(name) in ('msi', 'msp', 'mst'):
             installer_payloads(r, data, kind, ctx, depth, truncated)
     elif kind == 'pdf':

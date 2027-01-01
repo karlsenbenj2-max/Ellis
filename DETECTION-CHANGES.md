@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.150
+
+- Files dropped into Word, Excel and PowerPoint documents (old and new formats) are taken out and checked like files in an archive. Before, only
+  the name of some of them was looked at, and only in the old formats.
+
 ## 2027-01-01.149
 
 - A zip that Windows opens but other readers refuse (a wrong number in one header) is read by its own list of files, so nothing in it goes
