@@ -4,6 +4,12 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.127
+
+- New `javacode.py`: Java programs and game mods are read class by class. What one class brings together counts: a command that is serious by itself, a remote
+  shell (60), sign-ins of other programs and an address (50), code from a bare address (50), from an often abused site or a hidden address (45), a file put into
+  the start-up folder (30).
+
 ## 2027-01-01.126
 
 - `unixcode.py`: three more things in scripts for macOS and Linux: the mark of a download taken off a file that is started at once (50), a program that starts by

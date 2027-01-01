@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.126'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.127'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -6344,7 +6344,8 @@ JAR_RULES = [
 def check_jar_classes(r, zf, infos, ctx):
     wanted = {x for _, _, needles, _, _ in JAR_RULES for x in needles} | {b'accesstoken', b'discord.com/api/webhooks',
                                                                          b'http', b'session', b'post'}
-    b, n = set(), 0                     # the needles seen in any class, not the classes themselves (memory)
+    import javacode
+    b, n, together = set(), 0, {}       # the needles seen in any class, not the classes themselves (memory)
     # Words that say little when they are spread over a whole program: a loader of mods has all of them somewhere. In one
     # and the same class they belong together.
     loads = token = False
@@ -6369,6 +6370,8 @@ def check_jar_classes(r, zf, infos, ctx):
             ctx['budget'] -= len(c)
             if zi.file_size > len(c) and nm.endswith('.class'):
                 incomplete(r, 'a very large class in this Java archive was only partly read')
+            for pts, why in javacode.signs(c, ctx):
+                together[why] = max(pts, together.get(why, 0))
             c = c.lower()
             here = {x for x in wanted if x in c}
             b |= here
@@ -6379,6 +6382,9 @@ def check_jar_classes(r, zf, infos, ctx):
         except Exception as e:
             if nm.endswith('.class'):
                 incomplete(r, f'classes in this Java archive could not be read ({e.__class__.__name__})')
+    for why, pts in together.items():
+        if why not in [x[1] for x in r['reasons']]:
+            add(r, pts, why)
     # (an archive of translations reads and starts nothing, whatever words its texts have)
     code = any(zi.filename.lower().rstrip('/').endswith(('.class', '.jar')) for zi in infos)
     java = java_itself(infos)
@@ -10674,6 +10680,9 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         if ext == 'lua' and bytes(data[:3]) in (b'\x1bLu', b'\x1bLJ'):       # Lua's and LuaJIT's compiled form
             unread_code(r, name)
     elif kind == 'class':
+        import javacode
+        for pts, why in javacode.signs(bytes(data[:4 * MB]), ctx):
+            add(r, pts, why)
         b = bytes(data[:4 * MB]).lower()
         for pts, text, needles, need, hard in JAR_RULES:
             if sum(1 for x in needles if x in b) >= need:
