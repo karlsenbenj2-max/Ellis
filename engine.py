@@ -1879,7 +1879,7 @@ def _cache_save():
 # (same path, size and modified time), is not read again while nothing that could change its result has changed:
 # the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
 # re-check weekly, including its signature).
-RULES_REV = '2027-01-01.135'          # bump whenever detection rules change
+RULES_REV = '2027-01-01.136'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -6356,8 +6356,72 @@ def analyze_onenote(r, data):
         add(r, 35, 'OneNote file with an embedded program/script hidden behind a fake "click to view" button')
 
 
-def analyze_chm(r, data):
+HELP_SECONDS = 12
+_HELP_SHELL = re.compile(r'^\W{0,3}(?:[^\s"]{0,200}[\\/])?(?:cmd|power' r'shell|pwsh|mshta|[wc]script|rundll32|regsvr32|certutil|bitsadmin|curl|msiexec)(?:\.exe)?\b', re.I)
+
+
+def help_pages(r, data, ctx, depth):
+    """What the pages in a compiled help file start, and the programs packed in it (chmfile.py). Was all of it read?"""
+    import chmfile
+    end, subs, seen = min(ctx['deadline'], time.time() + HELP_SECONDS), [], set()
+    try:
+        book = chmfile.Help(data)
+        names = book.files()
+    except ValueError:
+        incomplete(r, 'the pages in this help file could not be read')
+        return False
+    whole = True
+    for name in names:
+        ext = ext_of(name)
+        if ext not in chmfile.PAGES and ext not in DANGEROUS:
+            continue
+        if time.time() > end or ctx_expired(ctx):
+            incomplete(r, 'not every page in this help file was checked (time limit)')
+            whole = False
+            break
+        try:
+            raw = book.read(name)
+        except ValueError:
+            incomplete(r, 'some of the pages in this help file could not be read')
+            whole = False
+            continue
+        if raw[:2] == b'MZ' or ext not in chmfile.PAGES:
+            if len(subs) < 40 and depth < MAX_NEST:
+                ctx['budget'] -= len(raw)
+                sub = new_result(r['path'] + '!' + name, len(raw))
+                listed_hash(sub, raw)
+                analyze_blob(sub, name, raw, ctx, depth + 1, size=len(raw))
+                finalize(sub)
+                subs.append(sub)
+            continue
+        text = get_text(raw, 8 * MB, True)
+        runs, scripts = chmfile.starts(text) if ext in ('htm', 'html', 'xhtml', 'hta') else ([], [(ext, text)])
+        for x in runs:
+            one = new_result('')
+            analyze_command(one, x)
+            finalize(one)
+            if one['score'] >= 45:
+                add(r, min(one['score'], 60), 'help file with a page that runs a harmful command: ' + max(one['reasons'], key=lambda y: y[0])[1][:120])
+            elif _HELP_SHELL.match(x):
+                add(r, 33, 'help file with a page that starts a command window or a script')
+        for kind, code in scripts:
+            if code in seen:
+                continue
+            seen.add(code)
+            one = new_result('')
+            rate_code(one, code, kind, ctx)
+            for pts, why, *_ in one['reasons']:
+                if pts >= 45:
+                    add(r, pts, why)
+    if subs:
+        merge_members(r, subs)
+    return whole
+
+
+def analyze_chm(r, data, ctx, depth):
     add(r, 12, 'compiled help file (.chm) - can run scripts, rarely sent by legitimate sources')
+    if help_pages(r, data, ctx, depth):
+        return
     low = bytes(data[:16 * MB]).lower()
     # (every help file with a "related topics" button has an object of this kind, and "shortcut" is a word of any manual)
     if re.search(rb'adodb|wscript\.shell|powershell|mshta|cmd\.exe|<param[^<>]{0,100}\bshortcut\b|\bitem1["\'\s][^<>]{0,60}value=["\']?,', low):
@@ -10783,7 +10847,7 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         analyze_onenote(r, data)
         onenote_files(r, data, ctx, depth)
     elif kind == 'chm':
-        analyze_chm(r, data)
+        analyze_chm(r, data, ctx, depth)
     elif kind == 'mso':
         analyze_mso(r, data, ctx)
     elif kind == 'access':

@@ -4,6 +4,11 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-01.136
+
+- New `chmfile.py`: the packed pages in compiled help files (.chm) are read. A page that runs a harmful command gets up to 60 points, one that starts a shell 33;
+  scripts and programs in it are rated. Before, only the packed bytes were searched. 17 real help files with 7,659 pages: no command found.
+
 ## 2027-01-01.135
 
 - `oddfiles.py`: 45 points for web queries of Excel, Java and ClickOnce launchers from a bare address, and for themes that load from a computer on the internet;

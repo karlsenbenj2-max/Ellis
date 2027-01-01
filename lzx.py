@@ -164,6 +164,54 @@ def unpack(data, size, window=15):
     return bytes(out)
 
 
+def unpack_stream(data, size, window):
+    """The same for a piece of a longer stream, as compiled help files have it: longer block headers, blocks that go on over the edge of a
+    frame of 32 KB, and after every frame the next whole word."""
+    slots = _SLOTS.get(window)
+    if not slots or not 0 < size <= 1 << 26:
+        raise ValueError('a size that cannot be')
+    raw = bytes(data)
+    bits, out = _Bits(raw), bytearray()
+    recent, main, longer = [1, 1, 1], [0] * (256 + slots * 8), [0] * 249
+    calls = bits.take(16) << 16 | bits.take(16) if bits.take(1) else 0
+    left = kind = place = odd = 0
+    trees = None
+    while len(out) < size:
+        edge = min(size, (len(out) // 0x8000 + 1) * 0x8000)
+        while len(out) < edge:
+            if not left:
+                kind, left = bits.take(3), bits.take(24)
+                if not left:
+                    raise ValueError('an empty block')
+                if kind == 3:                                       # bytes as they are, from the next whole word on
+                    place = (bits.at - (bits.have >> 4) + (not bits.have & 15)) * 2
+                    if place + 12 > len(raw):
+                        raise ValueError('ends early')
+                    recent[:] = struct.unpack_from('<3I', raw, place)
+                    place, odd = place + 12, left & 1
+                else:
+                    trees = _trees(bits, kind, main, longer)
+            n = min(left, edge - len(out))
+            if kind == 3:
+                if place + n > len(raw):
+                    raise ValueError('ends early')
+                out += raw[place:place + n]
+                place += n
+                if n == left:
+                    bits.at, bits.have, bits.hold = place + odd >> 1, 0, 0
+            else:
+                _copies(bits, out, n, trees, recent)
+            left -= n
+        if kind != 3 or not left:
+            bits.take(bits.have & 15)
+    if calls:
+        for k in range(0, len(out), 0x8000):
+            part = out[k:k + 0x8000]
+            _undo_calls(part, k, calls)
+            out[k:k + 0x8000] = part
+    return bytes(out)
+
+
 def _stored(bits, out, n, recent):
     """A block of bytes as they are. It begins with the next whole word."""
     bits.at -= bits.have >> 4                                   # (words that were read ahead)
