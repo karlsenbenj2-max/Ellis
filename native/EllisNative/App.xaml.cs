@@ -60,7 +60,6 @@ public partial class App : Application
         OneClick.Watch();
         Theme.ApplySaved();
         var engine = new EngineClient();
-        engine.Exited += _ => FreeWindow();          // a window without an engine must not keep a new Ellis from starting
         var win = new MainWindow(tray);
         MainWindow = win;
         SessionEnd.Watch(win.EndSession);

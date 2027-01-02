@@ -731,6 +731,7 @@ class Core:
         # items
         self.items = collections.OrderedDict()
         self.ids = itertools.count(1)
+        self.run = os.urandom(4).hex()          # the window can outlive an engine: an old line must never name a file of the new one
         # workers
         self.scan_cancel = None
         self.scan_busy = False
@@ -895,7 +896,7 @@ class Core:
 
     # ------------------------------------------------------------------ items with stable ids
     def register(self, kind, data, prefix):
-        iid = f'{prefix}{next(self.ids)}'
+        iid = f'{prefix}{self.run}-{next(self.ids)}'
         with self.lock:
             self.items[iid] = {'kind': kind, 'data': data}
             while len(self.items) > MAX_ITEMS:

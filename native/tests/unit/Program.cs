@@ -589,6 +589,50 @@ static class Program
         Check("a finished update starts Ellis", Ellis.Setup.SetupMain.ShouldLaunch(true, folder));
     }
 
+    /// <summary>An engine that ends by itself is started again in the same window.</summary>
+    static Process ComesBack(Process engine, EngineClient client, Ellis.MainWindow w, Panel cards)
+    {
+        var info = engine.StartInfo;
+        Process next = null;
+        int starts = 0; bool asked = false;
+        client.Starter = watching =>
+        {
+            starts++; asked = watching;
+            next = Process.Start(info);
+            next.StandardInput.AutoFlush = true;
+            typeof(EngineClient).GetField("_proc", Any).SetValue(client, next);
+            typeof(EngineClient).GetField("_in", Any).SetValue(client, next.StandardInput);
+            var mine = next;
+            new Thread(() => typeof(EngineClient).GetMethod("ReadLoop", Any).Invoke(client, new object[] { mine })) { IsBackground = true }.Start();
+        };
+        int before = cards.Children.Count;
+        Comeback.Waits = new[] { TimeSpan.FromSeconds(1.5), TimeSpan.FromSeconds(0.2), TimeSpan.FromSeconds(0.2) };
+        S.HandleEvent(Obj("""{"type":"scan_start","label":"Quick scan","kind":"quick","total":10}"""));
+        engine.Kill(); engine.WaitForExit();
+        Pump(900);
+        Check("while a new engine is on its way, protection is off and says why", S.Protection() is var (state, why) && state == "off" && why[0].Contains("starting it again") && starts == 0, S.Protection().state);
+        for (int i = 0; i < 40 && S.EngineGone; i++) Pump(200);
+        Pump(300);
+        Check("an engine that ended is started again", starts == 1 && asked && !S.EngineGone && S.Protection().state == "protected", starts + " " + S.Protection().state);
+        string said = cards.Children.Count > before ? Said(cards.Children[^1]) : "";
+        Check("... the window says so, and that the scan ended", said.Contains("started it again") && said.Contains("Nothing was being watched") && said.Contains("start it again") && !S.Scanning, said);
+        var heard = S.LastOkAt;
+        Pump(1600);
+        Check("... and the new one is listened to", S.LastOkAt > heard);
+        Check("one that does not stay is left after three times in ten minutes", Comeback.Next(1, DateTime.UtcNow) != null && Comeback.Next(1, DateTime.UtcNow) != null && Comeback.Next(1, DateTime.UtcNow) == null);
+        Check("... and is tried again later", Comeback.Next(1, DateTime.UtcNow.AddMinutes(11)) != null);
+        Check("none is started beside another Ellis", Comeback.Next(Comeback.OtherEllis, DateTime.UtcNow.AddMinutes(30)) == null);
+        while (cards.Children.Count > before) cards.Children.RemoveAt(cards.Children.Count - 1);
+        return next;
+
+        static string Said(DependencyObject d)
+        {
+            var s = d is TextBlock t ? t.Text : "";
+            foreach (var c in LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>()) s += Said(c);
+            return s;
+        }
+    }
+
     static void EngineCrash(Process engine, EngineClient client)
     {
         S.State["realtime_on"] = true;
@@ -622,12 +666,15 @@ static class Program
         rt.Render(new HashSet<string> { "realtime" }); Side();
         Check("with contact they do again", Text(w, "_watch").Contains("protection on") && Text(rt, "_switchLabel") == "On", Text(w, "_watch"));
 
+        engine = ComesBack(engine, client, w, cards);
+        S.State["layers"] = JsonNode.Parse("""[{"name":"Files","state":"on"},{"name":"Later","state":"planned"}]""");
         var check = View("check"); var scan = View("scan");
         S.Gate = Obj("""{"ok":true,"mode":"block","realtime_on":true,"held":[],"locked":[],"allowed":[]}""");
         S.HandleEvent(Obj("""{"type":"scan_start","label":"Threat scan","kind":"threat","total":100}"""));
         S.HandleEvent(Obj("""{"type":"scan_progress","done":40,"total":100,"path":"C:\\x"}"""));
         S.BeginCheck(true);
         Pump(300);
+        Comeback.Waits = Array.Empty<TimeSpan>();               // it ended too often by now
         engine.Kill();
         engine.WaitForExit();
         Pump(3000);

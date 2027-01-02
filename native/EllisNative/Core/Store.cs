@@ -126,6 +126,8 @@ public sealed class Store
     public bool Lost;
     /// <summary>The engine process has ended: nothing is being watched, whatever the last state said.</summary>
     public bool EngineGone;
+    /// <summary>... and a new one is being started.</summary>
+    public static bool ComingBack;
     public const int LostAfterMs = 45000;
 
     /// <summary>Parts that need drawing again: side, navn, overview, scan, scanprog, check, checkprog, realtime,
@@ -228,7 +230,24 @@ public sealed class Store
         Buddy.ResetSay();
         Mark("side", "navn", "overview", "realtime", "scan", "scanprog", "check", "checkprog", "blocked", "settings");
     }
-    public const string GoneText = "The Ellis engine has stopped, so nothing is being watched. Close Ellis and open it again.";
+    public static string GoneText => ComingBack ? "The Ellis engine has stopped. Ellis is starting it again. Until then nothing is being watched."
+        : "The Ellis engine has stopped, so nothing is being watched. Close Ellis and open it again.";
+
+    /// <summary>Asks a newly started engine for its state. True once it has answered: then everything shows that state again.</summary>
+    public async Task<bool> EngineBack()
+    {
+        if (await Call("get_state") is not JsonObject st || J.IsErr(st)) return false;
+        EngineGone = ComingBack = false;
+        Heard();
+        _ = Call("host_ready");
+        _ = Call("host_visible", OnScreen);
+        await RefreshState();
+        _ = RefreshQuarantine();
+        _ = RefreshGate();
+        Mark("side", "navn", "overview", "realtime", "scan", "scanprog", "check", "checkprog", "blocked", "settings");
+        PollLoop();
+        return true;
+    }
 
     static JsonObject Merge(JsonObject fresh, JsonObject old, params string[] keep)
     {

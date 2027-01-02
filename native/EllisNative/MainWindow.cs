@@ -432,14 +432,7 @@ public sealed class MainWindow : Window
         var api = EngineClient.Instance;
         api.UiMessage += OnUi;
         api.DialogHandler = Dialogs.Handle;
-        api.Exited += code => Dispatcher.BeginInvoke(() =>
-        {
-            if (_quitting) return;
-            S.EngineStopped();
-            S.Notice("critical", "The Ellis engine stopped (exit code " + code + "), so real-time protection is off. Close Ellis and open it again.", true);
-            // the notice is inside the window, and most of the time Ellis is only an icon in the tray
-            _ni?.Notify("Ellis is not protecting this PC", "The Ellis engine stopped. Quit Ellis from its tray icon and open it again.", true);
-        });
+        api.Exited += code => Dispatcher.BeginInvoke(() => _ = EngineEnded(code));
         S.Flushed += OnFlush;
         S.NoticeRaised += (l, t, s) => Notice(l, t, s);
         S.GoRequested += v => Go(v);
@@ -512,6 +505,46 @@ public sealed class MainWindow : Window
         if (snap != null) { _ = Snap(snap); return; }
 #endif
         Motion.Watch(this);
+    }
+
+    DateTime _goneAt;
+    bool _goneWatching, _goneBusy;
+
+    /// <summary>The engine ended by itself. Without it nothing is watched, so a new one is started at once; the user only hears of it in
+    /// the window, unless it does not come back. Whatever the old one was doing is not done again by itself.</summary>
+    async Task EngineEnded(int code)
+    {
+        if (_quitting) { App.FreeWindow(); return; }
+        if (!S.EngineGone) (_goneAt, _goneWatching, _goneBusy) = (DateTime.UtcNow, J.Bool(S.State, "realtime_on"), S.Scanning || S.Checking);
+        var wait = Comeback.Next(code, DateTime.UtcNow);
+        Store.ComingBack = wait != null;
+        S.EngineStopped();
+        UpdateTray();
+        if (wait is not { } pause) { GiveUp(code); return; }
+        App.LogUi("engine", new InvalidOperationException("The engine ended by itself (exit code " + code + ") and is started again."));
+        await Task.Delay(pause);
+        if (_quitting) return;
+        try { await Task.Run(() => EngineClient.Instance.StartAgain(_goneWatching)); }
+        catch (Exception ex) { App.LogUi("engine start", ex); GiveUp(code); return; }
+        var back = S.EngineBack();
+        if (await Task.WhenAny(back, Task.Delay(FirstAnswerMs)) != back && !_quitting) _ni?.Notify("Ellis is not protecting this PC", NoAnswerText, true);
+        if (!await back || _quitting) return;                   // (it ended again: this is called once more)
+        UpdateTray();
+        int s = Math.Max(1, (int)Math.Round((DateTime.UtcNow - _goneAt).TotalSeconds));
+        S.Notice("medium", "The Ellis engine stopped by itself, and Ellis started it again." + (_goneWatching ? " Nothing was being watched for " + Fmt.Plural(s, "second") + "." : "")
+            + (_goneBusy ? " The scan or check that was running ended with it. Please start it again." : "")
+            + (S.Results.Count + S.Findings.Count > 0 ? " Results from before can only be looked at: scan again to act on them." : ""), true);
+    }
+
+    void GiveUp(int code)
+    {
+        Store.ComingBack = false;
+        App.FreeWindow();                               // a window without an engine must not keep a new Ellis from starting
+        S.EngineStopped();
+        UpdateTray();
+        S.Notice("critical", "The Ellis engine stopped (exit code " + code + "), so real-time protection is off. Close Ellis and open it again.", true);
+        // the notice is inside the window, and most of the time Ellis is only an icon in the tray
+        _ni?.Notify("Ellis is not protecting this PC", "The Ellis engine stopped. Quit Ellis from its tray icon and open it again.", true);
     }
 
     /// <summary>How long the engine may take for its first answer (it loads its models first) before Ellis says so.</summary>
@@ -1325,7 +1358,7 @@ public sealed class MainWindow : Window
             Dispatcher.BeginInvoke(() => { if (LeaveChanges()) Close(); });
             return;
         }
-        if (J.Bool(S.State, "realtime_on") && _ni != null)
+        if ((J.Bool(S.State, "realtime_on") || Store.ComingBack && _goneWatching) && _ni != null)
         {
             e.Cancel = true;
             Hide();

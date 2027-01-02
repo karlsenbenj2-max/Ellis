@@ -38,7 +38,16 @@ public sealed class EngineClient : IDisposable
     /// <summary>The engine is doing something the window asked for, such as moving a file to quarantine.</summary>
     public bool Busy => Volatile.Read(ref _working) > 0;
 
-    public EngineClient() { Instance = this; }
+    public EngineClient() { Instance = this; Starter = Start; }
+
+    /// <summary>Starts a new engine after the last one ended by itself. Nothing that was asked of the old one is asked again.</summary>
+    public void StartAgain(bool watching)
+    {
+        _heard = false;
+        Starter(watching);
+    }
+    /// <summary>Tests start a stand-in here.</summary>
+    public Action<bool> Starter;
 
     /// <summary>Unpacks the embedded engine once per build into %LOCALAPPDATA%\Ellis\native\engine-HASH and starts it.</summary>
     public void Start(bool trayMode)
@@ -302,6 +311,25 @@ public sealed class EngineClient : IDisposable
     }
 
     public void Dispose() => Quit();
+}
+
+/// <summary>An engine that ended by itself is started again three times in ten minutes, each time a little later. One that
+/// still does not stay has a fault that starting cannot repair: then the user has to know.</summary>
+public static class Comeback
+{
+    public static TimeSpan[] Waits = { TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(20) };
+    public static readonly TimeSpan Within = TimeSpan.FromMinutes(10);
+    public const int OtherEllis = 3;                    // the engine's exit code when another Ellis already runs
+    static readonly List<DateTime> _tries = new();
+
+    /// <summary>How long to wait before starting it again; null: leave it.</summary>
+    public static TimeSpan? Next(int code, DateTime now)
+    {
+        _tries.RemoveAll(t => now - t > Within || t > now);
+        if (code == OtherEllis || _tries.Count >= Waits.Length) return null;
+        _tries.Add(now);
+        return Waits[_tries.Count - 1];
+    }
 }
 
 /// <summary>Where Ellis keeps its data: %LOCALAPPDATA%\Ellis, the same folder as the web version, so settings,
