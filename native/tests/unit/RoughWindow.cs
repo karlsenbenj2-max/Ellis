@@ -218,7 +218,24 @@ static partial class HandsWindow
         Check("a window on the screen can be reached", Ellis.MainWindow.CanBeReached(100, 100, 1000));
         Check("... one whose screen is gone cannot", !Ellis.MainWindow.CanBeReached(-31000, 100, -30000) && !Ellis.MainWindow.CanBeReached(100, 30000, 1000));
         Check("... nor one that only looks in at the edge", !Ellis.MainWindow.CanBeReached(-990, 100, 10) || SystemParameters.VirtualScreenLeft < 0);
+
+        // an upright screen of 1080 beside the main one: the window used to hang over both of its edges, with the button to close it
+        var upright = (2560, -441, 1080, 1872);
+        var put = Ellis.MainWindow.Inside((2387, 35, 1426, 913), upright);
+        Check("a window too wide for its screen is made to fit", put == (2580, 35, 1040, 913), put);
+        Check("... one that only hangs over is moved", Ellis.MainWindow.Inside((3000, 1200, 1000, 800), upright) == (2640, 631, 1000, 800));
+        Check("... one that fits stays", Ellis.MainWindow.Inside((2600, 0, 1000, 800), upright) == (2600, 0, 1000, 800));
+        // a real window, never shown, pushed over the edge of the main screen
+        var w = new Ellis.MainWindow(true);
+        var h = new System.Windows.Interop.WindowInteropHelper(w).EnsureHandle();
+        Push(h, IntPtr.Zero, 300, 0, (int)SystemParameters.PrimaryScreenWidth, 700, 0x14);
+        typeof(Ellis.MainWindow).GetMethod("FitScreen", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(w, null);
+        var spot = new int[4]; Where(h, spot);
+        double scale = VisualTreeHelper.GetDpi(w).DpiScaleX;
+        Check("... and a real window does so", spot[0] >= 0 && spot[2] <= SystemParameters.WorkArea.Right * scale + 1 && spot[2] - spot[0] > 400, string.Join(",", spot));
     }
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetWindowPos")] static extern bool Push(IntPtr h, IntPtr after, int x, int y, int wide, int high, uint flags);
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowRect")] static extern bool Where(IntPtr h, [System.Runtime.InteropServices.Out] int[] r);
 
     static void Misread()
     {

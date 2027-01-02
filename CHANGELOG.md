@@ -45,6 +45,7 @@ Everything in detail:
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Fixed:** On a screen narrower than the window, such as one that stands upright, Ellis opened wider than that screen, with the close button out of reach. The window now fits the screen it opens on.
 - **Changed:** The window has more room. Lines, lists, tables, buttons and the menu stand further apart, small text is larger in the Terminal look, pages have wider margins, and Ellis opens in a larger window where the screen allows it. The **?** button now stands at the foot of the menu, with its name beside it, so pages use their full height.
 - **New:** a round **?** button (or F1) opens a panel where you can ask about Ellis in your own words. About 180 answers were prepared for it, and some tell what is the case on this PC, such as whether protection is on and what the last scan found. When Ellis is not sure, it offers the nearest questions instead of guessing. Nothing is sent or stored.
 - **Faster:** the parts of the system check run at the same time, and it no longer reads programs and extensions again that did not change. A warning about an unchanged file is remembered for a week, too.

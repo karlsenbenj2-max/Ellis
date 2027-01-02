@@ -74,7 +74,8 @@ public sealed class MainWindow : Window
         StateChanged += (_, _) => OnScreen(IsVisible && WindowState != WindowState.Minimized);
         Theme.Changed += () => { RenderSide(); Theme.TitleBar(this); };
         TextSize.Changed += () => { TextSize.Set((FrameworkElement)Content); Smallest(); };
-        SourceInitialized += (_, _) => Theme.TitleBar(this);
+        SourceInitialized += (_, _) => { Theme.TitleBar(this); FitScreen(); };
+        Loaded += (_, _) => FitScreen();                    // (on a screen of another scaling Windows has changed the size by now)
         Activated += (_, _) => TextSize.Again();            // (Windows does not tell every program when its text size changes)
         // a screen turned, unplugged, or set to another resolution or scaling
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(() => { TextSize.Again(); Smallest(); BackOnScreen(); });
@@ -108,6 +109,40 @@ public sealed class MainWindow : Window
         int edge = Math.Min(80, (right - left) / 4);
         var bar = new Box { Left = left + edge, Top = top + 4, Right = right - edge, Bottom = top + 28 };
         return MonitorFromRect(ref bar, 0) != IntPtr.Zero;
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct Screen { public int Size; public Box All, Work; public uint Flags; }
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] static extern bool GetMonitorInfo(IntPtr screen, ref Screen info);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int wide, int high, uint flags);
+
+    /// <summary>Where a window goes that is too large for the free part of its screen: 20 from the edges, in the middle of what was too narrow.
+    /// One that fits keeps its size, and only moves as far as it hangs over.</summary>
+    public static (int X, int Y, int Wide, int High) Inside((int X, int Y, int Wide, int High) window, (int X, int Y, int Wide, int High) free)
+    {
+        static (int, int) One(int at, int size, int from, int room)
+        {
+            if (size > room) { size = room > 200 ? room - 40 : room; return (from + (room - size) / 2, size); }
+            return (Math.Clamp(at, from, from + room - size), size);
+        }
+        var (x, wide) = One(window.X, window.Wide, free.X, free.Wide);
+        var (y, high) = One(window.Y, window.High, free.Y, free.High);
+        return (x, y, wide, high);
+    }
+
+    /// <summary>Windows opens Ellis on the screen where the mouse is. That one may be narrower than the main screen (one that stands upright):
+    /// then the window would hang over its edges, with the button to close it out of reach.</summary>
+    void FitScreen()
+    {
+        var h = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (WindowState != WindowState.Normal || h == IntPtr.Zero || !GetWindowRect(h, out var r)) return;
+        var info = new Screen { Size = Marshal.SizeOf<Screen>() };
+        if (MonitorFromRect(ref r, 0) is var on && (on == IntPtr.Zero || !GetMonitorInfo(on, ref info))) return;        // (on no screen: pictures and tests)
+        var (work, now) = (info.Work, (r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top));
+        var to = Inside(now, (work.Left, work.Top, work.Right - work.Left, work.Bottom - work.Top));
+        if (to == now) return;
+        var scale = VisualTreeHelper.GetDpi(this);
+        MinWidth = Math.Min(MinWidth, to.Wide / scale.DpiScaleX); MinHeight = Math.Min(MinHeight, to.High / scale.DpiScaleY);
+        SetWindowPos(h, IntPtr.Zero, to.X, to.Y, to.Wide, to.High, 0x14);          // no change of order, not activated
     }
 
     /// <summary>Windows does not move a window that was hidden (near the clock) when its screen was unplugged.</summary>
