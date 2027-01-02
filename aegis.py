@@ -1045,6 +1045,10 @@ def score(data, size=None, model=None):
 
 
 STRONG_POINTS, MILD_POINTS = 20, 10
+# Almost certain: High by itself, unless a valid signature speaks for the program. Of 89,995 harmless programs from four weeks the
+# model did not learn from, none came this far (the surest mistake was 0.9992), and 62% of 90,000 harmful ones did. Measured with
+# this one model; another one has to bring its own limit ("sure"), or has none.
+SURE_POINTS, SURE = 45, {MODEL_SHA256: 0.9999}
 
 
 def reason(p, why, model=None):
@@ -1056,6 +1060,9 @@ def reason(p, why, model=None):
     if strong is None or mild is None:
         return None
     because = f' - mostly {", ".join(why)}' if why else ''
+    sure = th.get('sure') or SURE.get(mdl.meta.get('_sha256'))
+    if sure and p >= max(sure, strong):
+        return SURE_POINTS, f'Aegis model: its structure looks almost exactly like malware the model learned from (score over 99.9%){because}'
     if p >= strong:
         return STRONG_POINTS, f'Aegis model: its structure looks much like malware the model learned from (score {p:.1%}){because}'
     if p >= mild:

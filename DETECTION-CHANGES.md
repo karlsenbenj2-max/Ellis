@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-02.176
+
+Aegis, the learned check of programs, has a third level. A program whose score is over 99.99% now gets 45 points (High by itself), not 20 (Medium). None of 89,995 harmless programs came that far, and 62% of 90,000 harmful ones did. A valid signature still takes points off, and nothing is quarantined because of it. Gatekeeper, if it is on, holds an unsigned program with this rating until you decide, as it does with every High one.
+
 ## 2027-01-02.175
 
 - Fewer false alarms: a batch file that is a PowerShell script as well, and hands its own whole file to PowerShell (such as `vcpkg-init.cmd` of Visual Studio), is no longer said to build code on the fly. What is in the file is rated as before, and a part of the file, another file or a changed text still counts.

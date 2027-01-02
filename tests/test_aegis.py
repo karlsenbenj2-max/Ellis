@@ -309,8 +309,30 @@ class Scorer(unittest.TestCase):
         self.assertIn('Aegis', text)
         pts, text = A.reason(min(1.0, th['strong']), [])
         self.assertEqual(pts, A.STRONG_POINTS)
-        # on its own Aegis can reach Suspicious at most, never High
         self.assertLess(A.STRONG_POINTS, 45)
+
+    def test_almost_certain_is_high_and_never_more(self):
+        sure = A.SURE[A.MODEL_SHA256]
+        self.assertGreater(sure, 0.9995)            # the surest mistake among 89,995 harmless programs was 0.9992
+        self.assertEqual(A.reason(sure - 1e-6, [])[0], A.STRONG_POINTS)
+        self.assertEqual(A.reason(sure, [])[0], A.SURE_POINTS)
+        from unittest import mock
+        import engine as E
+
+        def rated(*reasons, signed=False):
+            r = E.new_result('C:\\x\\setup.exe')
+            for pts, text in reasons:
+                E.add(r, pts, text)
+            r['signed_valid'] = signed
+            return E.finalize(r)['level']
+        self.assertEqual(rated(A.reason(1.0, [])), 'high')
+        self.assertEqual(rated(A.reason(1.0, []), signed=True), 'medium')
+        self.assertFalse(E.finalize(E.new_result('C:\\x\\y.exe'))['known_malware'])
+        # a model it was not measured with has no such limit, unless it brings one
+        other = mock.Mock(thresholds={'mild': .9, 'strong': .99}, meta={'_sha256': '0' * 64})
+        self.assertEqual(A.reason(1.0, [], other)[0], A.STRONG_POINTS)
+        other.thresholds['sure'] = .999
+        self.assertEqual(A.reason(1.0, [], other)[0], A.SURE_POINTS)
 
 
 class InEllis(unittest.TestCase):
@@ -337,7 +359,7 @@ class InEllis(unittest.TestCase):
         return [(pts, t, h) for pts, t, h in r['reasons'] if t.startswith('Aegis model')]
 
     def test_strong_score_is_soft_and_at_most_suspicious(self):
-        r, model = self.scan(0.9999)
+        r, model = self.scan(0.998)
         (pts, text, hard), = self.aegis_reasons(r)
         self.assertEqual(pts, A.STRONG_POINTS)
         self.assertFalse(hard)

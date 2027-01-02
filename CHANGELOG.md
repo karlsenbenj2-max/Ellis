@@ -45,6 +45,7 @@ Everything in detail:
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Changed:** Aegis, the learned check of programs, now rates a program High when it is almost certain, not only Medium. None of 89,995 harmless programs it was tried on came that far, and 62% of 90,000 harmful ones did.
 - **Fixed:** When the Ellis engine ended by itself, protection stayed off until you closed Ellis and opened it again. Ellis now starts it again by itself, up to three times in ten minutes, and says how long nothing was being watched.
 - **Fixed:** On a screen narrower than the window, such as one that stands upright, Ellis opened wider than that screen, with the close button out of reach. The window now fits the screen it opens on.
 - **Changed:** The window has more room. Lines, lists, tables, buttons and the menu stand further apart, small text is larger in the Terminal look, pages have wider margins, and Ellis opens in a larger window where the screen allows it. The **?** button now stands at the foot of the menu, with its name beside it, so pages use their full height.
