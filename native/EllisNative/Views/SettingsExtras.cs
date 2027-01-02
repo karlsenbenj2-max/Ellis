@@ -282,7 +282,7 @@ public sealed partial class SettingsView
         }, Sel("update_check", "Check automatically", ("off", "Off"), ("notify", "Tell me"), ("auto", "Install automatically")));
         _updNotesText = new TextBlock { TextWrapping = TextWrapping.Wrap, FontFamily = Ui.Mono, FontSize = 12, Margin = new Thickness(10) };
         _updNotesText.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
-        var box = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 10, 0, 0), Child = new ScrollViewer { Content = _updNotesText, MaxHeight = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
+        var box = Ui.Small(new Border { BorderThickness = new Thickness(1), Margin = new Thickness(0, 10, 0, 0), Child = new ScrollViewer { Content = _updNotesText, MaxHeight = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } });
         box.SetResourceReference(Border.BackgroundProperty, "Paper");
         box.SetResourceReference(Border.BorderBrushProperty, "Line");
         _updNotes = new Expander { Header = Ui.T("What's new", null, 14, "Rust"), Content = box, Margin = new Thickness(0, 12, 0, 4), Visibility = Visibility.Collapsed };
@@ -650,7 +650,7 @@ public sealed partial class SettingsView
     {
         var f = Section("Appearance");
         var pick = new WrapPanel();
-        foreach (var (key, name) in new[] { ("windows", "Windows"), ("glass", "Glass"), ("modern", "Modern"), ("legacy", "Legacy") })
+        foreach (var (key, name) in new[] { ("terminal", "Terminal"), ("windows", "Windows"), ("glass", "Glass"), ("modern", "Modern"), ("legacy", "Legacy") })
         {
             var rb = ThemeRadio(key, name);
             rb.Margin = new Thickness(0, 0, 16, 8);
@@ -660,7 +660,7 @@ public sealed partial class SettingsView
         AutomationProperties.SetName(pick, "Look");
         WideRow(f, "Look", new[]
         {
-            "Windows looks like Windows 11's own apps and follows its light or dark mode. Glass lays see-through cards over a soft light, Modern is dark and compact, Legacy is the original paper look. You see it straight away; **Apply changes** keeps it.",
+            "Terminal shows at work what Ellis is checking: a live log, letters of one width, thin rules. Windows looks like Windows 11's own apps. Both follow Windows' light or dark mode. Glass lays see-through cards over a soft light, Modern is dark and compact, Legacy is the original paper look. You see it straight away; **Apply changes** keeps it.",
         }, pick);
         var colours = new WrapPanel { MaxWidth = 280, HorizontalAlignment = HorizontalAlignment.Left };
         foreach (var a in Theme.Accents)
@@ -729,7 +729,23 @@ public sealed partial class SettingsView
             var r = new System.Windows.Shapes.Rectangle { Width = w, Height = h, RadiusX = round, RadiusY = round, Fill = B(fill) };
             Canvas.SetLeft(r, l); Canvas.SetTop(r, t); c.Children.Add(r);
         }
-        if (windows)
+        if (look == "terminal")
+        {
+            // the left half as in dark, the right half as in light mode
+            c.Background = B("#0b0a09");
+            R(63, 0, 63, 70, "#f5f5f2"); R(25, 0, 1, 70, "#302b22");
+            R(5, 11, 2, 7, "#ffb000"); R(10, 13, 10, 2, "#f0eadd"); R(10, 21, 8, 2, "#9a9181"); R(10, 29, 11, 2, "#9a9181"); R(10, 37, 7, 2, "#9a9181");
+            R(32, 10, 31, 4, "#4fd67a"); R(63, 10, 12, 4, "#17692b"); R(32, 18, 31, 1, "#3a3429"); R(63, 18, 56, 1, "#c4c1b7");
+            double[] bars = { 2, 2, 3, 2, 5, 8, 11, 9, 13, 10, 6, 12 };
+            for (int i = 0; i < bars.Length; i++) { double x = 32 + i * 7.4; R(x, 35 - bars[i], 5, bars[i], x < 60 ? i == 11 ? "#ffb000" : "#a87708" : i == 11 ? "#8a5000" : "#b98f58"); }
+            for (int i = 0; i < 4; i++)
+            {
+                double y = 41 + i * 6;
+                R(32, y, 9, 2, "#9a9181"); R(45, y, 18, 2, "#bdb4a4"); R(63, y, 4 + i * 5, 2, "#55524b"); R(104, y, 15, 2, i == 2 ? "#96390a" : "#17692b");
+            }
+            R(32, 64, 4, 5, "#ffb000");
+        }
+        else if (windows)
         {
             // the left half as in light, the right half as in dark mode
             c.Background = B("#f3f3f3");
@@ -760,13 +776,13 @@ public sealed partial class SettingsView
         {
             c.Background = B("#f6f4ef");
             R(26, 0, 1, 70, "#dcd8cf"); R(0, 14, 2, 6, "#b4471f");
-            var big = new TextBlock { Text = "74", FontSize = 20, FontWeight = FontWeights.SemiBold, Foreground = B("#1d1d1b"), FontFamily = (FontFamily)Application.Current.Resources["FDisplay"] };
+            var big = new TextBlock { Text = "74", FontSize = 20, FontWeight = FontWeights.SemiBold, Foreground = B("#1d1d1b"), FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI") };
             Canvas.SetLeft(big, 34); Canvas.SetTop(big, 5); c.Children.Add(big);
             R(64, 22, 52, 1, "#8a877f"); R(100, 17, 2, 6, "#b4471f");
             R(34, 40, 82, 1, "#dcd8cf"); R(34, 48, 82, 1, "#dcd8cf");
             R(34, 58, 50, 2, "#b4471f");
         }
-        return new Border { BorderThickness = new Thickness(1), BorderBrush = B(windows ? "#b0b0b0" : modern ? "#2b3036" : look == "glass" ? "#6a5a70" : "#dcd8cf"), Child = c, ClipToBounds = true };
+        return new Border { BorderThickness = new Thickness(1), BorderBrush = B(look == "terminal" ? "#5f5645" : windows ? "#b0b0b0" : modern ? "#2b3036" : look == "glass" ? "#6a5a70" : "#dcd8cf"), Child = c, ClipToBounds = true };
     }
 
     void RenderThemePick()

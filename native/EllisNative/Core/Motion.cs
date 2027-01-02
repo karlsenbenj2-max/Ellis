@@ -25,9 +25,9 @@ public static class Motion
     const int FramesPerSecond = 30, EveryMs = 700, Across = 12, Down = 8;
 
     /// <summary>Starts an animation without an end. It stands still while its owner is not shown or the window cannot be seen.</summary>
-    public static void Loop(IAnimatable what, DependencyProperty property, AnimationTimeline animation, UIElement owner)
+    public static void Loop(IAnimatable what, DependencyProperty property, AnimationTimeline animation, UIElement owner, int framesPerSecond = FramesPerSecond)
     {
-        Timeline.SetDesiredFrameRate(animation, FramesPerSecond);
+        Timeline.SetDesiredFrameRate(animation, framesPerSecond);
         var clock = (AnimationClock)animation.CreateClock();
         what.ApplyAnimationClock(property, clock);
         Loops.Add(new Item(new(clock), new(owner)));

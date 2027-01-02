@@ -58,7 +58,7 @@ public sealed class MainWindow : Window
         Height = Math.Max(MinHeight, Math.Min(780 * TextSize.Factor, wa.Height - 80));
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Icon = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Resources/ellis.ico"));
-        FontFamily = (FontFamily)Application.Current.Resources["FText"];
+        SetResourceReference(FontFamilyProperty, "FText");
         FontSize = 14;
         SetResourceReference(BackgroundProperty, "Ground");
         SetResourceReference(ForegroundProperty, "Ink");
@@ -125,6 +125,7 @@ public sealed class MainWindow : Window
         var root = new Grid();
         root.SetResourceReference(Panel.BackgroundProperty, "Ground");
         root.SetResourceReference(TextElement.ForegroundProperty, "Ink");
+        root.SetResourceReference(TextElement.FontFamilyProperty, "FText");
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(MenuWidth) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         root.PreviewKeyDown += (_, _) => _byKeys = true;
@@ -132,12 +133,22 @@ public sealed class MainWindow : Window
         var side = BuildSide();
         root.Children.Add(side);
         var main = new Grid();
-        var page = new Border { Child = _host };
+        // below every page: what was checked last, and the button for a question. It has a strip of its own, so it never covers anything
+        var body = new Grid();
+        body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        body.Children.Add(_host);
+        Grid.SetRow(_strip, 1); body.Children.Add(_strip);
+        BuildStrip();
+        var page = new Border { Child = body };
         page.SetResourceReference(Border.BackgroundProperty, "Page");
         page.SetResourceReference(Border.BorderBrushProperty, "Line");
         page.SetResourceReference(Border.BorderThicknessProperty, "BPage");
         page.SetResourceReference(Border.CornerRadiusProperty, "RPage");
         main.Children.Add(page);
+        main.Children.Add(_sidePanel);
+        // (never wider than the page it lies on)
+        main.SizeChanged += (_, e) => _sidePanel.MaxWidth = Math.Max(1, e.NewSize.Width);
         Grid.SetColumn(main, 1);
         root.Children.Add(main);
         _below = new[] { side, main };
@@ -151,6 +162,107 @@ public sealed class MainWindow : Window
         root.Children.Add(_overlay);
         TextSize.Set(root);
         return root;
+    }
+
+    // ================================================================= the strip below the pages, and the panel beside them
+
+    readonly Border _strip = new();
+    readonly TextBlock _lastChecked = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(24, 0, 16, 0) };
+    Button _ask = null!;
+    /// <summary>The panel over the right part of the page, in its full height (the questions).</summary>
+    readonly Border _sidePanel = new() { HorizontalAlignment = HorizontalAlignment.Right, BorderThickness = new Thickness(1, 0, 0, 0), Visibility = Visibility.Collapsed };
+    IInputElement? _beforeSide;
+    static MainWindow? _me;
+    public const double SideWidth = 400;
+    /// <summary>The panel was closed, by whatever way.</summary>
+    public static event Action? SideClosed;
+    public static bool SideShown => _me is { } w && w._sidePanel.Visibility == Visibility.Visible;
+
+    void BuildStrip()
+    {
+        _me = this;
+        _ask = new Button { Style = Ui.S("AskBtn"), Content = "?", ToolTip = "Ask a question (F1)", Margin = new Thickness(0, 4, 16, 8) };
+        AutomationName(_ask, "Ask a question");
+        System.Windows.Automation.AutomationProperties.SetAcceleratorKey(_ask, "F1");
+        _ask.Click += (_, _) => Actions.OpenQuestions?.Invoke();
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(_ask, 1);
+        _lastChecked.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
+        g.Children.Add(_lastChecked); g.Children.Add(_ask);
+        _strip.Child = g;
+        _strip.SetResourceReference(Border.BorderBrushProperty, "Line");
+        _sidePanel.SetResourceReference(Border.BackgroundProperty, "Sheet");
+        _sidePanel.SetResourceReference(Border.BorderBrushProperty, "Line3");
+        Actions.QuestionsChanged += RenderStrip;
+        Theme.Changed += RenderStrip;
+        Motion.Changed += RenderStrip;
+        KeyDown += Keys;
+        RenderStrip();
+    }
+
+    /// <summary>F1 asks a question, Esc closes the panel. Only what nobody else had a use for arrives here: Esc first closes a list that
+    /// has dropped down.</summary>
+    void Keys(object sender, KeyEventArgs e)
+    {
+        if (e.Handled || _overlay.Visibility == Visibility.Visible) return;
+        if (e.Key == Key.F1 && Actions.OpenQuestions != null)
+        {
+            e.Handled = true;
+            if (SideShown) CloseSide(); else Actions.OpenQuestions();
+        }
+        else if (e.Key == Key.Escape && SideShown) { e.Handled = true; CloseSide(); }
+    }
+
+    /// <summary>The line below every page: the last thing that was checked, and how many today. The console has it as soon as
+    /// there is something to say, the other looks where the button stands.</summary>
+    void RenderStrip()
+    {
+        bool ask = Actions.OpenQuestions != null;
+        _ask.Visibility = ask ? Visibility.Visible : Visibility.Collapsed;
+        _strip.MinHeight = Theme.IsTerminal ? 32 : 0;
+        _strip.BorderThickness = new Thickness(0, Theme.IsTerminal ? 1 : 0, 0, 0);
+        if (!Motion.Seen) { _strip.Visibility = ask || _lastChecked.Text != "" ? Visibility.Visible : Visibility.Collapsed; return; }     // (Motion.Changed comes back to it)
+        var (_, total, _) = S.Today();
+        // (Home shows both itself in the console)
+        var last = S.Checks.Count > 0 ? S.Checks[^1] : null;
+        var said = S.View == "overview" && Theme.IsTerminal || last == null && total == 0 ? ""
+            : (total > 0 ? Fmt.Num(total) + " checked today" : "") + (last == null ? "" : (total > 0 ? "   " : "") + string.Join("  ", new[] { last.At, last.Name, last.Result }.Where(x => x != "")));
+        if (_lastChecked.Text != said) _lastChecked.Text = said;
+        _strip.Visibility = ask || Theme.IsTerminal && said != "" ? Visibility.Visible : Visibility.Collapsed;
+        _lastChecked.SetResourceReference(TextBlock.ForegroundProperty, last is { Stands: true } ? last.Key : "Ink2");
+    }
+
+    /// <summary>Shows this panel over the right part of the page (400 wide unless it says otherwise, full height) in place of the one that
+    /// is there. Esc closes it.</summary>
+    public static void ShowSide(FrameworkElement panel) => _me?.SideShow(panel);
+    public static void CloseSide() => _me?.SideClose();
+
+    void SideShow(FrameworkElement panel)
+    {
+        bool was = _sidePanel.Visibility == Visibility.Visible;
+        if (!was) _beforeSide = Keyboard.FocusedElement;
+        if (double.IsNaN(panel.Width)) panel.Width = SideWidth;
+        _sidePanel.Child = panel;
+        _sidePanel.Visibility = Visibility.Visible;
+        if (!was) Feel.Enter(_sidePanel, 32, 0);
+        // the keyboard goes along, unless the panel has taken it already
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            if (ReferenceEquals(_sidePanel.Child, panel) && !_sidePanel.IsKeyboardFocusWithin) panel.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+        });
+    }
+
+    void SideClose()
+    {
+        if (_sidePanel.Visibility != Visibility.Visible) return;
+        bool had = _sidePanel.IsKeyboardFocusWithin;
+        _sidePanel.Visibility = Visibility.Collapsed;
+        _sidePanel.Child = null;
+        if (had || Keyboard.FocusedElement is null or Window) KeyboardBack(_beforeSide);
+        _beforeSide = null;
+        SideClosed?.Invoke();
     }
 
     const double MenuWidth = 248;
@@ -183,7 +295,7 @@ public sealed class MainWindow : Window
         foreach (var (key, sign, label) in items)
         {
             var c = Ui.Even(new TextBlock { FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
-            var badge = new Border { Child = c, CornerRadius = new CornerRadius(8), MinWidth = 16, Height = 16, Padding = new Thickness(5, 0, 5, 1), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+            var badge = Ui.Small(new Border { Child = c, MinWidth = 16, Height = 16, Padding = new Thickness(5, 0, 5, 1), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed }, "RBadge");
             var rb = new RadioButton { Style = Ui.S("NavButton"), Content = Face(sign, label, badge), Tag = key };
             AutomationName(rb, label);
             rb.Checked += (_, _) => { if (S.View != key) Go(key); };
@@ -220,7 +332,7 @@ public sealed class MainWindow : Window
         var face = new Border { Margin = new Thickness(4, 2, 4, 2) };
         face.SetResourceReference(Border.BackgroundProperty, "Raised2");
         face.SetResourceReference(Border.CornerRadiusProperty, "RNav");
-        var bar = new Border { Width = 3, Height = 16, CornerRadius = new CornerRadius(1.5), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
+        var bar = Ui.Small(new Border { Width = 3, Height = 16, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) }, "RLine");
         bar.SetResourceReference(Border.BackgroundProperty, "Rust");
         _marker.Children.Add(face); _marker.Children.Add(bar);
         var menu = _menu = new Grid();
@@ -435,9 +547,10 @@ public sealed class MainWindow : Window
             Theme.Apply(J.Obj(S.State, "settings"));
             await SnapMotion(dir);
         }
+        if (Environment.GetCommandLineArgs().Contains("--snap-fill")) await SnapLive(dir);
         ShowOverlay(new AgreeView(HideOverlay)); await Task.Delay(1500); Save(System.IO.Path.Combine(dir, "agree.png"));
         var first = new WelcomeView(HideOverlay); ShowOverlay(first); await Task.Delay(2500); Save(System.IO.Path.Combine(dir, "welcome.png"));
-        first.Go(8); await Task.Delay(600); Save(System.IO.Path.Combine(dir, "welcome-last.png"));
+        first.Go(WelcomeView.Last); await Task.Delay(600); Save(System.IO.Path.Combine(dir, "welcome-last.png"));
         HideOverlay();
         Width = 980; Height = 620; Go("realtime"); await Task.Delay(2000); Save(System.IO.Path.Combine(dir, "small-realtime.png"));
         RealtimeView.WantLog = true; Go("realtime"); await Task.Delay(2000); Save(System.IO.Path.Combine(dir, "small-realtime-log.png"));
@@ -453,6 +566,11 @@ public sealed class MainWindow : Window
         File.WriteAllText(System.IO.Path.Combine(dir, "eventlog.txt"), $"events {S.Events.Count}, shown {log?.Items.Count ?? -1}");
         Go("settings"); await Task.Delay(2000); Save(System.IO.Path.Combine(dir, "small-settings.png"));
         Go("scan"); await Task.Delay(1500); Save(System.IO.Path.Combine(dir, "small-scan.png"));
+        if (Environment.GetCommandLineArgs().Contains("--snap-fill"))
+        {
+            SampleScan("threat", 40); await Task.Delay(900); Save(System.IO.Path.Combine(dir, "small-scanning.png"));
+            S.HandleEvent(new JsonObject { ["type"] = "scan_done", ["files"] = 900, ["scanned"] = 900, ["counts"] = new JsonObject { ["low"] = 900 } });
+        }
         await WheelCheck(System.IO.Path.Combine(dir, "wheel.txt"));
         if (Environment.GetCommandLineArgs().Contains("--snap-scan"))
         {
@@ -554,6 +672,80 @@ public sealed class MainWindow : Window
             Ev($$"""{"type":"rt_event","item":{"time":"14:0{{i}}:27","level":"{{lv[i]}}","title":"{{titles[i]}}","detail":"","path":""} }""");
         await Task.Delay(2000);                 // the end of a scan asks the engine for its state again
         Ev("""{"type":"score","score":74}""");
+    }
+
+    static readonly string[] SampleNames = { "photo.zip", "Spotify.exe", "setup.exe", "report-final.docm", "holiday 2026.jpg.zip", "printer-driver.msi", "notes.pdf", "invoice_2291.pdf.exe", "OneDrive.exe", "budget.xlsx", "game-save.7z", "update.ps1" };
+
+    /// <summary>Test aid: made-up checks of a day, as the engine tells of them.</summary>
+    void SampleDay(int lines)
+    {
+        var hours = new JsonArray(0, 0, 0, 0, 0, 0, 3, 41, 96, 130, 88, 142, 61, 174, 212, 117, 84, 36, 0, 0, 0, 0, 0, 0);
+        int now = DateTime.Now.Hour;
+        for (int i = now + 1; i < 24; i++) hours[i] = 0;
+        if (J.Long(new JsonObject { ["n"] = hours[now]!.DeepClone() }, "n") == 0) hours[now] = 57;
+        long total = hours.Sum(x => x!.GetValue<int>());
+        var items = new JsonArray();
+        string[] what = { "download", "program", "program", "download", "download", "program", "scan", "download", "start-up", "scan", "scan", "command" };
+        for (int i = 0; i < lines; i++)
+            items.Add(new JsonObject { ["at"] = DateTime.Now.AddSeconds(-7 * (lines - i)).ToString("HH:mm:ss"), ["name"] = SampleNames[i % 12], ["what"] = what[i % 12], ["level"] = i % 12 == 7 ? "high" : "low" });
+        S.HandleEvent(new JsonObject { ["type"] = "checked", ["items"] = items, ["today"] = new JsonObject { ["date"] = DateTime.Now.ToString("yyyy-MM-dd"), ["total"] = total, ["hours"] = hours } });
+    }
+
+    void SampleScan(string kind, int files)
+    {
+        S.HandleEvent(new JsonObject { ["type"] = "scan_start", ["label"] = kind == "threat" ? "Threat scan" : "Quick scan", ["kind"] = kind, ["total"] = 41200 });
+        if (kind == "threat")
+            S.HandleEvent((JsonObject)JsonNode.Parse("""{"type":"scan_stage","stages":[{"key":"a","label":"Running programs","state":"done"},{"key":"b","label":"Start-up items","state":"done"},{"key":"c","label":"Downloads and Desktop","state":"run"},{"key":"d","label":"Start-up folders","state":"wait"}]}""")!);
+        S.HandleEvent((JsonObject)JsonNode.Parse("""{"type":"scan_result","item":{"id":"s1","path":"C:\\Users\\Public\\Downloads\\invoice_2291.pdf.exe","level":"critical","score":96,"verdict":"Very likely malware"}}""")!);
+        for (int i = 0; i < files; i += 8)
+        {
+            var recent = new JsonArray();
+            for (int k = i; k < i + 8; k++) recent.Add(new JsonArray("C:\\Users\\Public\\" + new[] { "Downloads\\", "Desktop\\old things\\", "Downloads\\from the camera 2026\\July\\" }[k % 3] + SampleNames[k % 12], k % 12 == 7 ? "high" : "low"));
+            S.HandleEvent(new JsonObject { ["type"] = "scan_progress", ["done"] = 17600 + i, ["total"] = 41200, ["scanned"] = 18210 + i, ["detections"] = 1, ["path"] = "C:\\Users\\Public\\Downloads\\photo.zip", ["rate"] = 3180, ["reused"] = 15904, ["recent"] = recent });
+        }
+    }
+
+    /// <summary>Test aid: what moves while Ellis is at work, and what Home says when there is nothing to show or the protection is off.</summary>
+    async Task SnapLive(string dir)
+    {
+        foreach (var dark in new[] { false, true })
+        {
+            Theme.DarkForPictures = dark; Theme.Reapply();
+            await SnapLive(dir, dark ? "dark-" : "light-");
+        }
+        Theme.DarkForPictures = null; Theme.Reapply();
+    }
+
+    async Task SnapLive(string dir, string kind)
+    {
+        string At(string name) => System.IO.Path.Combine(dir, kind + name + ".png");
+        void Set(bool on)
+        {
+            S.State!["realtime_on"] = on;
+            S.State["protection"] = JsonNode.Parse(on ? """{"state":"protected","problems":[]}""" : """{"state":"off","problems":["Real-time protection is off."]}""");
+            S.Mark("overview", "side");
+        }
+        bool asks = Actions.OpenQuestions != null;
+        if (!asks) Actions.OpenQuestions = () =>
+        {
+            var words = Ui.Stack(Ui.T("The questions go here", "H2"), new TextBox { Margin = new Thickness(0, 12, 0, 0), Tag = "Ask about Ellis" });
+            ShowSide(new UserControl { Content = new Border { Padding = new Thickness(20), Child = words } });
+        };
+        S.Checks.Clear(); S.State!.Remove("today");
+        S.State["today"] = new JsonObject { ["date"] = DateTime.Now.ToString("yyyy-MM-dd"), ["total"] = 0, ["hours"] = new JsonArray() };
+        Go("overview"); Set(true); await Task.Delay(900); Save(At("home-empty"));
+        SampleDay(26); Set(true); await Task.Delay(900); Save(At("home-on"));
+        Actions.OpenQuestions!(); await Task.Delay(700); Save(At("side")); CloseSide();
+        Set(false); await Task.Delay(700); Save(At("home-off"));
+        Set(true);
+        Go("scan"); SampleScan("threat", 40); await Task.Delay(1000); Save(At("live-threat"));
+        S.HandleEvent(new JsonObject { ["type"] = "scan_done", ["files"] = 41200, ["scanned"] = 41200, ["seconds"] = 13, ["counts"] = new JsonObject { ["critical"] = 1, ["low"] = 41199 } });
+        await Task.Delay(700); Save(At("live-threat-done"));
+        foreach (var page in new[] { "settings", "realtime", "harden", "quarantine", "check" }) { Go(page); await Task.Delay(700); Save(At(page)); }
+        Go("scan");
+        SampleScan("quick", 40); await Task.Delay(1000); Save(At("live-quick"));
+        S.HandleEvent(new JsonObject { ["type"] = "scan_done", ["files"] = 41200, ["scanned"] = 41200, ["seconds"] = 13, ["counts"] = new JsonObject { ["critical"] = 1, ["low"] = 41199 } });
+        await Task.Delay(1500);
     }
 
     /// <summary>Test aid: a PC on which all is well, and what moves as a row of pictures: a page coming in, and the end of a scan.</summary>
@@ -818,6 +1010,7 @@ public sealed class MainWindow : Window
         if (S.State == null) return;
         if (d.Contains("side")) RenderSide();
         if (d.Contains("navn")) RenderNavCounts();
+        if (d.Contains("live") || d.Contains("overview")) RenderStrip();
         foreach (var v in _views.Values) if (v is IView iv) { try { iv.Render(d); } catch (Exception ex) { App.LogUi("render " + iv.Key, ex); } }
         if (d.Contains("side")) UpdateTray();
     }

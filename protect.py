@@ -20,7 +20,8 @@ DEFAULTS = {'defender': True, 'online': False, 'aegis': True, 'vt_key': '', 'mb_
             'rt_files': True, 'rt_processes': True, 'rt_network': True, 'rt_persistence': True, 'rt_clickfix': True,
             'rt_defender': True, 'rt_extensions': True, 'rt_ransom': True, 'tripwire': False, 'notify': True, 'start_with_windows': False,
             'realtime': False, 'show_clean': False,     # realtime: watch was on last time; show_clean: scan table toggle
-            'ui_theme': 'windows',                      # 'windows' (as Windows 11's own apps), 'glass' (the usual one from 1.8.9 to 1.8.15),
+            'ui_theme': 'terminal',                     # 'terminal' (near-black, one letter width), 'windows' (as Windows 11's own apps),
+                                                        # 'glass' (the usual one from 1.8.9 to 1.8.15),
                                                         # 'modern' (dark; up to 1.8.8) or 'legacy' (paper/ledger)
             'ui_accent': 'ember',                       # the colour of all looks but Legacy (Theme.cs draws the same four)
             'ui_buddy': False,                          # show Akari in the window
@@ -41,7 +42,7 @@ DEFAULTS = {'defender': True, 'online': False, 'aegis': True, 'vt_key': '', 'mb_
             'update_check': 'off',                      # Ellis updates: 'off', 'notify' (daily check, tell me) or 'auto' (daily check, install when idle)
             'trusted_launchers': ''}                    # signer names whose medium "suspicious command" alerts show as info (DETECTIONS.md)
 REWIND_CAPS = ('1', '2', '5', '10', '20')
-CHOICES = {'ui_theme': ('windows', 'glass', 'modern', 'legacy'), 'ui_accent': ('ember', 'ocean', 'violet', 'sakura'), 'ui_size': ('normal', 'large', 'xlarge'), 'ui_view': ('simple', 'full'),
+CHOICES = {'ui_theme': ('terminal', 'windows', 'glass', 'modern', 'legacy'), 'ui_accent': ('ember', 'ocean', 'violet', 'sakura'), 'ui_size': ('normal', 'large', 'xlarge'), 'ui_view': ('simple', 'full'),
            'update_check': ('off', 'notify', 'auto'), 'rewind_cap': REWIND_CAPS,
            'gatekeeper': ('off', 'watch', 'block')}            # settings that only take one of a fixed set of values
 WEEKLY_TASKS = ('intel', 'restore', 'temp', 'full', 'check', 'updates')   # fixed order: lists first, restore point before clean-up

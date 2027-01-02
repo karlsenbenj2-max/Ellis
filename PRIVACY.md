@@ -28,7 +28,7 @@ Almost everything Ellis keeps is in `%LOCALAPPDATA%\Ellis`, inside your own Wind
 - your allow list, the list of files you restored, and the threat lists
 - copies of a list or of the settings, when the file was damaged or changed by something else
 - the scan memory: what Ellis found about each file it checked, under a fingerprint of its path instead of its name
-- when you last ran a scan or check and its result in short (`state.json`), and which changed tripwire files you were already told about (`baits.json`)
+- when you last ran a scan or check and its result in short, and how many things Ellis checked today in each hour (`state.json`; only the numbers), and which changed tripwire files you were already told about (`baits.json`)
 - when each program was first seen on this PC and where its copies are (`prevalence.json`, used by Spectre; turn it off in Settings)
 - what the extensions in your browsers looked like (`extensions.json`: browser and profile, name, version, rights and what Ellis thought of each), to notice when one changes. One that you removed is forgotten after 30 days. Used while real-time protection is on; turn it off on the Real-time protection page
 - quarantined files, which are stored scrambled so they can't run by accident, with where each one was and the web address it came from, if Windows had noted that

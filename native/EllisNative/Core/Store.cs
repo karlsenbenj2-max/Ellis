@@ -92,6 +92,22 @@ public sealed class Store
         UnseenAlerts = 0;
         Mark("navn", "overview");
     }
+    /// <summary>The last things that were checked, the newest at the end (never more than MostChecks).</summary>
+    public readonly List<Ellis.Controls.LogLine> Checks = new();
+    public const int MostChecks = 60;
+
+    /// <summary>What was checked today, and how much of it in each hour. known: the engine has said something about today.</summary>
+    public (bool known, long total, long[] hours) Today()
+    {
+        var hours = new long[24];
+        if (J.Obj(State, "today") is not { } t) return (false, 0, hours);
+        // (the engine starts a new day by itself; this is for an engine that has gone quiet, and for a clock that was set)
+        if (Fmt.ToDate(J.Str(t, "date")) is { } day && Math.Abs((DateTime.Today - day.Date).TotalDays) > 1) return (false, 0, hours);
+        int i = 0;
+        foreach (var n in J.Arr(t, "hours").Take(24)) hours[i++] = n is JsonValue v && (v.TryGetValue(out long l) || v.TryGetValue(out int k) && (l = k) == k) ? Math.Max(0, l) : 0;
+        return (true, Math.Max(0, J.Long(t, "total", hours.Sum())), hours);
+    }
+
     // quarantine
     public List<JsonObject> QItems = new();
     public string QError = "";                      // why the list could not be read, "" when it could
@@ -113,7 +129,7 @@ public sealed class Store
     public const int LostAfterMs = 45000;
 
     /// <summary>Parts that need drawing again: side, navn, overview, scan, scanprog, check, checkprog, realtime,
-    /// rtlog, quarantine, harden, settings, other.</summary>
+    /// rtlog, quarantine, harden, settings, other, live (what was checked just now).</summary>
     public event Action<HashSet<string>>? Flushed;
     /// <summary>Every engine event (from poll), after the shared handling.</summary>
     public event Action<JsonObject>? EventArrived;
@@ -470,6 +486,16 @@ public sealed class Store
                     if (J.Bool(e, "quarantined")) QuarantineMoved();
                     if (J.Str(e, "title").Contains("Gatekeeper")) _ = RefreshGate();
                 }
+                break;
+            case "checked":
+                foreach (var c in J.Arr(ev, "items").OfType<JsonObject>().TakeLast(MostChecks))
+                {
+                    var level = J.Str(c, "level").ToLowerInvariant();
+                    Checks.Add(new(J.Str(c, "at"), J.Str(c, "what"), Ellis.Controls.LogLine.Plain(J.Str(c, "name")), Ellis.Controls.LogLine.Word(level), Ellis.Controls.LogLine.Colour(level)));
+                }
+                if (Checks.Count > MostChecks) Checks.RemoveRange(0, Checks.Count - MostChecks);
+                if (State != null && ev["today"] is JsonObject day) State["today"] = day.DeepClone();
+                Mark("live");
                 break;
             case "gate":
                 _ = RefreshGate();

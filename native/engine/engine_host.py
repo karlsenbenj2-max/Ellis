@@ -149,7 +149,7 @@ def build_core(tray_mode):
         core.notice('info', f'Settings, quarantine and hardening backup from {os.path.basename(A.E.OLD_APP_DIR)} '
                             f'were copied to {A.E.APP_DIR}. The old folder was left untouched.')
     try:
-        A.switch_to_windows_look(core)
+        A.switch_to_new_look(core)
     except Exception:
         A.log_crash('look')
     A.start_checks(core)
@@ -216,6 +216,7 @@ def main():
         if m == 'host_quit':
             core.quitting = True
             core.auto_stop.set()
+            core.keep_day()
             if core.scan_cancel:
                 core.scan_cancel.set()
             if core.monitor:

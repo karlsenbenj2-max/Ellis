@@ -101,11 +101,11 @@ class Look(Base):
         for _ in range(2):
             c = mock.Mock(spec=A.Core, state={'last_scan': 1}, settings=settings, state_unread=False, lock=mock.MagicMock())
             c._save_state = lambda c=c: A.Core._save_state(c)
-            A.switch_to_windows_look(c)
+            A.switch_to_new_look(c)
             self.assertEqual((settings['ui_theme'], c.notice.call_count, c.state), ('glass', 0, {'last_scan': 1}))
         os.chmod(A.STATE_FILE, 0o666)
-        A.switch_to_windows_look(c)
-        self.assertEqual((settings['ui_theme'], c.notice.call_count), ('windows', 1))
+        A.switch_to_new_look(c)
+        self.assertEqual((settings['ui_theme'], c.notice.call_count), ('terminal', 1))
 
 
 class Download(Base):

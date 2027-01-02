@@ -103,6 +103,57 @@ class ScanMemory(unittest.TestCase):
             n, (r,) = self.scan(p)
         self.assertEqual((n, r['signed_valid'], r['sig_status']), (1, False, 'NotTrusted'))
 
+    def test_a_warning_is_the_same_the_next_time(self):
+        """A file with a warning that did not change gets the same one, with all its reasons, without being read: for a week."""
+        p = [self.file('mine.py', 'x = "just a word of mine"\n')]
+        with mock.patch.dict(E.IOCS, {'strings': {'just a word of mine'}}):
+            first = self.scan(p)[1][0]
+            E.cache_rest(after=0)
+            n, (again,) = self.scan(p)
+            self.assertIn(first['level'], ('high', 'critical'))
+            self.assertEqual(n, 0)
+            self.assertEqual({k: x for k, x in again.items() if k != '_again'}, first)
+            self.assertEqual(E.report(again), E.report(first))
+            with self.days_later(8):
+                self.assertEqual(self.scan(p)[0], 1)
+            self.assertEqual([self.scan(p)[0] for _ in range(2)], [1, 0])           # (the clock was set back: not believed)
+            with open(p[0], 'a') as f:
+                f.write('y = 2\n')
+            self.assertEqual(self.scan(p)[0], 1)
+
+    def test_a_drive_without_change_numbers(self):
+        """Nothing there shows that a file was rewritten with its size and times kept, so its content has to be the same."""
+        p = [self.file('a.py', 'x = 11111\n')]
+        with mock.patch.object(E, 'file_usn', lambda path: 0):
+            self.assertEqual(self.scan(p)[0], 1)
+            E.cache_rest(after=0)
+            n, (r,) = self.scan(p)
+            self.assertEqual((n, r['level'], len(r['sha256'])), (0, 'low', 64))
+            st = os.stat(p[0])
+            with open(p[0], 'r+') as f:
+                f.write('x = 22222\n')
+            os.utime(p[0], ns=(st.st_atime_ns, st.st_mtime_ns))
+            self.assertEqual(os.stat(p[0]).st_mtime_ns, st.st_mtime_ns)
+            self.assertEqual(self.scan(p)[0], 1)
+            with mock.patch.object(E, '_content', return_value=''):         # (too large, or it changed while it was read)
+                self.assertEqual(self.scan(p)[0], 1)
+
+    def test_known_malware_is_always_read_again(self):
+        p = [self.file('a.py', 'x = 1\n')]
+        sha = self.scan(p)[1][0]['sha256']
+        with mock.patch.object(E, 'INTEL_HASHES', {sha}):
+            for _ in range(3):
+                n, (r,) = self.scan(p)
+                self.assertEqual((n, r['known_malware']), (1, True))
+
+    def test_an_allowed_warning_is_not_kept_as_allowed(self):
+        p = [self.file('mine.py', 'x = "just a word of mine"\n')]
+        with mock.patch.dict(E.IOCS, {'strings': {'just a word of mine'}}):
+            self.scan(p)
+            with mock.patch.object(E, 'allow_items', return_value=[{'kind': 'folder', 'path': self.dir}]):
+                self.assertTrue(self.scan(p)[1][0]['allowed'])
+            self.assertFalse(self.scan(p)[1][0].get('allowed'))
+
     def test_other_rules_or_words_read_every_file_again(self):
         files = [self.file(f'r{i}.py', f'x = {i}\n') for i in range(3)]
         self.scan(files)
@@ -166,6 +217,7 @@ class ScanMemory(unittest.TestCase):
 
         def other_each_time(r, *a, **kw):
             k[0] += 1
+            time.sleep(0.2)                                     # (the PC was busy)
             real(r, *a, **kw)
             E.incomplete(r, f'{k[0]} files were not opened (time/size limit)')
         with mock.patch.object(E, 'analyze_zip', other_each_time):

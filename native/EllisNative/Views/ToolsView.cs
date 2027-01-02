@@ -343,7 +343,7 @@ public sealed class ToolsView : ViewBase
     static TextBlock Val(string text)
     {
         var t = new TextBlock { Text = text, FontSize = 22, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, ToolTip = string.IsNullOrEmpty(text) ? null : text };
-        t.FontFamily = (FontFamily)Application.Current.Resources["FDisplay"];
+        t.SetResourceReference(TextBlock.FontFamilyProperty, "FDisplay");
         t.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
         return t;
     }
@@ -681,7 +681,7 @@ public sealed class ToolsView : ViewBase
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(35, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(17, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(17, GridUnitType.Star) });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(11, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(21, GridUnitType.Star) });
         return g;
     }
@@ -705,7 +705,7 @@ public sealed class ToolsView : ViewBase
         var sp = new StackPanel();
         sp.Children.Add(hb);
         sp.Children.Add(_updBody);
-        var wrap = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Child = sp };
+        var wrap = Ui.Small(new Border { BorderThickness = new Thickness(1), Child = sp });
         wrap.SetResourceReference(Border.BorderBrushProperty, "Line");
         return wrap;
     }

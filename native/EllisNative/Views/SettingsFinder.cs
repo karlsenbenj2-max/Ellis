@@ -98,6 +98,9 @@ public sealed partial class SettingsView
         DockPanel.SetDock(_find, Dock.Right);
         dp.Children.Add(_find);
         dp.Children.Add(_tabRow);
+        // the tabs come first: in a narrow window, with wide letters, the field gives way
+        void Fit() => _find.Width = Math.Clamp(dp.ActualWidth - _tabRow.ActualWidth - 12, 130, 220);
+        dp.SizeChanged += (_, _) => Fit(); _tabRow.SizeChanged += (_, _) => Fit();
         return dp;
     }
 

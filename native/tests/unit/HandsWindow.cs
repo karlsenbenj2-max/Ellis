@@ -56,12 +56,21 @@ static partial class HandsWindow
         _part = part;
         bool Do(string p) => part == null || part.Split(',').Contains(p);
         Fill();
+        // (the stand-in engine has "modern" saved; with the part "terminal" everything is tried in the usual look)
+        if (part != null && part.Split(',').Contains("terminal"))
+        {
+            var st = (JsonObject)Wait(_engine.Call("get_state")).DeepClone();
+            ((JsonObject)st["settings"]).Remove("ui_theme");
+            Answer("get_state", st.ToJsonString());
+            Theme.Apply(Theme.Usual);
+            Ellis.Core.Actions.OpenQuestions = () => { };
+        }
         _w = new Ellis.MainWindow(true);
         Host(_w);
         _w.Boot();
         Pump(700);
         Events();
-        foreach (var (name, test) in new (string, Action)[] { ("walk", Walk), ("marked", Marked), ("names", Names), ("small", Small), ("keys", Keys), ("sorting", Sorting), ("kept", Kept), ("dialogs", Dialogs), ("room", Room), ("moving", Moving), ("long", Long), ("rough", Rough), ("access", Access) })
+        foreach (var (name, test) in new (string, Action)[] { ("walk", Walk), ("marked", Marked), ("names", Names), ("small", Small), ("keys", Keys), ("sorting", Sorting), ("kept", Kept), ("dialogs", Dialogs), ("room", Room), ("moving", Moving), ("long", Long), ("rough", Rough), ("access", Access), ("live", Live) })
             if (Do(name))
             {
                 var took = Stopwatch.StartNew();
@@ -674,6 +683,9 @@ static partial class HandsWindow
     }
     static string Short(string s) => s.Length > 46 ? s[..46] + "…" : s;
 
+    /// <summary>How many pages the first-run set-up has, with the ones for who asks for more.</summary>
+    static int SetupPages(object welcome) => ((List<FrameworkElement>)Field(welcome, "_pages")).Count;
+
     static void Room()
     {
         // (the last one: Ellis's own extra large text, on a screen with 1280x680 to work with)
@@ -697,7 +709,7 @@ static partial class HandsWindow
             foreach (var page in new FrameworkElement[] { new AgreeView(() => { }), new WelcomeView(() => { }) })
             {
                 _w.ShowOverlay(page); Pump(300);
-                for (int i = 1; i <= (page is WelcomeView ? 8 : 1); i++)
+                for (int i = 1, all = page is WelcomeView ? SetupPages(page) : 1; i <= all; i++)
                 {
                     if (page is WelcomeView wv) { Method(wv, "Go").Invoke(wv, new object[] { i }); Pump(60); }
                     _shell.UpdateLayout();
@@ -724,7 +736,7 @@ static partial class HandsWindow
             var o = new List<string>();
             foreach (var e in new[] { _shell }.Concat(Under(_shell).OfType<FrameworkElement>()).Where(x => x.IsVisible && Above<ScrollBar>(x) == null))
             {
-                if (e.HasAnimatedProperties && (double)e.GetAnimationBaseValue(UIElement.OpacityProperty) != e.Opacity) o.Add("half transparent: " + e.GetType().Name);
+                if (e.HasAnimatedProperties && e.Name != "cursor" && (double)e.GetAnimationBaseValue(UIElement.OpacityProperty) != e.Opacity) o.Add("half transparent: " + e.GetType().Name);
                 if (e.RenderTransform is TranslateTransform { HasAnimatedProperties: true } t && (Math.Abs(t.X) > 0.01 || Math.Abs(t.Y) > 0.01) && !ReferenceEquals(e, Field(_w, "_marker")) && e.Name == "") o.Add("not at its place: " + e.GetType().Name + " " + t.X + "," + t.Y);
             }
             if (host.Opacity != 1 || !host.RenderTransform.Value.IsIdentity) o.Add("the page: " + host.Opacity + " " + host.RenderTransform.Value);

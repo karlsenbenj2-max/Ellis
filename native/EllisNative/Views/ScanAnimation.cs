@@ -59,6 +59,8 @@ public sealed class ScanAnimation : UserControl
     readonly SvSlide _progBar;
     readonly TextBlock _summary, _note_;
     readonly Button _pause, _cancel, _results, _close;
+    readonly ScanFeed _feed = new(12, numbers: false);
+    readonly TextBlock _speed, _left;
     readonly DispatcherTimer _clock = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
     readonly DispatcherTimer _akTimer = new(DispatcherPriority.Background);
 
@@ -78,8 +80,14 @@ public sealed class ScanAnimation : UserControl
         stats.Children.Add(Stat("Time", _dur));
         stats.Children.Add(Stat("Items scanned", _scannedT));
         stats.Children.Add(Stat("Detections", _detT));
+        // (the console also says how fast it goes; the others have less room)
+        _speed = StatValue(None); _left = StatValue(None);
+        var more = new[] { Stat("Files a second", _speed), Stat("Left, about", _left) };
+        foreach (var m in more) stats.Children.Add(m);
+        _feed.Numbers += () => { _speed.Text = _feed.Speed is { Length: > 0 } s ? s : None; _left.Text = _feed.Left is { Length: > 0 } l ? l : None; };
 
-        _title = new TextBlock { FontFamily = (FontFamily)Application.Current.Resources["FDisplay"], FontSize = 20, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+        _title = new TextBlock { FontSize = 20, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+        _title.SetResourceReference(TextBlock.FontFamilyProperty, "FDisplay");
         _title.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
         Ui.Live(_title);
         _pathT = new TextBlock { FontFamily = Ui.Mono, FontSize = 12, Margin = new Thickness(0, 4, 0, 0), MinHeight = 17, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
@@ -129,14 +137,30 @@ public sealed class ScanAnimation : UserControl
         var heading = new DockPanel();
         DockPanel.SetDock(_dial, Dock.Left);
         DockPanel.SetDock(_akari, Dock.Right);
+        DockPanel.SetDock(actions, Dock.Right);
         heading.Children.Add(_dial); heading.Children.Add(_akari); heading.Children.Add(words);
         _root = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left };
-        _root.Children.Add(Ui.Card(heading, new Thickness(20, 16, 20, 16), new Thickness(0, 0, 0, 8)));
-        _root.Children.Add(Ui.Card(stats, new Thickness(0), new Thickness(0, 0, 0, 8)));
-        _root.Children.Add(_stagesBox);
-        _root.Children.Add(_prog);
-        _root.Children.Add(_note_);
-        _root.Children.Add(actions);
+        var headCard = Ui.Card(heading, new Thickness(20, 16, 20, 16), new Thickness(0, 0, 0, 8));
+        var statCard = Ui.Card(stats, new Thickness(0), new Thickness(0, 0, 0, 8));
+        // on a console the files that go by come first, with the buttons beside the title, and the steps are below
+        void Look()
+        {
+            bool term = Theme.IsTerminal;
+            heading.Children.Remove(actions);
+            _root.Children.Clear();
+            stats.Columns = term ? 5 : 3;
+            foreach (var m in more) m.Visibility = term ? Visibility.Visible : Visibility.Collapsed;
+            foreach (FrameworkElement x in stats.Children) x.Margin = new Thickness(term ? 8 : 20, 12, 8, 12);
+            _dial.Visibility = term ? Visibility.Collapsed : Visibility.Visible;
+            _feed.Visibility = term ? Visibility.Visible : Visibility.Collapsed;
+            actions.Margin = new Thickness(term ? 16 : 0, term ? 0 : 16, 0, 0);
+            _stagesBox.Margin = _prog.Margin = new Thickness(0, term ? 20 : 0, 0, 0);
+            if (term) { headCard.BorderThickness = default; headCard.Padding = new Thickness(0, 0, 0, 8); heading.Children.Insert(0, actions); }
+            else { headCard.ClearValue(Border.BorderThicknessProperty); headCard.Padding = new Thickness(20, 16, 20, 16); }
+            foreach (var x in term ? new FrameworkElement[] { headCard, statCard, _note_, _feed, _stagesBox, _prog } : new FrameworkElement[] { headCard, statCard, _stagesBox, _prog, _note_, actions }) _root.Children.Add(x);
+        }
+        Look();
+        Theme.Changed += () => { Look(); Paint(); };
         var page = new Grid { Margin = new Thickness(24, 0, 24, 24) };
         page.Children.Add(_root);
         page.SizeChanged += (_, e) => _root.Width = Math.Min(1000, e.NewSize.Width);
@@ -154,10 +178,13 @@ public sealed class ScanAnimation : UserControl
 
     static TextBlock StatValue(string text)
     {
-        var t = new TextBlock { Text = text, FontSize = 20, FontWeight = FontWeights.SemiBold, FontFamily = (FontFamily)Application.Current.Resources["FDisplay"] };
+        var t = new TextBlock { Text = text, FontSize = 20, FontWeight = FontWeights.SemiBold };
+        t.SetResourceReference(TextBlock.FontFamilyProperty, "FDisplay");
         t.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
         return Ui.Even(t);
     }
+
+    const string None = "–";
 
     static FrameworkElement Stat(string label, TextBlock value)
     {
@@ -224,6 +251,7 @@ public sealed class ScanAnimation : UserControl
         _path = ""; _stages = null; _counts = null;
         _busyPause = false; _stopping = false; _note = "";
         _burstUntil = DateTime.MinValue;
+        _feed.Begin();
         _stagesList.Children.Clear(); _rows.Clear();
         AkariScene();
     }
@@ -266,6 +294,7 @@ public sealed class ScanAnimation : UserControl
             {
                 if (_phase is not ("running" or "paused"))
                     StartScan(new JsonObject { ["label"] = _label.Length > 0 ? _label : "Threat scan", ["total"] = evt["total"]?.DeepClone() });
+                _feed.Progress(evt);
                 if (J.Num(evt, "done") is double d) _done = (long)d;
                 if (J.Num(evt, "total") is double t) _total = (long)t;
                 if (evt["path"] is JsonValue pv && pv.TryGetValue(out string? ps)) _path = ps ?? "";
@@ -309,6 +338,7 @@ public sealed class ScanAnimation : UserControl
                     }
                     RenderStages();
                 }
+                _feed.End();
                 _busyPause = false; _stopping = false;
                 bool alert = _det > 0;
                 if (alert && !stopped && _phase == "done" && _burstUntil == DateTime.MinValue) AkariBurst();
@@ -321,12 +351,16 @@ public sealed class ScanAnimation : UserControl
         Paint();
     }
 
+    /// <summary>A file that the scan has something to say about.</summary>
+    public void Found(JsonObject item) => _feed.Found(item);
+
     void ApplyPaused(bool p)
     {
         // each pause and each resume arrives twice: as the answer to the button and as the engine's event
         if (p) _pausedAt ??= DateTime.UtcNow;
         else if (_pausedAt is DateTime at) { _t0 += DateTime.UtcNow - at; _pausedAt = null; }
         _phase = p ? "paused" : "running";
+        _feed.Pause(p);
         AkariScene();
     }
 
@@ -467,10 +501,12 @@ public sealed class ScanAnimation : UserControl
             : ph == "failed" ? "The scan did not finish"
             : ph == "running" ? (_stopping ? "Stopping…" : "Threat scan in progress…")
             : "Ready to scan");
+        // (without the ring, the title says by its colour how it went)
+        _title.SetResourceReference(TextBlock.ForegroundProperty, !Theme.IsTerminal || ph is "idle" or "stopped" ? "Ink" : active ? "Rust" : alert ? "Critical" : ph == "done" && _unread == 0 && _closed == 0 ? "Ok" : "High");
         bool showPath = active && _path.Length > 0;
         _pathT.Text = showPath ? ShortPath(_path, 78) : active ? "Preparing…" : "";
         _pathT.ToolTip = showPath ? _path : null;
-        _pathT.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        _pathT.Visibility = active && !(Theme.IsTerminal && showPath) ? Visibility.Visible : Visibility.Collapsed;
 
         Dial(ph, active, alert);
         Feel.Count(_scannedT, _scanned, 300);
@@ -598,7 +634,7 @@ internal sealed class SvStageRow
             {
                 if (held)
                 {
-                    var b = new Border { Width = 10, Height = 10, BorderThickness = new Thickness(3, 0, 3, 0), CornerRadius = new CornerRadius(1) };
+                    var b = new Border { Width = 10, Height = 10, BorderThickness = new Thickness(3, 0, 3, 0), CornerRadius = new CornerRadius(Theme.IsTerminal ? 0 : 1) };
                     b.SetResourceReference(Border.BorderBrushProperty, "Rust");
                     return b;
                 }

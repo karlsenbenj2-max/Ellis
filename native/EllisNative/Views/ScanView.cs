@@ -14,6 +14,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using Ellis.Controls;
 
 namespace Ellis.Views;
 
@@ -36,6 +37,7 @@ public sealed class ScanView : ViewBase
     readonly DockPanel _path;
     readonly TextBlock _pathCnt;
     readonly TextBlock _pathText;
+    readonly ScanFeed _feed = new(8, numbers: true) { Visibility = Visibility.Collapsed };
     readonly Grid _split;
     readonly WrapPanel _tally;
     readonly TextBox _filter;
@@ -102,6 +104,7 @@ public sealed class ScanView : ViewBase
         _prog.Children.Add(_status);
         _prog.Children.Add(_bar);
         _prog.Children.Add(_path);
+        _prog.Children.Add(_feed);
 
         // ---- toolbar
         _tally = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, MinWidth = 140 };
@@ -140,7 +143,7 @@ public sealed class ScanView : ViewBase
             "Ctrl/Shift+click selects several · Enter opens · Delete quarantines",
             new[]
             {
-                new ScCol("risk", "Risk", 92) { Dir = -1, Sort = r => (double)(Fmt.Rank(J.Str(r, "level")) * 1000 + (J.Num(r, "score") ?? 0)), Render = r => Ui.Risk(J.Str(r, "level")) },
+                new ScCol("risk", "Risk", 110) { Dir = -1, Sort = r => (double)(Fmt.Rank(J.Str(r, "level")) * 1000 + (J.Num(r, "score") ?? 0)), Render = r => Ui.Risk(J.Str(r, "level")) },
                 new ScCol("score", "Score", 60) { Dir = -1, Num = true, Sort = r => J.Num(r, "score") ?? 0, Render = r => Ui.Even(ScCell.Text(Fmt.Num(J.Num(r, "score") ?? 0))) },
                 new ScCol("verdict", "Verdict", star: 22) { Sort = r => J.Str(r, "verdict"), Render = r => ScCell.Text(J.Bool(r, "quarantined") ? "Quarantined" : J.Str(r, "verdict"), tip: J.Str(r, "verdict")) },
                 new ScCol("name", "File", star: 40) { Sort = r => J.Str(r, "name"), Render = r => ScCell.Text(J.Str(r, "name"), tip: J.Str(r, "name")) },
@@ -199,6 +202,7 @@ public sealed class ScanView : ViewBase
 
         // ---- events
         S.EventArrived += OnEvent;
+        Theme.Changed += RenderProgress;
         Actions.ItemsChanged += () => { _grid.RepaintAll(); _grid.Reselect(); };
         Actions.ScanStarting += kind =>
         {
@@ -290,9 +294,13 @@ public sealed class ScanView : ViewBase
         SvRoute(ev, type);
         switch (type)
         {
+            case "scan_progress": if (!_svOn) _feed.Progress(ev); break;
+            case "scan_result": if (ev["item"] is JsonObject found) { if (_svOn) _sv.Found(found); else _feed.Found(found); } break;
+            case "scan_paused": if (!_svOn) _feed.Pause(J.Bool(ev, "paused")); break;
             case "scan_start":
             {
                 _choose = false;
+                if (!_svOn) _feed.Begin();
                 _grid.Clear();
                 ScanDetail(new List<JsonObject>());
                 long total = J.Long(ev, "total");
@@ -300,6 +308,7 @@ public sealed class ScanView : ViewBase
                 break;
             }
             case "scan_done":
+                _feed.End();
                 Ui.Say(_status, Fmt.ScanDoneText(S.ScanLabel ?? "", ev));
                 break;
         }
@@ -374,7 +383,8 @@ public sealed class ScanView : ViewBase
             double? pct = total > 0 ? Math.Min(100, Math.Round(done * 100.0 / total)) : null;
             _bar.IsIndeterminate = pct == null;
             _bar.Value = pct ?? 0;
-            _path.Visibility = Visibility.Visible;
+            _path.Visibility = Theme.IsTerminal ? Visibility.Collapsed : Visibility.Visible;
+            _feed.Visibility = Theme.IsTerminal ? Visibility.Visible : Visibility.Collapsed;
             var path = J.Str(p, "path");
             bool listing = total == 0 && Regex.IsMatch(path, "^Listing files", RegexOptions.IgnoreCase);
             _pathCnt.Text = listing ? "Listing files…" : total > 0 ? Fmt.Num(done) + " of " + Fmt.Num(total) + " files" : "Starting…";
@@ -385,7 +395,7 @@ public sealed class ScanView : ViewBase
         else
         {
             _bar.Visibility = Visibility.Collapsed;
-            _path.Visibility = Visibility.Collapsed;
+            _path.Visibility = _feed.Visibility = Visibility.Collapsed;
         }
         if (_svOn && !busy) _stop.Visibility = Visibility.Collapsed;
     }

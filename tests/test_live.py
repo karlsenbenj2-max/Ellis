@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Riza Karlsen
 """What the window shows while Ellis works: how many things were checked today, hour by hour, the last ones, and a running scan."""
 import datetime
+import json
 import threading
 import time
 import unittest
@@ -16,7 +17,7 @@ import protect as P
 def core():
     c = A.Core.__new__(A.Core)
     c.day, c.day_hours, c.day_new, c.day_told, c.day_lock = None, [0] * 24, [], 0.0, threading.Lock()
-    c.sent = []
+    c.sent, c.state, c.lock, c._save_state = [], {}, threading.RLock(), lambda: True
     c.emit = lambda typ, **f: c.sent.append(dict(f, type=typ))
     return c
 
@@ -88,6 +89,59 @@ class Scan(unittest.TestCase):
             for _ in range(1000):
                 c._scan_gate(threading.Event())
         self.assertLessEqual(len(slept), 2)
+
+
+class AfterARestart(unittest.TestCase):
+    def test_the_day_goes_on(self):
+        c, kept = core(), []
+        c.state, c.lock, c._save_state = {}, threading.RLock(), lambda: kept.append(json.loads(json.dumps(c.state)))
+        c.note_checks([], 40)
+        c.note_checks([], 2)
+        c.keep_day()
+        again = core()
+        again.state = kept[-1]
+        again._day_before()
+        self.assertEqual(again.today(), c.today())
+        self.assertEqual(again.today()['total'], 42)
+        for odd in ({}, {'date': '2020-01-01', 'hours': [9] * 24}, {'date': again.today()['date'], 'hours': ['x'] * 24}, 'x'):
+            new = core()
+            new.state = {'day': odd}
+            new._day_before()
+            self.assertEqual(new.today()['total'], 0)
+
+    def test_a_finding_in_a_scan_is_what_the_log_shows(self):
+        c = mock.Mock()
+        live = A.Live(c)
+        for i in range(50):
+            live.add({'path': f'C:\\x\\{i}.py', 'level': 'high' if i == 5 else 'low'})
+        with mock.patch.object(A.time, 'monotonic', return_value=time.monotonic() + 1):
+            live.now(50)
+        c.note_checks.assert_called_once_with([('5.py', 'scan', 'high')], 50)
+
+
+class SystemCheck(unittest.TestCase):
+    def test_the_parts_run_at_the_same_time_and_stay_in_order(self):
+        c, both = core(), threading.Barrier(3, timeout=10)
+        c.lock, c.checking, c.state, c._save_state, c.refresh_defender = threading.RLock(), False, {}, lambda: None, lambda: None
+        c.register = lambda kind, data, prefix: prefix
+        done = threading.Event()
+        c.emit = lambda typ, **f: (c.sent.append(dict(f, type=typ)), typ == 'findings' and done.set())
+
+        def part(i):
+            def run():
+                both.wait()                                     # goes on only when all three are at work
+                time.sleep(0.05 * (3 - i))                      # and the last one is ready first
+                if i == 1:
+                    raise OSError('x')
+                return [A.S.finding('a', 'low', f'part {i}')]
+            return f'Part {i}', run
+        with mock.patch.object(A, 'CHECKS', {str(i): part(i) for i in range(3)}), mock.patch.object(A, 'log_crash') as crash:
+            self.assertTrue(c.run_check('all')['ok'])
+            self.assertTrue(done.wait(20))
+        self.assertEqual([x['title'] for x in c.sent[-1]['items']], ['part 0', 'part 2', 'Part 1: check failed'])
+        self.assertEqual((crash.call_count, c.last_check_failed, c.checking), (1, ['Part 1'], False))
+        steps = [x for x in c.sent if x['type'] == 'check_progress']
+        self.assertEqual(([x['step'] for x in steps], steps[0]['steps']), ([1, 2, 3], 3))
 
 
 class Protection(unittest.TestCase):

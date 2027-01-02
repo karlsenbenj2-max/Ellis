@@ -102,7 +102,7 @@ public static class SetupMain
             try
             {
                 OneClick.Watch();
-                Theme.Apply(Theme.Usual);
+                Theme.Apply(Theme.OfSetup);
                 TextSize.Apply(null);
                 var w = new SetupWindow(inst);
                 app.MainWindow = w;
@@ -187,7 +187,7 @@ public static class SetupMain
             }
             if (quiet) return un.Run(f.Contains("--delete-data"), f.Contains("--delete-quarantine")) ? 0 : 1;
             OneClick.Watch();
-            Theme.Apply(Theme.Usual);
+            Theme.Apply(Theme.OfSetup);
             TextSize.Apply(null);
             var hard = f.Contains("--files-only") ? null : Uninstaller.HardeningInfo();
             var w = new UninstallWindow(un, hard);

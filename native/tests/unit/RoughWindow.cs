@@ -150,8 +150,9 @@ static partial class HandsWindow
         var go = Method(first, "Go");
         var tz = (CheckBox)Field(first, "_trip"); bool had = tz.IsChecked == true; tz.IsChecked = !had;
         var keyed = (PasswordBox)Field(Field(first, "_mb"), "Pw"); keyed.Password = "test-only";
-        for (int i = 1; i <= 8; i++) { go.Invoke(first, new object[] { i }); Pump(30); }
-        for (int i = 8; i >= 1; i--) { go.Invoke(first, new object[] { i }); Pump(30); }
+        int pages = SetupPages(first);
+        for (int i = 1; i <= pages; i++) { go.Invoke(first, new object[] { i }); Pump(30); }
+        for (int i = pages; i >= 1; i--) { go.Invoke(first, new object[] { i }); Pump(30); }
         Check("Back in the first-run pages keeps the ticks and what was typed", tz.IsChecked == !had && keyed.Password == "test-only");
         _w.HideOverlay(); Pump(50);
 

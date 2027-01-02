@@ -46,6 +46,7 @@ public class WizardShell : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         UseLayoutRounding = true;
         SetResourceReference(BackgroundProperty, "Ground");
+        SetResourceReference(FontFamilyProperty, "FText");
         SetResourceReference(ForegroundProperty, "Ink");
         try { Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/Resources/ellis.ico")); } catch { }
 
@@ -131,7 +132,7 @@ public class WizardShell : Window
         foreach (var l in labels)
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 9) };
-            var bar = new Border { Width = 3, Height = 16, CornerRadius = new CornerRadius(1.5), Margin = new Thickness(0, 0, 11, 0), VerticalAlignment = VerticalAlignment.Center };
+            var bar = Ui.Small(new Border { Width = 3, Height = 16, Margin = new Thickness(0, 0, 11, 0), VerticalAlignment = VerticalAlignment.Center }, "RLine");
             if (i == now) bar.SetResourceReference(Border.BackgroundProperty, "Rust");
             var t = Ui.T(l, size: 14, wrap: false);
             if (i == now) t.FontWeight = FontWeights.SemiBold;
@@ -201,7 +202,7 @@ public class WizardShell : Window
     {
         var sp = new StackPanel();
         foreach (var k in kids) sp.Children.Add(k);
-        var b = new Border { Child = sp, Padding = new Thickness(14, 10, 14, 10), CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 10, 0, 0) };
+        var b = Ui.Small(new Border { Child = sp, Padding = new Thickness(14, 10, 14, 10), Margin = new Thickness(0, 10, 0, 0) });
         b.SetResourceReference(Border.BackgroundProperty, kind switch { "err" => "CriticalSoft", "warn" => "HighSoft", _ => "Raised" });
         return b;
     }

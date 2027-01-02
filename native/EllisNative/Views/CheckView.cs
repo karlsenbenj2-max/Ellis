@@ -86,7 +86,7 @@ public sealed class CheckView : ViewBase
             "Ctrl/Shift+click selects several · Enter opens · Delete quarantines the file",
             new[]
             {
-                new ScCol("risk", "Risk", 100) { Dir = -1, Sort = f => (double)(Fmt.Rank(J.Str(f, "level")) * 100000L - J.Long(f, "_seq")), Render = f => Ui.Risk(J.Str(f, "level")) },
+                new ScCol("risk", "Risk", 110) { Dir = -1, Sort = f => (double)(Fmt.Rank(J.Str(f, "level")) * 100000L - J.Long(f, "_seq")), Render = f => Ui.Risk(J.Str(f, "level")) },
                 new ScCol("area", "Area", 190) { Sort = f => J.Str(f, "area"), Render = f => ScCell.Text(J.Str(f, "area"), brush: "Ink2") },
                 new ScCol("title", "Finding", star: 1) { Sort = f => J.Str(f, "title"), Render = f => ScCell.Text(J.Str(f, "title"), tip: J.Str(f, "title")) },
             },

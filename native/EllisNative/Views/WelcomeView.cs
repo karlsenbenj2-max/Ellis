@@ -17,6 +17,7 @@ public sealed class WelcomeView : UserControl
     static Store S => Store.I;
 
     const int N = 7;
+    internal const int Last = N;
     /// <summary>The pages in use: the short set-up, or all of them for who asks for more on its last page.</summary>
     static readonly int[] Short = { 1, 2, N }, Whole = { 1, 2, 3, 4, 5, 6, N };
     int[] _flow = Short;

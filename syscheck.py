@@ -2141,12 +2141,17 @@ def version_folder(where, used=''):
 NOT_READ = 'Ellis did not get to read its scripts this time'
 
 
+_EXT_READ = {}                              # what this process read itself: {(extension, folder): its last look}
+
+
 def _looked_at(key, where, man, known, until, records):
     """(what the scripts of an extension do and whether they are still those of the store, what its files look like). Taken from `known` when its
     files and the rules are still the same (extwatch.Watch asks often)."""
     import extwatch
-    look = extwatch.mark(where) if records is not None else ''
+    look = extwatch.mark(where)
     was = (known or {}).get(key) or {}
+    if records is None:                     # the system check takes no file's word for it, only what was read since Ellis started
+        was = _EXT_READ.get((key, where)) or {}
     slow = look and f'{look} slow {int(time.time() // 86400)}'
     if look and was.get('mark') in (look, slow) and was.get('rules') == extwatch.rules() and isinstance(was.get('code'), list):
         try:
@@ -2161,6 +2166,10 @@ def _looked_at(key, where, man, known, until, records):
         found.append((60, f'{extwatch.ALTERED} ({odd[0][:80]}' + (f' and {len(odd) - 1} more)' if len(odd) > 1 else ')')))
     if any(w == extwatch.SLOW for _, w in found):
         look = slow                                 # (the PC may have been busy: read again tomorrow, not each time a browser saves something)
+    if look and (look != slow or records is not None):
+        if len(_EXT_READ) > 2000:
+            _EXT_READ.clear()
+        _EXT_READ[key, where] = {'mark': look, 'rules': extwatch.rules(), 'code': sorted(found, reverse=True)}
     return sorted(found, reverse=True), look
 
 

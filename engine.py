@@ -1885,6 +1885,35 @@ def cache_get(path, st, part, other=None):
     return (v, e.get(other)) if other else v
 
 
+_one_reader = threading.Lock()
+
+
+def _content(path, st):
+    """The SHA-256 of a file on a drive without change numbers, or '' when the drive has them, or when it changed meanwhile or is
+    too large to be worth it. One file at a time: many such drives are USB sticks and hard disks."""
+    if file_usn(path) or st.st_size > 2048 * MB:
+        return ''
+    try:
+        with _one_reader, open(path, 'rb') as f:
+            sha = hashlib.file_digest(f, 'sha256').hexdigest()
+        return sha if _stat_key(os.stat(path)) == _stat_key(st) else ''
+    except OSError:
+        return ''
+
+
+def _same_content(path, st):
+    """What cache_get(path, st, 'v', 'h') gives, for a file on a drive where nothing shows whether it was rewritten: the earlier result
+    counts only when the whole file is read and is still the same, byte for byte."""
+    with _fc_lock:
+        text = _fcache().get(path)
+    e = _entry(text)
+    k, v = (e.get('k'), e.get('v')) if e else (None, None)
+    if not isinstance(k, list) or len(k) != 5 or k[4] or k[:4] != _stat_key(st) or not isinstance(v, dict):
+        return None
+    sha = (v.get('all') or v).get('sha256')
+    return (v, None) if sha and _content(path, st) == sha else None
+
+
 def cache_put(path, st, part, value, key=None):
     """`key` is the file's _cache_key taken BEFORE the fact was worked out. Callers that read the file pass it, so a
     file that changed while it was being read is stored under the old key and never matches again."""
@@ -1956,7 +1985,9 @@ def reuse_gen(settings):
     except Exception:
         own_rules = ''
     online = bool(settings.get('online'))
-    parts = (RULES_REV, words, model, own_rules, online, bool(settings.get('defender', True)), bool(settings.get('aegis', True)),
+    # (not whether Defender is asked: whoever wants its answer asks when it is missing, see still_to_ask. The system check never does,
+    # and until 2027 it and the scans threw each other's results away.)
+    parts = (RULES_REV, words, model, own_rules, online, bool(settings.get('aegis', True)),
              # whether these services are asked, never the keys themselves; what they say about a file can be another thing next week
              *((bool((settings.get(k) or '').strip()) for k in ('vt_key', 'mb_key')) if online else ()),
              datetime.date.today().isocalendar()[:2] if online else '')
@@ -1964,8 +1995,9 @@ def reuse_gen(settings):
 
 
 def lists_gen():
-    """Which lists of known files are in use. Only results of files with others inside them depend on it (listed_hash)."""
-    own = [sorted(IOCS[k]) for k in ('sha256', 'sha1', 'md5')]
+    """Which lists of known files are in use. Only results of files with others inside them depend on it (listed_hash), and warnings,
+    which may have come from a list that is shorter now."""
+    own = [sorted(IOCS[k]) for k in ('sha256', 'sha1', 'md5', 'names', 'folders')]
     return hashlib.sha1(repr((own, _intel['meta'].get('updated') or '', len(INTEL_HASHES))).encode('utf-8', 'replace')).hexdigest()[:12]
 
 
@@ -2000,11 +2032,18 @@ def clean_result_cached(path, gen, lists=None):
         st = os.stat(path)
     except OSError:
         return None, None
-    v, hashes = cache_get(path, st, 'v', 'h') or (None, None)
+    v, hashes = cache_get(path, st, 'v', 'h') or _same_content(path, st) or (None, None)
     if not isinstance(v, dict) or v.get('g') != gen or 'i' in v and not _seen_twice(v['i']) or 'w' in v and app_code_keys(path) != v['w'] \
-            or _too_old(path, v.get('t'), 7 if 'i' in v else AGAIN_DAYS) or 'l' in v and v['l'] != (lists or lists_gen()):
+            or _too_old(path, v.get('t'), 7 if 'i' in v or 'all' in v else AGAIN_DAYS) or 'l' in v and v['l'] != (lists or lists_gen()):
         return None, st
     r = file_result(path, st.st_size)
+    if 'all' in v:
+        r.update(v['all'], path=r['path'], name=r['name'])
+        r['reasons'] = [tuple(x) for x in r['reasons']]
+        if _listed_now(r):
+            return None, st
+        r.update(_cached=True, _sig=v.get('z'))
+        return r, st
     r['verdict'] = NOTHING_FOUND
     if hashes and len(hashes) == 3:
         r['sha256'], r['sha1'], r['md5'] = hashes
@@ -2046,9 +2085,11 @@ def _is_gone(path, e):
 
 def remember_clean(r, st, gen, key=None, stopped=False, sig=None, lists=None):
     """sig: what Windows said about its signature, when it was asked. lists: lists_gen() as it was when this scan began."""
-    if st is None or r.get('allowed') or r['error'] or r.get('incomplete') and (stopped or r.get('crashed') or 'scan stopped' in r['details']) or r.get('not_asked') or r['level'] != 'low' or r['score'] >= 20 or r['known_malware'] \
+    if st is None or r.get('allowed') or r['error'] or r.get('incomplete') and (stopped or r.get('crashed') or 'scan stopped' in r['details']) or r.get('not_asked') or r['known_malware'] \
             or r['bomb'] or r['kind'] in ('cloud', '?') or r.get('app_keys', 0) is None or r.get('alone'):
         return
+    if r['level'] != 'low' or r['score'] >= 20:
+        return _remember_warning(r, st, gen, key, sig, lists)
     v = {k: r[k] for k in ('kind', 'score', 'level', 'verdict', 'sha256', 'sha1', 'md5', 'signed_valid', 'signer',
                            'sig_status', 'downloaded', 'company', 'original_name') if r.get(k) not in (None, '', False, 0)}
     # What most files have is left out: clean_result_cached puts it back. (There can be 100,000 of these.)
@@ -2073,6 +2114,25 @@ def remember_clean(r, st, gen, key=None, stopped=False, sig=None, lists=None):
         v['z'] = list(sig[:2])
     if 'app_keys' in r:
         v['w'] = r['app_keys']                  # an Electron app's own code: it can change while the program does not
+    cache_put(r['path'], st, 'v', v, key)
+
+
+def _remember_warning(r, st, gen, key, sig, lists):
+    """What was found in a file that gets a warning, whole, for a week: the next scan then says the same about it at once. A file on a
+    threat list, one that Defender knows and one that was not checked completely are always read again."""
+    if r.get('incomplete') or r['level'] not in LEVELS:
+        return
+    try:
+        whole = json.loads(json.dumps({k: x for k, x in r.items() if not k.startswith('_') and k not in ('path', 'name')}))
+    except (TypeError, ValueError):
+        return
+    if len(json.dumps(whole)) > 50_000:
+        return
+    v = {'all': whole, 'g': gen, 't': datetime.date.today().isoformat(), 'l': lists or lists_gen()}
+    if sig:
+        v['z'] = list(sig[:2])
+    if 'app_keys' in r:
+        v['w'] = r['app_keys']
     cache_put(r['path'], st, 'v', v, key)
 
 
@@ -11131,7 +11191,16 @@ def app_code_keys(exe):
     if not whole or len(files) > APP_KEYS:
         return None
     try:
-        return hashlib.sha256(repr([(p, _cache_key(os.stat(p), p)) for p in files]).encode('utf-8', 'replace')).hexdigest()
+        out = []
+        for p in files:
+            st = os.stat(p)
+            key = _cache_key(st, p)
+            if not key[4]:                      # nothing would show that it was rewritten, so what is in it counts
+                key[4] = _content(p, st)
+                if not key[4]:
+                    return None
+            out.append((p, key))
+        return hashlib.sha256(repr(out).encode('utf-8', 'replace')).hexdigest()
     except OSError:
         return None
 

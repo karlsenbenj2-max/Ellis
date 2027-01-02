@@ -417,6 +417,15 @@ public static class Actions
 
     /// <summary>Settings has the weekly check. Set by the Settings page.</summary>
     public static Action? OpenWeekly;
+    /// <summary>Opens the questions about Ellis (usually with MainWindow.ShowSide). The round button at the lower right and F1 call it;
+    /// while nobody has set it, there is no button.</summary>
+    public static Action? OpenQuestions
+    {
+        get => _questions;
+        set { if (_questions == value) return; _questions = value; QuestionsChanged?.Invoke(); }
+    }
+    static Action? _questions;
+    internal static event Action? QuestionsChanged;
     /// <summary>Opens Settings at the row with this label.</summary>
     public static Action<string>? OpenSetting;
 
@@ -541,7 +550,7 @@ public static class Pending
         if (v is JsonValue bv && bv.TryGetValue(out bool b)) return (b ? "Turn on" : "Turn off", name);
         var s = v is JsonValue sv && sv.TryGetValue(out string? str) ? str ?? "" : v?.ToJsonString() ?? "";
         if (SecretKeys.Contains(k)) return (s != "" ? (HasKey(k) ? "Change" : "Add") : "Remove", name);
-        if (k == "ui_theme") return ("Change", "appearance to " + (s == "legacy" ? "Legacy" : s == "glass" ? "Glass" : s == "modern" ? "Modern" : "Windows"));
+        if (k == "ui_theme") return ("Change", "appearance to " + (s switch { "legacy" => "Legacy", "glass" => "Glass", "modern" => "Modern", "windows" => "Windows", _ => "Terminal" }));
         if (k == "ui_accent") return ("Change", "colour to " + (Theme.Accents.FirstOrDefault(a => a.key == s).name ?? s));
         if (k == "ui_view") return ("Change", "to " + (s == "simple" ? "the simple view" : "the view that shows everything"));
         if (k == "ui_size") return ("Change", "text size to " + (TextSize.All.FirstOrDefault(a => a.key == s).name ?? s));

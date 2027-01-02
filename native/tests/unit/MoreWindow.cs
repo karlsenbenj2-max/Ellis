@@ -166,7 +166,7 @@ static class MoreWindow
         Wait(S.RefreshState());
         Check("a look and its colour go together", Theme.Current == "glass" && Theme.Accent == "ocean", Theme.Current + " " + Theme.Accent);
         Check("... and are named in the question", string.Join("; ", Pending.Items.Select(x => string.Join(" ", Pending.Describe(x.Key, x.Value)))) is var said
-            && said.Contains("appearance to Glass") && said.Contains("colour to Ocean"), said);
+            && Pending.Describe("ui_theme", "terminal").what.Contains("Terminal") && Pending.Describe("ui_theme", "windows").what.Contains("Windows") && said.Contains("appearance to Glass") && said.Contains("colour to Ocean"), said);
         // Windows shuts down while they wait for Apply: not applied, no question, and the next start says so, once
         var told = new List<string>();
         void Hear(string level, string text, bool stays) { if (stays) told.Add(text); }
@@ -230,7 +230,7 @@ static class MoreWindow
         }
         var night = typeof(Theme).GetField("DarkForPictures", Any);
         Check("the Windows look can be tried in light and in dark", night != null);
-        foreach (var look in new[] { "windows light", "windows dark", "modern", "glass" })
+        foreach (var look in new[] { "terminal light", "terminal dark", "windows light", "windows dark", "modern", "glass" })
             foreach (var a in Theme.Accents)
             {
                 night?.SetValue(null, look.EndsWith("dark"));
@@ -251,24 +251,25 @@ static class MoreWindow
                 }
                 foreach (var f in new[] { "Raised", "Raised2", "Face", "Sel", "Hover", "Field" }) { Need("Ink", On(card, f), f); Need("Ink2", On(card, f), f); }
                 foreach (var t in new[] { "Rust", "Critical", "High", "Medium", "Ok" }) Need(t, On(card, t + "Soft"), "its own badge");
-                Need("OnRust", On(card, "Main"), "the main button"); Need("OnRust", On(card, "Main", true), "the main button's foot"); Need("OnRust", Theme.Color("RustHover"), "the main button under the mouse");
+                Need("OnMain", On(card, "Main"), "the main button"); Need("OnMain", On(card, "Main", true), "the main button's foot"); Need("OnMain", Theme.Color("MainHover"), "the main button under the mouse"); Need("OnRust", Theme.Color("Rust"), "a number in the menu");
+                Need("Head", ground, "the ground"); Need("Head", card, "a card"); Need("Head", On(ground, "Sheet"), "Sheet");
                 Check($"{look} in {a.name} can be read", bad.Count == 0, string.Join(", ", bad));
             }
         // Windows' contrast themes: their colours (those of Windows 11) in place of every look's
         var contrast = typeof(Theme).GetField("ContrastForPictures", Any);
         Check("a contrast theme can be tried", contrast != null);
         foreach (var (name, c) in new[] { ("Aquatic", new[] { "#202020", "#ffffff", "#75e9fc" }), ("Desert", new[] { "#fffaef", "#3d3d3d", "#1c5e75" }), ("Dusk", new[] { "#2d3236", "#ffffff", "#70ebde" }), ("Night sky", new[] { "#000000", "#ffffff", "#8080ff" }) })
-            foreach (var look in new[] { "windows", "glass", "modern", "legacy" })
+            foreach (var look in new[] { "terminal", "windows", "glass", "modern", "legacy" })
             {
                 contrast?.SetValue(null, c);
                 Theme.Apply(look);
                 var window = (Color)ColorConverter.ConvertFromString(c[0]);
                 var bad = new List<string>();
                 foreach (var f in new[] { "Ground", "Side", "Page", "Surface", "Float", "Sheet", "Face", "Field", "Raised", "Raised2", "Sel", "Hover" })
-                    foreach (var t in new[] { "Ink", "Ink2", "Ink3", "Critical", "High", "Medium", "Ok", "Info" })
+                    foreach (var t in new[] { "Ink", "Ink2", "Ink3", "Head", "Critical", "High", "Medium", "Ok", "Info" })
                         if (Ratio(Theme.Color(t), On(window, f)) is var r and < 4.5 || Theme.Brush(f) is not SolidColorBrush) bad.Add($"{t} on {f}");
                 foreach (var f in new[] { "Ground", "Page", "Surface", "Sheet" }) if (Ratio(Theme.Color("Rust"), On(window, f)) < 4.5) bad.Add("Rust on " + f);
-                foreach (var (t, f) in new[] { ("OnRust", "Main"), ("OnRust", "RustHover"), ("OnDanger", "Danger") }) if (Ratio(Theme.Color(t), On(window, f)) < 4.5) bad.Add(t + " on " + f);
+                foreach (var (t, f) in new[] { ("OnRust", "Rust"), ("OnMain", "Main"), ("OnMain", "MainHover"), ("OnDanger", "Danger") }) if (Ratio(Theme.Color(t), On(window, f)) < 4.5) bad.Add(t + " on " + f);
                 foreach (var e in new[] { "Rim", "Edge", "Stroke", "Foot", "Line" }) if (Ratio(Theme.Color(e), window) < 3) bad.Add("the edge " + e);
                 Check($"{look} gives way to the contrast theme {name}", bad.Count == 0 && Theme.Color("Ink").Equals((Color)ColorConverter.ConvertFromString(c[1])) && Theme.Current == look, string.Join(", ", bad));
             }
@@ -279,6 +280,9 @@ static class MoreWindow
         night?.SetValue(null, false); Theme.Apply("windows"); var day = Theme.Color("Surface");
         night?.SetValue(null, true); Theme.Apply("windows");
         Check("the Windows look is light by day and dark by night", day.R > 200 && Theme.Color("Surface").R < 80, day + " " + Theme.Color("Surface"));
+        Theme.Apply("terminal"); var screen = Theme.Color("Surface");
+        night?.SetValue(null, false); Theme.Apply("terminal");
+        Check("... and so is Terminal", screen.R < 30 && Theme.Color("Surface").R > 200, screen + " " + Theme.Color("Surface"));
         night?.SetValue(null, null);
     }
 
@@ -387,8 +391,6 @@ static class MoreWindow
         var wv = new WelcomeView(() => { });
         ((Task)Method(wv, "LoadHarden").Invoke(wv, null)).ContinueWith(_ => { });
         Pump(500);
-        ((Task)Method(wv, "Tz").Invoke(wv, null)).ContinueWith(_ => { });
-        Pump(300);
         var boxes = new List<ToggleButton>();
         void Walk(DependencyObject d)
         {
@@ -396,13 +398,16 @@ static class MoreWindow
         }
         Walk(wv);
         var none = boxes.Where(b => PeerName(b).Length == 0).ToList();
-        Check("every choice of the first-run pages has a name", boxes.Count >= 16 && none.Count == 0, none.Count + " of " + boxes.Count + " without");
+        Check("every choice of the first-run pages has a name", boxes.Count >= 12 && none.Count == 0, none.Count + " of " + boxes.Count + " without");
         var rtBox = (CheckBox)Field(wv, "_rt");
         Check("... its title", PeerName(rtBox) == "Turn on real-time protection" && PeerHelp(rtBox).StartsWith("Recommended"), PeerName(rtBox) + " / " + PeerHelp(rtBox));
-        var auto = (RadioButton)Field(wv, "_tzAuto");
-        Check("a changed explanation is read out as changed", PeerHelp(auto) == Text(wv, "_tzAutoSub") && PeerHelp(auto).Contains("is set to: "), PeerHelp(auto));
+        // (an explanation that is changed after its box was made: the folder that this PC does not have)
         var one = (CheckBox)((System.Collections.IEnumerable)Field(wv, "_folders")).Cast<System.Runtime.CompilerServices.ITuple>().Last()[1];
-        Check("... also for the folder that is not there", PeerHelp(one).StartsWith("No OneDrive folder"), PeerHelp(one));
+        Check("a changed explanation is read out as changed", PeerHelp(one).StartsWith("No OneDrive folder"), PeerHelp(one));
+        var seen = new List<string>();
+        void Words(DependencyObject d) { foreach (var c in LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>()) { if (c is TextBlock t) seen.Add(t.Text); Words(c); } }
+        Words(one);
+        Check("... with the words that stand there", seen.Contains(PeerHelp(one)), string.Join(" | ", seen));
 
         S.HandleEvent(Obj("""{"type":"scan_start","label":"Scan","total":2}"""));
         S.HandleEvent(Obj("""{"type":"scan_result","item":{"id":"n1","path":"C:\\x\\invoice.exe","name":"invoice.exe","level":"critical","score":90}}"""));

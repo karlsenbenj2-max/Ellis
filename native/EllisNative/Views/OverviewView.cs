@@ -14,7 +14,8 @@ namespace Ellis.Views;
 
 /// <summary>
 /// Home: one card with the state of the protection and the main buttons, what needs attention, a list of how things stand (real-time
-/// protection, last scan, security score, quarantine), each line leading to its page, and what happened last.
+/// protection, last scan, security score, quarantine), each line leading to its page, and what happened last. In the Terminal look the
+/// state is one large line in its colour, and what is being checked can be seen as it happens.
 /// Drawn only while it is the open page, as in app.js.
 /// </summary>
 public sealed class OverviewView : ViewBase
@@ -34,6 +35,9 @@ public sealed class OverviewView : ViewBase
     readonly StackPanel _whyRows, _whyBox;
     bool _whyOpen;
     readonly StackPanel _events;
+    readonly LiveToday _live = new();
+    readonly FrameworkElement _head;
+    readonly StackPanel _all;
 
     static TextBlock Small(string text = "") { var t = Ui.T(text, "Hint"); t.Margin = default; return t; }
 
@@ -69,7 +73,7 @@ public sealed class OverviewView : ViewBase
         // with little room (a small window, large text) the buttons go below the words
         hero.SizeChanged += (_, e) =>
         {
-            bool narrow = e.NewSize.Width < 620;
+            bool narrow = e.NewSize.Width < (Theme.IsTerminal ? 760 : 620);
             var side = narrow ? Dock.Bottom : Dock.Right;
             if (DockPanel.GetDock(actions) == side) return;
             hero.Children.Remove(actions);
@@ -116,12 +120,28 @@ public sealed class OverviewView : ViewBase
         DockPanel.SetDock(log, Dock.Right);
         lastHead.Children.Add(log); lastHead.Children.Add(Ui.HSec("Recent activity", new Thickness(0)));
 
-        var all = Ui.Stack(Ui.Card(hero, new Thickness(20, 16, 20, 16)), _attnPart, Ui.HSec("Security at a glance", new Thickness(0, 24, 0, 8)), stand, lastHead, Ui.Card(_events, new Thickness(0)));
-        all.Margin = new Thickness(24, 0, 24, 24);
+        var top = Ui.Card(hero, new Thickness(20, 16, 20, 16));
+        var all = _all = Ui.Stack(top, _attnPart, _live, Ui.HSec("Security at a glance", new Thickness(0, 24, 0, 8)), stand, lastHead, Ui.Card(_events, new Thickness(0)));
         var page = new StackPanel();
-        page.Children.Add(Header("Home", null));
+        page.Children.Add(_head = Header("Home", null));
         page.Children.Add(Wide(all));
-        Content = Scroller(page);
+        var scroll = Scroller(page);
+        Content = scroll;
+        void Room() { if (Visible && Theme.IsTerminal) Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, _live.Draw); }
+        scroll.SizeChanged += (_, _) => Room(); top.SizeChanged += (_, _) => Room(); _attnPart.SizeChanged += (_, _) => Room(); _attnPart.IsVisibleChanged += (_, _) => Room();
+        void Look()
+        {
+            bool term = Theme.IsTerminal;
+            _head.Visibility = _orb.Visibility = term ? Visibility.Collapsed : Visibility.Visible;
+            _live.Visibility = term ? Visibility.Visible : Visibility.Collapsed;
+            all.Margin = new Thickness(24, term ? 20 : 0, 24, 24);
+            // (the state stands on the ground itself there, without a rule above it)
+            if (term) { top.BorderThickness = default; top.Padding = new Thickness(0, 0, 0, 0); _readout.FontSize = 28; _readout.LineHeight = 36; }
+            else { top.ClearValue(Border.BorderThicknessProperty); top.Padding = new Thickness(20, 16, 20, 16); _readout.ClearValue(TextBlock.FontSizeProperty); _readout.ClearValue(TextBlock.LineHeightProperty); }
+            StateColour();
+        }
+        Look();
+        Theme.Changed += () => { Look(); _attnShown = "\n"; if (Visible) S.Mark("overview"); };
 
         S.EventArrived += ev =>
         {
@@ -207,8 +227,13 @@ public sealed class OverviewView : ViewBase
 
     public override void Shown() => RenderOverview();
 
+    /// <summary>On a console the line itself has the colour of the state: green is on, red is off.</summary>
+    void StateColour() => _readout.SetResourceReference(TextBlock.ForegroundProperty,
+        !Theme.IsTerminal ? "Ink" : S.Lost && !S.EngineGone ? "High" : S.ShieldMode() switch { "armed" => "Ok", "off" => "Critical", "partial" => "High", _ => "Ink2" });
+
     public override void Render(HashSet<string> dirty)
     {
+        if (dirty.Contains("live") && Visible && Theme.IsTerminal) _live.Draw();
         if (dirty.Contains("overview") && Visible) RenderOverview();
     }
 
@@ -330,6 +355,8 @@ public sealed class OverviewView : ViewBase
         var mode = S.ShieldMode();
         _orb.Set(mode, routine || S.Scanning || S.Checking);
         Ui.Say(_readout, lost ? "Ellis is not answering" : Store.ShieldWords[mode]);
+        StateColour();
+        if (Theme.IsTerminal) _live.Draw();
 
         // needs attention
         var items = _items = AttentionItems(st);
@@ -407,14 +434,21 @@ public sealed class OverviewView : ViewBase
             var (it, n) = (items[i], i);
             var what = new StackPanel();
             var head = Ui.T(it.Text, "Body");
-            System.Windows.Automation.AutomationProperties.SetName(head, Fmt.Label(it.Level) + ". " + it.Text);        // (the sign is silent)
+            System.Windows.Automation.AutomationProperties.SetName(head, Fmt.Label(it.Level) + ". " + it.Text + (Theme.IsTerminal && it.Sub != "" ? ". " + it.Sub : ""));        // (the sign is silent)
             what.Children.Add(head);
-            if (!string.IsNullOrEmpty(it.Sub)) what.Children.Add(Small(it.Sub));
+            bool term = Theme.IsTerminal;                   // (there a line is a line: the log below has to be in sight)
+            if (!string.IsNullOrEmpty(it.Sub))
+            {
+                if (term) { var sub = new Run("  " + it.Sub) { FontSize = 12 }; sub.SetResourceReference(TextElement.ForegroundProperty, "Ink2"); head.Inlines.Add(sub); }
+                else what.Children.Add(Small(it.Sub));
+            }
             var b = Ui.Btn(it.Act, () => { if (n < _items.Count) _items[n].Fn(); }, "BtnSmall");       // (what it does now, not what it did when it was made)
             System.Windows.Automation.AutomationProperties.SetHelpText(b, it.Text);
             var sign = Ui.LevelSign(it.Level, 20);
             sign.ToolTip = Fmt.Label(it.Level);
-            _attn.Children.Add(Ui.CardRow(Ui.Line(sign, what, b), i == 0));
+            var row = Ui.CardRow(Ui.Line(sign, what, b), i == 0);
+            if (term) row.Padding = new Thickness(8, 5, 8, 5);
+            _attn.Children.Add(row);
         }
     }
 

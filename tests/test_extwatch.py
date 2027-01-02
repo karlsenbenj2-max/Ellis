@@ -321,8 +321,15 @@ class InEllis(unittest.TestCase):
             with mock.patch.object(E, 'RULES_REV', 'new'):
                 S.audit_extensions([], known)
             self.assertEqual(len(n), 3)
-            S.audit_extensions(None, known)                 # the system check reads for itself
+            S._EXT_READ.clear()                             # (Ellis starts again)
+            S.audit_extensions(None, known)                 # the system check reads for itself, and not what a file says was read
             self.assertEqual(len(n), 4)
+            S.audit_extensions()
+            self.assertEqual(len(n), 4, 'but not twice')
+            with open(path, 'a', encoding='utf-8') as f:
+                f.write('let c = 3;')
+            S.audit_extensions()
+            self.assertEqual(len(n), 5)
 
     def test_a_script_that_is_not_the_one_from_the_store(self):
         path = self.profile('let a = 1;')

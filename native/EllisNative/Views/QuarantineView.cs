@@ -36,7 +36,7 @@ public sealed class QuarantineView : ViewBase
             m => J.Str(m, "id"),
             new[]
             {
-                new ListGridA.Col("Date", 138, -1, m => J.Str(m, "quarantined_at") is { Length: > 0 } q ? q : J.Str(m, "id"),
+                new ListGridA.Col("Date", 170, -1, m => J.Str(m, "quarantined_at") is { Length: > 0 } q ? q : J.Str(m, "id"),
                     m => { var t = Ui.T(Fmt.Short(m["quarantined_at"]), wrap: false, brush: "Ink2"); return Ui.Even(t); }),
                 new ListGridA.Col("Risk", 100, -1, m => Fmt.Rank(J.Str(m, "level")) * 1000 + (J.Num(m, "score") ?? 0), m => Ui.Risk(J.Str(m, "level"))),
                 new ListGridA.Col("Name", null, 1, m => J.Str(m, "name"), m => Ui.Mid(J.Str(m, "name"))),

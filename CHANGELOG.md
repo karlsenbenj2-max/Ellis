@@ -19,10 +19,11 @@ afterwards; their tags and download files keep the old numbers.
 
 In short:
 
-1. **A new window** that looks and behaves like Windows 11's own apps, light or dark, and can be used with the keyboard alone.
+1. **A new window** in the style of a terminal, light or dark. Home shows what Ellis checks while it does it, and the whole window can be used with the
+   keyboard alone. The looks from before are still in Settings.
 2. **Ellis watches your browser extensions** and tells you, in plain words, when one behaves like malware. Tools lists them all.
 3. **Ellis looks into far more kinds of files:** scripts in many languages, project folders, mails, Office macros, add-ins and packages.
-4. **Fewer false alarms,** and programs are checked in a third to half less processor time.
+4. **Fewer false alarms and much faster scans.** Several files are checked at a time, and files that did not change since the last scan are not read again.
 5. **New terms of use.** They say more exactly what Ellis does by itself, so Ellis asks you once to read the main points again.
 
 Everything in detail:
@@ -44,6 +45,8 @@ Everything in detail:
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Faster:** the parts of the system check run at the same time, and it no longer reads programs and extensions again that did not change. A warning about an unchanged file is remembered for a week, too.
+- **New:** the Terminal look, which Ellis now starts with. Home shows how many things were checked today, hour by hour, and a live log of them; a running scan shows file after file. Windows, Glass, Modern and Legacy are still in Settings, Appearance.
 - **Changed:** A large scan reads up to eight files at the same time, in processes of its own at low priority, instead of one after the other. In a full-screen game or on battery it is two. The results are the same.
 - **Changed:** Ellis remembers files it found clean for about a month and has room for a million of them (100,000 before). Until now every new week and every new threat list had all of them read again. Now the fingerprint of each unchanged file is compared with the lists of today in every scan, its signature is looked at again every week, and the file itself is read again when the rules change, and after four to eight weeks in any case.
 - **Changed:** While a large scan waits for an answer of Microsoft Defender about one file, it goes on with others.

@@ -156,12 +156,15 @@ public static class Ui
         return Card(all, new Thickness(0));
     }
 
+    /// <summary>The small corners of this look (the console has none).</summary>
+    public static Border Small(Border b, string key = "RSmall") { b.SetResourceReference(Border.CornerRadiusProperty, key); return b; }
+
     /// <summary>A short word on a tint of its colour ("Installed", "Not run yet today"). key: Ok, Medium, High, Critical, Info or Rust.</summary>
     public static Border Pill(string text, string key)
     {
         var t = new TextBlock { Text = text, FontSize = 12, LineHeight = double.NaN, VerticalAlignment = VerticalAlignment.Center };
         t.SetResourceReference(TextBlock.ForegroundProperty, key);
-        var b = new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 2, 8, 3), Child = t, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+        var b = Small(new Border { Padding = new Thickness(8, 2, 8, 3), Child = t, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center });
         b.SetResourceReference(Border.BackgroundProperty, key + "Soft");
         return b;
     }
@@ -406,6 +409,7 @@ public sealed class SheetWindow : Window
     public SheetWindow(string title, IEnumerable<object?> body, string ok, bool danger, bool focusCancel)
     {
         Title = title;
+        SetResourceReference(FontFamilyProperty, "FText");
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = true;

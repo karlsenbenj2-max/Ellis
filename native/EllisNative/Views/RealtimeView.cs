@@ -98,7 +98,7 @@ public sealed class RealtimeView : ViewBase
             e => J.Str(e, "_seq"),
             new[]
             {
-                new ListGridA.Col("Time", 108, -1, e => J.Num(e, "_seq") ?? 0, e => { var t = Ui.T(Fmt.TimeOf(e["time"]), wrap: false, brush: "Ink2"); return Ui.Even(t); }),
+                new ListGridA.Col("Time", 122, -1, e => J.Num(e, "_seq") ?? 0, e => { var t = Ui.T(Fmt.TimeOf(e["time"]), wrap: false, brush: "Ink2"); return Ui.Even(t); }),
                 new ListGridA.Col("Risk", 100, -1, e => Fmt.Rank(J.Str(e, "level")) * 1e7 + (J.Num(e, "_seq") ?? 0), e => Ui.Risk(J.Str(e, "level"))),
                 new ListGridA.Col("Event", null, 1, e => J.Str(e, "title"), e =>
                 {

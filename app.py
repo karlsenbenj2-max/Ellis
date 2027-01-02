@@ -10,7 +10,8 @@ and protect.py. The JS bridge is the `Api` class below; see SPEC.md for the cont
   ... --smoketest                        open the window, print SMOKE OK (and write APP_DIR\\smoke.txt), quit after 5 s
   ... --selftest                         (from the source code) build harmless samples, check they are caught, write APP_DIR\\selftest.txt
 """
-import os, sys, io, re, json, time, ctypes, contextlib, platform, threading, traceback, subprocess, datetime, itertools, collections
+import os, sys, io, re, json, time, ctypes, contextlib, platform, threading, traceback, subprocess, datetime, itertools, collections, functools
+from concurrent import futures
 from ctypes import wintypes
 
 VERSION = '5.0.0'
@@ -684,10 +685,13 @@ class Live:
 
     def __init__(self, c):
         self.c, self.again, self.new, self.speed, self.marks, self.counted = c, 0, [], None, collections.deque([(time.monotonic(), 0)], 30), 0
+        self.worst = '', 'low'
 
     def add(self, r):
         self.again += bool(r.get('_again'))
         self.new = (self.new + [[r['path'], r['level']]])[-LINES:]
+        if E.LEVELS.index(self.worst[1]) <= E.LEVELS.index(r['level'] if r['level'] in E.LEVELS else 'low'):
+            self.worst = r['path'], r['level']      # the riskiest of them, or the last one
         self.counted += 1
 
     def now(self, done):
@@ -697,8 +701,8 @@ class Live:
             old, n = self.marks[0]
             self.speed = max(0.0, round((done - n) / (t - old), 1))
             if self.counted:
-                self.c.note_checks([(os.path.basename(p), 'scan', lv) for p, lv in self.new[-1:]], self.counted)     # one stands for all
-                self.counted = 0
+                self.c.note_checks([(os.path.basename(self.worst[0]), 'scan', self.worst[1])], self.counted)     # one stands for all
+                self.counted, self.worst = 0, ('', 'low')
         new, self.new = self.new, []
         return {'recent': new, 'reused': self.again, **({} if self.speed is None else {'rate': self.speed})}
 
@@ -760,6 +764,7 @@ class Core:
         self.breath_at = 0.0
         self.day, self.day_hours, self.day_new, self.day_told = None, [0] * 24, [], 0.0     # what was checked today, for the window
         self.day_lock = threading.Lock()
+        self._day_before()
         self._history_pruned = time.monotonic()
         P.QUIET['enabled'] = bool(self.settings.get('quiet_mode', True))
         if not smoke:
@@ -835,7 +840,7 @@ class Core:
 
     def note_checks(self, items, n=None):
         """Something was checked just now: [(name, what, level)], or n files of a scan. Only counted, by the hour and for today,
-        and only in memory. The window hears of it at most twice a second."""
+        and only the numbers are kept (state.json). The window hears of it at most twice a second."""
         now = datetime.datetime.now()
         with self.day_lock:
             if self.day != now.date():
@@ -857,6 +862,26 @@ class Core:
         with self.day_lock:
             new, self.day_new, self.day_late, self.day_told = self.day_new, [], False, time.monotonic()
         self.emit('checked', items=new, today=self.today())
+        if time.monotonic() - self.day_kept > 300:
+            self.keep_day()
+
+    day_kept = float('-inf')
+
+    def keep_day(self):
+        """Writes down how many things were checked today, so that the window goes on counting after a restart."""
+        self.day_kept = time.monotonic()
+        t = self.today()
+        if t['total']:
+            with self.lock:
+                self.state['day'] = {'date': t['date'], 'hours': t['hours']}
+            self._save_state()
+
+    def _day_before(self):
+        """The counts of today from before a restart."""
+        d = self.state.get('day')
+        if isinstance(d, dict) and d.get('date') == datetime.date.today().isoformat() and isinstance(d.get('hours'), list) \
+                and len(d['hours']) == 24 and all(type(n) is int and 0 <= n < 10 ** 9 for n in d['hours']):
+            self.day, self.day_hours = datetime.date.today(), list(d['hours'])
 
     def today(self):
         with self.day_lock:
@@ -1981,11 +2006,34 @@ ConvertTo-Json -Compress -InputObject $o
         def work():
             fs, failed = [], []
             try:
-                for i, key in enumerate(steps):
-                    name, fn = CHECKS[key]
-                    self.emit('check_progress', step=i + 1, steps=len(steps), name=name)
+                left = list(steps)
+
+                def one(key):
+                    """(what it found, None) or (None, what went wrong)"""
                     try:
-                        res = fn()
+                        return CHECKS[key][1](), None
+                    except Exception as e:
+                        return None, e
+
+                def told(f=None, key=None):
+                    with self.lock:
+                        if key:
+                            left.remove(key)
+                        now = list(left)
+                    if now:
+                        self.emit('check_progress', step=len(steps) - len(now) + 1, steps=len(steps), name=CHECKS[now[0]][0])
+                told()
+                # Most of each part is waiting for Windows or for a file, so they run at the same time. What they found stays in order.
+                with futures.ThreadPoolExecutor(4, 'check-part') as pool:
+                    parts = [(key, pool.submit(one, key)) for key in steps]
+                    for key, f in parts:
+                        f.add_done_callback(functools.partial(told, key=key))
+                for key, f in parts:
+                    name = CHECKS[key][0]
+                    try:
+                        res, wrong = f.result()
+                        if wrong:
+                            raise wrong
                         if isinstance(res, tuple):
                             sc, res = res
                             with self.lock:
@@ -3105,6 +3153,7 @@ ConvertTo-Json -Compress -InputObject $o
 
     def quit(self):
         self.quitting = True
+        self.keep_day()
         self.auto_stop.set()
         w = self.window
         if w:
@@ -3764,27 +3813,29 @@ def tell_outside_changes(core):
             log_crash('notification')
 
 
-def switch_to_windows_look(core):
-    """Once per PC: an Ellis from before the Windows look gets it too. The settings file holds the usual look of its time (Modern up to
-    1.8.8, then Glass) also for those who never chose one. Legacy, and another colour than the usual one, were chosen and stay; so
-    does any look that is chosen after this."""
-    if core.state.get('windows_look_offered') or core.state_unread or P._unread['settings']:
+def switch_to_new_look(core):
+    """Once per PC: an Ellis from before the Terminal look gets it too. The settings file holds the usual look of its time (Modern up to
+    1.8.8, then Glass, and Windows in the first builds of 5.0) also for those who never chose one. Legacy, and another colour than the
+    usual one, were chosen and stay; so does any look that is chosen after this."""
+    if core.state.get('terminal_look_offered') or core.state_unread or P._unread['settings']:
         return
     # noted before the look changes: an Ellis that cannot note it would change a look chosen after this at every start
-    core.state['windows_look_offered'] = True
+    core.state['terminal_look_offered'] = True
     if core._save_state() is False:
-        del core.state['windows_look_offered']
+        del core.state['terminal_look_offered']
         return
     s = core.settings
     old = s.get('ui_theme')
-    # an Ellis that had its change to Glass and shows Modern was put back to Modern by hand
-    if s.get('ui_accent') == P.DEFAULTS['ui_accent'] and (old == 'glass' or old == 'modern' and not core.state.get('glass_offered')):
-        s['ui_theme'] = 'windows'
+    # an Ellis that had its change to a newer look and shows an older one was put back by hand
+    had = core.state.get('windows_look_offered')
+    if s.get('ui_accent') == P.DEFAULTS['ui_accent'] and (
+            old == 'windows' or old == 'glass' and not had or old == 'modern' and not had and not core.state.get('glass_offered')):
+        s['ui_theme'] = 'terminal'
         try:
             core._save_settings()
         except OSError:                         # not saved: as it was, and tried again at the next start
             s['ui_theme'] = old
-            del core.state['windows_look_offered']
+            del core.state['terminal_look_offered']
             core._save_state()
             return
         core.notice('info', f'Ellis has a new look. The one from before is still there: Settings, Appearance, {old.capitalize()}.')
