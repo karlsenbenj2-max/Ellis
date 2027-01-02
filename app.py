@@ -690,8 +690,9 @@ class Live:
     def add(self, r):
         self.again += bool(r.get('_again'))
         self.new = (self.new + [[r['path'], r['level']]])[-LINES:]
-        if E.LEVELS.index(self.worst[1]) <= E.LEVELS.index(r['level'] if r['level'] in E.LEVELS else 'low'):
-            self.worst = r['path'], r['level']      # the riskiest of them, or the last one
+        level = r['level'] if r['level'] in E.LEVELS else 'low'      # (a file the user allowed is 'clean')
+        if E.LEVELS.index(self.worst[1]) <= E.LEVELS.index(level):
+            self.worst = r['path'], level      # the riskiest of them, or the last one
         self.counted += 1
 
     def now(self, done):
