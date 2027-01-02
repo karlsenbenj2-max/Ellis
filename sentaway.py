@@ -97,23 +97,37 @@ def _foreign(where, strict):
     return where in ('open', 'bare', 'hidden') or not where and not strict
 
 
+_ABOUT = [None, None]           # the last script, and what is true of all of it: outs() is asked about hundreds of places in one script
+
+
+def _about(text):
+    """(the patterns of _WAYS and of _STORES that can fit, can there be a session, is another PC named) for a whole script."""
+    which, last = (len(text), hash(text)), _ABOUT[:]
+    if last[0] != which:
+        ways, stores = ([(words, rx) for words, rx in those if any(w in text for w in words)] for those in (_WAYS, _STORES))
+        h = _HOST.search(text)
+        last = _ABOUT[:] = [which, (ways, stores, 'ession' in text or 'Client' in text, bool(h and not F._MAKERS.search(h[1]) and h[1] != 'localhost'))]
+    return last[1]
+
+
 def outs(text, start, end, strict=False, sockets=True):
     """[(position, what is sent)] of the calls between start and end that send something to an address that is not known as a maker's or this PC. strict: the
     address must be told, and a store of the program's own does not count. sockets: a plain socket, whose other end is not told, counts too."""
     near, out = text[start:end], []
-    for words, rx in _WAYS + ([] if strict else _STORES):
-        if (sockets or 'WebSocket' not in words) and any(w in text for w in words):
+    ways, stores, session, elsewhere = _about(text)
+    for words, rx in ways + ([] if strict else stores):
+        if sockets or 'WebSocket' not in words:
             out += [(start + m.start(), F._call(near, m.end()) + '\n' + (m[1] or '' if rx.groups else '')) for _, m in zip(range(20), rx.finditer(near))]
     for _, m in zip(range(20), F._POST.finditer(near)):
         sent = F._sent(near, m)
         if _foreign(F._where(sent, text, start + m.start()), strict):
             out.append((start + m.start(), sent))
-    if 'ession' in text or 'Client' in text:
+    if session:
         for _, m in zip(range(20), _SESSION.finditer(near)):
             sent = F._call(near, m.end())
             if _foreign(F._where(sent, text, start + m.start()), strict):
                 out.append((start + m.start(), sent))
-    if (h := _HOST.search(text)) and not F._MAKERS.search(h[1]) and h[1] != 'localhost':
+    if elsewhere:
         out += [(start + m.start(), F._call(near, m.end())) for _, m in zip(range(20), _REQUEST.finditer(near))]
     return out
 

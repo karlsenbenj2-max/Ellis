@@ -1377,7 +1377,7 @@ def finalize(r):
         app, hard, heur = app - sealed, hard - sealed, heur + sealed * (0.5 if r.get('sig_discount') == 'part' else 0.4)
     s = int(min(100, round(max(0, hard - app + heur + neg)) + app + sum(outside)))
     if 20 <= s and r['signed_valid'] and r.get('sig_discount', True) and r.get('looks', 1) < 0.1 and not (hard or app or outside) and \
-            all(t in _CAN_DO for p, t, h in rest if p > 0):
+            all(t in _CAN_DO or t.startswith(_IS_PACKED) for p, t, h in rest if p > 0):
         s = 19              # a signed program that only has the means, and looks like no malware the model knows, is not suspicious
     lvl = level_of(s)
     if r['bomb'] and LEVELS.index(lvl) < 2:
@@ -1942,7 +1942,7 @@ def cache_save():
 AGAIN_DAYS = 28
 
 
-RULES_REV = '2027-01-02.176'          # bump whenever detection rules change
+RULES_REV = '2027-01-02.177'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2668,6 +2668,8 @@ INJECT_START = {'createremotethread', 'createremotethreadex', 'virtualallocex', 
                 'ntwritevirtualmemory', 'nwritevirtualmemory'}
 
 _CAN_DO = {rule[1] for rule in API_RULES}
+# What a packer leaves behind: one fact in several sentences, and ordinary for a program whose maker signed it.
+_IS_PACKED = ('packed/encrypted with ', 'has code sections that can rewrite themselves', 'its code is compressed or encrypted', 'imports almost nothing and hides its real code')
 STR_RULES = [
     (8, 'mentions browser password/cookie databases', [b'login data', b'\\local state', b'network\\cookies',
                                                       b'logins.json', b'key4.db', b'cookies.sqlite', b'web data'], 3),
@@ -3911,7 +3913,8 @@ SCRIPT_RULES = [
         r'\[convert\]::frombase64',
         Near(r'powershell|pwsh', L, _WIN_ARG + r'\s+1\b'),         # -WindowStyle 1 is Hidden
         # decoding is everyday code in JavaScript and Python; it counts only when the decoded text is run
-        Near(r'eval(?<!\weval)\s*\(|exec(?<![\w.]exec)\s*\(|new\s+function\s*\(', (80, 'line'), _DECODES),
+        # (nor is one that stands inside the text which is run, as in the modules of a webpack bundle: that text is looked at itself)
+        Near(r'eval(?<!\weval)\s*\((?!"(?:[^"\\\n]|\\.){80})|exec(?<![\w.]exec)\s*\(|new\s+function\s*\(', (80, 'line'), _DECODES),
         _both(_EXEC_OWNER, r'\.exec\s*\([^)\n]{0,80}?(?:' + _DECODES + ')'),
         # ...or stored in a name first and that name is then run. A decode and an unrelated "new Function" close
         # together (any minified library) is not that.
@@ -5062,8 +5065,10 @@ def sent_by_a_script(r, ext, texts):
     import stash
     import winmem
     for x in texts:
-        stays = [y for code in shellthief._scripts(ext, x) for y in settle.signs('vbs', code)] if ext in shellthief.HOSTS else settle.signs(ext, x)
-        for pts, why in shellthief.signs(ext, x) + stays + winmem.signs(ext, x) + stash.signs(ext, x):
+        stays = [y for code in shellthief._scripts(ext, x) for y in settle.signs('vbs', code)] if ext in shellthief.HOSTS else []
+        if ext != 'js':                         # (fetched_and_run has asked the three about the same texts of a .js file)
+            stays += ([] if ext in shellthief.HOSTS else settle.signs(ext, x)) + winmem.signs(ext, x) + stash.signs(ext, x)
+        for pts, why in shellthief.signs(ext, x) + stays:
             if why not in [y[1] for y in r['reasons']]:
                 add(r, pts, why)
 
@@ -5355,6 +5360,10 @@ def analyze_script(r, data, name, ctx=None):
     if big and any(x[1] == SCRIPT_RULES[0][1] for x in r['reasons']):
         r['reasons'] = [x for x in r['reasons'] if x[1] != SCRIPT_RULES[0][1]]
         add(r, 0, 'has words for downloading and for starting programs, as many large programs do')
+    elif big and any(x[1] == DOWNLOAD_AND_STARTS[1] for x in r['reasons']) and sum(x[0] for x in r['reasons'] if x[0] > 0) <= 20:
+        # (next to one more sign that means as little: Medium takes something that is not in every other large program)
+        r['reasons'] = [x for x in r['reasons'] if x[1] != DOWNLOAD_AND_STARTS[1]]
+        add(r, 5, DOWNLOAD_AND_STARTS[1])
     if ext in ('url', 'website'):
         # (Windows takes away quotes and control characters round a value, and a path without "file:" is one, too)
         t = re.sub(r'^[\x00-\x09\x0b-\x20]*(url|iconfile|workingdirectory)[\x00-\x09\x0b-\x20]*=[\x00-\x09\x0b-\x20"\']*', r'\1=', t.replace('\r', '\n'), flags=re.M)
@@ -12242,7 +12251,7 @@ def apply_signature(r, st, cn, typ='', flags=None):
                 add(r, 3, f'names "{r["company"]}" as its maker, which Visual Studio fills in by itself')
             elif kept or re.match(r'[a-z]:\\program files( \(x86\))?\\', plain(r['path']).lower()):
                 # only an administrator can put a file there, and a few of every large maker's own files lack a signature
-                add(r, 10, f'says it is made by "{r["company"]}" but has no valid signature')
+                add(r, 4 if kept and r.get('looks', 1) < LOOKS_CLEAN else 10, f'says it is made by "{r["company"]}" but has no valid signature')
             elif st == 'NotSigned' and not r['downloaded'] and r.get('looks', 1) < LOOKS_CLEAN:
                 # Large makers do give out unsigned files: Chrome's and Electron's shader compiler, CUDA's libraries, protoc.
                 add(r, 10, f'says it is made by "{r["company"]}" but has no valid signature')

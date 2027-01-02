@@ -34,6 +34,9 @@ _NUMBER = r'(?:0x[0-9a-f]{1,3}|&h[0-9a-f]{1,3}|-?\d{1,4})'
 # (any length from 8 on, or a crafted text of short lists would be read again from every number in them)
 _LIST = re.compile(r'(?<![\w.-])(?:' + _NUMBER + r'(?:[ \t]{0,3}[,;:|_][ \t]{0,3}(?:_?\r?\n[ \t]{0,40})?|[ \t]{1,3}|-)){8,}+(?:' + _NUMBER + ')?', re.I)
 _PAIRS = re.compile(r'(?:(?:\\x|0x|%)?[0-9a-f]{2}[ \t,:-]{1,3}(?:\\?\r?\n[ \t]{0,40})?|\\x[0-9a-f]{2}){8,}+(?:(?:\\x|0x|%)?[0-9a-f]{2})?', re.I)
+_BLOCK = 200                                        # (half of what a find has to have: so each find covers a whole block)
+_THESE = r'\dA-Fa-fXxHh\\&%_ \t\r\n,;:|-'         # all letters that the two above can have
+_IN_A_ROW, _OTHER = re.compile('[' + _THESE + ']{%d,}+' % _BLOCK), re.compile('[^' + _THESE + ']')
 _VALUES = re.compile(r'0x[0-9a-f]{1,3}|&h[0-9a-f]{1,3}|-?\d{1,4}', re.I)
 
 # A row of a hex dump: where it is, its bytes, and often the same bytes as letters
@@ -286,6 +289,21 @@ def framed(text):
     return any(kind_of(b, False) or b.startswith(_PACKED[:3]) for b in (base64.b64decode(m[1]) for m in itertools.islice(_FRAME.finditer(text), 500)))
 
 
+def _zones(text):
+    """[(start, end)] of the stretches of 400 letters and more in which _LIST or _PAIRS can find something. Speed: only every 200th letter is looked at."""
+    out, at = [], 0
+    while at <= len(text) - _BLOCK:
+        if not (m := _IN_A_ROW.match(text, at)):
+            at += _BLOCK
+            continue
+        start = max(at - _BLOCK, 0, out[-1][1] if out else 0)
+        for x in _OTHER.finditer(text, start, at):
+            start = x.end()
+        out.append((start, m.end()))
+        at = (m.end() // _BLOCK + 1) * _BLOCK
+    return out
+
+
 def files(texts, until=None):
     """[(how it was hidden, kind, bytes)] of the files that these texts carry."""
     out, seen, room = [], set(), ROOM
@@ -309,8 +327,9 @@ def files(texts, until=None):
                     found(f or _from_letters(s[::-1].lstrip('='), how + 'backwards, '))
         for b in _dumps(text):
             found(b and _file(b, 'a hex dump'))
+        zones = _zones(text)
         for rx, hexed in ((_LIST, False), (_PAIRS, True)):
-            for m in itertools.islice((m for m in rx.finditer(text) if m.end() - m.start() >= 400), 200):
+            for m in itertools.islice((m for zone in zones for m in rx.finditer(text, *zone) if m.end() - m.start() >= 400), 200):
                 if len(out) >= MOST or until and time.time() > until:
                     return out
                 b = _pairs(m[0]) if hexed else _numbers(m[0])

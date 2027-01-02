@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-02.177
+
+Four wrong warnings found among 57,124 installed files of other makers, all Medium. What a packer such as UPX leaves behind is one fact in four sentences: in a program with a valid signature that looks like no known malware it no longer makes Medium by itself. An unsigned library of a large maker in the folder Windows keeps .NET libraries in counts for 4 points, not 10, if it looks like no known malware. A decoder that stands inside a module written as text (webpack) is not taken for what is run. In a JavaScript program of megabytes, "downloads and also starts programs" next to one more everyday sign counts for 5 points, not 10.
+
 ## 2027-01-02.176
 
 Aegis, the learned check of programs, has a third level. A program whose score is over 99.99% now gets 45 points (High by itself), not 20 (Medium). None of 89,995 harmless programs came that far, and 62% of 90,000 harmful ones did. A valid signature still takes points off, and nothing is quarantined because of it. Gatekeeper, if it is on, holds an unsigned program with this rating until you decide, as it does with every High one.

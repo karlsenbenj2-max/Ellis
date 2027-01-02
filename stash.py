@@ -45,7 +45,7 @@ _REMOVES = re.compile(r'uninstallstring|pschildname|msiexec|modifypath', re.I)  
 
 
 def _unseen(text, runs):
-    if not ('E0100' in text or 'e0100' in text or '917760' in text):       # (far quicker than the pattern)
+    if not ('0100' in text and ('E0100' in text or 'e0100' in text) or '917760' in text):       # (far quicker than the pattern)
         return False
     both = [[m.span() for m in rx.finditer(text)] for rx in (_UNSEEN2, runs)]
     for m in _UNSEEN.finditer(text) if all(both) else ():

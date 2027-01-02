@@ -45,6 +45,8 @@ Everything in detail:
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Faster:** large JavaScript files take about a tenth less time to check, with the same ratings.
+- **Fixed:** four wrong "Suspicious" ratings, found among 57,124 installed files of other makers: a signed library packed with UPX, an unsigned library of Microsoft, and two large JavaScript programs.
 - **Changed:** Aegis, the learned check of programs, now rates a program High when it is almost certain, not only Medium. None of 89,995 harmless programs it was tried on came that far, and 62% of 90,000 harmful ones did.
 - **Fixed:** When the Ellis engine ended by itself, protection stayed off until you closed Ellis and opened it again. Ellis now starts it again by itself, up to three times in ten minutes, and says how long nothing was being watched.
 - **Fixed:** On a screen narrower than the window, such as one that stands upright, Ellis opened wider than that screen, with the close button out of reach. The window now fits the screen it opens on.
