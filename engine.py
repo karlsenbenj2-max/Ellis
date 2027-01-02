@@ -1970,7 +1970,7 @@ def cache_save():
 AGAIN_DAYS = 28
 
 
-RULES_REV = '2027-01-02.179'          # bump whenever detection rules change
+RULES_REV = '2027-01-02.180'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):

@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-02.180
+
+A long web page that mentions a command in one chapter and the keys for pasting in another no longer counts as one that asks to paste the command. The list of changes in the manual of Python (2.2 million letters on one page) was Medium. In a page that shows more than 50,000 letters the keys have to be named within 5,000 letters of a command, on a shorter page they are enough as before
+
 ## 2027-01-02.179
 
 What a program can do is no warning if it looks harmless. A graphics add-on for games (a renamed library beside the game, with hotkeys, downloads and a certificate of its own) was High, an older .NET setup that was cut off and the copy of a PowerShell library that Windows keeps itself were Medium. In a program that Aegis takes for clearly harmless (under 1%), and that was not downloaded, abilities, packing, a changed name, the name of a Windows library, a missing or self-made signature and unread parts no longer add up to a warning by themselves. They are still named. Of 90,000 harmful programs 0.21% look that harmless to the model, of 89,995 harmless ones 91%. Everything else counts as before: commands, addresses, disguises, a false maker, broken signatures and whatever was downloaded

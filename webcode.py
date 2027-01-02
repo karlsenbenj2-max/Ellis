@@ -195,6 +195,22 @@ def about_the_trick(shown):
     return len(shown) >= 2500 and sum(x in shown for x in _ABOUT_WORDS) >= 4 and len(set(_ABOUT.findall(shown))) >= 4
 
 
+A_BOOK = 50_000                                                          # letters that a page shows: no lure is that long
+_BESIDE = 5_000
+
+
+def _asks_to_paste(shown):
+    """Does the page name the keys to paste with, where it also shows a command? In a whole manual on one page the two have nothing
+    to do with each other if they are chapters apart. On a page of ordinary length the keys alone are enough."""
+    if not E.rule_hit(_PASTE_KEYS, shown):
+        return False
+    spots = list(itertools.islice(re.finditer(_PASTE_KEYS, shown), 201)) if len(shown) >= A_BOOK else []
+    if not 0 < len(spots) <= 200:
+        return True
+    acts = [rx for _, why, rx in E.SCRIPT_RULES if why in SHELL_ACTS]
+    return any(E.rule_hit(rx, part) for m in spots for part in [shown[max(0, m.start() - _BESIDE):m.end() + _BESIDE]] for rx in acts)
+
+
 def only_shown(r, text, shown=None):
     """Takes back what the general rules say about a command that a page only shows, as every install guide does: a browser cannot run
     it. Not when anything hands it to somebody: the code copies or saves it, uses the script host of Windows, the command itself is
@@ -211,7 +227,7 @@ def only_shown(r, text, shown=None):
         return
     if trick and article:
         r['reasons'][:] = [(12, *x[1:]) if x[1] == E.SCRIPT_RULES[12][1] else x for x in r['reasons']]
-    elif trick or E.rule_hit(_PASTE_KEYS, shown):
+    elif trick or _asks_to_paste(shown):
         return
     if any(m[2] in E.SCRIPT | E.EXEC for m in itertools.islice(_named(text), 50)):
         return
