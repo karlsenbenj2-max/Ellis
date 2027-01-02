@@ -1894,7 +1894,7 @@ def _content(path, st):
     if file_usn(path) or st.st_size > 2048 * MB:
         return ''
     try:
-        with _one_reader, open(path, 'rb') as f:
+        with _one_reader, open_shared(path) as f:
             sha = hashlib.file_digest(f, 'sha256').hexdigest()
         return sha if _stat_key(os.stat(path)) == _stat_key(st) else ''
     except OSError:

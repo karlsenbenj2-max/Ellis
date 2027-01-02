@@ -3165,6 +3165,8 @@ function handleEvent(ev) {
     case 'notice':
       notice(ev.level, ev.text);
       break;
+    case 'checked':                       // what protection looked at: only the window of the app shows it
+      break;
     case 'updates':
       onUpdates(ev);
       break;

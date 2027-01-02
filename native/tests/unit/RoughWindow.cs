@@ -242,7 +242,7 @@ static partial class HandsWindow
         static double Lum(Color c) { double F(byte v) { double x = v / 255.0; return x <= 0.03928 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4); } return 0.2126 * F(c.R) + 0.7152 * F(c.G) + 0.0722 * F(c.B); }
         static Color Over(Color top, Color below) { double a = top.A / 255.0; byte M(byte x, byte y) => (byte)(x * a + y * (1 - a)); return Color.FromRgb(M(top.R, below.R), M(top.G, below.G), M(top.B, below.B)); }
         // (a control's own Background is only a wish: what is drawn are the borders and panels inside it)
-        static Brush Ground(DependencyObject d) => d switch { Border b => b.Background, Panel p => p.Background, _ => null };
+        static Brush Ground(DependencyObject d) => d switch { Border b => b.Background, Panel p => p.Background, System.Windows.Shapes.Ellipse e => e.Fill, _ => null };
         // what lies below a text, the nearest first: whatever it is in, and the borders that lie beside it and as wide (a main button's colour)
         static IEnumerable<DependencyObject> Below(DependencyObject d)
         {
@@ -253,7 +253,7 @@ static partial class HandsWindow
                 {
                     var c = VisualTreeHelper.GetChild(p, i);
                     if (c == d) mine = true;
-                    else if (mine && c is Border { IsVisible: true, Opacity: > 0.9 } b && d is FrameworkElement f && b.ActualWidth >= f.ActualWidth && b.ActualHeight >= f.ActualHeight) yield return b;
+                    else if (mine && c is FrameworkElement { IsVisible: true, Opacity: > 0.9 } b and (Border or System.Windows.Shapes.Ellipse) && d is FrameworkElement f && b.ActualWidth >= f.ActualWidth && b.ActualHeight >= f.ActualHeight) yield return b;
                 }
                 yield return p;
             }
