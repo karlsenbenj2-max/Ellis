@@ -54,6 +54,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Resources\akari\**\*.png" />
+    <!-- the answers of the panel for questions (Core/Questions.cs) -->
+    <EmbeddedResource Include="Resources\answers.json" LogicalName="answers.json" />
     <Resource Include="Resources\ellis.ico" />
     <Resource Include="Resources\ellis-256.png" />
   </ItemGroup>

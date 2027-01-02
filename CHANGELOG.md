@@ -20,7 +20,7 @@ afterwards; their tags and download files keep the old numbers.
 In short:
 
 1. **A new window** in the style of a terminal, light or dark. Home shows what Ellis checks while it does it, and the whole window can be used with the
-   keyboard alone. The looks from before are still in Settings.
+   keyboard alone. The looks from before are still in Settings. The round **?** button answers questions about Ellis, without the internet.
 2. **Ellis watches your browser extensions** and tells you, in plain words, when one behaves like malware. Tools lists them all.
 3. **Ellis looks into far more kinds of files:** scripts in many languages, project folders, mails, Office macros, add-ins and packages.
 4. **Fewer false alarms and much faster scans.** Several files are checked at a time, and files that did not change since the last scan are not read again.
@@ -45,6 +45,7 @@ Everything in detail:
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **New:** a round **?** button (or F1) opens a panel where you can ask about Ellis in your own words. About 180 answers were prepared for it, and some tell what is the case on this PC, such as whether protection is on and what the last scan found. When Ellis is not sure, it offers the nearest questions instead of guessing. Nothing is sent or stored.
 - **Faster:** the parts of the system check run at the same time, and it no longer reads programs and extensions again that did not change. A warning about an unchanged file is remembered for a week, too.
 - **New:** the Terminal look, which Ellis now starts with. Home shows how many things were checked today, hour by hour, and a live log of them; a running scan shows file after file. Windows, Glass, Modern and Legacy are still in Settings, Appearance.
 - **Changed:** A large scan reads up to eight files at the same time, in processes of its own at low priority, instead of one after the other. In a full-screen game or on battery it is two. The results are the same.

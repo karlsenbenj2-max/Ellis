@@ -239,6 +239,21 @@ public sealed class MainWindow : Window
     public static void ShowSide(FrameworkElement panel) => _me?.SideShow(panel);
     public static void CloseSide() => _me?.SideClose();
 
+    AskView? _questions;
+
+    /// <summary>The questions about Ellis. What was talked about is still there when the panel is opened again.</summary>
+    void OpenQuestions()
+    {
+        if (_questions == null)
+        {
+            _questions = new AskView(CloseSide);
+            // (in a very narrow window the words wrap earlier instead of being cut off)
+            _questions.SetBinding(MaxWidthProperty, new System.Windows.Data.Binding(nameof(MaxWidth)) { Source = _sidePanel });
+        }
+        ShowSide(_questions);
+        _questions.Opened();
+    }
+
     void SideShow(FrameworkElement panel)
     {
         bool was = _sidePanel.Visibility == Visibility.Visible;
@@ -431,6 +446,7 @@ public sealed class MainWindow : Window
         else if (!_tray && !J.Bool(S.State, "started_hidden")) PlayIntro();
         TellUnapplied();
         foreach (var v in ViewKeys.All) ViewFor(v);
+        Actions.OpenQuestions = OpenQuestions;
         Actions.OpenSetting = label => ((SettingsView)ViewFor("settings")).Show(label);
         Pending.Changed += () =>
         {
@@ -627,7 +643,22 @@ public sealed class MainWindow : Window
         int n = 0;
         foreach (var r in ((JsonArray)d["rtSeed"]!).Select(x => (JsonArray)x!))
             S.HandleEvent(new JsonObject { ["type"] = "rt_event", ["item"] = new JsonObject { ["time"] = $"{9 + n:00}:{(47 + 17 * n++) % 60:00}:12", ["level"] = r[1]!.DeepClone(), ["title"] = r[2]!.DeepClone(), ["detail"] = r[3]!.DeepClone(), ["path"] = r[4]?.DeepClone() } });
+        // made-up names again: what Home shows of a day at work
+        string[] seen = { "program|printer-driver.msi|low", "download|holiday-photos.zip|low", "start-up|OneDrive.exe|low", "download|invoice_2291.pdf.exe|high", "command|backup.ps1|low",
+            "download|budget.xlsx|low", "program|Spotify.exe|low", "download|game-save.7z|low", "program|notepad.exe|low", "download|recipe.pdf|low" };
+        var hours = new JsonArray();
+        int[] day = { 0, 0, 0, 0, 0, 0, 0, 14, 62, 148, 211, 96, 173, 120, 244, 188, 71, 0, 0, 0, 0, 0, 0, 0 };
+        foreach (var x in day) hours.Add(x);
+        for (int i = 0; i < seen.Length; i++)
+        {
+            var x = seen[i].Split('|');
+            S.HandleEvent(new JsonObject { ["type"] = "checked", ["items"] = new JsonArray(new JsonObject { ["at"] = $"16:{12 + i * 2}:{(7 + i * 23) % 60:00}", ["what"] = x[0], ["name"] = x[1], ["level"] = x[2] }) });
+        }
+        ((JsonObject)d["st"]!)["today"] = new JsonObject { ["date"] = DateTime.Now.ToString("yyyy-MM-dd"), ["total"] = day.Sum(), ["hours"] = hours };
         await Shot("overview", "overview.png", false);
+        Actions.OpenQuestions?.Invoke();
+        await Shot("overview", "questions.png", false);
+        CloseSide();
         RealtimeView.WantLog = true;
         await Shot("realtime", "realtime.png", true);
         await Shot("harden", "harden.png", false);
@@ -725,12 +756,6 @@ public sealed class MainWindow : Window
             S.State["protection"] = JsonNode.Parse(on ? """{"state":"protected","problems":[]}""" : """{"state":"off","problems":["Real-time protection is off."]}""");
             S.Mark("overview", "side");
         }
-        bool asks = Actions.OpenQuestions != null;
-        if (!asks) Actions.OpenQuestions = () =>
-        {
-            var words = Ui.Stack(Ui.T("The questions go here", "H2"), new TextBox { Margin = new Thickness(0, 12, 0, 0), Tag = "Ask about Ellis" });
-            ShowSide(new UserControl { Content = new Border { Padding = new Thickness(20), Child = words } });
-        };
         S.Checks.Clear(); S.State!.Remove("today");
         S.State["today"] = new JsonObject { ["date"] = DateTime.Now.ToString("yyyy-MM-dd"), ["total"] = 0, ["hours"] = new JsonArray() };
         Go("overview"); Set(true); await Task.Delay(900); Save(At("home-empty"));

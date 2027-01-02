@@ -95,6 +95,7 @@ static class Program
         try
         {
             if (a.Length > 3 && a[3] == "spoken") { SpokenWindow.Run(); return Done(); }       // tests/test_last_native_window.py
+            if (a.Length > 3 && a[3] == "questions") { QuestionTests.Run(a.Length > 4 ? a[4] : null, a.Length > 5 ? a[5] : null); return Done(); }       // tests/test_questions.py
             if (a.Length > 3 && a[3] == "hands") { HandsWindow.Run(client, a.Length > 4 ? a[4] : null); return Done(); }       // tests/test_native_window_hands.py
             if (a.Length > 3) { MoreWindow.Run(app, client); return Done(); }       // tests/test_deep_native_window_more.py
             Ids();

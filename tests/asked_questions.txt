@@ -1,0 +1,407 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Riza Karlsen
+#
+# Questions as people write them, for the "Ask" panel of the window (native/EllisNative/Core/Questions.cs). Each line: the
+# id or ids of the right answer in Resources/answers.json, or "none" for what Ellis has no answer to, then the question.
+# They were written before the matching was tuned. Every third one was put under [apart] by its place in the list; the
+# matching was never changed because of a line there. Do not move lines from one part to the other.
+
+[tuned]
+what-is-ellis | so what exactly is this thing
+what-is-ellis first-steps | my son installed this for me what is it good for
+first-steps | ok i installed it, now what
+first-steps check-my-pc | im 74 and not good with computers, what do i press first
+replace-defender | do i stil need a antivirus program
+replace-defender other-antivirus | is it a real antivirus like norton
+other-antivirus | ellis + malwarebytes ok?
+how-good | will it catch every virus out there
+how-good | does this actually work or is it snake oil
+tested-by-lab | did av-test or anybody check this program
+which-windows | does ellis support windows 10 still
+phone-mac | my wife has a macbook can she use it
+phone-mac | ellis for android
+ellis-scan | how do i use ellis on a linux server without a window
+languages | can you set it to spanish please
+simple-view | i saw hardening page in a video but i dont have it
+simple-view | how to unlock the advanced options
+akari | who is the anime girl
+ellis-name | why did you name it ellis
+this-panel | am i talking to a real person
+this-panel what-leaves | does what i type here go to some server
+check-my-pc | what happens when i hit check my pc
+scan-kinds | quick, threat, full... which one do i take
+scan-kinds | whats the diffrence between the scans
+quick-scan | quick scan what does it cover
+full-scan | i want to check the entire computer including D drive
+scan-one-file | i got a file from a friend, how can i check only that one
+scan-one-file | how to check a folder with photos from my brother
+explorer-menu | the right click option is gone
+explorer-menu | how do i put ellis into the explorer menu
+usb-check | found a usb stick in the parking lot, is it checked when i plug it in
+usb-check | pendrive scaning
+scan-long | why does it take ages
+scan-stuck | progress has been at the same number for 20 minutes
+pause-scan | i need to leave, can i stop it and continue later
+pause-scan | how do i cancle the scan
+scan-while-working | can i let it scan overnight with the lid closed
+scan-schedule | i want it to scan every sunday at 3am
+scan-admin-files | it says 14 folders could not be opened
+online-only | what means not checked only online
+archives | does it unpack rar files and look in them
+archives | zip with password
+what-types | can a jpg be scanned
+minecraft-mods | my kid downloads mods for minecraft, does it check those
+hidden-malware | can it detect a rootkit
+levels | whats the difference between high and critical
+points | what do the numbers next to a file mean
+points | why has my file 32 points
+reasons | why did it mark my file as dangerous
+reasons | what made ellis think this file is bad
+what-to-do | there is a red entry in the list, do i need to do anything
+what-to-do | do i quarantine or ignore it
+false-alarm | its a game i bought, its not a virus!
+false-alarm | flase positive
+allow-file | make it ignore setup_tool.exe
+allow-folder | i am a developer, exclude my build directory
+unallow | i trusted something and now i regret it
+unallow | where can i see the exceptions i made
+not-fully-checked | could not fully scan, is that dangerous
+not-fully-checked | why was this file only checked in part
+pup | what is PUP
+pup | it says potentially unwanted for my download manager
+signature | the file is not signed, is that bad
+report-wrong | how can i tell you about a wrong result
+fingerprint | what is this long sha256 number
+aegis | what is the learned model
+spectre | what does new and rare programs do
+show-low | i want to see also the files that are ok
+quarantine-what | quarantine?
+quarantine-what | whats the quarantine for
+restore | ellis took my file, i want it back!!
+restore | how to get smth out of quarantine
+restore | my homework is gone, i think ellis put it in the jail thing
+delete-quarantine | can i empty the quarantine
+delete-file | just remove the virus please
+delete-file | can it clean infected files
+auto-quarantine | dont quarantine anything without asking me
+quarantine-where | in which folder are the quarantined things
+file-in-use | quarantine did not work, says file in use
+realtime-what | what does the real time thing do
+turn-on-protection | how do i switch the protection on
+turn-on-protection | protection is off what do i do
+turn-off-protection | how to turn of real time protection
+turn-off-protection | i need to disable it for 10 minutes to install a game
+watch-options | i dont want it to watch the usb drives
+watch-folders | which folders are watched
+layers | sentinel aegis rewind what are all those names
+event-log | where can i look up what it warned me about yesterday
+clear-log | wipe the log
+notifications | too many pop ups from ellis
+quiet-mode | dont disturb me when i play games
+quiet-mode | does it interrupt my powerpoint presentation
+run-box opened-strange-file | website wanted me to press windows+r and paste something, i did it
+run-box | a captcha asks me to paste a text into run, is that ok
+network-watch addons | can it block ads
+gatekeeper-what | why does ellis freeze my program when it starts
+gatekeeper-what | every new exe waits a few seconds, whats that
+gate-question | a window asks me allow or block, i dont know the program
+gate-off | please stop holding my programs
+gate-off | turn gatekeeper of
+gate-allow | i clicked allow on the wrong program in the question
+blocked-page | where do i see which programs are blocked
+unblock | i blocked steam by accident
+unblock | how to unblok a app
+ransom-what | what if something encrypts my stuff, does ellis stop it
+bait-files | there is a weird hidden file called !AAA Ellis tripwire, can i delete it
+ransom-alarm | alarm! it says ransomware tripwire was changed
+rewind-what | what is rewind
+rewind-restore | i saved over my essay, can rewind bring the old one
+rewind-space | rewind eats my ssd
+backup | whats the best way to make a backup
+system-check | what gets looked at in the system check
+check-finding | the check lists some startup entry i dont know
+check-finding | there are warnings in the system check, should i fix them
+security-score | how can i get a better score
+weekly-what | what happens in the weekly check
+weekly-locked | the weekly check button is grey
+weekly-locked | why cant i do the weekly check twice
+weekly-reminder | i get a reminder every day about the weekly check, how to turn off
+time-zone | i moved to another country, the week starts at a wrong hour
+harden-what | can ellis make windows more secure
+harden-undo | i hardened my pc and want it back like before
+harden-trouble | since the hardening my old printer is not found
+controlled-folders | what is memory integrity and should i turn it on
+tools-what | what tools do you have
+check-link | i got a link in whatsapp, can i test it without opening
+extensions | how do i see if my chrome addons are bad
+extensions | ellis says an extension is malware, how do i remove it
+addons | which password manager is good
+software-updates | can it update firefox and vlc for me
+temp-files | i want to delete junk files
+temp-files | disk is nearly full can ellis help
+offline-scan | how do i start the defender offline scan
+device-security | do i have secure boot on
+threat-lists | what are these threat lists
+abuse-key | where do i get the key for abuse.ch
+lists-update | how often do the lists refresh
+lists-update | the list download fails
+online-lookups | what does the online reputation thing send
+online-lookups | should i turn on online lookups
+virustotal online-lookups | does it upload my files to virus total
+defender-check | why does ellis ask defender
+what-leaves | do you send anything home
+what-leaves | is ellis spyware
+use-offline | my pc has no internet, can i use ellis anyway
+data-kept | what information do you store about me
+data-folder | where r the files of ellis saved
+data-folder | open the data folder
+more-accounts | my daughter has her own login on this pc, is she protected too
+update-ellis | how do i get the newest ellis
+updates-auto | can it keep itself up to date
+updates-auto | i dont want automatic updates
+whats-new | what changed in the new version
+unknown-publisher | windows says it protected my pc when i start the setup
+smart-app-control | smart app control does not let ellis run
+antivirus-flags-ellis | defender says your app is a trojan
+verify-download | how do i know i got the real ellis and not a fake
+github-page | where can i download it, for my friend
+install-where | where did the program get installed to
+uninstall | how do i get rid of this program
+uninstall | deinstall ellis
+move-pc | i bought a new laptop, how to take my settings with me
+start-with-windows | why is ellis not running after reboot
+start-with-windows | it starts every time i boot, i dont want that
+apply-changes | do i have to press save
+find-setting | where do i find the options
+admin-rights | uac popup asks for permission for ellis
+tray | i closed it and now i cant find it
+closing-window | if i click the X is it still protecting me
+quit | how do i fully close ellis
+memory | ellis-engine.exe uses 300 mb of ram why
+memory | does ellis make my computer slower
+not-answering | the window is frozen, nothing reacts
+looks | can i have it in dark
+looks | how do i change the colours
+text-size | the writing is tiny i cant read it
+keyboard | does it work with NVDA
+keyboard | i cant use a mouse
+free | is there a pro version
+who-makes | who programmed this
+open-source | can i read the code somewhere
+licence | may we use it in our office with 20 pcs
+report-bug | i found a bug
+report-bug | how can i contact you
+report-security | i found a vulnerability in your app
+opened-strange-file | i clicked on an attachment in a mail and a black window flashed up for a second. now im scared. what do i do
+opened-strange-file | i think i downloaded a virus and started it
+infected-now | help i have a virus
+infected-now | i got hacked
+files-encrypted | all my photos are called .lockbit now and i cant open them
+files-encrypted | my documents have a weird extension and dont open anymore
+phone-call | a guy from microsoft rang me and said my computer sends errors, he wants me to install anydesk
+phone-call | is it true that microsoft phones people
+scam-page | my screen is full of a warning with a loud voice and a number to call
+password-stolen | somebody logged into my email account
+password-stolen | i entered my password on a fake site
+bank-money | i gave them my credit card number, what now
+bank-money | i sent 400 dollars to a scammer
+email-real | someone writes he has filmed me through the webcam and wants money
+email-real | sms from the post office with a link, should i trust it
+pc-slow | fan is always loud
+browser-changed | my google changed to some other search engine by itself
+deleted-file | i deleted my thesis by accident
+deleted-file | can you recover photos i erased
+unknown-process | there is a process with a weird name running
+webcam | can somebody see me through my webcam
+state-protection | am i safe right now
+state-protection | is the protection running
+state-last-scan | when did i scan the last time
+state-last-scan | did the last scan find something
+state-scan | is it scanning at the moment
+state-quarantine | how many things are in quarantine
+state-version | what version do i have
+state-version | version
+state-update | am i up to date
+state-weekly | when do i have to do the weekly check again
+state-score | whats my score
+state-lists | are the threat lists active
+state-defender | is defender switched on
+state-defender | what antivirus is running on here
+none | what is the weather tomorrow
+none | how do i bake bread
+none | tell me a joke
+none | what is 17 times 23
+none | blah blah blah
+none | how do i make a table in excel
+none | what is the capital of france
+none | can you write my homework about napoleon
+none | best pizza in town
+none | i love you
+none | ????
+none | how do i change my wallpaper
+none | why is the sky blue
+none | translate good morning to japanese
+none | what time is it in new york
+none | should i buy bitcoin
+none | my car makes a strange noise
+none | recommend me a movie
+none | how many calories has an apple
+none | can dogs eat chocolate
+none | how do i connect my bluetooth headphones
+none | help me write an application letter
+none | is it going to rain
+none | how do i rotate a video
+none | sing me a song
+none | what should i cook tonight
+none | my knee hurts when i run
+none | how old is the president
+none | cheap flights to rome
+none | xxxxxxxx
+none | my sound is not working
+none | what is the best phone
+none | how do i set an alarm for 7
+none | why does my cat stare at me
+none | how do i cheat in fortnite
+none | 1234567890
+none | can i get a loan with bad credit
+none | how do i format a cell as a date
+none | how long do i boil an egg
+none | is my neighbour allowed to park here
+none | how do i play chess
+none | the quick brown fox jumps over the lazy dog
+none | where is my parcel
+none | how do i open a bank account
+
+[apart]
+what-is-ellis | ellis?
+replace-defender | can i uninstall windows defender now that i have ellis
+other-antivirus | i have kaspersky installed, will they fight each other
+how-good | how much can i rely on the results
+which-windows | will it run on my old win 7 laptop
+phone-mac | is there an app for my samsung phone
+languages | gibt es das auf deutsch, i mean is there german
+harden-what simple-view | where is the harden page, its not in my menu
+akari | get this cartoon off my screen
+this-panel | r u an AI
+check-my-pc threat-scan | i just want to know if my computer is ok
+threat-scan | what places does the threat scan look at
+full-scan | fullscan
+scan-one-file | wanna scan just 1 exe
+scan-network-drive | can it check my synology nas
+scan-long | its been running for 3 hours is that normal
+scan-stuck | scan hangs
+scan-while-working | am i allowed to play minecraft while it is scaning
+scan-schedule | does it do scans on its own
+online-only | my onedrive photos were skipped
+what-types | does it also scan pdf and word docs
+hidden-malware offline-scan | the virus comes back every time i restart
+levels | it says medium risk, how bad is it
+how-rated | how does it know that something is bad
+what-to-do | it found 2 things!! what now
+false-alarm | it says my own python script is malware but i wrote it myself
+allow-file | how can i tell ellis that this file is ok
+allow-folder | skip a certain folder when scanning
+reported-malware | the label says reported as malware. by who?
+nothing-found | 0 threats, so i have no virus right?
+zip-bomb | zip bomb??
+report-wrong | ellis missed a virus that defender found, where do i report
+aegis | does it use machine learning on my files
+scan-history | where are the results from last week
+quarantine-what | can a virus escape from quarantine
+restore | i quarantined the wrong thing
+delete-quarantine | delete the stuff in quarantine forever
+auto-quarantine | it moved a file by itself, can i turn that off
+quarantine-space | will quarantined files be deleted after 30 days
+realtime-what | does it protect me while im surfing
+turn-on-protection | activate realtime
+turn-off-protection | shut the guard down for a moment
+watch-folders | can it also keep an eye on my documents
+event-log | show me the log
+notifications | make it shut up
+protection-partly | partly protected, what is missing
+network-watch | does ellis have a firewall
+gatekeeper-what | gatekeeper
+gate-question | what does decide later do
+gate-limits | does gatekeeper also stop admin programs
+unblock | my program says access denied since yesterday
+ransom-what | does it help against ransomeware
+bait-files | what are the bait files
+rewind-what | does it save old versions of my word documents
+raw-photos | im a photographer, are my .NEF files kept too
+system-check | system chek
+security-score | what does 64 of 100 mean
+weekly-what | do i have to do that weekly thing
+weekly-reminder | stop nagging me every week
+harden-what | should i use harden windows, is it dangerous
+harden-undo | undo hardening
+controlled-folders | controled folder acces
+check-link | is this website ok? how do i find out
+addons | do you recommend an adblocker
+wifi | is the wifi in my hotel secure
+restore-point | make a system restore point
+device-security | is my hard drive encrypted with bitlocker
+abuse-key | auth key??
+own-list | can i add my own hashes
+virustotal | how to connect virustotal
+what-leaves | is my data sold
+use-offline | does it work on a plane without wifi
+data-kept | can it read my saved passwords
+other-people | can i see what my husband does on his laptop with this
+update-ellis | updaet
+updates-how | how can i be sure the update isnt fake
+unknown-publisher | why does it say publisher unknown
+antivirus-flags-ellis | is ellis itself a virus??
+github-page | whats your website
+uninstall | i dont like it, remove it completely
+start-with-windows | i want ellis to open when i turn my pc on
+apply-changes | i changed a setting but it went back
+admin-rights | should i run it as administrator
+tray | where did the little icon go
+quit | it keeps running in the background, how do i stop it
+not-answering | ellis keeps crashing
+looks | its too bright for my eyes at night
+text-size | make letters bigger pls
+free | how much does ellis cost
+who-makes | what company are you
+licence | am i allowed to give it to my friends
+report-bug | i have a suggestion for a new feature
+opened-strange-file | i was looking for a free version of photoshop and ran the crack and nothing happened when i opened it, my brother says that is bad
+infected-now | my mouse moves by itself!! somebody is in my computer
+files-encrypted | there is a text file that says i must pay bitcoin to get my files back
+phone-call | today a very nice lady from windows support called and i let her on my computer for an hour, then she wanted gift cards
+scam-page | the browser says 5 viruses found call now
+password-stolen | my instagram got hacked
+email-real | i got a mail from my bank that my account will be closed, is it real
+pc-slow | computer is so slow lately, do i have a virus
+browser-changed | ads pop up everywhere even on the desktop browser
+unknown-process | what is svchost in the task manager, is it a virus
+webcam | i think my ex put spyware on my laptop
+state-protection | protected?
+state-scan | how long until the scan is done
+state-quarantine | is there something in my quarantine
+state-update | is there a newer ellis
+state-weekly | did i already do my weekly check
+state-lists | when did my threat lists last update
+state-blocked | is anything blocked right now
+none | who won the world cup
+none | asdfghjkl
+none | my printer has no ink
+none | how do i train for a marathon
+none | qwertz uiop
+none | which graphics card should i buy
+none | how do i cancel my netflix
+none | how to get more followers on instagram
+none | how do i install a printer driver
+none | what is the meaning of life
+none | lorem ipsum dolor sit amet
+none | how do i learn python
+none | how do i split my screen in two
+none | how do i merge two pdf files
+none | how do i take a screenshot
+none | how do i get wine stains out of a carpet
+none | how do i sell my old laptop
+none | how do i tie a tie
+none | hair colour ideas
+none | what does my dream mean
+none | how do i start a business
+none | write a poem about the sea
