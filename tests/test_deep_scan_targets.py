@@ -249,7 +249,12 @@ class FromExplorer(Base):
         app = text_of('native', 'EllisNative', 'App.xaml.cs')
         self.assertLess(app.index('!TakeWindow(WindowName + suffix)'), app.index('new MainWindow('))
         self.assertLess(app.index('Setup.SetupMain.IsUninstall(args)'), app.index('!TakeWindow(WindowName + suffix)'))
-        self.assertIn('engine.Exited += _ => FreeWindow();', app)
+        # A window without an engine must not keep a new Ellis from starting. (While the engine is being started again it is not without one.)
+        window = text_of('native', 'EllisNative', 'MainWindow.cs')
+        ended = window[window.index('void EngineEnded('):window.index('void GiveUp(')]
+        self.assertIn('if (_quitting) { App.FreeWindow(); return; }', ended)
+        self.assertEqual(ended.count('GiveUp(code); return;'), 2)           # no more tries, and a start that fails
+        self.assertIn('App.FreeWindow();', window[window.index('void GiveUp('):][:400])
 
 
 PROBE = '''import ctypes
