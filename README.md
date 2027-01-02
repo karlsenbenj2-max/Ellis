@@ -67,7 +67,7 @@ This repository contains no live malware or working exploits. Detection rules an
 - **Ask about Ellis**: the round **?** button (or F1) opens a panel for questions in your own words, with about 180 prepared answers and some about this PC, such as what the last scan found. It is not a chatbot: nothing is sent or stored, and it works without the internet.
 - **See it at work**: Home shows what Ellis checks while it does it, and how much it checked today, hour by hour.
 - **For beginners and experts**: a new Ellis starts with a simple view. It leaves out points, fingerprints, some settings that are as Ellis came, and two pages of the menu (Harden Windows, and Blocked programs while nothing is paused or blocked). It never hides a risk. **Show all pages** at the foot of the menu brings everything. The text comes in three sizes.
-- **Fast, and light on your PC**: a large scan reads up to eight files at a time at low priority. Files that haven't changed since they were found clean are not read again for about a month; their fingerprints are still compared with the newest threat lists in every scan.
+- **Fast, and light on your PC**: a large scan reads up to twelve files at a time at low priority, and never uses more than about half of the processor. Files that haven't changed since they were found clean are not read again for about a month; their fingerprints are still compared with the newest threat lists in every scan.
 
 ## Screenshots
 

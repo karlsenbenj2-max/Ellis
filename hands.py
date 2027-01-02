@@ -19,7 +19,7 @@ import sys
 import threading
 import time
 
-MOST = 8                        # more hardly helps (the disk, Defender) and makes the PC warm
+MOST = 12                       # 90% of 1,500 files: 8.6 s with 8, 5.9 with 12, 5.1 with 16, which is little for a much warmer PC
 MIN_FILES = 40                  # fewer are read before the others have started
 MB_EACH = 350                   # free memory each of them should find
 AHEAD = 3                       # files handed out to each before it asks, so none of them ever waits
@@ -47,7 +47,7 @@ def how_many(files):
     cores = os.cpu_count() or 1
     if files is None or files < MIN_FILES or cores < 4 or os.name != 'nt' or getattr(sys, 'frozen', False):
         return 1
-    n = min(MOST, cores * 2 // 5 or 1, files // 10, free_memory() // MB_EACH)
+    n = min(MOST, cores // 2, files // 10, free_memory() // MB_EACH)
     return n if n > 1 else 1
 
 

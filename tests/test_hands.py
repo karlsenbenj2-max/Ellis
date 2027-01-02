@@ -164,7 +164,7 @@ class Hands(unittest.TestCase):
         return E.scan_files(self.files, ST, total=len(self.files), hands=2, **more)
 
     def test_how_many(self):
-        for cores, free, files, want in ((32, 30000, 50000, 8), (16, 30000, 50000, 6), (8, 30000, 50000, 3), (4, 30000, 50000, 1),
+        for cores, free, files, want in ((32, 30000, 50000, 12), (16, 30000, 50000, 8), (8, 30000, 50000, 4), (4, 30000, 50000, 2),
                                          (2, 30000, 50000, 1), (32, 800, 50000, 2), (32, 300, 50000, 1), (32, 30000, 39, 1),
                                          (32, 30000, 50, 5), (None, 30000, 5000, 1), (32, 30000, None, 1)):
             with mock.patch.object(os, 'cpu_count', return_value=cores), mock.patch.object(hands, 'free_memory', return_value=free):
