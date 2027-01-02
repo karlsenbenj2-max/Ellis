@@ -6741,8 +6741,9 @@
    "answer": "That looks like ransomware. Ellis cannot decrypt files. Paying does not guarantee that you get them back. Keep the encrypted files and the note: for some kinds there are free tools, collected by the police project No More Ransom. Report it to the police or the cyber security office of your country.",
    "steps": [
    "Disconnect from the internet and unplug backup drives.",
-   "Shut the PC down.",
-   "Photograph the note with your phone.",
+   "Photograph the note and the new file endings with your phone.",
+   "Shut the PC down, so that it cannot go on.",
+   "Change important passwords from another device.",
    "Get help before you connect a backup."
    ],
    "related": [
