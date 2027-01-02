@@ -45,6 +45,7 @@ Everything in detail:
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Fixed:** a program that looks harmless to Aegis is no longer a warning only because of what it could do. ReShade, an add-on for games, was rated High.
 - **Faster:** a large scan reads up to twelve files at a time, and on ordinary PCs about a third more than before. 90% of a test scan was done after 6 seconds, not 9.
 - **Stricter:** a signature of an unknown publisher no longer hides a program that Aegis is almost certain about. It is rated Medium at least.
 - **Faster:** a script that an archive holds several times is read once. Packages of templates take half the time.

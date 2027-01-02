@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
-"""The four wrong warnings among 57,124 installed files of other makers (2 January 2027), and what has to stay a warning beside them.
+"""The wrong warnings among 57,124 installed files of other makers, and among 53,683 further ones that no rule had been tried on before
+(2 January 2027), and what has to stay a warning beside them.
 The texts below are harmless pieces of scripts. They are only read, never started, and their telling words are split up."""
 import os
 import sys
@@ -48,6 +49,37 @@ class LargerSample(unittest.TestCase):
         self.assertEqual(rated(gac, 0.3), 'medium')
         self.assertEqual(rated('C:\\Users\\example\\Downloads\\Example.Framework.dll', 0.0009), 'medium')
         self.assertEqual(rated('C:\\Windows\\Temp\\Example.Framework.dll', 0.0009), 'medium')
+
+    def test_what_a_program_can_do_is_no_warning_if_it_looks_harmless(self):
+        """A graphics add-on for games: a renamed library beside the game, with hotkeys, downloads and a certificate of its own. It was High."""
+        can = sorted(E._CAN_DO)[:3]
+        addon = [(18, '"dxgi.dll"' + E.NAMED_LIKE_WINDOWS + 'this can be a trick'), (5, 'was renamed (built as "Example64.dll")')] + [(10, t) for t in can]
+        game = 'D:\\Games\\Example\\dxgi.dll'
+
+        def rated(looks=0.0014, more=(), status='NotTrusted', path=game, downloaded=False, company=''):
+            r = program(path, looks, addon + list(more), company)
+            r['downloaded'] = downloaded
+            E.apply_signature(r, status, '')
+            r = E.finalize(r)
+            self.assertEqual(len([1 for p, t, h in r['reasons'] if t in can]), 3)                               # all of it is still named
+            return r['level']
+        self.assertEqual((rated(), rated(status='NotSigned')), ('low', 'low'))
+        self.assertEqual(rated(company='Microsoft Corporation', path='C:\\Program Files\\Example\\dxgi.dll', status='NotSigned'), 'low')
+        # ... and everything that stays a warning
+        self.assertEqual(rated(looks=0.02), 'high')                                     # the model is not so sure
+        self.assertEqual(rated(downloaded=True), 'high')
+        self.assertEqual(rated(status='HashMismatch'), 'critical')
+        self.assertIn(rated(company='Microsoft Corporation', status='NotSigned'), ('medium', 'high'))           # a large maker's name, and anybody can write there
+        for text in ('contains something that is no ability', 'carries a program that was made unrecognizable', 'sits in a randomly named folder'):
+            self.assertIn(rated(more=[(12, text)]), ('high', 'critical'), text)
+        self.assertEqual(rated(more=[(25, 'a fact', True)]), 'critical')
+
+    def test_a_library_that_windows_has_translated(self):
+        """System.Management.Automation.ni.dll holds the words that PowerShell looks for in scripts, and too many files to read them all."""
+        r = program('C:\\Windows\\assembly\\NativeImages_v4.0.30319_64\\Example#\\0123\\Example.Automation.ni.dll', 0.001,
+                    [(18, 'contains commands to do something'), (8, 'not every file inside this program was checked (too many)')])
+        E.apply_signature(r, 'NotSigned', '')
+        self.assertEqual(E.finalize(r)['level'], 'low')
 
     HIDDEN = 'runs hidden or encoded commands'
 

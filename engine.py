@@ -1338,6 +1338,23 @@ def not_covered(r, before):
     r.setdefault('outside_why', []).extend(t for _, t, _ in r['reasons'] if t not in {x[1] for x in before})
 
 
+# What a program is or could do, and what honest ones are and do as well: a game's graphics add-on is a renamed library beside the
+# game, with hotkeys and downloads. Aegis takes 91% of harmless programs for this harmless (LOOKS_CLEAN), and 0.21% of 90,000
+# harmful ones. In such a program these facts are still named, but don't add up to a warning. Commands, addresses, disguises,
+# a false maker, every hard fact and everything in a downloaded file count as before.
+_ORDINARY = ('was renamed (built as ', 'signed with a certificate Windows does not trust', 'not digitally signed',
+             'not every file inside this program was checked', 'could not check all of ')
+NAMED_LIKE_WINDOWS = ' has the name of a Windows library and lies next to a program - '
+TRANSLATED = ' (in the copy of a .NET program that Windows has translated, so it counts less)'
+AFTER_IT = ' of compressed/encrypted data after the program (normal for installers)'
+
+
+def _is_ordinary(t, path):
+    if t.startswith('says it is made by '):             # (elsewhere anybody can put down a file with a large maker's name)
+        return bool(re.match(r'[a-z]:\\(?:program files( \(x86\))?|windows\\(?:microsoft\.net\\)?assembly)\\', plain(path).lower()))
+    return t in _CAN_DO or t.startswith(_IS_PACKED + _ORDINARY) or NAMED_LIKE_WINDOWS in t or t.endswith((TRANSLATED, AFTER_IT))
+
+
 SIGNED_BUT = 'a signature only says who signed it: certificates are also bought and stolen, and honest signed programs do not look like this'
 
 
@@ -1382,6 +1399,9 @@ def finalize(r):
     if 20 <= s and r['signed_valid'] and r.get('sig_discount', True) and r.get('looks', 1) < 0.1 and not (hard or app or outside) and \
             all(t in _CAN_DO or t.startswith(_IS_PACKED) for p, t, h in rest if p > 0):
         s = 19              # a signed program that only has the means, and looks like no malware the model knows, is not suspicious
+    if 20 <= s and not r['signed_valid'] and not r.get('downloaded') and r.get('looks', 1) < LOOKS_CLEAN and not (hard or app or outside) and \
+            all(_is_ordinary(t, r['path']) for p, t, h in rest if p > 0):
+        s = 19              # the same for one without a signature that came with other software: see _is_ordinary
     if s < 20 and r.get('despite_signature') and r['signed_valid'] and not r.get('trusted_signer') and neg >= -15:
         # Certificates are bought and stolen, and with its points cut and 15 taken off, no score of Aegis could show in a signed
         # program. (neg: a list of known files or a clean look-up, which say more than a signature, still settle it.)
@@ -1950,7 +1970,7 @@ def cache_save():
 AGAIN_DAYS = 28
 
 
-RULES_REV = '2027-01-02.178'          # bump whenever detection rules change
+RULES_REV = '2027-01-02.179'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -2288,8 +2308,8 @@ def location_checks(r, path):
                 if any(e.lower().endswith('.exe') for e in os.listdir(folder)):
                     r['alone'] = False
                     if base in SIDELOAD_NAMES:
-                        add(r, 18, f'"{r["name"]}" has the name of a Windows library and lies next to a program - '
-                                   f'this can be a trick (DLL side-loading) to make a trusted app load malware')
+                        add(r, 18, f'"{r["name"]}"' + NAMED_LIKE_WINDOWS +
+                                   'this can be a trick (DLL side-loading) to make a trusted app load malware')
                     else:
                         # 1 point: an app that was downloaded and unpacked today gets 18 for each of its unsigned files
                         add(r, 1, f'"{r["name"]}" is a library many programs bring along, and it lies next to a program - '
@@ -3016,7 +3036,7 @@ def analyze_pe(r, m, size, truncated=False, packed_in=False):
             if overlay > 50 * MB and oe < 1.0:
                 add(r, 30, f'inflated with {human(overlay)} of empty padding - a trick to exceed antivirus upload/scan size limits')
             elif oe > 7.6:
-                add(r, 6, f'carries {human(overlay)} of compressed/encrypted data after the program (normal for installers)')
+                add(r, 6, f'carries {human(overlay)}' + AFTER_IT)
                 str_end = end_img                   # packed payload: no readable strings to find in it
     elif truncated and size > 100 * MB:
         tail = bytes(m[-min(len(m), 1 * MB):])
@@ -12221,7 +12241,7 @@ def apply_signature(r, st, cn, typ='', flags=None):
     if st == 'NotSigned' and kept and kept[1] and r['name'].lower().endswith(('.ni.dll', '.ni.exe')):
         # Windows translates large .NET programs once and keeps the result there, where only an administrator can write. The
         # translated file has the texts of the program, but not its signature.
-        r['reasons'] = [(p // 3, t + ' (in the copy of a .NET program that Windows has translated, so it counts less)', h) if p > 0 and not h and
+        r['reasons'] = [(p // 3, t + TRANSLATED, h) if p > 0 and not h and
                         t.startswith(('contains commands', 'contains hidden / encoded')) else (p, t, h) for p, t, h in r['reasons']]
     if st == 'Valid':
         r['signed_valid'] = True

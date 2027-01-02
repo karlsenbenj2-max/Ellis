@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-02.179
+
+What a program can do is no warning if it looks harmless. A graphics add-on for games (a renamed library beside the game, with hotkeys, downloads and a certificate of its own) was High, an older .NET setup that was cut off and the copy of a PowerShell library that Windows keeps itself were Medium. In a program that Aegis takes for clearly harmless (under 1%), and that was not downloaded, abilities, packing, a changed name, the name of a Windows library, a missing or self-made signature and unread parts no longer add up to a warning by themselves. They are still named. Of 90,000 harmful programs 0.21% look that harmless to the model, of 89,995 harmless ones 91%. Everything else counts as before: commands, addresses, disguises, a false maker, broken signatures and whatever was downloaded
+
 ## 2027-01-02.178
 
 A valid signature no longer silences Aegis. In a signed program its points are cut and 15 taken off, so even the surest score ended as Low, without a word. If the publisher is not one of the well-known ones and the score is 99.8% or more, the program is now Medium at least, and a reason says why. Measured on 59,196 signed programs of four weeks the model did not learn from: 0 of 49,068 harmless ones reach it, 51% of 10,128 harmful ones do
