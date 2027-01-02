@@ -645,7 +645,7 @@ public sealed class MainWindow : Window
             S.HandleEvent(new JsonObject { ["type"] = "rt_event", ["item"] = new JsonObject { ["time"] = $"{9 + n:00}:{(47 + 17 * n++) % 60:00}:12", ["level"] = r[1]!.DeepClone(), ["title"] = r[2]!.DeepClone(), ["detail"] = r[3]!.DeepClone(), ["path"] = r[4]?.DeepClone() } });
         // made-up names again: what Home shows of a day at work
         string[] seen = { "program|printer-driver.msi|low", "download|holiday-photos.zip|low", "start-up|OneDrive.exe|low", "download|invoice_2291.pdf.exe|high", "command|backup.ps1|low",
-            "download|budget.xlsx|low", "program|Spotify.exe|low", "download|game-save.7z|low", "program|notepad.exe|low", "download|recipe.pdf|low" };
+            "download|budget.xlsx|low", "program|music-player.exe|low", "download|game-save.7z|low", "program|notepad.exe|low", "download|recipe.pdf|low" };
         var hours = new JsonArray();
         int[] day = { 0, 0, 0, 0, 0, 0, 0, 14, 62, 148, 211, 96, 173, 120, 244, 188, 71, 0, 0, 0, 0, 0, 0, 0 };
         foreach (var x in day) hours.Add(x);

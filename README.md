@@ -73,9 +73,13 @@ This repository contains no live malware or working exploits. Detection rules an
 
 | Home | System check |
 |---|---|
-| ![Home: protection status, security score and what needs attention](docs/screenshots/overview.png) | ![System check: start-up items, browser extensions, drivers and settings, each with a risk level](docs/screenshots/check.png) |
+| ![Home: what needs attention, how much was checked today, hour by hour, and the live log](docs/screenshots/overview.png) | ![System check: start-up items, browser extensions, drivers and settings, each with a risk level](docs/screenshots/check.png) |
 | **Real-time protection** | **Harden Windows** |
 | ![Real-time protection: what it watches, and the event log](docs/screenshots/realtime.png) | ![Harden Windows: recommended Windows security settings, applied only when you click Apply](docs/screenshots/harden.png) |
+
+**Ask about Ellis**
+
+![The panel for questions about Ellis, opened with the round button](docs/screenshots/questions.png)
 
 ## Installing
 
