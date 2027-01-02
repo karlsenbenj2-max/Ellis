@@ -89,10 +89,10 @@ public sealed class ToolsView : ViewBase
 
     public ToolsView()
     {
-        var page = new StackPanel { Margin = new Thickness(24, 0, 24, 32) };
+        var page = new StackPanel { Margin = new Thickness(32, 0, 32, 40) };
 
         // ---------------------------------------------------- check a link
-        _linkIn = new TextBox { Tag = "Paste a link, for example https://example.com/invoice", FontFamily = Ui.Mono, FontSize = 14 };
+        _linkIn = new TextBox { Tag = "Paste a link, for example https://example.com", FontFamily = Ui.Mono, FontSize = 14 };
         System.Windows.Automation.AutomationProperties.SetName(_linkIn, "Web address");
         _linkIn.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) { e.Handled = true; CheckLink(); } };
         _linkGo = Ui.Btn("Check link", CheckLink, "BtnPrimary");
@@ -266,7 +266,7 @@ public sealed class ToolsView : ViewBase
         var t = new StackPanel();
         t.Children.Add(Ui.T(title, "HSec", size: 15));
         var l = Ui.T(lede, size: 14, brush: "Ink2");
-        l.Margin = new Thickness(0, -3, 0, 0); l.MaxWidth = 640; l.HorizontalAlignment = HorizontalAlignment.Left;
+        l.MaxWidth = 720; l.HorizontalAlignment = HorizontalAlignment.Left;
         t.Children.Add(l);
         return t;
     }

@@ -102,7 +102,7 @@ static partial class HandsWindow
         Check("... and read out with its busiest hour", AutomationProperties.GetName((TextBlock)Field(live, "_count")).Contains("09:00 and 10:00"), AutomationProperties.GetName((TextBlock)Field(live, "_count")));
 
         // ---- the newest line, with the cursor below it, is in sight without scrolling where the window has the room
-        Size(1224, 741); ((FrameworkElement)Field(live, "_bars")).Height = 40; Pump(200); Draw(); Pump(200); _shell.UpdateLayout();      // (the bars grow as on a day's first count)
+        Size(1424, 881); ((FrameworkElement)Field(live, "_bars")).Height = 40; Pump(200); Draw(); Pump(200); _shell.UpdateLayout();      // (the bars grow as on a day's first count)
         var page = Above<ScrollViewer>(live);
         double end = log.TranslatePoint(new Point(0, log.ActualHeight), page).Y;
         Check("the end of the log is in sight in a window of the usual size", end <= page.ActualHeight && log.Shown >= LineLog.Fewest, end + " of " + page.ActualHeight + ", " + log.Shown + " lines");
@@ -198,15 +198,39 @@ static partial class HandsWindow
         _w.Go("overview"); Pump(100);
     }
 
+    /// <summary>Room between the lines: nothing may go back to the tight rows of the first console.</summary>
+    static void Spacing()
+    {
+        foreach (var look in new[] { "terminal", "windows", "glass", "modern", "legacy" })
+        {
+            Theme.Apply(look); Pump(50);
+            var tight = new List<string>();
+            foreach (var name in new[] { "Body", "Lede", "Hint" })
+            {
+                var t = Ui.T("x", name);
+                if (t.LineHeight < t.FontSize * 1.5) tight.Add(name + " " + t.FontSize + "/" + t.LineHeight);
+            }
+            var nav = ((Dictionary<string, RadioButton>)Field(_w, "_nav"))["scan"];
+            if (nav.ActualHeight < 44) tight.Add("menu " + nav.ActualHeight);
+            if (Ui.Btn("x", () => { }).Height < 36) tight.Add("button");
+            if (((Style)Application.Current.FindResource(typeof(DataGrid))).Setters.OfType<Setter>().First(x => x.Property == DataGrid.RowHeightProperty).Value is not >= 40.0) tight.Add("table");
+            Check("there is room between the lines in " + look, tight.Count == 0, string.Join(", ", tight));
+        }
+        Check("... and in the live log", LineLog.LineHeight >= 26, LineLog.LineHeight);
+        Theme.Apply("terminal"); Pump(50);
+    }
+
     static void Ask()
     {
+        Spacing();
         var ask = (Button)Field(_w, "_ask");
         Actions.OpenQuestions = null; Pump(50);
         Check("without questions there is no button, and F1 is free", !ask.IsVisible && !Press(Key.F1));
         int asked = 0;
         Actions.OpenQuestions = () => asked++;
         Pump(50); _shell.UpdateLayout();
-        Check("with them there is a round one of 52", ask.IsVisible && ask.ActualWidth == 52 && ask.ActualHeight == 52, ask.ActualWidth + "x" + ask.ActualHeight);
+        var round = ask.Template.FindName("o", ask) as FrameworkElement;
+        Check("with them there is a round one of 36 in a line of 52", ask.IsVisible && ask.ActualHeight == 52 && round is { ActualWidth: 36, ActualHeight: 36 }, ask.ActualHeight + " " + round?.RenderSize);
         Check("... with a name and its key", Name(ask) == "Ask a question" && AutomationProperties.GetAcceleratorKey(ask) == "F1", Name(ask));
         ask.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         Check("... that asks, as F1 does", asked == 1 && Press(Key.F1) && asked == 2, asked);
@@ -214,7 +238,7 @@ static partial class HandsWindow
         Check("not before the rules are agreed", !ask.IsVisible && !Press(Key.F1) && asked == 2, asked);
         _w.HideOverlay(); Pump(100);
 
-        // on every page, in the smallest window: the page ends above it, so it covers no button and no end of a list
+        // on every page, in the smallest window: it stands at the foot of the menu, beside the page, so it covers no button and no end of a list
         var host = (FrameworkElement)Field(_w, "_host");
         foreach (var look in new[] { "terminal", "windows", "glass", "modern", "legacy" })
         {
@@ -228,7 +252,7 @@ static partial class HandsWindow
                     _shell.UpdateLayout();
                     var at = ask.TransformToAncestor(_shell).TransformBounds(new Rect(ask.RenderSize));
                     var page = host.TransformToAncestor(_shell).TransformBounds(new Rect(host.RenderSize));
-                    if (!ask.IsVisible || at.Right > wide || at.Bottom > high || at.Right < wide - 40) bad.Add(k + ": not at the lower right " + at);
+                    if (!ask.IsVisible || at.Left < 0 || at.Right > 264 || at.Bottom > high || at.Bottom < high - 20) bad.Add(k + ": not at the foot of the menu " + at);
                     if (page.IntersectsWith(at) || page.Height < 300) bad.Add(k + ": on the page " + page + " " + at);
                     var hit = _shell.InputHitTest(new Point(at.X + 26, at.Y + 26)) as DependencyObject;
                     if (k.StartsWith("settings"))
@@ -271,7 +295,7 @@ static partial class HandsWindow
         Check("... and closes it", !Ellis.MainWindow.SideShown && closed == 2);
         // in a window that is narrower than the panel nothing hangs over its edge
         Size(560, 453); Ellis.MainWindow.ShowSide(new UserControl { Content = new TextBox() }); Pump(300); _shell.UpdateLayout();
-        Check("a narrow window still shows all of its page's width at most", place.ActualWidth <= 560 - 248 + 1, place.ActualWidth);
+        Check("a narrow window still shows all of its page's width at most", place.ActualWidth <= 560 - 264 + 1, place.ActualWidth);
         Ellis.MainWindow.CloseSide(); Size(964, 581);
         Ellis.MainWindow.SideClosed -= Closed;
     }

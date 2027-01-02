@@ -20,7 +20,7 @@ public sealed partial class SettingsView : ViewBase
 {
     public override string Key => "settings";
 
-    readonly StackPanel _page = new() { Margin = new Thickness(24, 0, 24, 28) };
+    readonly StackPanel _page = new() { Margin = new Thickness(32, 0, 32, 40) };
     readonly ScrollViewer _scroll;
     /// <summary>True while controls are set from the settings, so their change handlers do not stage anything.</summary>
     bool _sync;

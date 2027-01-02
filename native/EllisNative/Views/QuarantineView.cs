@@ -29,7 +29,7 @@ public sealed class QuarantineView : ViewBase
         var header = Header("Quarantine", null, _restore, _delete, open);
 
         var sub = Ui.T("Quarantined files are stored scrambled so they cannot run. Restoring puts a file back where it was found.", "Body", brush: "Ink2");
-        sub.Margin = new Thickness(24, 0, 24, 12);
+        sub.Margin = new Thickness(32, 0, 32, 16);
 
         _grid = new ListGridA("item", "Quarantine is empty.",
             "Ctrl/Shift+click selects several · Enter opens · Delete removes permanently",

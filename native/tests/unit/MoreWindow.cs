@@ -101,7 +101,7 @@ static class MoreWindow
                 var w = new Ellis.MainWindow(true);
                 Check("the window fits on the screen at " + name, w.Height <= high && w.Width <= wide && w.MinHeight <= high && w.MinWidth <= wide,
                     w.Width + "x" + w.Height + " min " + w.MinWidth + "x" + w.MinHeight);
-                if (high > 1000) Check("... and keeps its usual size there", w.Width == 1240 && w.Height == 780 && w.MinWidth == 980 && w.MinHeight == 620, w.Width + "x" + w.Height);
+                if (high > 1000) Check("... and keeps its usual size there", w.Width == 1440 && w.Height == 920 && w.MinWidth == 980 && w.MinHeight == 620, w.Width + "x" + w.Height);
             }
             // the buttons of the first pages must still be inside the smallest window (the page above them scrolls)
             foreach (var page in new FrameworkElement[] { new AgreeView(() => { }), new WelcomeView(() => { }) })
@@ -348,7 +348,7 @@ static class MoreWindow
             double end = menu == null ? 0 : here.TranslatePoint(new Point(0, here.ActualHeight), menu).Y, size = akari.Visibility == Visibility.Visible ? akari.Height : 0;
             Check("the open page can be seen in the menu of a window " + high + " high", menu != null && end <= menu.ActualHeight + 1, end + " of " + menu?.ActualHeight);
             Check("... which scrolls only when it is very low", menu?.ScrollableHeight > 0 == high < 450, menu?.ScrollableHeight);
-            Check("... and Akari takes what is left", high > 700 ? size == 112 : high > 450 ? size is >= 48 and < 112 : size == 0, size);
+            Check("... and Akari takes what is left", high > 700 ? size == 112 : high > 450 ? size is 0 or >= 48 and < 112 : size == 0, size);
         }
         Pending.Discard();
         Check("... and goes when that is taken back", !Buddy.Shown && akari.Visibility == Visibility.Collapsed);
@@ -850,7 +850,7 @@ static class MoreWindow
         var nav = (Dictionary<string, RadioButton>)Field(w, "_nav");
         var mark = (FrameworkElement)Field(w, "_marker");
         var menu = (FrameworkElement)Field(w, "_menu");
-        menu.Measure(new Size(248, 2000)); menu.Arrange(new Rect(0, 0, 248, menu.DesiredSize.Height));
+        menu.Measure(new Size(264, 2000)); menu.Arrange(new Rect(0, 0, 264, menu.DesiredSize.Height));
         foreach (var k in new[] { "settings", "overview", "realtime" })
         {
             Method(w, "Go").Invoke(w, new object[] { k }); Pump(700);

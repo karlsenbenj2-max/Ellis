@@ -135,7 +135,7 @@ public sealed class RealtimeView : ViewBase
         }, "BtnSmall", "Clears this list. The saved 30-day history is kept.");
         var tbBtns = Ui.Row(exportCsv, exportHtml, clear);
         tbBtns.HorizontalAlignment = HorizontalAlignment.Right;
-        var toolbar = new DockPanel { Margin = new Thickness(24, 4, 12, 8) };
+        var toolbar = new DockPanel { Margin = new Thickness(32, 6, 16, 10) };
         DockPanel.SetDock(tbBtns, Dock.Right);
         toolbar.Children.Add(tbBtns);
         toolbar.Children.Add(_tally);
@@ -151,7 +151,7 @@ public sealed class RealtimeView : ViewBase
         var main = new DockPanel();
         DockPanel.SetDock(toolbar, Dock.Top);
         main.Children.Add(toolbar);
-        _limit.Margin = new Thickness(24, 0, 12, 8);
+        WhenLow(_limit, low => _limit.Margin = new Thickness(32, 0, 16, low ? 4 : 10));
         DockPanel.SetDock(_limit, Dock.Top);
         main.Children.Add(_limit);
         main.Children.Add(_grid);
@@ -167,7 +167,8 @@ public sealed class RealtimeView : ViewBase
         _tabProtect = Ui.Tab("Protection", "realtime-tab", true);
         _tabLog = Ui.Tab("Event log", "realtime-tab", false);
         _tabLogText = (TextBlock)_tabLog.Content;
-        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 0, 24, 8) };
+        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(20, 0, 32, 14) };
+        WhenLow(tabs, low => tabs.Margin = new Thickness(20, 0, 32, low ? 4 : 14));
         tabs.Children.Add(_tabProtect);
         tabs.Children.Add(_tabLog);
         _tabProtect.Checked += (_, _) => ShowTab();
@@ -180,7 +181,7 @@ public sealed class RealtimeView : ViewBase
         page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetRow(header, 0); page.Children.Add(header);
         Grid.SetRow(tabs, 1); page.Children.Add(tabs);
-        top.Margin = new Thickness(24, 6, 24, 24);
+        top.Margin = new Thickness(32, 8, 32, 40);
         Grid.SetRow(topScroll, 2); page.Children.Add(topScroll);
         Grid.SetRow(split, 2); page.Children.Add(split);
         var bar = Pending.ApplyBar();
@@ -539,7 +540,7 @@ internal sealed class ListGridA : Grid
         Children.Add(_dg);
 
         _empty = Ui.T(empty, "Body", brush: "Ink2");
-        _empty.Margin = new Thickness(24, 48, 24, 0);
+        _empty.Margin = new Thickness(32, 56, 32, 0);
         _empty.HorizontalAlignment = HorizontalAlignment.Center;
         _empty.TextAlignment = TextAlignment.Center;
         _empty.IsHitTestVisible = false;
@@ -550,7 +551,7 @@ internal sealed class ListGridA : Grid
         _dg.LoadingRow += (_, _) => _empty.Visibility = Visibility.Collapsed;
 
         var foot = new StackPanel { Orientation = Orientation.Horizontal };
-        var fb = new Border { Child = foot, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(24, 7, 16, 8), ToolTip = keys };
+        var fb = new Border { Child = foot, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(32, 9, 16, 10), ToolTip = keys };
         fb.SetResourceReference(Border.BorderBrushProperty, "Line2");
         _footN = Ui.T("", wrap: false, size: 12, brush: "Ink2");
         _footSel = Ui.T("", wrap: false, size: 12, brush: "Ink2");

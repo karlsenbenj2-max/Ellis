@@ -263,9 +263,9 @@ public static class Theme
         // (every PC with Windows 11 has the first, one with Windows 10 at least the last)
         res["FText"] = term ? Console : Text;
         res["FDisplay"] = term ? Console : Display;
-        res["SH1"] = term ? 22.0 : 28.0; res["LH1"] = term ? 30.0 : 36.0;
+        res["SH1"] = term ? 24.0 : 28.0; res["LH1"] = term ? 32.0 : 36.0;
         res["SH2"] = term ? 18.0 : 20.0;
-        res["SNav"] = term ? 13.0 : 14.0;                                          // (letters of one width need more room)
+        res["SHint"] = term ? 13.0 : 12.0; res["LHint"] = term ? 20.0 : 18.0;      // (letters of one width are hard to read when they are small and close)
         // the page beside the menu: in the Windows look a sheet of its own, with a rounded corner under the title bar
         res["RPage"] = new CornerRadius(flat && !term ? 8 : 0, 0, 0, 0);
         res["BPage"] = flat && !term ? new Thickness(1, 1, 0, 0) : new Thickness(1, 0, 0, 0);

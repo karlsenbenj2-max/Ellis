@@ -50,7 +50,7 @@ public sealed class CheckView : ViewBase
         var head = Header("System check", null, _run);
 
         // ---- what to check (fieldset.seg)
-        var seg = new WrapPanel { Margin = new Thickness(12, 0, 24, 12) };      // (the words of the first tab stand at the page's edge)
+        var seg = new WrapPanel { Margin = new Thickness(20, 0, 32, 16) };      // (the words of the first tab stand at the page's edge)
         System.Windows.Automation.AutomationProperties.SetName(seg, "What to check");
         foreach (var (k, label) in Areas)
         {
@@ -66,7 +66,7 @@ public sealed class CheckView : ViewBase
         Ui.Live(_status);
         _bar = new ProgressBar { Style = Ui.S("Bar"), Minimum = 0, Maximum = 100, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
         System.Windows.Automation.AutomationProperties.SetName(_bar, "System check progress");
-        var prog = new StackPanel { Margin = new Thickness(24, 0, 24, 12) };
+        var prog = new StackPanel { Margin = new Thickness(32, 0, 32, 16) };
         prog.Children.Add(_status);
         prog.Children.Add(_bar);
 
@@ -75,7 +75,7 @@ public sealed class CheckView : ViewBase
         _ok = new CheckBox { Content = "Show passed and info items", VerticalAlignment = VerticalAlignment.Center };
         _ok.Checked += (_, _) => { _showOk = true; _grid!.Refilter(); S.Mark("check"); };
         _ok.Unchecked += (_, _) => { _showOk = false; _grid!.Refilter(); S.Mark("check"); };
-        var toolbar = new DockPanel { Margin = new Thickness(24, 10, 12, 8) };
+        var toolbar = new DockPanel { Margin = new Thickness(32, 12, 16, 10) };
         DockPanel.SetDock(_ok, Dock.Right);
         toolbar.Children.Add(_ok);
         toolbar.Children.Add(_tally);

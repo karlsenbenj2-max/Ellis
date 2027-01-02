@@ -86,13 +86,13 @@ public sealed class OverviewView : ViewBase
 
         // ================================================================ what needs attention
         _attn = new StackPanel();
-        _attnPart = Ui.Stack(Ui.HSec("Needs attention", new Thickness(0, 24, 0, 8)), Ui.Card(_attn, new Thickness(0)));
+        _attnPart = Ui.Stack(Ui.HSec("Needs attention", new Thickness(0, 36, 0, 12)), Ui.Card(_attn, new Thickness(0)));
 
         // ================================================================ how things stand
         _rtN = Ui.T("", "Body", wrap: false); _rt = Small();
         _rtTile = Ui.LineButton("\uEA18", "Real-time protection", _rt, _rtN, () => S.Go("realtime"));
         _lastWhen = Ui.T("", "Body", wrap: false); _last = Small();
-        _last.MaxHeight = 32; _last.TextTrimming = TextTrimming.CharacterEllipsis;
+        _last.MaxHeight = 40; _last.TextTrimming = TextTrimming.CharacterEllipsis;
         _lastTile = Ui.LineButton("\uE721", "Last scan", _last, _lastWhen, () => S.Go("scan"));
         _quarN = Ui.Even(Ui.T("", "Body", wrap: false)); _quarText = Small();
         _quarTile = Ui.LineButton("\uE7B8", "Quarantine", _quarText, _quarN, () => S.Go("quarantine"));
@@ -104,7 +104,7 @@ public sealed class OverviewView : ViewBase
         _why.Margin = new Thickness(16, 0, 0, 0);
         var points = new StackPanel { Orientation = Orientation.Horizontal };
         points.Children.Add(_scoreN); points.Children.Add(_why);
-        var score = new Border { Child = Ui.Line(Ui.Icon("\uE9D9", 20, "Ink"), "Security score", _scoreWhen, points), Padding = new Thickness(16, 12, 16, 12) };
+        var score = new Border { Child = Ui.Line(Ui.Icon("\uE9D9", 20, "Ink"), "Security score", _scoreWhen, points), Padding = new Thickness(16, 16, 16, 16) };
         _whyRows = new StackPanel();
         _whyBox = Ui.Stack(_whyRows);
         _whyBox.Margin = new Thickness(36, 0, 0, 0);
@@ -116,12 +116,12 @@ public sealed class OverviewView : ViewBase
         _events = new StackPanel();
         var log = Ui.Link("Open the event log", () => { RealtimeView.WantLog = true; S.Go("realtime"); });
         log.VerticalAlignment = VerticalAlignment.Bottom;
-        var lastHead = new DockPanel { Margin = new Thickness(0, 24, 0, 8) };
+        var lastHead = new DockPanel { Margin = new Thickness(0, 36, 0, 12) };
         DockPanel.SetDock(log, Dock.Right);
         lastHead.Children.Add(log); lastHead.Children.Add(Ui.HSec("Recent activity", new Thickness(0)));
 
         var top = Ui.Card(hero, new Thickness(20, 16, 20, 16));
-        var all = _all = Ui.Stack(top, _attnPart, _live, Ui.HSec("Security at a glance", new Thickness(0, 24, 0, 8)), stand, lastHead, Ui.Card(_events, new Thickness(0)));
+        var all = _all = Ui.Stack(top, _attnPart, _live, Ui.HSec("Security at a glance", new Thickness(0, 36, 0, 12)), stand, lastHead, Ui.Card(_events, new Thickness(0)));
         var page = new StackPanel();
         page.Children.Add(_head = Header("Home", null));
         page.Children.Add(Wide(all));
@@ -134,9 +134,9 @@ public sealed class OverviewView : ViewBase
             bool term = Theme.IsTerminal;
             _head.Visibility = _orb.Visibility = term ? Visibility.Collapsed : Visibility.Visible;
             _live.Visibility = term ? Visibility.Visible : Visibility.Collapsed;
-            all.Margin = new Thickness(24, term ? 20 : 0, 24, 24);
+            all.Margin = new Thickness(32, term ? 28 : 0, 32, 40);
             // (the state stands on the ground itself there, without a rule above it)
-            if (term) { top.BorderThickness = default; top.Padding = new Thickness(0, 0, 0, 0); _readout.FontSize = 28; _readout.LineHeight = 36; }
+            if (term) { top.BorderThickness = default; top.Padding = new Thickness(0, 0, 0, 0); _readout.FontSize = 30; _readout.LineHeight = 44; }
             else { top.ClearValue(Border.BorderThicknessProperty); top.Padding = new Thickness(20, 16, 20, 16); _readout.ClearValue(TextBlock.FontSizeProperty); _readout.ClearValue(TextBlock.LineHeightProperty); }
             StateColour();
         }
@@ -412,7 +412,7 @@ public sealed class OverviewView : ViewBase
             var sign = Ui.LevelSign(lv);
             sign.ToolTip = Fmt.LevelLabel[lv];
             var row = Ui.CardRow(Ui.Line(sign, title, time), _events.Children.Count == 0);
-            row.Padding = new Thickness(16, 9, 16, 9);
+            row.Padding = new Thickness(16, 13, 16, 13);
             _events.Children.Add(row);
         }
     }
@@ -439,7 +439,7 @@ public sealed class OverviewView : ViewBase
             bool term = Theme.IsTerminal;                   // (there a line is a line: the log below has to be in sight)
             if (!string.IsNullOrEmpty(it.Sub))
             {
-                if (term) { var sub = new Run("  " + it.Sub) { FontSize = 12 }; sub.SetResourceReference(TextElement.ForegroundProperty, "Ink2"); head.Inlines.Add(sub); }
+                if (term) { var sub = new Run("  " + it.Sub) { FontSize = 13 }; sub.SetResourceReference(TextElement.ForegroundProperty, "Ink2"); head.Inlines.Add(sub); }
                 else what.Children.Add(Small(it.Sub));
             }
             var b = Ui.Btn(it.Act, () => { if (n < _items.Count) _items[n].Fn(); }, "BtnSmall");       // (what it does now, not what it did when it was made)
@@ -447,7 +447,7 @@ public sealed class OverviewView : ViewBase
             var sign = Ui.LevelSign(it.Level, 20);
             sign.ToolTip = Fmt.Label(it.Level);
             var row = Ui.CardRow(Ui.Line(sign, what, b), i == 0);
-            if (term) row.Padding = new Thickness(8, 5, 8, 5);
+            if (term) row.Padding = new Thickness(8, 10, 8, 10);
             _attn.Children.Add(row);
         }
     }

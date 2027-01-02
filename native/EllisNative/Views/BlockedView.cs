@@ -15,7 +15,7 @@ public sealed class BlockedView : ViewBase
 {
     public override string Key => "blocked";
 
-    readonly StackPanel _body = new() { Margin = new Thickness(24, 0, 24, 24) };
+    readonly StackPanel _body = new() { Margin = new Thickness(32, 0, 32, 40) };
 
     readonly Button _refresh;
 

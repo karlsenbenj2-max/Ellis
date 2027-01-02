@@ -77,7 +77,7 @@ public sealed class LineLog : UserControl
         }
     }
 
-    public const double LineHeight = 20;
+    public const double LineHeight = 26;
     readonly Row[] _rows;
     readonly Rectangle _cursor = new() { Name = "cursor", Width = 8, Height = 15, Margin = new Thickness(0, 0, 10, 0) };
     readonly TextBlock _wait = new Sign { FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
@@ -234,14 +234,14 @@ public sealed class LiveToday : StackPanel
 
     public LiveToday()
     {
-        var head = new DockPanel { Margin = new Thickness(0, 24, 0, 4) };
+        var head = new DockPanel { Margin = new Thickness(0, 36, 0, 8) };
         var title = Ui.HSec("Checked today", new Thickness(0, 0, 16, 0));
         title.VerticalAlignment = _count.VerticalAlignment = _side.VerticalAlignment = VerticalAlignment.Center;
         _side.Margin = new Thickness(16, 0, 0, 0);
         DockPanel.SetDock(title, Dock.Left); DockPanel.SetDock(_side, Dock.Right);
         head.Children.Add(title); head.Children.Add(_side); head.Children.Add(_count);
         Children.Add(head); Children.Add(_bars);
-        Children.Add(Ui.HSec("Live log", new Thickness(0, 16, 0, 8)));
+        Children.Add(Ui.HSec("Live log", new Thickness(0, 28, 0, 12)));
         Children.Add(Ui.Card(_log, new Thickness(0, 8, 0, 0)));
         _bars.Pointed += h => { _over = h; Side(); };
         IsVisibleChanged += (_, _) => { if (_stale) Draw(); };
@@ -321,12 +321,12 @@ public sealed class ScanFeed : StackPanel
         _log = new LineLog("Live list of the files being scanned. Its lines are not read out.", lines, paths: true) { Below = numbers ? double.NaN : 30 };
         _numbers.Margin = new Thickness(0, 10, 0, 0);
         Ui.Even(_numbers);
-        _foundPart = Ui.Stack(Ui.HSec("Found so far", new Thickness(0, 12, 0, 8)), Ui.Card(_found, new Thickness(0, 6, 0, 6)));
+        _foundPart = Ui.Stack(Ui.HSec("Found so far", new Thickness(0, 24, 0, 12)), Ui.Card(_found, new Thickness(0, 6, 0, 6)));
         _foundPart.Visibility = Visibility.Collapsed;
         _reused.Margin = new Thickness(8, 6, 0, 0);
         if (numbers) Children.Add(_numbers);
         Children.Add(_foundPart);
-        Children.Add(Ui.HSec("Scanned just now", new Thickness(0, 12, 0, 8)));
+        Children.Add(Ui.HSec("Scanned just now", new Thickness(0, 24, 0, 12)));
         Children.Add(Ui.Card(_log, new Thickness(0, 6, 0, 0)));
         Children.Add(_reused);
         _tick.Tick += (_, _) => { if (!Draw()) _tick.Stop(); };

@@ -54,8 +54,8 @@ public sealed class MainWindow : Window
         // a taller window is centred with its title bar above the edge of the screen, out of reach.
         var wa = SystemParameters.WorkArea;
         Smallest();
-        Width = Math.Max(MinWidth, Math.Min(1240 * TextSize.Factor, wa.Width - 40));
-        Height = Math.Max(MinHeight, Math.Min(780 * TextSize.Factor, wa.Height - 80));
+        Width = Math.Max(MinWidth, Math.Min(1440 * TextSize.Factor, wa.Width - 40));
+        Height = Math.Max(MinHeight, Math.Min(920 * TextSize.Factor, wa.Height - 80));
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Icon = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Resources/ellis.ico"));
         SetResourceReference(FontFamilyProperty, "FText");
@@ -133,7 +133,7 @@ public sealed class MainWindow : Window
         var side = BuildSide();
         root.Children.Add(side);
         var main = new Grid();
-        // below every page: what was checked last, and the button for a question. It has a strip of its own, so it never covers anything
+        // below every page: what was checked last, in a strip of its own, so it never covers anything
         var body = new Grid();
         body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -167,8 +167,10 @@ public sealed class MainWindow : Window
     // ================================================================= the strip below the pages, and the panel beside them
 
     readonly Border _strip = new();
-    readonly TextBlock _lastChecked = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(24, 0, 16, 0) };
+    readonly TextBlock _lastChecked = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(32, 0, 16, 0) };
     Button _ask = null!;
+    /// <summary>The round button for a question, at the foot of the menu. It does not scroll with the menu, so it is there in a low window too.</summary>
+    readonly StackPanel _askRow = new() { Visibility = Visibility.Collapsed };
     /// <summary>The panel over the right part of the page, in its full height (the questions).</summary>
     readonly Border _sidePanel = new() { HorizontalAlignment = HorizontalAlignment.Right, BorderThickness = new Thickness(1, 0, 0, 0), Visibility = Visibility.Collapsed };
     IInputElement? _beforeSide;
@@ -181,17 +183,8 @@ public sealed class MainWindow : Window
     void BuildStrip()
     {
         _me = this;
-        _ask = new Button { Style = Ui.S("AskBtn"), Content = "?", ToolTip = "Ask a question (F1)", Margin = new Thickness(0, 4, 16, 8) };
-        AutomationName(_ask, "Ask a question");
-        System.Windows.Automation.AutomationProperties.SetAcceleratorKey(_ask, "F1");
-        _ask.Click += (_, _) => Actions.OpenQuestions?.Invoke();
-        var g = new Grid();
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(_ask, 1);
         _lastChecked.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
-        g.Children.Add(_lastChecked); g.Children.Add(_ask);
-        _strip.Child = g;
+        _strip.Child = _lastChecked;
         _strip.SetResourceReference(Border.BorderBrushProperty, "Line");
         _sidePanel.SetResourceReference(Border.BackgroundProperty, "Sheet");
         _sidePanel.SetResourceReference(Border.BorderBrushProperty, "Line3");
@@ -216,21 +209,20 @@ public sealed class MainWindow : Window
     }
 
     /// <summary>The line below every page: the last thing that was checked, and how many today. The console has it as soon as
-    /// there is something to say, the other looks where the button stands.</summary>
+    /// there is something to say; the other looks do without.</summary>
     void RenderStrip()
     {
-        bool ask = Actions.OpenQuestions != null;
-        _ask.Visibility = ask ? Visibility.Visible : Visibility.Collapsed;
-        _strip.MinHeight = Theme.IsTerminal ? 32 : 0;
-        _strip.BorderThickness = new Thickness(0, Theme.IsTerminal ? 1 : 0, 0, 0);
-        if (!Motion.Seen) { _strip.Visibility = ask || _lastChecked.Text != "" ? Visibility.Visible : Visibility.Collapsed; return; }     // (Motion.Changed comes back to it)
+        _askRow.Visibility = Actions.OpenQuestions != null ? Visibility.Visible : Visibility.Collapsed;
+        _strip.MinHeight = 36;
+        _strip.BorderThickness = new Thickness(0, 1, 0, 0);
+        if (!Motion.Seen) { _strip.Visibility = Theme.IsTerminal && _lastChecked.Text != "" ? Visibility.Visible : Visibility.Collapsed; return; }     // (Motion.Changed comes back to it)
         var (_, total, _) = S.Today();
         // (Home shows both itself in the console)
         var last = S.Checks.Count > 0 ? S.Checks[^1] : null;
         var said = S.View == "overview" && Theme.IsTerminal || last == null && total == 0 ? ""
             : (total > 0 ? Fmt.Num(total) + " checked today" : "") + (last == null ? "" : (total > 0 ? "   " : "") + string.Join("  ", new[] { last.At, last.Name, last.Result }.Where(x => x != "")));
         if (_lastChecked.Text != said) _lastChecked.Text = said;
-        _strip.Visibility = ask || Theme.IsTerminal && said != "" ? Visibility.Visible : Visibility.Collapsed;
+        _strip.Visibility = Theme.IsTerminal && said != "" ? Visibility.Visible : Visibility.Collapsed;
         _lastChecked.SetResourceReference(TextBlock.ForegroundProperty, last is { Stands: true } ? last.Key : "Ink2");
     }
 
@@ -280,7 +272,7 @@ public sealed class MainWindow : Window
         SideClosed?.Invoke();
     }
 
-    const double MenuWidth = 248;
+    const double MenuWidth = 264;
 
     UIElement BuildSide()
     {
@@ -329,7 +321,7 @@ public sealed class MainWindow : Window
         _say.Margin = new Thickness(16, 6, 12, 0);
         _say.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         lower.Children.Add(_say);
-        var wl = new DockPanel { Margin = new Thickness(16, 8, 12, 8) };
+        var wl = new DockPanel { Margin = new Thickness(18, 10, 12, 10) };
         DockPanel.SetDock(_watchDot, Dock.Left);
         wl.Children.Add(_watchDot);
         wl.Children.Add(_watch);
@@ -344,10 +336,10 @@ public sealed class MainWindow : Window
         Ease.Changed += ShowMenu;
 
         // the open page's line in the menu has one marker, which glides to the next line
-        var face = new Border { Margin = new Thickness(4, 2, 4, 2) };
+        var face = new Border { Margin = new Thickness(6, 2, 6, 2) };
         face.SetResourceReference(Border.BackgroundProperty, "Raised2");
         face.SetResourceReference(Border.CornerRadiusProperty, "RNav");
-        var bar = Ui.Small(new Border { Width = 3, Height = 16, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) }, "RLine");
+        var bar = Ui.Small(new Border { Width = 3, Height = 16, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) }, "RLine");
         bar.SetResourceReference(Border.BackgroundProperty, "Rust");
         _marker.Children.Add(face); _marker.Children.Add(bar);
         var menu = _menu = new Grid();
@@ -372,13 +364,25 @@ public sealed class MainWindow : Window
         }
         foreach (var x in new FrameworkElement[] { scroll, upper, lower }) x.SizeChanged += (_, _) => MakeRoom();
         Buddy.ShownChanged += () => { MakeRoom(); OnBuddy(); };
-        side.Child = scroll;
+        _ask = new Button { Style = Ui.S("AskBtn"), Content = "Ask a question", ToolTip = "Ask a question (F1)" };
+        AutomationName(_ask, "Ask a question");
+        System.Windows.Automation.AutomationProperties.SetAcceleratorKey(_ask, "F1");
+        _ask.Click += (_, _) => Actions.OpenQuestions?.Invoke();
+        _askRow.Children.Add(Rule()); _askRow.Children.Add(_ask);
+        _askRow.Margin = new Thickness(0, 0, 0, 6);
+        var foot = new DockPanel();
+        DockPanel.SetDock(_askRow, Dock.Bottom);
+        foot.Children.Add(_askRow); foot.Children.Add(scroll);
+        side.Child = foot;
+        // in a low window the lines move closer together before the menu has to scroll
+        side.Resources["NavHeight"] = 42.0;
+        side.SizeChanged += (_, e) => { var h = e.NewSize.Height < 560 ? 34.0 : 42.0; if (!h.Equals(side.Resources["NavHeight"])) side.Resources["NavHeight"] = h; };
         Buddy.Changed += OnBuddy;
         return side;
 
         static Border Rule()
         {
-            var b = new Border { Height = 1, Margin = new Thickness(0, 4, 0, 4) };
+            var b = new Border { Height = 1, Margin = new Thickness(0, 6, 0, 6) };
             b.SetResourceReference(Border.BackgroundProperty, "Line");
             return b;
         }
@@ -590,7 +594,7 @@ public sealed class MainWindow : Window
         await WheelCheck(System.IO.Path.Combine(dir, "wheel.txt"));
         if (Environment.GetCommandLineArgs().Contains("--snap-scan"))
         {
-            Width = 1240; Height = 780;
+            Width = 1440; Height = 920;
             await Actions.StartScan("threat");
             await Task.Delay(6000); Save(System.IO.Path.Combine(dir, "scan-anim-1.png"));
             for (int i = 0; i < 40 && S.Scanning; i++) await Task.Delay(3000);
@@ -606,7 +610,7 @@ public sealed class MainWindow : Window
     async Task SnapDpi(int dots)
     {
         var k = dots / 96.0;
-        Width = Math.Max(MinWidth, Math.Min(1240, 1920 / k - 40)); Height = Math.Max(MinHeight, Math.Min(780, 1032 / k - 80));
+        Width = Math.Max(MinWidth, Math.Min(1440, 1920 / k - 40)); Height = Math.Max(MinHeight, Math.Min(920, 1032 / k - 80));
         await Task.Delay(300);
         var place = new[] { -6000, 0, -6000 + (int)(Width * k), (int)(Height * k) };
         SendMessage(new System.Windows.Interop.WindowInteropHelper(this).Handle, 0x02E0, dots | dots << 16, place);       // WM_DPICHANGED

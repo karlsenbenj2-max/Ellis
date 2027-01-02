@@ -90,7 +90,7 @@ public sealed class ScanAnimation : UserControl
         _title.SetResourceReference(TextBlock.FontFamilyProperty, "FDisplay");
         _title.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
         Ui.Live(_title);
-        _pathT = new TextBlock { FontFamily = Ui.Mono, FontSize = 12, Margin = new Thickness(0, 4, 0, 0), MinHeight = 17, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
+        _pathT = new TextBlock { FontFamily = Ui.Mono, FontSize = 12, Margin = new Thickness(0, 8, 0, 0), MinHeight = 17, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
         _pathT.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
 
         // the ring: how many steps are done; at the end the sign of how it went
@@ -119,7 +119,7 @@ public sealed class ScanAnimation : UserControl
         _prog = Ui.Card(progSp);
         _prog.Visibility = Visibility.Collapsed;
 
-        _summary = new TextBlock { FontSize = 14, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
+        _summary = new TextBlock { FontSize = 14, LineHeight = 22, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
         _note_ = new TextBlock { FontSize = 14, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0), Visibility = Visibility.Collapsed };
         _note_.SetResourceReference(TextBlock.ForegroundProperty, "Critical");
 
@@ -161,9 +161,9 @@ public sealed class ScanAnimation : UserControl
         }
         Look();
         Theme.Changed += () => { Look(); Paint(); };
-        var page = new Grid { Margin = new Thickness(24, 0, 24, 24) };
+        var page = new Grid { Margin = new Thickness(32, 0, 32, 40) };
         page.Children.Add(_root);
-        page.SizeChanged += (_, e) => _root.Width = Math.Min(1000, e.NewSize.Width);
+        page.SizeChanged += (_, e) => _root.Width = Math.Min(1120, e.NewSize.Width);
         Content = page;
 
         _clock.Tick += (_, _) => TickClock();

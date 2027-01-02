@@ -29,7 +29,7 @@ public sealed class HardenView : ViewBase
         _undo = Ui.Btn("Undo", () => _ = Once(Undo));
         var header = Header("Harden Windows", null, _apply, _undo);
 
-        var page = new StackPanel { Margin = new Thickness(24, 0, 24, 24) };
+        var page = new StackPanel { Margin = new Thickness(32, 0, 32, 40) };
         var lede = Ui.T("Turns on protections Windows already has but leaves off. Ellis writes a PowerShell script, saves your current settings first, and Windows asks for administrator permission before anything changes. Some items need a restart.", "Lede");
         lede.Margin = new Thickness(0);
         page.Children.Add(lede);

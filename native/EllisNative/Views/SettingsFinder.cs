@@ -90,16 +90,16 @@ public sealed partial class SettingsView
             _tabRow.Children.Add(rb);
         }
         AutomationProperties.SetName(_tabRow, "Parts of the settings");
-        _find = new TextBox { Tag = "Search settings", Width = 220, VerticalAlignment = VerticalAlignment.Center };
+        _find = new TextBox { Tag = "Search", Width = 220, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(_find, "Search settings");
         _find.TextChanged += (_, _) => { Sift(); _scroll.ScrollToTop(); };
         _find.PreviewKeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape && _find.Text != "") { _find.Text = ""; e.Handled = true; } };
-        var dp = new DockPanel { Margin = new Thickness(12, 0, 24, 6), LastChildFill = false };
+        var dp = new DockPanel { Margin = new Thickness(20, 0, 32, 10), LastChildFill = false };
         DockPanel.SetDock(_find, Dock.Right);
         dp.Children.Add(_find);
         dp.Children.Add(_tabRow);
         // the tabs come first: in a narrow window, with wide letters, the field gives way
-        void Fit() => _find.Width = Math.Clamp(dp.ActualWidth - _tabRow.ActualWidth - 12, 130, 220);
+        void Fit() => _find.Width = Math.Clamp(dp.ActualWidth - _tabRow.ActualWidth - 12, 110, 220);
         dp.SizeChanged += (_, _) => Fit(); _tabRow.SizeChanged += (_, _) => Fit();
         return dp;
     }

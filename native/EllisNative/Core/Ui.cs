@@ -23,6 +23,7 @@ public static class Ui
         var t = new TextBlock { Text = text ?? "" };
         if (style != null) t.Style = S(style);
         if (size != null) t.FontSize = size.Value;
+        if (style == null && wrap) { if (size is null or 14) t.LineHeight = 22; else if (size == 12) t.LineHeight = 18; }       // (as the styles Body and Hint)
         if (brush != null) t.SetResourceReference(TextBlock.ForegroundProperty, brush);
         else if (style == null) t.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
         t.TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
@@ -73,7 +74,7 @@ public static class Ui
     public static FrameworkElement HSec(string text, Thickness? margin = null)
     {
         var t = T(text, "HSec", wrap: false);
-        t.Margin = margin ?? new Thickness(0, 22, 0, 8);
+        t.Margin = margin ?? new Thickness(0, 32, 0, 12);
         return t;
     }
 
@@ -90,12 +91,12 @@ public static class Ui
 
     /// <summary>A rounded box on the page. Lists go in without padding, their rows bring their own.</summary>
     public static Border Card(UIElement child, Thickness? padding = null, Thickness? margin = null) =>
-        new Ellis.Controls.GlowCard { Style = S("Panel"), Child = child, Padding = padding ?? new Thickness(16), Margin = margin ?? default };
+        new Ellis.Controls.GlowCard { Style = S("Panel"), Child = child, Padding = padding ?? new Thickness(20), Margin = margin ?? default };
 
     /// <summary>One row of a list in a Card, with a line above it unless it is the first.</summary>
     public static Border CardRow(UIElement child, bool first)
     {
-        var b = new Border { Child = child, Padding = new Thickness(16, 12, 16, 12), BorderThickness = new Thickness(0, first ? 0 : 1, 0, 0) };
+        var b = new Border { Child = child, Padding = new Thickness(16, 15, 16, 15), BorderThickness = new Thickness(0, first ? 0 : 1, 0, 0) };
         b.SetResourceReference(Border.BorderBrushProperty, "Line2");
         return b;
     }

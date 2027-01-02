@@ -76,9 +76,9 @@ public sealed class ScanView : ViewBase
             PickLine("full", "\uEDA2", "Full scan", "Every internal and USB drive of this PC, checking the file types malware uses. Can take a while.", false,
                 "Not discs, mounted ISO images or network drives. Checked are programs, scripts, shortcuts, archives, documents and web pages, and any program or shortcut saved under another ending."),
             CustomLine());
-        _pick.MaxWidth = 1000;
+        _pick.MaxWidth = 1120;
         _pick.HorizontalAlignment = HorizontalAlignment.Left;
-        var pick = new Grid { Margin = new Thickness(24, 0, 24, 12) };
+        var pick = new Grid { Margin = new Thickness(32, 0, 32, 16) };
         pick.Children.Add(_pick);
         pick.SizeChanged += (_, e) => _pick.Width = Math.Min(1000, e.NewSize.Width);
 
@@ -100,7 +100,7 @@ public sealed class ScanView : ViewBase
         _path = new DockPanel { Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
         _path.Children.Add(_pathCnt);
         _path.Children.Add(_pathText);
-        _prog = new StackPanel { Margin = new Thickness(24, 0, 24, 14) };
+        _prog = new StackPanel { Margin = new Thickness(32, 0, 32, 18) };
         _prog.Children.Add(_status);
         _prog.Children.Add(_bar);
         _prog.Children.Add(_path);
@@ -120,7 +120,7 @@ public sealed class ScanView : ViewBase
         _quar.Margin = new Thickness(0, 4, 0, 4);                          // (with little room it stands below the field)
         var tools = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         tools.Children.Add(_filter); tools.Children.Add(_clean); tools.Children.Add(_quar);
-        var toolbar = new DockPanel { Margin = new Thickness(24, 6, 12, 4), LastChildFill = false };
+        var toolbar = new DockPanel { Margin = new Thickness(32, 8, 16, 8), LastChildFill = false };
         DockPanel.SetDock(tools, Dock.Right);
         toolbar.Children.Add(_tally);
         toolbar.Children.Add(tools);
@@ -1038,7 +1038,7 @@ internal sealed class ScGrid : DockPanel
         };
         ApplySort();
 
-        var foot = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(24, 7, 16, 8), ToolTip = keys };
+        var foot = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(32, 9, 16, 10), ToolTip = keys };
         foot.SetResourceReference(Border.BorderBrushProperty, "Line2");
         var fp = new StackPanel { Orientation = Orientation.Horizontal };
         fp.Children.Add(_footN); fp.Children.Add(_footSel); fp.Children.Add(_footNote);
@@ -1047,7 +1047,7 @@ internal sealed class ScGrid : DockPanel
         Children.Add(foot);
 
         _empty = Ui.T(empty, size: 14, brush: "Ink2");
-        _empty.Margin = new Thickness(24, 48, 24, 0);
+        _empty.Margin = new Thickness(32, 56, 32, 0);
         _empty.HorizontalAlignment = HorizontalAlignment.Center;
         _empty.TextAlignment = TextAlignment.Center;
         _empty.VerticalAlignment = VerticalAlignment.Top;
