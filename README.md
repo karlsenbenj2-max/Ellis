@@ -16,7 +16,7 @@ It works alongside Microsoft Defender, not instead of it. **Microsoft Defender r
 
 - **It shows its working.** Every rating lists the reasons behind it, with the points each one adds, so you can make up your own mind.
 - **It looks where trouble hides.** Not just files: start-up entries, scheduled tasks, services, drivers, browser extensions, and traces of the copy-and-paste "ClickFix" trick.
-- **It stays out of your way.** Scans run at low priority and slow down a little while you use the PC.
+- **It stays out of your way.** Scans run at low priority, and read fewer files at a time during a full-screen game or on battery.
 - **Your files stay on your PC.** Ellis never uploads them. Online look-ups are off until you turn them on, and then send file fingerprints and, for services that need one, your own key.
 - **It's yours to check.** All the code and every detection rule are public, under the GPL.
 
@@ -65,7 +65,7 @@ This repository contains no live malware or working exploits. Detection rules an
 - **Updates**: Settings > Updates checks the official GitHub releases, and **Update now** installs a newer version after checking its SHA-256 against the release's `SHA256.txt`. That shows the download is the file in the official release; Ellis is not code-signed, so it cannot show who published the release. Automatic daily checks are off until you turn them on.
 - **Guards its own choices**: before Ellis restores or allows a file rated High or Critical (or one whose rating is not known), or switches a protection off, Windows asks once more in a box outside the app. Ellis also notices when its allow list, settings or list of clean files were changed by something other than Ellis. A changed allow list or list of clean files is not used. Changed settings are still used, and Ellis tells you to check them. This catches hand edits and simple scripts; a program built to attack Ellis under your account can still get past it.
 - **For beginners and experts**: a new Ellis starts with a simple view. It leaves out points, fingerprints, some settings that are as Ellis came, and two pages of the menu (Harden Windows, and Blocked programs while nothing is paused or blocked). It never hides a risk. **Show all pages** at the foot of the menu brings everything. The text comes in three sizes.
-- **Light on your PC**: scans run at low priority, slow down a little while you use the PC, and skip files that haven't changed since they were found clean.
+- **Fast, and light on your PC**: a large scan reads up to eight files at a time at low priority. Files that haven't changed since they were found clean are not read again for about a month; their fingerprints are still compared with the newest threat lists in every scan.
 
 ## Screenshots
 

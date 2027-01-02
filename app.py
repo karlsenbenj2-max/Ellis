@@ -697,7 +697,7 @@ class Live:
             old, n = self.marks[0]
             self.speed = max(0.0, round((done - n) / (t - old), 1))
             if self.counted:
-                self.c.note_checks([], self.counted)
+                self.c.note_checks([(os.path.basename(p), 'scan', lv) for p, lv in self.new[-1:]], self.counted)     # one stands for all
                 self.counted = 0
         new, self.new = self.new, []
         return {'recent': new, 'reused': self.again, **({} if self.speed is None else {'rate': self.speed})}

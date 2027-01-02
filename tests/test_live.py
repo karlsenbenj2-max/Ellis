@@ -62,6 +62,7 @@ class Scan(unittest.TestCase):
             d = live.now(3000)
         self.assertEqual((d['rate'], d['reused'], len(d['recent']), d['recent'][-1]), (1500.0, 15, A.LINES, ['C:\\29.exe', 'low']))
         self.assertEqual(c.today()['total'], 30)
+        self.assertEqual([(x['name'], x['what']) for x in c.sent[-1]['items']], [('29.exe', 'scan')])
         self.assertEqual(live.now(3000)['recent'], [], 'each file once')
 
     def test_files_of_an_event_that_waits_are_not_lost(self):
