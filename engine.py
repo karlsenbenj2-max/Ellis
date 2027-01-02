@@ -1338,6 +1338,9 @@ def not_covered(r, before):
     r.setdefault('outside_why', []).extend(t for _, t, _ in r['reasons'] if t not in {x[1] for x in before})
 
 
+SIGNED_BUT = 'a signature only says who signed it: certificates are also bought and stolen, and honest signed programs do not look like this'
+
+
 def finalize(r):
     if r.get('text_cut') and not (r['signed_valid'] and r.get('sig_discount', True)):
         # A very large program whose text was not all searched. With a signature Windows trusts that is a detail;
@@ -1379,6 +1382,11 @@ def finalize(r):
     if 20 <= s and r['signed_valid'] and r.get('sig_discount', True) and r.get('looks', 1) < 0.1 and not (hard or app or outside) and \
             all(t in _CAN_DO or t.startswith(_IS_PACKED) for p, t, h in rest if p > 0):
         s = 19              # a signed program that only has the means, and looks like no malware the model knows, is not suspicious
+    if s < 20 and r.get('despite_signature') and r['signed_valid'] and not r.get('trusted_signer') and neg >= -15:
+        # Certificates are bought and stolen, and with its points cut and 15 taken off, no score of Aegis could show in a signed
+        # program. (neg: a list of known files or a clean look-up, which say more than a signature, still settle it.)
+        s = 20
+        add(r, 0, SIGNED_BUT)
     lvl = level_of(s)
     if r['bomb'] and LEVELS.index(lvl) < 2:
         lvl, s = 'high', max(s, 45)
@@ -1942,7 +1950,7 @@ def cache_save():
 AGAIN_DAYS = 28
 
 
-RULES_REV = '2027-01-02.177'          # bump whenever detection rules change
+RULES_REV = '2027-01-02.178'          # bump whenever detection rules change
 
 
 def verdict_gen(settings):
@@ -3313,6 +3321,7 @@ def aegis_check(r, data, size, path=None):
         p, why = res
         r['details']['Aegis'] = f'{p:.1%} similar to malware'
         r['looks'] = p
+        r['despite_signature'] = aegis.despite_signature(p)
         found = aegis.reason(p, why)
         if found:
             add(r, found[0], found[1])

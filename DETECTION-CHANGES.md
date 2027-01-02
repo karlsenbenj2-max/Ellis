@@ -4,6 +4,10 @@ Every change to how Ellis rates files, newest first. Each entry is one rules ver
 
 Think a rating is wrong? See [DETECTIONS.md](DETECTIONS.md#think-a-rating-is-wrong).
 
+## 2027-01-02.178
+
+A valid signature no longer silences Aegis. In a signed program its points are cut and 15 taken off, so even the surest score ended as Low, without a word. If the publisher is not one of the well-known ones and the score is 99.8% or more, the program is now Medium at least, and a reason says why. Measured on 59,196 signed programs of four weeks the model did not learn from: 0 of 49,068 harmless ones reach it, 51% of 10,128 harmful ones do
+
 ## 2027-01-02.177
 
 Four wrong warnings found among 57,124 installed files of other makers, all Medium. What a packer such as UPX leaves behind is one fact in four sentences: in a program with a valid signature that looks like no known malware it no longer makes Medium by itself. An unsigned library of a large maker in the folder Windows keeps .NET libraries in counts for 4 points, not 10, if it looks like no known malware. A decoder that stands inside a module written as text (webpack) is not taken for what is run. In a JavaScript program of megabytes, "downloads and also starts programs" next to one more everyday sign counts for 5 points, not 10.

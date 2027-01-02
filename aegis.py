@@ -1049,6 +1049,16 @@ STRONG_POINTS, MILD_POINTS = 20, 10
 # model did not learn from, none came this far (the surest mistake was 0.9992), and 62% of 90,000 harmful ones did. Measured with
 # this one model; another one has to bring its own limit ("sure"), or has none.
 SURE_POINTS, SURE = 45, {MODEL_SHA256: 0.9999}
+# From here on a valid signature of a publisher Ellis does not know no longer makes it harmless (engine.finalize). Of 49,068
+# harmless programs with a signature in the same four weeks the surest mistake was 0.9953; 51% of 10,128 harmful ones are above.
+DESPITE_SIGNATURE = {MODEL_SHA256: 0.998}
+
+
+def despite_signature(p, model=None):
+    """Is the model so sure that a signature alone should not settle it? Only for a model this was measured with."""
+    mdl = model or active_model()
+    limit = (mdl.thresholds.get('signed') or DESPITE_SIGNATURE.get(mdl.meta.get('_sha256'))) if mdl else None
+    return bool(limit) and p >= max(limit, mdl.thresholds.get('strong') or 1)
 
 
 def reason(p, why, model=None):

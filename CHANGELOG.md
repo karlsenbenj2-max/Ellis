@@ -45,6 +45,7 @@ Everything in detail:
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Stricter:** a signature of an unknown publisher no longer hides a program that Aegis is almost certain about. It is rated Medium at least.
 - **Faster:** a script that an archive holds several times is read once. Packages of templates take half the time.
 - **Faster:** large JavaScript files take about a tenth less time to check, with the same ratings.
 - **Fixed:** four wrong "Suspicious" ratings, found among 57,124 installed files of other makers: a signed library packed with UPX, an unsigned library of Microsoft, and two large JavaScript programs.

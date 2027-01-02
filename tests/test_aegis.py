@@ -334,6 +334,37 @@ class Scorer(unittest.TestCase):
         other.thresholds['sure'] = .999
         self.assertEqual(A.reason(1.0, [], other)[0], A.SURE_POINTS)
 
+    def test_a_signature_of_somebody_unknown_does_not_settle_it(self):
+        """With a valid signature the points were cut to 60% and 15 taken off: even the surest score ended as Low, without a word."""
+        import engine as E
+        limit = A.DESPITE_SIGNATURE[A.MODEL_SHA256]
+        self.assertGreater(limit, 0.9965)           # the surest mistake among 49,068 harmless programs with a signature was 0.9953
+
+        def rated(p, cn='Little Maker Ltd', flags='r', **more):
+            r = E.new_result('C:\\x\\setup.exe')
+            r['kind'], r['looks'], r['despite_signature'] = 'pe', p, A.despite_signature(p)
+            found = A.reason(p, [])
+            if found:
+                E.add(r, *found)
+            r.update(more)
+            E.apply_signature(r, 'Valid', cn, flags=flags)
+            E.finalize(r)
+            return r
+        for p in (limit, .9999, 1.0):
+            for flags in ('r', 'o', None):
+                r = rated(p, flags=flags)
+                self.assertEqual((r['level'], r['score'] >= 20), ('medium', True), (p, flags))
+                self.assertIn(E.SIGNED_BUT, [t for _, t, _ in r['reasons']])
+                self.assertEqual(E.finalize(r)['level'], 'medium')
+        self.assertEqual(rated(limit - 1e-6)['level'], 'low')
+        self.assertEqual(rated(1.0, 'NVIDIA Corporation')['level'], 'low')          # a well-known publisher
+        r = rated(1.0)                                                              # a list of known files says more than a signature
+        E.add(r, -15, 'known file (CIRCL hashlookup: NSRL)')
+        self.assertEqual(E.finalize(r)['level'], 'low')
+        from unittest import mock
+        other = mock.Mock(thresholds={'mild': .9, 'strong': .99}, meta={'_sha256': '0' * 64})
+        self.assertFalse(A.despite_signature(1.0, other))                           # a model it was not measured with
+
 
 class InEllis(unittest.TestCase):
     """How Ellis uses Aegis's score: one soft reason, discounted by a valid signature, never a verdict alone."""
