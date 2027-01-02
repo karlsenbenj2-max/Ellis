@@ -345,15 +345,15 @@ public static class Actions
         foreach (var x in reasons.OfType<JsonArray>().OrderByDescending(x => Pts(x)))
         {
             int p = (int)Math.Round(Pts(x));
-            var g = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+            var g = new Grid { Margin = new Thickness(0, 5, 0, 5) };
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var pt = new TextBlock { Text = (p > 0 ? "+" : p < 0 ? "−" : "") + Math.Abs(p), FontSize = 14, FontWeight = FontWeights.SemiBold };
+            var pt = new TextBlock { Text = (p > 0 ? "+" : p < 0 ? "−" : "") + Math.Abs(p), FontSize = 14, LineHeight = 21, FontWeight = FontWeights.SemiBold };
             Ui.Even(pt);
             pt.SetResourceReference(TextBlock.ForegroundProperty, p < 0 ? "Low" : "High");
             if (Ease.Simple) { pt.Text = "•"; g.ColumnDefinitions[0].Width = new GridLength(18); }      // still in the order of their weight
             g.Children.Add(pt);
-            var tx = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 14 };
+            var tx = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 14, LineHeight = 21 };
             tx.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
             tx.Inlines.Add(new System.Windows.Documents.Run(x.Count > 1 ? x[1]?.ToString() ?? "" : ""));
             if (x.Count > 2 && x[2] is JsonValue hv && hv.TryGetValue(out bool hard) && hard)

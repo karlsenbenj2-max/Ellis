@@ -324,17 +324,17 @@ public static class Ui
         {
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             // style.css repair pass (2026-12-13): labels in plain text, sentence case, 12 px, second ink
-            var lt = new TextBlock { Text = label, FontSize = 12, Margin = new Thickness(0, 3, 8, 3), TextWrapping = TextWrapping.Wrap };
+            var lt = new TextBlock { Text = label, FontSize = 12, LineHeight = 21, Margin = new Thickness(0, 4, 8, 4), TextWrapping = TextWrapping.Wrap };
             lt.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
             Grid.SetRow(lt, r); g.Children.Add(lt);
             UIElement v = value switch
             {
                 UIElement e => e,
-                _ => new TextBlock { Text = value?.ToString() ?? "", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 3), FontSize = 14 },
+                _ => new TextBlock { Text = value?.ToString() ?? "", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4), FontSize = 14, LineHeight = 21 },
             };
             if (v is TextBlock vt && vt.ReadLocalValue(TextBlock.ForegroundProperty) == DependencyProperty.UnsetValue)
                 vt.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
-            if (v is FrameworkElement fe && fe.Margin == default) fe.Margin = new Thickness(0, 3, 0, 3);
+            if (v is FrameworkElement fe && fe.Margin == default) fe.Margin = new Thickness(0, 4, 0, 4);
             Grid.SetRow(v, r); Grid.SetColumn(v, 1); g.Children.Add(v);
             r++;
         }
