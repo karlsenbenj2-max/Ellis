@@ -98,8 +98,8 @@ public sealed class Store
     // Gatekeeper (gate_status): paused programs waiting for an answer, blocked files, allowed programs
     public JsonObject? Gate;
     public int GateHeld, GateLocked;
-    // daily/weekly/streak (from get_state, kept while a run is going)
-    public JsonObject? Daily, Weekly, Streak;
+    // Check my PC and the weekly check (from get_state, kept while a run is going)
+    public JsonObject? Pc, Weekly;
     // tools page (updates) – the count of pending app updates shows in the sidebar
     public int UpdatesPending;
     public bool UpdInstalling;
@@ -170,11 +170,10 @@ public sealed class Store
         if (r is not JsonObject st || J.IsErr(st)) return State;
         State = st;
         Heard();
-        if (st["daily"] is JsonObject dd)
-            Daily = Daily != null && J.Bool(Daily, "running") && J.Bool(dd, "running") ? Merge(dd, Daily, "step", "steps", "name") : dd;
+        if (st["pc"] is JsonObject pp)
+            Pc = Pc != null && J.Bool(Pc, "running") && J.Bool(pp, "running") ? Merge(pp, Pc, "step", "steps", "name") : pp;
         if (st["weekly"] is JsonObject ww)
             Weekly = Weekly != null && J.Bool(Weekly, "running") && J.Bool(ww, "running") ? Merge(ww, Weekly, "step", "steps", "name") : ww;
-        if (st["streak"] is JsonObject sk) Streak = sk;
         LastStateAt = DateTime.UtcNow;
         if (st["settings"] is JsonObject s && s["show_clean"] is JsonValue sc && sc.TryGetValue(out bool b)) ShowClean = b;
         Ease.Look();
@@ -201,7 +200,7 @@ public sealed class Store
             foreach (var l in J.Arr(State, "layers").OfType<JsonObject>()) if (J.Str(l, "state") != "planned") l["state"] = "off";
         }
         if (Gate != null) Gate["realtime_on"] = false;
-        foreach (var run in new[] { Daily, Weekly }) if (run != null) run["running"] = false;
+        foreach (var run in new[] { Pc, Weekly }) if (run != null) run["running"] = false;
         if (Scanning)
         {
             // the scan ended with the engine: every page hears that it did not finish, and what it had found by then

@@ -16,12 +16,12 @@ public sealed class WelcomeView : UserControl
     readonly Action _done;
     static Store S => Store.I;
 
-    const int N = 8;
+    const int N = 7;
     /// <summary>The pages in use: the short set-up, or all of them for who asks for more on its last page.</summary>
-    static readonly int[] Short = { 1, 2, N }, Whole = { 1, 2, 3, 4, 5, 6, 7, N };
+    static readonly int[] Short = { 1, 2, N }, Whole = { 1, 2, 3, 4, 5, 6, N };
     int[] _flow = Short;
     int _step = 1;
-    bool _hdLoaded, _busy, _tzPicked;
+    bool _hdLoaded, _busy;
     DateTime _skipAt = DateTime.MinValue;
     readonly DispatcherTimer _skipTimer = new() { Interval = TimeSpan.FromMilliseconds(2500) };
 
@@ -39,16 +39,11 @@ public sealed class WelcomeView : UserControl
     readonly KeyField _mb, _vt;
     readonly CheckBox _online;
     // step 4
-    readonly List<(string value, CheckBox cb)> _daily = new();
-    readonly TextBlock _dailyMsg, _tzAutoSub;
-    readonly RadioButton _tzAuto, _tzPick;
-    readonly ComboBox _tzSel;
-    // step 5
     readonly CheckBox _hdOn;
     readonly StackPanel _hdList;
     readonly List<(string key, bool rec, CheckBox cb)> _hdItems = new();
     readonly Button _hdAll, _hdRec;
-    // step 8
+    // step 7
     readonly StackPanel _summary, _moreBox;
     readonly Button _more;
 
@@ -126,46 +121,8 @@ public sealed class WelcomeView : UserControl
         AddPage("Add your free keys (optional)",
             "Two free services make Ellis better at spotting known malware. Each person needs their own key. Paste it here, or leave it empty and add it later in Settings › Updates.",
             keys, Note("Keys are kept only on this PC, encrypted by Windows for your user account."));
-        _mb.Changed += DailyNote;
 
-        // ---- 4: daily check
-        var ddefs = new (string v, string t, string sub)[]
-        {
-            ("intel", "Update threat lists", "Needs the abuse.ch key. Skipped until you add one."),
-            ("threat", "Threat scan", "Running programs and start-up items first, then your usual folders."),
-            ("quick", "Quick scan", "Downloads, Desktop and start-up folders. Skipped when the threat scan is ticked, because it already covers them."),
-            ("check", "System check", "Start-up entries, Windows protection settings, browser settings and connections."),
-            ("updates", "Check for app updates", "Only checks, using winget, and accepts the terms of winget's sources for you. Installing updates stays your choice."),
-        };
-        foreach (var (v, t, sub) in ddefs)
-        {
-            var cb = Choice(t, sub, true);
-            cb.Checked += (_, _) => DailyNote();
-            cb.Unchecked += (_, _) => DailyNote();
-            _daily.Add((v, cb));
-        }
-        _dailyMsg = Note("");
-        _dailyMsg.Margin = new Thickness(0, 0, 0, 0);
-        Ui.Live(_dailyMsg);
-        _tzAuto = Radio("Automatic (recommended)", "Use the time zone Windows is set to.", true, out _tzAutoSub);
-        _tzPick = Radio("Pick my time zone", "If Windows is set to a different time zone from the one you live in.", false, out _);
-        _tzAuto.Checked += (_, _) => _ = Tz();
-        _tzPick.Checked += (_, _) => _ = Tz();
-        _tzSel = new ComboBox { IsEnabled = false, MaxWidth = 420, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(25, 4, 0, 0), MinWidth = 300 };
-        System.Windows.Automation.AutomationProperties.SetName(_tzSel, "Time zone");
-        _tzSel.Items.Add(new ComboBoxItem { Content = "Loading…", Tag = "" });
-        _tzSel.SelectedIndex = 0;
-        _tzSel.SelectionChanged += (_, _) => { if (_tzSel.IsKeyboardFocusWithin || _tzSel.IsDropDownOpen) _tzPicked = true; };
-        var why = Note("The daily check and your streak go by your day: 12:00 am to 11:59 pm in this time zone, with one daily check a day. You can change it later in Settings.");
-        why.Margin = new Thickness(0, 0, 0, 6);
-        var tzSet = Fieldset("Your time zone", true, why, _tzAuto, _tzPick, _tzSel);
-        tzSet.Margin = new Thickness(0, 22, 0, 24);
-        AddPage("The daily check",
-            "Threat, quick and full scans never start by themselves. When you press Check my PC on Home, or Run daily check for the day in Settings, the ticked checks run one after the other and each run is recorded.",
-            Fieldset("Recommended: all of them", true, _daily.Select(f => (UIElement)f.cb).ToArray()),
-            _dailyMsg, tzSet);
-
-        // ---- 5: harden windows
+        // ---- 4: harden windows
         _hdOn = Choice("Harden Windows when I finish setup", "Off unless you tick it.", false);
         _hdOn.Margin = new Thickness(0, 0, 0, 12);
         _hdList = new StackPanel { IsEnabled = false, Opacity = 0.55, Margin = new Thickness(0, 0, 0, 12) };
@@ -192,7 +149,7 @@ public sealed class WelcomeView : UserControl
             "Windows has strong security settings that are switched off by default. Ellis can turn them on for you. You can skip this and do it later from the Harden Windows page (in the simple view, press Show all pages at the foot of the menu to see it).",
             Cols(hdLeft, Side(facts)));
 
-        // ---- 6: tools tour
+        // ---- 5: tools tour
         AddPage("The Tools page", "Extra checks you run when you need them. Open Tools in the menu on the left.",
             Points(false,
                 ("Check a link", "Paste a link from an email, text or pop-up before you click it. Ellis spots look-alike addresses, hidden real addresses and known malware links without opening it."),
@@ -202,24 +159,24 @@ public sealed class WelcomeView : UserControl
                 ("Wi-Fi check", "Tells you whether the network you're on is encrypted properly. Useful on café and hotel Wi-Fi."),
                 ("Temporary files, restore point, offline scan", "Clears old temporary files (a common hiding place), makes a Windows restore point before big changes, and can restart the PC into Microsoft Defender's offline scan for hidden malware.")));
 
-        // ---- 7: everything else
+        // ---- 6: everything else
         AddPage("Everything else", "What each part of Ellis is for.",
             Points(true,
-                ("Home", "Your security score, your daily-check streak (it glows orange at 10 days, red at 30, purple at 90 and ember after a year), anything that needs attention, and Check my PC. Single scans, the daily check and the weekly check are under More checks."),
+                ("Home", "Your security score, anything that needs attention, and Check my PC. Single scans and the weekly check are under More checks."),
                 ("Scan", "Threat scan (recommended), Quick, Full, or pick files and folders. Every result says why it was flagged. Scans ask before they start."),
                 ("System check", "Looks at start-up entries, services, drivers, browser extensions and settings, and Windows protection."),
                 ("Real-time protection", "What Ellis watches in the background, and a history of what it reported over the last 30 days, which you can export. Changes need Apply changes."),
                 ("Quarantine", "Risky files are scrambled here so they can't run. Restore anything that was a false alarm, or delete it for good."),
                 ("Harden Windows", "Turns on Windows' stronger security settings, and can undo most of them."),
-                ("Settings", "Daily and weekly checks, reminders, folders, keys, allowed files, appearance. Nothing changes until you press Apply changes."),
+                ("Settings", "The weekly check, its reminder, folders, keys, allowed files, appearance. Nothing changes until you press Apply changes."),
                 ("Outside the window", "Right-click any file, folder or drive and choose Scan with Ellis. USB sticks are checked when plugged in. Ellis keeps running in the notification area.")));
 
-        // ---- 8: summary
+        // ---- 7: summary
         _summary = new StackPanel { MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left };
         var sumWrap = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Child = _summary, MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left };
         sumWrap.SetResourceReference(Border.BorderBrushProperty, "Line");
-        _more = Ui.Btn("Show 5 more steps", () => { _flow = Whole; Go(3); });
-        var moreText = Note("Free keys for online look-ups, what the daily check does, stronger Windows settings and a short tour. You can also do all of it later: Settings has the keys and the daily check, and Show all pages at the foot of the menu brings Harden Windows.");
+        _more = Ui.Btn("Show 4 more steps", () => { _flow = Whole; Go(3); });
+        var moreText = Note("Free keys for online look-ups, stronger Windows settings and a short tour. You can also do all of it later: Settings has the keys, and Show all pages at the foot of the menu brings Harden Windows.");
         moreText.Margin = new Thickness(0, 24, 0, 8);
         _moreBox = new StackPanel { MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left };
         _moreBox.Children.Add(moreText); _moreBox.Children.Add(_more);
@@ -521,8 +478,7 @@ public sealed class WelcomeView : UserControl
         _moreBox.Visibility = _flow == Short ? Visibility.Visible : Visibility.Collapsed;
         _back.Visibility = n == 1 ? Visibility.Hidden : Visibility.Visible;
         _next.Content = n == N ? "Finish setup" : "Next";
-        if (n == 4) { DailyNote(); _ = Tz(); }
-        if (n == 5) _ = LoadHarden();
+        if (n == 4) _ = LoadHarden();
         if (n == N) Summary();
         _scroll?.ScrollToTop();
         var h = _heads[n - 1];
@@ -531,7 +487,6 @@ public sealed class WelcomeView : UserControl
 
     void NextClick()
     {
-        if (_step == 4 && Picked(_daily).Count == 0) { S.Notice("medium", "The daily check needs at least one thing to do."); return; }
         if (_step < N) Go(_flow[Place + 1]);
         else _ = Finish(false);
     }
@@ -557,43 +512,6 @@ public sealed class WelcomeView : UserControl
     {
         _skipHint.Visibility = on ? Visibility.Visible : Visibility.Hidden;
         _skipHint.SetResourceReference(TextBlock.ForegroundProperty, on ? "Rust" : "Ink2");
-    }
-
-    void DailyNote()
-    {
-        bool has = _mb.Value.Length > 0 || J.Bool(J.Obj(S.State, "settings"), "has_mb_key");
-        bool intel = _daily.First(x => x.value == "intel").cb.IsChecked == true;
-        Ui.Say(_dailyMsg, intel && !has ? "You have not added an abuse.ch key, so \"Update threat lists\" will be skipped until you do." : "");
-        _dailyMsg.Visibility = _dailyMsg.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        _dailyMsg.Margin = new Thickness(0, -12, 0, 0);
-    }
-
-    bool _zonesFilled;
-    async Task Tz()
-    {
-        var zones = await Pending.LoadZones();
-        var tz = J.Obj(S.State, "tz");
-        SetSub(_tzAuto, "Use the time zone Windows is set to: " + (J.Str(tz, "windows_display") is { Length: > 0 } wd ? wd : "unknown") + ".");
-        if (!_zonesFilled && zones.Count > 0)
-        {
-            _zonesFilled = true;
-            _tzSel.Items.Clear();
-            foreach (var z in zones) _tzSel.Items.Add(new ComboBoxItem { Content = J.Str(z, "display"), Tag = J.Str(z, "key") });
-        }
-        if (!_tzPicked && _zonesFilled)
-        {
-            var want = J.Str(tz, "windows_key") is { Length: > 0 } wk ? wk : (zones.Count > 0 ? J.Str(zones[0], "key") : "");
-            var item = _tzSel.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == want);
-            _tzSel.SelectedItem = item;
-        }
-        _tzSel.IsEnabled = _tzPick.IsChecked == true;
-    }
-
-    string TzValue()
-    {
-        bool pick = _tzPick.IsChecked == true;
-        var v = (_tzSel.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
-        return pick && v != "" ? v : "auto";
     }
 
     void HdEnable(bool on)
@@ -660,7 +578,6 @@ public sealed class WelcomeView : UserControl
     void Summary()
     {
         var folders = Picked(_folders);
-        var daily = Picked(_daily);
         var mb = _mb.Value; var vt = _vt.Value;
         var ss = J.Obj(S.State, "settings");
         var hd = HardenChoices();
@@ -690,8 +607,6 @@ public sealed class WelcomeView : UserControl
         if (mb.Length > 0) Row("abuse.ch key", "Added"); else if (J.Bool(ss, "has_mb_key")) Row("abuse.ch key", "Already added"); else Row("abuse.ch key", "Not added", true);
         if (vt.Length > 0) Row("VirusTotal key", "Added"); else if (J.Bool(ss, "has_vt_key")) Row("VirusTotal key", "Already added"); else Row("VirusTotal key", "Not added", true);
         if (_online.IsChecked == true) Row("Online look-ups", "On: sends fingerprints and your keys, never files"); else Row("Online look-ups", "Off", true);
-        Row("Daily check runs", ListWords(daily.Select(t => Pending.DailyNames.TryGetValue(t, out var nm) ? nm : t).ToList()));
-        Row("Time zone for the daily check", Pending.ZoneName(TzValue()));
         if (hd != null) Row("Harden Windows", Fmt.Plural(nHd, "change") + " now. Windows will ask for administrator permission, and a restart finishes it.");
         else Row("Harden Windows", "Not now (you can do it later from its page)", true);
     }
@@ -711,11 +626,7 @@ public sealed class WelcomeView : UserControl
             {
                 ("watch_folders", string.Join(",", Picked(_folders))),
             };
-            if (_flow == Whole)                             // what was never shown is not saved: it keeps its usual value
-            {
-                sets.Add(("daily_tasks", string.Join(",", Picked(_daily))));
-                sets.Add(("online", _online.IsChecked == true));
-            }
+            if (_flow == Whole) sets.Add(("online", _online.IsChecked == true));       // what was never shown is not saved: it keeps its usual value
             var mb = _mb.Value; var vt = _vt.Value;
             if (mb.Length > 0) sets.Add(("mb_key", mb));
             if (vt.Length > 0) sets.Add(("vt_key", vt));
@@ -731,7 +642,7 @@ public sealed class WelcomeView : UserControl
             ["start_with_windows"] = _sww.IsChecked == true,
             ["tripwire"] = _trip.IsChecked == true,
             ["view"] = _full.IsChecked == true ? "full" : "simple",
-            ["time_zone"] = skipped ? "auto" : TzValue(),
+            ["time_zone"] = "auto",
         };
         var r = await S.Call("finish_onboarding", choices);
         bool saved = J.IsOk(r), startSet = saved && J.Str(r, "warning") == "";
@@ -775,6 +686,6 @@ public sealed class WelcomeView : UserControl
         if (trip && rt) on.Add("the ransomware tripwire");
         return "Setup skipped. "
             + (!saved ? "" : (on.Count > 0 ? "Switched on: " + ListWords(on) + ". " : "") + (rt ? "" : "Real-time protection is off" + (trip ? ", so the ransomware tripwire is not running either" : "") + ". "))
-            + "The recommended folders, keys and daily check can be set any time in Settings.";
+            + "The recommended folders and the keys can be set any time in Settings.";
     }
 }

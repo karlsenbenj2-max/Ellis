@@ -16,7 +16,6 @@ import ellis_scan
 import engine as E
 import protect as P
 import seal
-import streak
 
 KEY = 'TEST-abusech-key-0123456789'
 H1, H2 = 'a' * 64, 'b' * 64
@@ -441,11 +440,6 @@ class OnTheDisk(Base):
             if s != 'sync':
                 self.assertIn('sync', self.steps[:i], s)
                 self.assertGreater(self.steps[:i + 1].count('sync'), sum(x != 'sync' for x in self.steps[:i]), s)
-
-    def test_the_streak(self):
-        with mock.patch.object(streak, 'newest_event_id', return_value=0):
-            streak.Ledger(self.d).save()
-        self.check('streak.json')
 
     @unittest.skipUnless(os.name == 'nt', 'the seal uses Windows DPAPI')
     def test_the_lists_and_their_seals(self):

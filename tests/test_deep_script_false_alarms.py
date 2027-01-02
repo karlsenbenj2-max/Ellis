@@ -148,7 +148,7 @@ class SignInWords(Rated):
         own = f'def _dpapi(name, data):\n    fn = ctypes.windll.crypt32.{UNPROTECT}\n    return fn(data)\nsettings = _dpapi("key", blob)\n'
         self.low(own, 'a.py', 'a.ps1', why=LOGINS)
         self.low(f'import {W32}\ncookies = {W32}.{UNPROTECT}(saved)[1]\n', 'a.py', why=LOGINS)
-        for name in ('seal.py', 'streak.py'):               # Ellis's own files that keep a key this way
+        for name in ('seal.py',):                           # Ellis's own file that keeps a key this way
             with open(os.path.join(ROOT, name), encoding='utf-8') as f:
                 self.low(f.read(), name, why=LOGINS)
 

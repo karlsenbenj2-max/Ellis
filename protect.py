@@ -26,12 +26,12 @@ DEFAULTS = {'defender': True, 'online': False, 'aegis': True, 'vt_key': '', 'mb_
             'ui_buddy': False,                          # show Akari in the window
             'ui_view': 'full',                          # 'simple' leaves out what needs some knowledge; a new Ellis gets it in set-up (Ease.cs)
             'ui_size': 'normal',                        # text size: 'normal', 'large' or 'xlarge' (TextSize.cs)
-            'daily_tasks': 'threat,check', 'rt_usb': True, 'explorer_menu': True,
+            'rt_usb': True, 'explorer_menu': True,
             'watch_folders': 'downloads,desktop',       # folders real-time protection watches (WATCH_CHOICES)
             'auto_intel': True,                         # update the abuse.ch threat lists by themselves every 6 hours
             'quiet_mode': True,                         # hold notifications while a full-screen game, video or slideshow runs
-            'check_reminders': True,                    # remind (in the app and by notification) to do the daily and weekly checks
-            'time_zone': '',                            # the daily check's day: '' not chosen yet, 'auto' = Windows' zone, or a Windows zone key
+            'check_reminders': True,                    # remind (in the app and by notification) to do the weekly check
+            'time_zone': '',                            # the weekly check's week: '' not chosen yet, 'auto' = Windows' zone, or a Windows zone key
             'prevalence': True,                         # Spectre: remember how new/common each program is on this PC (local only)
             'rewind': False,                            # Rewind (trial): keep earlier versions of personal files on this PC
             'gatekeeper': 'block',                      # Gatekeeper: 'off', 'watch' (log what it would stop) or 'block' (pause
@@ -44,16 +44,12 @@ REWIND_CAPS = ('1', '2', '5', '10', '20')
 CHOICES = {'ui_theme': ('windows', 'glass', 'modern', 'legacy'), 'ui_accent': ('ember', 'ocean', 'violet', 'sakura'), 'ui_size': ('normal', 'large', 'xlarge'), 'ui_view': ('simple', 'full'),
            'update_check': ('off', 'notify', 'auto'), 'rewind_cap': REWIND_CAPS,
            'gatekeeper': ('off', 'watch', 'block')}            # settings that only take one of a fixed set of values
-DAILY_TASKS = ('intel', 'threat', 'quick', 'check', 'updates')
 WEEKLY_TASKS = ('intel', 'restore', 'temp', 'full', 'check', 'updates')   # fixed order: lists first, restore point before clean-up
 WATCH_CHOICES = ('downloads', 'desktop', 'documents', 'onedrive')
 
 
 def valid_choice(key, value):
     """True if key has no fixed set of values, or value is one of them."""
-    if key == 'daily_tasks':
-        parts = value.split(',') if isinstance(value, str) and value else []
-        return bool(parts) and all(p in DAILY_TASKS for p in parts) and len(set(parts)) == len(parts)
     if key == 'time_zone':
         import tzday
         return isinstance(value, str) and tzday.valid(value)
@@ -149,7 +145,7 @@ def load_settings():
     plain = [k for k in SECRET_SETTINGS if isinstance(s.get(k), str) and s[k] and not s[k].startswith(SECRET_PREFIX)]
     for k in SECRET_SETTINGS:
         s[k] = unprotect_secret(s.get(k))
-    for k in list(CHOICES) + ['daily_tasks', 'time_zone', 'trusted_launchers']:
+    for k in list(CHOICES) + ['time_zone', 'trusted_launchers']:
         if not valid_choice(k, s.get(k)):
             s[k] = DEFAULTS[k]
     S.set_trusted_launchers(s['trusted_launchers'])

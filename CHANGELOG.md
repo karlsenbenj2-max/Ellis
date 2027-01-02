@@ -44,6 +44,7 @@ Everything in detail:
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Changed:** the daily check, its streak and its reminders are gone. Ellis now reminds you of one check, the weekly one, which does everything the daily one did and more. "Check my PC" on Home works as often as you like. First-time set-up has one page less.
 - **Changed:** web pages and scripts are checked a little sooner.
 - **Improved:** Very large scripts with long lines of arithmetic are checked up to twice as fast, with the same results.
 - **Fixed:** When Windows shut down before changes in Settings were applied, they were lost without a word. The next start says so.

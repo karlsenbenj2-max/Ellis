@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
-"""Time zones and day boundaries for the daily check, from Windows' own time zone database.
+"""Time zones and the limits of days and weeks for the weekly check, from Windows' own time zone database.
 
 A day runs from 12:00 am to 11:59:59 pm in the chosen time zone, daylight saving included. Zones are named by their
 Windows key ("AUS Central Standard Time", "GMT Standard Time", ...). The setting 'auto' (or '') follows the time
@@ -13,6 +13,23 @@ from ctypes import wintypes
 
 UTC = datetime.timezone.utc
 AUTO = 'auto'
+
+
+def now_utc():
+    return datetime.datetime.now(UTC)
+
+
+def iso(dt):
+    return dt.astimezone(UTC).isoformat(timespec='seconds')
+
+
+def parse(s):
+    """A saved moment (UTC if it names no zone), or None."""
+    try:
+        d = datetime.datetime.fromisoformat(s)
+        return d if d.tzinfo else d.replace(tzinfo=UTC)
+    except (TypeError, ValueError):
+        return None
 
 
 class SYSTEMTIME(ctypes.Structure):
@@ -152,21 +169,6 @@ def to_utc(local, key):
 def day_of(utc, key):
     """'YYYY-MM-DD': the local date of a moment in zone key."""
     return to_local(utc, key).date().isoformat()
-
-
-def day_start(day, key):
-    """UTC moment the local day begins (12:00 am)."""
-    return to_utc(datetime.datetime.combine(datetime.date.fromisoformat(day), datetime.time()), key)
-
-
-def day_end(day, key):
-    """UTC moment the local day is over (12:00 am of the next day)."""
-    nxt = datetime.date.fromisoformat(day) + datetime.timedelta(days=1)
-    return to_utc(datetime.datetime.combine(nxt, datetime.time()), key)
-
-
-def next_day(day):
-    return (datetime.date.fromisoformat(day) + datetime.timedelta(days=1)).isoformat()
 
 
 def week_of(utc, key):

@@ -320,7 +320,6 @@ public sealed class MainWindow : Window
         TellUnapplied();
         foreach (var v in ViewKeys.All) ViewFor(v);
         Actions.OpenSetting = label => ((SettingsView)ViewFor("settings")).Show(label);
-        Actions.OpenTimeZone = () => { Go("settings"); ((SettingsView)ViewFor("settings")).FocusTimeZone(); };
         Pending.Changed += () =>
         {
             // the web page's "•" on Settings while changes wait for Apply

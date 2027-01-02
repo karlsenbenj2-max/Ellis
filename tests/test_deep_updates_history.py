@@ -274,27 +274,27 @@ class Stopping(Base):
 class ThreatLists(Base):
     ANSWER = {'ok': True, 'hashes': 5, 'urls': 6, 'skipped': False, 'warnings': ['MalwareBazaar: no answer', 'URLhaus: server said 500']}
 
-    def daily(self, answer):
+    def weekly(self, answer):
         c = self.core(mb_key=GOOD_KEY)
-        c.ledger, c.refresh_defender = None, lambda: None
+        c.refresh_defender = lambda: None
         self.patch(E, 'intel_update', return_value=answer)
-        return c._routine_worker('daily', ['intel'])['lines'][0]
+        return c._routine_worker('weekly', ['intel'])['lines'][0]
 
-    def test_the_daily_record_names_the_lists_that_failed(self):
-        line = self.daily(self.ANSWER)
+    def test_the_weekly_record_names_the_lists_that_failed(self):
+        line = self.weekly(self.ANSWER)
         self.assertIn('(not updated: MalwareBazaar, URLhaus)', line)
         self.assertNotIn('500', line)
 
     def test_a_full_update_reads_as_before(self):
-        self.assertTrue(self.daily(dict(self.ANSWER, warnings=[])).endswith('5 malware fingerprints and 6 bad links on file'))
+        self.assertTrue(self.weekly(dict(self.ANSWER, warnings=[])).endswith('5 malware fingerprints and 6 bad links on file'))
 
     def test_just_updated_with_a_failed_list_is_not_up_to_date(self):
         feeds = {'MalwareBazaar': {'ok': '', 'error': 'no answer'}, 'URLhaus': {'ok': 'x', 'error': ''}}
-        line = self.daily({'ok': True, 'skipped': True, 'hashes': 5, 'urls': 6, 'feeds': feeds})
+        line = self.weekly({'ok': True, 'skipped': True, 'hashes': 5, 'urls': 6, 'feeds': feeds})
         self.assertNotIn('up to date', line)
         self.assertIn('(not updated: MalwareBazaar)', line)
         feeds['MalwareBazaar']['error'] = ''
-        self.assertTrue(self.daily({'ok': True, 'skipped': True, 'hashes': 5, 'urls': 6, 'feeds': feeds}).endswith('already up to date'))
+        self.assertTrue(self.weekly({'ok': True, 'skipped': True, 'hashes': 5, 'urls': 6, 'feeds': feeds}).endswith('already up to date'))
 
     def test_the_log_names_them_too(self):
         c = self.core(mb_key=GOOD_KEY)
@@ -360,8 +360,7 @@ class Reminders(Base):
         c = self.core(check_reminders=True, notify=True)
         c.window_visible = lambda: False
         c.REMIND_HOURS, c.REMIND_AFTER = (0, 24), 0
-        c.daily_status, c.weekly_status = (lambda: {'last': None}), (lambda: {'due': True, 'last': None})
-        c.streak_status = lambda: {'days': 0}
+        c.weekly_status = lambda: {'due': True, 'last': None}
         c.state = {}
         self.quiet(quiet_now=True)
         c._remind()
@@ -369,7 +368,7 @@ class Reminders(Base):
         self.quiet_now.return_value = False
         c._remind()
         c._remind()
-        self.assertEqual([a.args[0] for a in self.toast.call_args_list], ['Do your daily check', 'Do your weekly check'])
+        self.assertEqual([a.args[0] for a in self.toast.call_args_list], ['Do your weekly check'])
 
 
 class Updates(Base):

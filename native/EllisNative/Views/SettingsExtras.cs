@@ -437,7 +437,7 @@ public sealed partial class SettingsView
                 + (dom > 0 || c2 > 0 ? ", " + Fmt.Num(dom) + " malware sites and " + Fmt.Num(c2) + " control servers" : "")
                 + " on file. Updated " + DayTime(it!["updated"], false) + "."));
         }
-        else t.Inlines.Add(new Run("Not downloaded yet. Press Update now, or tick it in the daily check."));
+        else t.Inlines.Add(new Run("Not downloaded yet. Press Update now, or run the weekly check."));
         if (J.Str(it, "error") is { Length: > 0 } err) { t.Inlines.Add(new LineBreak()); t.Inlines.Add(Colored("Last try: " + err, "Critical")); }
         var feeds = J.Obj(it, "feeds");
         if (has && feeds != null && feeds.Count > 0)

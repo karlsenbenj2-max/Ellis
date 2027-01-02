@@ -466,7 +466,7 @@ static class MoreWindow
         var wv = new WelcomeView(() => { });
         Check("set-up has three steps", Step(wv) == "Step 1 of 3", Step(wv));
         Next(wv); Next(wv);
-        Check("... and the third is the last", Step(wv) == "Step 3 of 3" && Shown(wv) == 8 && (string)((Button)Field(wv, "_next")).Content == "Finish setup", Step(wv) + ", page " + Shown(wv));
+        Check("... and the third is the last", Step(wv) == "Step 3 of 3" && Shown(wv) == 7 && (string)((Button)Field(wv, "_next")).Content == "Finish setup", Step(wv) + ", page " + Shown(wv));
         int rows = ((StackPanel)Field(wv, "_summary")).Children.Count;
         Check("... it lists only what was asked", rows == 5, rows);
         int before = Calls("set_setting");
@@ -478,41 +478,41 @@ static class MoreWindow
         Next(wv); Next(wv);
         ((Button)Field(wv, "_more")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         Pump(100);
-        Check("the other steps are one press away", Step(wv) == "Step 3 of 8" && Shown(wv) == 3, Step(wv) + ", page " + Shown(wv));
-        Method(wv, "Go").Invoke(wv, new object[] { 8 });
-        Check("... with their part of the list", ((StackPanel)Field(wv, "_summary")).Children.Count == 11, ((StackPanel)Field(wv, "_summary")).Children.Count);
+        Check("the other steps are one press away", Step(wv) == "Step 3 of 7" && Shown(wv) == 3, Step(wv) + ", page " + Shown(wv));
+        Method(wv, "Go").Invoke(wv, new object[] { 7 });
+        Check("... with their part of the list", ((StackPanel)Field(wv, "_summary")).Children.Count == 9, ((StackPanel)Field(wv, "_summary")).Children.Count);
         Check("... and are not offered again", ((FrameworkElement)Field(wv, "_moreBox")).Visibility == Visibility.Collapsed);
         before = Calls("set_setting");
         Next(wv); Pump(500);
         saved = Saved(before);
-        Check("... and are saved", saved.Contains("daily_tasks") && saved.Contains("online") && saved.Contains("watch_folders"), string.Join(",", saved));
+        Check("... and are saved", !saved.Contains("daily_tasks") && saved.Contains("online") && saved.Contains("watch_folders"), string.Join(",", saved));
     }
 
     static void MainButton(OverviewView home)
     {
         void Press(string f) { ((Button)Field(home, f)).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Pump(300); }
         var more = (FrameworkElement)Field(home, "_more");
-        Check("Home shows one check, not four", more.Visibility == Visibility.Collapsed);
+        Check("Home shows one check, not three", more.Visibility == Visibility.Collapsed);
         Press("_actMore");
         Check("... and the others on request", more.Visibility == Visibility.Visible);
         Press("_actMore");
         Check("... which closes again", more.Visibility == Visibility.Collapsed);
 
         S.HandleEvent(Obj("""{"type":"scan_done","counts":{},"files":2,"seconds":1}"""));
-        S.Daily = Obj("""{"running":false}""");
+        S.Pc = Obj("""{"running":false}""");
         home.Render(new HashSet<string> { "overview" });
         Answer("check_pc", """{"ok":true}""");
         int n = Calls("check_pc");
         Press("_actPc");
         Check("the main button checks the PC", Calls("check_pc") == n + 1);
         home.Render(new HashSet<string> { "overview" });
-        Check("... once", J.Bool(S.Daily, "running") && !((Button)Field(home, "_actPc")).IsEnabled);
-        S.Daily = Obj("""{"running":false}""");
+        Check("... once", J.Bool(S.Pc, "running") && !((Button)Field(home, "_actPc")).IsEnabled);
+        S.Pc = Obj("""{"running":false}""");
         Answer("check_pc", """{"ok":false,"error":"Wait for it"}""");
         Notices.Clear();
         home.Render(new HashSet<string> { "overview" });
         Press("_actPc");
-        Check("... and says why it did not", Notices.Any(x => x.text.Contains("Wait for it")) && !J.Bool(S.Daily, "running"));
+        Check("... and says why it did not", Notices.Any(x => x.text.Contains("Wait for it")) && !J.Bool(S.Pc, "running"));
     }
 
     static void WhatToDo(ScanView scan, CheckView check)
@@ -648,9 +648,9 @@ static class MoreWindow
         Check("... and says when nothing fits", Seen(v).Count == 0 && Text(v, "_none").Contains("xyzzy"), Text(v, "_none"));
         ((RadioButton)tabs["about"]).IsChecked = true;
         Check("a tab ends the search", find.Text == "" && Seen(v).Contains("Settings file") && !Seen(v).Contains("Text size"), string.Join(" | ", Seen(v)));
-        v.FocusTimeZone();
+        Method(v, "ScrollToCenter").Invoke(v, new[] { Field(v, "_tzRow") });
         Pump(300);
-        Check("a jump from another page opens the tab", tabs["checks"].IsChecked == true && Seen(v).Contains("Time zone for the daily check"));
+        Check("a jump from another page opens the tab", tabs["checks"].IsChecked == true && Seen(v).Contains("Time zone for the weekly check"));
         find.Text = "colour";
         Method(v, "ScrollToCenter").Invoke(v, new[] { Field(v, "_weeklyRow") });
         Check("... also during a search", find.Text == "" && Seen(v).Contains("Run weekly check"), string.Join(" | ", Seen(v)));

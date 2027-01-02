@@ -29,7 +29,6 @@ import ellis_scan
 import engine as E
 import protect
 import singularity
-import streak
 import yararules
 
 MB = 1024 * 1024
@@ -627,26 +626,6 @@ class Watching(Folder):
         now[0] = 5000.0
         t._add('c:\\users\\x\\a.exe', 'downloaded', 'second')
         self.assertEqual(t.steps['c:\\users\\x\\a.exe']['downloaded'], (5000.0, 'second'))
-
-    def test_streak_survives_a_file_that_is_busy(self):
-        with mock.patch.object(streak, 'newest_event_id', return_value=0):
-            led = streak.Ledger(self.d)
-            led.d['best'] = 12
-            led.save()
-            real, fails = open, [2]
-
-            def busy(p, *a, **k):
-                if str(p) == led.path and fails[0]:
-                    fails[0] -= 1
-                    raise PermissionError(13, 'busy')
-                return real(p, *a, **k)
-            with mock.patch('builtins.open', busy), mock.patch.object(streak.time, 'sleep'):
-                self.assertEqual(streak.Ledger(self.d).d['best'], 12)
-                fails[0] = 99
-                with self.assertRaises(OSError):
-                    streak.Ledger(self.d)
-            self.assertFalse(os.path.exists(led.path + '.rejected'))
-            self.assertEqual(streak.Ledger(self.d).d['best'], 12)
 
 
 class CommandLine(Folder):

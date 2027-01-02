@@ -196,7 +196,7 @@ class Checks(Base):
         c = self.core()
         c.ledger, c.refresh_defender = None, lambda: None
         self.patch(P, 'toast')
-        r = c._routine_worker('daily', ['check'])
+        r = c._routine_worker('pc', ['check'])
         return r['complete'], r['lines'][0]
 
     def test_a_system_check_that_did_not_run(self):

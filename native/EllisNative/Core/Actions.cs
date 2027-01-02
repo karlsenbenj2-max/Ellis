@@ -113,10 +113,10 @@ public static class Actions
         if (S.Checking) { S.Go("check"); return; }
         var r = await S.Call("check_pc");
         if (J.IsErr(r)) { S.Notice("medium", "Could not start checking this PC: " + J.ErrText(r)); return; }
-        var d = (JsonObject)(S.Daily ?? new JsonObject()).DeepClone();
+        var d = (JsonObject)(S.Pc ?? new JsonObject()).DeepClone();
         d["running"] = true;
         d["step"] = 0;
-        S.Daily = d;
+        S.Pc = d;
         S.Mark("overview", "settings");
     }
 
@@ -413,12 +413,10 @@ public static class Actions
         return exp;
     }
 
-    // ================================================================= daily / weekly from other pages
+    // ================================================================= the weekly check from other pages
 
-    /// <summary>openRoutine(): Settings has the daily and weekly checks. Set by the Settings page.</summary>
-    public static Action<string>? OpenRoutine;
-    /// <summary>Home's "Choose" for the time zone: opens Settings at the time-zone row. Set by the main window.</summary>
-    public static Action? OpenTimeZone;
+    /// <summary>Settings has the weekly check. Set by the Settings page.</summary>
+    public static Action? OpenWeekly;
     /// <summary>Opens Settings at the row with this label.</summary>
     public static Action<string>? OpenSetting;
 
@@ -467,7 +465,6 @@ public static class Pending
         ("quiet_mode", "Quiet mode: hold notifications while a full-screen game, video or presentation runs (Critical ones still show)"),
     };
     static readonly Dictionary<string, JsonNode?> RtDefault = new() { ["tripwire"] = false };
-    public static readonly Dictionary<string, string> DailyNames = new() { ["intel"] = "Threat list update", ["threat"] = "Threat scan", ["quick"] = "Quick scan", ["check"] = "System check", ["updates"] = "App update check" };
     public static readonly Dictionary<string, string> FolderNames = new() { ["downloads"] = "Downloads", ["desktop"] = "Desktop", ["documents"] = "Documents", ["onedrive"] = "OneDrive" };
     public static readonly string[] SecretKeys = { "mb_key", "vt_key" };
     /// <summary>Labels of the other settings (the Settings page registers them so the Apply sheet can name them).</summary>
@@ -533,9 +530,8 @@ public static class Pending
     {
         var opt = RtOpts.FirstOrDefault(o => o.key == k);
         if (opt.key != null) return opt.label;
-        if (k == "daily_tasks") return "What the daily check runs";
         if (k == "watch_folders") return "Folders real-time protection watches";
-        if (k == "time_zone") return "Time zone for the daily check";
+        if (k == "time_zone") return "Time zone for the weekly check";
         return Names.TryGetValue(k, out var n) ? n : k;
     }
 
@@ -549,7 +545,6 @@ public static class Pending
         if (k == "ui_accent") return ("Change", "colour to " + (Theme.Accents.FirstOrDefault(a => a.key == s).name ?? s));
         if (k == "ui_view") return ("Change", "to " + (s == "simple" ? "the simple view" : "the view that shows everything"));
         if (k == "ui_size") return ("Change", "text size to " + (TextSize.All.FirstOrDefault(a => a.key == s).name ?? s));
-        if (k == "daily_tasks") return ("Change", name + ": " + string.Join(", ", s.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(t => DailyNames.TryGetValue(t, out var dn) ? dn : t)));
         if (k == "time_zone") return ("Change", name + " to " + TzName(s));
         if (k == "watch_folders")
         {

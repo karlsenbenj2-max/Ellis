@@ -68,8 +68,8 @@ the same wizard pages, command lines, exit codes, registry entries and installed
 - **Akari** plays PNG frame sequences (WPF cannot play animated WebP); same art, same timings.
 - **Tables** are WPF DataGrids: same columns, sorting, Ctrl/Shift selection and keys, plus Space (toggle a row)
   and Home/End.
-- **Small visual approximations.** Letter-spacing on mono capitals is gone; the year-tier streak ring is a
-  rotating gradient border with no floating embers; the Modern/Legacy previews in Settings are simple drawings.
+- **Small visual approximations.** Letter-spacing on mono capitals is gone; the
+  Modern/Legacy previews in Settings are simple drawings.
 - **Memory.** On a test PC the window used about 156 MB private after every page had been opened, against about
   390 MB for the web build's window and WebView2 processes. `Ellis.exe` is not compressed (.NET would keep the
   unpacked libraries in memory), the packed engine is only loaded to unpack it, and Akari's animations are only kept

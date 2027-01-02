@@ -219,12 +219,6 @@ static class SpokenWindow
         Guard("scan", false);
         Check("on other pages than Home the menu tells that protection went off", Hears("Real-time protection off"), All());
 
-        var wv = new WelcomeView(() => { });
-        page.Content = Unhook((FrameworkElement)Field(wv, "_dailyMsg"));
-        Pump(200);
-        Method(wv, "DailyNote").Invoke(wv, null);
-        Check("the first-run note about the missing key is read out", Hears("abuse.ch key"), All());
-
         var off = Task.Run(Automation.RemoveAllEventHandlers);
         for (int i = 0; i < 200 && !off.IsCompleted; i++) Pump(50);
     }

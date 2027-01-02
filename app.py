@@ -103,8 +103,7 @@ import engine as E          # noqa: E402  (after crash logging on purpose)
 import syscheck as S        # noqa: E402
 import protect as P         # noqa: E402
 import tools as T           # noqa: E402  (the "Other" page)
-import tzday as TZ          # noqa: E402  (time zones: when the daily check's day begins and ends)
-import streak as SK         # noqa: E402  (the signed daily-check record behind the streak)
+import tzday as TZ          # noqa: E402  (time zones: when the week of the weekly check begins and ends)
 import elevate as V         # noqa: E402  (full paths of Windows programs, PowerShell from memory)
 import agreement            # noqa: E402  (the "Read this before you use Ellis" screen)
 import coderules as C       # noqa: E402  (hides passwords in shown commands)
@@ -709,15 +708,10 @@ class Core:
         self.pause_since = None                 # time.time() when the current pause began
         self.pause_total = 0.0                  # seconds spent paused in the current scan
         self.checking = False
-        self.last_check_counts = {}             # {level: n} of the last system check, for the daily summary
+        self.last_check_counts = {}             # {level: n} of the last system check, for the summary of a routine
         self.last_check_failed = []             # names of its parts that could not run
-        self.daily_running = False
+        self.pc_running = False                 # Home's main button (check_pc) is at work
         self.weekly_running = False
-        self.ledger = None
-        try:
-            self.ledger = SK.Ledger(E.APP_DIR)
-        except Exception:
-            log_crash('streak record')
         self.monitor = None
         self.clean_unsent = []          # (id, summary) of clean results from the current scan, for "Show clean files"
         self.clean_sent = 0
@@ -742,7 +736,6 @@ class Core:
                                                    os.path.join(HERE, 'assets', 'ellis-256.png')) if os.path.isfile(p)), ''))
             threading.Thread(target=P.history_prune, name='history-prune', daemon=True).start()
             threading.Thread(target=P.quarantine_tidy, name='quarantine-tidy', daemon=True).start()
-        threading.Thread(target=self._observe_clock, name='clock-look', daemon=True).start()
 
     # ------------------------------------------------------------------ persistence
     def _load_state(self):
@@ -868,9 +861,8 @@ class Core:
                 'score': lc.get('score') if isinstance(lc, dict) else None, 'quarantine_count': self.quarantine_count(),
                 'is_admin': self.admin, 'defender_mode': self.defender['mode'], 'av_name': self.defender['av_name'],
                 'app_dir': E.APP_DIR, 'last_scan': self.state.get('last_scan'), 'last_check': lc,
-                'daily': self.daily_status(),
+                'pc': self.pc_status(),
                 'weekly': self.weekly_status(),
-                'streak': self.streak_status(),
                 'tz': self.tz_info(),
                 'intel': E.intel_status(),
                 'update': self.update_status(),
@@ -1059,8 +1051,6 @@ ConvertTo-Json -Compress -InputObject $o
         if not P.valid_choice(key, value):
             if key == 'watch_folders':
                 return {'ok': False, 'error': 'watch_folders takes: ' + ', '.join(P.WATCH_CHOICES)}
-            if key == 'daily_tasks':
-                return {'ok': False, 'error': 'Choose at least one of: ' + ', '.join(P.DAILY_TASKS)}
             if key == 'time_zone':
                 return {'ok': False, 'error': 'Pick a time zone from the list.'}
             if key == 'trusted_launchers':
@@ -1122,7 +1112,7 @@ ConvertTo-Json -Compress -InputObject $o
         if key == 'show_clean' and value:
             self._send_unsent_clean()
         if key == 'time_zone' and old != value:
-            P.log_event('action', f'daily check time zone: {TZ.display(self.tz_key()) if value else "not chosen"}'
+            P.log_event('action', f'weekly check time zone: {TZ.display(self.tz_key()) if value else "not chosen"}'
                                   + (' (follows Windows)' if value == TZ.AUTO else ''))
         return {'ok': True, 'key': key, 'value': '' if secret else value}       # a key is never sent back to the page
 
@@ -1603,72 +1593,32 @@ ConvertTo-Json -Compress -InputObject $o
             c.set()                     # a paused worker sees this within 200 ms (see _scan_gate)
         return {'ok': True, 'was_running': bool(c)}
 
-    # ------------------------------------------------------------------ daily check
-    DAILY_LABELS = {'intel': 'Threat list update', 'threat': 'Threat scan', 'quick': 'Quick scan', 'check': 'System check', 'updates': 'App update check'}
-
-    def daily_tasks(self):
-        t = [x for x in str(self.settings.get('daily_tasks', '')).split(',') if x in P.DAILY_TASKS]
-        if 'threat' in t and 'quick' in t:
-            t.remove('quick')                   # the threat scan already covers the quick-scan folders
-        return sorted(set(t), key=P.DAILY_TASKS.index)   # threat lists first, so the scans use them
-
-    DAILY_KEEP = 180                            # runs kept in the history (about half a year of daily use)
-
-    def daily_history(self):
-        h = self.state.get('daily_history')
-        return h if isinstance(h, list) else []
-
-    def daily_status(self):
-        """Nothing runs by itself: the person presses "Run daily check" and every run is kept. One finished daily
-        check a day: the button opens again at 12:00 am in the time zone that check was done in."""
-        hist = self.daily_history()
-        now = SK.now_utc()
-        today = TZ.day_of(now, self.tz_key())
-        locked, nxt = False, None
-        if self.ledger:
-            ok, nxt = self.ledger.can_start(now)
-            locked = not ok
-        return {'running': self.daily_running, 'tasks': self.daily_tasks(), 'last': hist[-1] if hist else None,
-                'today': sum(1 for r in hist if r.get('date') == today), 'history': hist[::-1][:60], 'total': len(hist),
-                'locked': locked, 'next_open': SK.iso(nxt) if locked and nxt else None}
-
-    def run_daily(self):
-        tasks = self.daily_tasks()
-        if not tasks:
-            return {'ok': False, 'error': 'Choose at least one thing for the daily check to do.'}
-        if self.ledger:
-            ok, nxt = self.ledger.can_start()
-            if not ok:
-                return {'ok': False, 'locked': True, 'next_open': SK.iso(nxt),
-                        'error': "Today's daily check is done. The next one opens at 12:00 am "
-                                 f'({wait_text((nxt - SK.now_utc()).total_seconds())} from now).'}
-        return self._start_routine('daily', tasks)
-
+    # ------------------------------------------------------------------ Check my PC
     PC_TASKS = ('threat', 'check')
+    PC_LABELS = {'threat': 'Threat scan', 'check': 'System check'}
+
+    def pc_status(self):
+        return {'running': self.pc_running, 'tasks': list(self.PC_TASKS)}
 
     def check_pc(self):
-        """Home's main button: the threat scan and the system check in one go. The first one of a day is the daily check, with
-        whatever else is chosen for it; after that it can be repeated, without counting again."""
-        if self.ledger and not self.ledger.can_start()[0]:
-            return self._start_routine('daily', list(self.PC_TASKS), again=True)
-        tasks = (set(self.daily_tasks()) | set(self.PC_TASKS)) - {'quick'}      # the threat scan covers the quick scan
-        return self._start_routine('daily', sorted(tasks, key=P.DAILY_TASKS.index))
+        """Home's main button: the threat scan and the system check in one go, as often as the person likes."""
+        return self._start_routine('pc', list(self.PC_TASKS))
 
-    def _start_routine(self, kind, tasks, again=False):
-        name = 'daily check' if kind == 'daily' else 'weekly check'
+    def _start_routine(self, kind, tasks):
+        name = 'PC check' if kind == 'pc' else 'weekly check'
         with self.lock:
-            if self.daily_running or self.weekly_running:
-                return {'ok': False, 'error': f'The {"daily" if self.daily_running else "weekly"} check is already running.'}
+            if self.pc_running or self.weekly_running:
+                return {'ok': False, 'error': f'The {"PC" if self.pc_running else "weekly"} check is already running.'}
             if self.scan_busy or self.checking:
                 return {'ok': False, 'error': 'Wait for the current scan or system check to finish first.'}
-            if kind == 'daily':
-                self.daily_running = True
+            if kind == 'pc':
+                self.pc_running = True
             else:
                 self.weekly_running = True
-        threading.Thread(target=self._routine_worker, args=(kind, tasks, again), name=f'{kind}-run', daemon=True).start()
+        threading.Thread(target=self._routine_worker, args=(kind, tasks), name=f'{kind}-run', daemon=True).start()
         return {'ok': True, 'tasks': tasks, 'name': name}
 
-    def _daily_wait_until(self, done, limit=6 * 3600):
+    def _wait_until(self, done, limit=6 * 3600):
         waited = 0                                          # not by the clock: it runs on while the PC sleeps
         while not done() and not self.quitting and waited < limit:
             time.sleep(1)
@@ -1697,7 +1647,7 @@ ConvertTo-Json -Compress -InputObject $o
             return None
         r = done[-1]
         tz = r.get('tz') or self.tz_key()
-        when = SK.parse(r.get('utc') or '')
+        when = TZ.parse(r.get('utc') or '')
         if when is None:                          # from before time zones: its local date at noon is close enough
             try:
                 when = TZ.to_utc(datetime.datetime.fromisoformat(r['date'] + 'T12:00:00'), tz)
@@ -1711,7 +1661,7 @@ ConvertTo-Json -Compress -InputObject $o
     def weekly_status(self):
         hist = self.weekly_history()
         last = hist[-1] if hist else None
-        now = SK.now_utc()
+        now = TZ.now_utc()
         today = TZ.to_local(now, self.tz_key()).date()
         try:
             age = (today - datetime.date.fromisoformat(last['date'])).days if last else None
@@ -1726,20 +1676,20 @@ ConvertTo-Json -Compress -InputObject $o
             done_age = None
         return {'running': self.weekly_running, 'tasks': list(P.WEEKLY_TASKS), 'last': last, 'age_days': age,
                 'due': not locked and (done_age is None or done_age >= self.WEEKLY_DUE_DAYS),
-                'locked': locked, 'next_open': SK.iso(nxt) if locked else None,
+                'locked': locked, 'next_open': TZ.iso(nxt) if locked else None,
                 'history': hist[::-1][:60], 'total': len(hist)}
 
     def run_weekly(self):
         nxt = self._weekly_lock()
-        if nxt and SK.now_utc() < nxt:
-            return {'ok': False, 'locked': True, 'next_open': SK.iso(nxt),
+        if nxt and TZ.now_utc() < nxt:
+            return {'ok': False, 'locked': True, 'next_open': TZ.iso(nxt),
                     'error': "This week's weekly check is done. The next one opens on Monday at 12:00 am "
-                             f'({wait_text((nxt - SK.now_utc()).total_seconds())} from now).'}
+                             f'({wait_text((nxt - TZ.now_utc()).total_seconds())} from now).'}
         return self._start_routine('weekly', list(P.WEEKLY_TASKS))
 
-    # ------------------------------------------------------------------ time zone and streak
+    # ------------------------------------------------------------------ time zone
     def tz_key(self):
-        """The Windows time zone the daily check's day is counted in."""
+        """The Windows time zone the weekly check's week is counted in."""
         return TZ.resolve(self.settings.get('time_zone') or '')
 
     def tz_info(self):
@@ -1752,52 +1702,26 @@ ConvertTo-Json -Compress -InputObject $o
     def list_time_zones(self):
         return {'ok': True, 'zones': TZ.zone_list(), 'windows_key': TZ.windows_key()}
 
-    def streak_status(self):
-        """Days in a row with a counted daily check (streak.py decides what counts)."""
-        if not self.ledger:
-            return {'days': 0, 'done_today': False, 'best': 0, 'tier': '', 'next_tier': 10, 'locked': False,
-                    'next_open': None, 'clock_ok': True, 'clock_why': '', 'last_why': '',
-                    'notes': ['The streak record could not be opened, so streaks are not counted right now.']}
-        return self.ledger.status()
-
-    CLOCK_LOOK_EVERY = 10 * 60
-
-    def _observe_clock(self):
-        """Reads Windows' log of clock changes (wevtutil, about 60 ms) at start-up and every 10 minutes after."""
-        if not self.ledger:
-            return
-        try:
-            self.ledger.observe()
-        except Exception:
-            log_crash('clock look')
-
     # ------------------------------------------------------------------ the shared runner
-    def _routine_worker(self, kind, tasks, again=False):
-        labels = self.DAILY_LABELS if kind == 'daily' else self.WEEKLY_LABELS
-        status = self.daily_status if kind == 'daily' else self.weekly_status
-        t0, lines, problems, updates, complete, ran = time.time(), [], 0, 0, True, []
+    def _routine_worker(self, kind, tasks):
+        labels = self.PC_LABELS if kind == 'pc' else self.WEEKLY_LABELS
+        status = self.pc_status if kind == 'pc' else self.weekly_status
+        t0, lines, problems, updates, complete = time.time(), [], 0, 0, True
         tz = self.tz_key()
-        started = SK.now_utc()
-        tok = None
+        started = TZ.now_utc()
         try:
-            if kind == 'daily' and self.ledger and not again:
-                try:
-                    tok = self.ledger.begin(tz, started)
-                except Exception:
-                    log_crash('streak begin')
             for i, key in enumerate(tasks):
                 label = labels[key]
                 self.emit(kind, state='running', step=i + 1, steps=len(tasks), name=label, status=status())
                 try:
-                    if key in ('threat', 'quick', 'full'):
+                    if key in ('threat', 'full'):
                         before = self.state.get('last_scan')
                         r = self.start_scan(key) or {}
                         if not r.get('ok'):
                             lines.append(f'{label}: not run ({r.get("error")})')
                             complete = False
                             continue
-                        ran.append(key)
-                        self._daily_wait_until(lambda: not self.scan_busy or self.state.get('last_scan') is not before,
+                        self._wait_until(lambda: not self.scan_busy or self.state.get('last_scan') is not before,
                                                24 * 3600 if key == 'full' else 6 * 3600)
                         with self.lock:                             # (a scan clears scan_busy and stores its result in one go)
                             ls = self.state.get('last_scan')
@@ -1827,8 +1751,7 @@ ConvertTo-Json -Compress -InputObject $o
                             lines.append(f'{label}: not run ({r.get("error")})')
                             complete = False
                             continue
-                        ran.append(key)
-                        self._daily_wait_until(lambda: not self.checking)
+                        self._wait_until(lambda: not self.checking)
                         if self.checking:                           # the counts would be those of an earlier check
                             lines.append(f'{label}: did not finish')
                             complete = False
@@ -1860,7 +1783,7 @@ ConvertTo-Json -Compress -InputObject $o
                             lines.append(f'{label}: not run ({r.get("error")})')
                             complete = False
                             continue
-                        self._daily_wait_until(lambda: not self.tools.updates_busy, 600)
+                        self._wait_until(lambda: not self.tools.updates_busy, 600)
                         why = 'it did not finish' if self.tools.updates_busy else getattr(self.tools, 'last_updates_error', '')
                         if why:                                     # not "up to date": Ellis does not know
                             lines.append(f'{label}: could not be checked ({why})')
@@ -1872,7 +1795,7 @@ ConvertTo-Json -Compress -InputObject $o
                         if not r.get('ok'):
                             lines.append(f'{label}: not made ({r.get("error")})')
                             continue
-                        self._daily_wait_until(lambda: not self.tools.restore_busy, 16 * 60)
+                        self._wait_until(lambda: not self.tools.restore_busy, 16 * 60)
                         if self.tools.restore_busy:
                             lines.append(f'{label}: not made (Windows did not finish in time)')
                             continue
@@ -1901,32 +1824,18 @@ ConvertTo-Json -Compress -InputObject $o
                 day = TZ.day_of(started, tz)
             except OSError:
                 day = datetime.date.today().isoformat()
-            rec = {'date': day, 'when': now_iso(), 'utc': SK.iso(started), 'tz': tz, 'tasks': list(tasks), 'lines': lines,
+            rec = {'date': day, 'when': now_iso(), 'utc': TZ.iso(started), 'tz': tz, 'tasks': list(tasks), 'lines': lines,
                    'problems': problems, 'updates': updates, 'seconds': round(time.time() - t0), 'complete': complete}
-            name = 'PC check' if again else 'Daily check' if kind == 'daily' else 'Weekly check'
-            if again:
-                rec['again'] = True
-            if tok:
-                try:
-                    e = self.ledger.finish(tok, complete, ran)
-                    rec['counted'] = bool(e.get('counted'))
-                    rec['why'] = e.get('why', '')
-                except Exception:
-                    log_crash('streak finish')
+            name = 'PC check' if kind == 'pc' else 'Weekly check'
             with self.lock:
-                if kind == 'daily':
-                    self.daily_running = False
-                    self.state.pop('last_daily', None)
-                    self.state.pop('daily_from_ts', None)
-                    self.state.pop('daily_streak', None)        # the old, unsigned streak
-                    if not again:                               # the day has its daily check already
-                        self.state['daily_history'] = (self.daily_history() + [rec])[-self.DAILY_KEEP:]
+                if kind == 'pc':                                # (its scan and its system check are kept as such)
+                    self.pc_running = False
                 else:
                     self.weekly_running = False
                     self.state['weekly_history'] = (self.weekly_history() + [rec])[-self.WEEKLY_KEEP:]
             self._save_state()
             P.log_event('warning' if problems else 'info', f'{name}: ' + '; '.join(lines))
-            self.emit(kind, state='done', last=rec, status=status(), streak=self.streak_status())
+            self.emit(kind, state='done', last=rec, status=status())
             if self.settings.get('notify', True) and (problems or updates) and not self.window_visible():
                 head = (f'{problems} thing{"s" if problems != 1 else ""} to look at' if problems
                         else f'{updates} app update{"s" if updates != 1 else ""} available')
@@ -1941,16 +1850,16 @@ ConvertTo-Json -Compress -InputObject $o
     REMIND_HOURS = (9, 22)                      # local hours when a reminder may pop up
 
     def _remind(self):
-        """One Windows notification a day at most for each check that is due, only while the Ellis window is not open
+        """One Windows notification a day at most while the weekly check is due, only while the Ellis window is not open
         (the window shows the same reminder on Home). While quiet mode is on for a full-screen app nothing is sent or
         marked as sent: the next look after that app closed does it."""
         s = self.settings
         if not s.get('check_reminders', True) or not s.get('notify', True) or s.get('first_run', True):
             return
-        if self.daily_running or self.weekly_running or self.scan_busy or self.window_visible() or P.quiet_now():
+        if self.pc_running or self.weekly_running or self.scan_busy or self.window_visible() or P.quiet_now():
             return
         try:
-            now = TZ.to_local(SK.now_utc(), self.tz_key())
+            now = TZ.to_local(TZ.now_utc(), self.tz_key())
         except OSError:
             now = datetime.datetime.now()
         if not self.REMIND_HOURS[0] <= now.hour < self.REMIND_HOURS[1]:
@@ -1963,15 +1872,6 @@ ConvertTo-Json -Compress -InputObject $o
         today = now.date().isoformat()
         # a copy: changing the dict inside self.state itself made "sent != state" below always False, so it was never saved
         sent = dict(self.state['reminded']) if isinstance(self.state.get('reminded'), dict) else {}
-        d = self.daily_status()
-        if not d.get('locked') and not d.get('running') and sent.get('daily') != today:
-            last = d.get('last')
-            streak = self.streak_status()['days']
-            P.toast('Do your daily check',
-                    (f'Keep your {streak}-day streak going. ' if streak else '')
-                    + ('Last daily check: ' + day_text(last.get('when')) + '. ' if last else 'No daily check yet. ')
-                    + 'Open Ellis and press Check my PC.')
-            sent['daily'] = today
         w = self.weekly_status()
         if w.get('due') and sent.get('weekly') != today:
             last = w.get('last')
@@ -2209,9 +2109,6 @@ ConvertTo-Json -Compress -InputObject $o
                 self._auto_update()
             except Exception:
                 log_crash('automatic update check')
-            if time.time() - getattr(self, '_clock_looked', 0) >= self.CLOCK_LOOK_EVERY:
-                self._clock_looked = time.time()
-                self._observe_clock()
             if time.monotonic() - self._history_pruned >= self.HISTORY_PRUNE_EVERY:
                 self._history_pruned = time.monotonic()
                 try:
@@ -2239,7 +2136,7 @@ ConvertTo-Json -Compress -InputObject $o
         failed = getattr(self, '_intel_failed', None)            # (key, when) of a try that did not get as far as 'checked'
         if failed and failed[0] == key and (not E.MB_KEY_RX.fullmatch(key) or time.monotonic() - failed[1] < self.AUTO_INTEL_RETRY):
             return
-        if P.quiet_now() or P.battery_saver_on() or self.scan_busy or self.daily_running or self.weekly_running:
+        if P.quiet_now() or P.battery_saver_on() or self.scan_busy or self.pc_running or self.weekly_running:
             return                                   # try again in 2 minutes
         net = P.connection_state()
         if net != 'ok':
@@ -2318,7 +2215,7 @@ ConvertTo-Json -Compress -InputObject $o
             return {'ok': False, 'error': 'Check for updates first.'}
         if not FROZEN:
             return {'ok': False, 'error': 'This copy of Ellis runs from source code: update it with git instead.'}
-        if self.scan_busy or self.daily_running or self.weekly_running:
+        if self.scan_busy or self.pc_running or self.weekly_running:
             return {'ok': False, 'error': 'Wait for the scan or check to finish, then update.'}
         if silent and 'held' in self._gate_states():
             return self._update_waits_for_answer()
@@ -2368,7 +2265,7 @@ ConvertTo-Json -Compress -InputObject $o
             gate = self._gate_states()
             if 'held' in gate:
                 return False
-            if not (gate or self.scan_busy or self.checking or self.daily_running or self.weekly_running):
+            if not (gate or self.scan_busy or self.checking or self.pc_running or self.weekly_running):
                 return True
             if time.monotonic() > end or self.auto_stop.wait(5):
                 return False
@@ -2419,7 +2316,7 @@ ConvertTo-Json -Compress -InputObject $o
         failed = getattr(self, '_update_failed', None)
         if failed and time.monotonic() - failed[0] < self.AUTO_UPDATE_RETRY:
             return
-        if P.quiet_now() or P.battery_saver_on() or self.scan_busy or self.daily_running or self.weekly_running:
+        if P.quiet_now() or P.battery_saver_on() or self.scan_busy or self.pc_running or self.weekly_running:
             return                                   # try again in 2 minutes
         if P.connection_state() != 'ok':
             return                                   # offline or metered: wait
@@ -3333,15 +3230,9 @@ class Api:
     def check_link(self, url):
         return self._guard(self._c.check_link, url)
 
-    # daily check
-    def daily_run_now(self):
-        return self._guard(self._c.run_daily)
-
+    # the routines
     def check_pc(self):
         return self._guard(self._c.check_pc)
-
-    def daily_status(self):
-        return self._guard(self._c.daily_status)
 
     def weekly_run_now(self):
         return self._guard(self._c.run_weekly)

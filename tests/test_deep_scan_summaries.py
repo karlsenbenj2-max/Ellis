@@ -203,12 +203,10 @@ class QuickTargets(Base):
 
 
 class Routines(ScanBase):
-    def routine(self, last, key='threat', busy=False, stored=None, kind='daily'):
-        """The record of a daily check whose scan ends with the result `last`; busy: it is still running at the limit."""
+    def routine(self, last, key='threat', busy=False, stored=None, kind='pc'):
+        """The record of a check whose scan ends with the result `last`; busy: it is still running at the limit."""
         c = self.core()
-        c.ledger = None
         c.settings = dict(c.settings, notify=False)
-        c.state.pop('daily_history', None)
         c.state.pop('weekly_history', None)
         c.state['last_scan'] = stored
 
@@ -219,9 +217,8 @@ class Routines(ScanBase):
             return {'ok': True}
         c.start_scan = start
         if busy:
-            c._daily_wait_until = lambda *a: None
-        c._routine_worker(kind, [key])
-        return c.state[f'{kind}_history'][-1]
+            c._wait_until = lambda *a: None
+        return c._routine_worker(kind, [key])
 
     OLD = {'when': '2026-01-01T10:00:00', 'files': 1, 'scanned': 1, 'counts': dict(CLEAN, high=2), 'label': 'x',
            'stopped': False, 'failed': False, 'errors': 0, 'folders_unread': 0}
@@ -234,7 +231,6 @@ class Routines(ScanBase):
 
     def test_another_scan_right_after_it_changes_nothing(self):
         c = self.core()
-        c.ledger = None
         c.state['last_scan'] = self.OLD
 
         def start(k, *a):                               # this scan has ended, and the user has started the next one
@@ -243,8 +239,7 @@ class Routines(ScanBase):
             return {'ok': True}
         c.start_scan = start
         with mock.patch.object(A.time, 'sleep', side_effect=AssertionError('it waited for the other scan')):
-            c._routine_worker('daily', ['threat'])
-        rec = c.state['daily_history'][-1]
+            rec = c._routine_worker('pc', ['threat'])
         self.assertEqual((rec['lines'], rec['complete']), (['Threat scan: nothing risky'], True))
 
     def test_folders_that_stayed_closed_are_named(self):
@@ -273,10 +268,10 @@ class Routines(ScanBase):
             asked[0] += 1
             return asked[0] > 5
         self.patch(A, 'time', fake)
-        c._daily_wait_until(done, 60)
+        c._wait_until(done, 60)
         self.assertEqual(asked[0], 6)
         asked[0] = -1000
-        c._daily_wait_until(done, 60)                   # but there is still an end to it
+        c._wait_until(done, 60)                   # but there is still an end to it
         self.assertEqual(asked[0], -1000 + 61)
 
 

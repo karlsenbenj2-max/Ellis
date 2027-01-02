@@ -170,9 +170,8 @@ class Hardening(unittest.TestCase):
 class HonestRoutines(unittest.TestCase):
     def run_routine(self, key, prepare):
         c = mock.MagicMock()
-        c.lock, c.state, c.settings, c.ledger, c.quitting = threading.RLock(), {}, dict(P.DEFAULTS, notify=False), None, False
-        c.DAILY_LABELS = c.WEEKLY_LABELS = A.Core.WEEKLY_LABELS | A.Core.DAILY_LABELS
-        c.DAILY_KEEP = c.WEEKLY_KEEP = 5
+        c.lock, c.state, c.settings, c.quitting = threading.RLock(), {}, dict(P.DEFAULTS, notify=False), False
+        c.WEEKLY_LABELS, c.WEEKLY_KEEP = A.Core.WEEKLY_LABELS, 5
         c.weekly_history.return_value = []
         c.tz_key.return_value = 'UTC'
         prepare(c)
@@ -203,13 +202,12 @@ class HonestRoutines(unittest.TestCase):
     def test_a_reminder_is_remembered(self):
         c = mock.MagicMock()
         c.lock, c.settings = threading.RLock(), dict(P.DEFAULTS, first_run=False)
-        c.state = {'reminded': {'daily': '2020-01-01'}}
-        c.daily_running = c.weekly_running = c.scan_busy = False
+        c.state = {'reminded': {'weekly': '2020-01-01'}}
+        c.pc_running = c.weekly_running = c.scan_busy = False
         c.window_visible.return_value = False
         c.REMIND_HOURS, c.REMIND_AFTER, c.started = (0, 24), 0, '2020-01-01T00:00:00'
         c.tz_key.return_value = A.TZ.AUTO
-        c.daily_status.return_value, c.weekly_status.return_value = {'last': None}, {'due': False}
-        c.streak_status.return_value = {'days': 0}
+        c.weekly_status.return_value = {'due': True, 'last': None}
         with mock.patch.object(P, 'toast') as toast, mock.patch.object(P, 'quiet_now', return_value=False):
             A.Core._remind(c)
             toast.assert_called_once()

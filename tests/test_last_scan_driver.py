@@ -127,11 +127,9 @@ if os.name == 'nt':
             _, _, done, said = self.scan(2, here=1)
             self.assertEqual((done['files'], done['errors'], said), (3, 0, []))
 
-        def test_the_daily_check_does_not_call_it_nothing_risky(self):
+        def test_a_pc_check_does_not_call_it_nothing_risky(self):
             c = self.core()
-            c.ledger = None
             c.settings = dict(c.settings, notify=False)
-            c.state.pop('daily_history', None)
             c.state['last_scan'] = None
 
             def start(kind):
@@ -139,8 +137,7 @@ if os.name == 'nt':
                                         'failed': False, 'counts': {'low': 0}}
                 return {'ok': True}
             c.start_scan = start
-            c._routine_worker('daily', ['quick'])
-            self.assertEqual(c.state['daily_history'][-1]['lines'], ['Quick scan: nothing was checked, 2 could not be scanned'])
+            self.assertEqual(c._routine_worker('pc', ['threat'])['lines'], ['Threat scan: nothing was checked, 2 could not be scanned'])
 
 
 if __name__ == '__main__':

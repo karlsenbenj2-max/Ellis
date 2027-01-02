@@ -10,7 +10,7 @@ import zlib
 from unittest import mock
 
 from tests import _env  # noqa: F401
-from tests import test_deep_disks_streak as N
+from tests import test_deep_disks as N
 from tests import test_more_containers as C
 from tests.test_bypasses import BAD, iso, zip_bytes
 from tests.test_deep_documents import ACT, AUTO, JS, pdf, points, rate, why

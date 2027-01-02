@@ -10,9 +10,9 @@ using System.Windows.Threading;
 namespace Ellis.Views;
 
 /// <summary>
-/// The Settings page (index.html #view-settings; app.js setupSettings/renderSettings, setupDaily…onDaily,
+/// The Settings page (index.html #view-settings; app.js setupSettings/renderSettings, setupWeekly…onWeekly,
 /// setupRewind/renderRewind/renderGate, renderIntel/renderUpdate/renderAllowed/renderKeyRow, loadAbout).
-/// Split over SettingsView.cs (layout and the plain settings rows), SettingsRoutines.cs (daily and weekly check,
+/// Split over SettingsView.cs (layout and the plain settings rows), SettingsRoutines.cs (weekly check,
 /// time zone) and SettingsExtras.cs (Gatekeeper, Rewind, updates, threat lists and keys, allow list, appearance,
 /// data, about).
 /// </summary>
@@ -39,7 +39,6 @@ public sealed partial class SettingsView : ViewBase
         BuildWindows();
         BuildAppearance();
         _buildTab = "checks";
-        BuildDaily();
         BuildWeekly();
         BuildScanning();
         _buildTab = "protection";
@@ -74,7 +73,7 @@ public sealed partial class SettingsView : ViewBase
         Pending.Changed += OnPendingChanged;
         Pending.Changed += Sift;
         Pending.Reset += () => { if (S.State != null && Visible) RenderSettings(); };
-        Actions.OpenRoutine = OpenRoutine;
+        Actions.OpenWeekly = OpenWeekly;
         Ease.Changed += Sift;
         Sift();
     }
@@ -91,7 +90,7 @@ public sealed partial class SettingsView : ViewBase
         {
             Sift();
             if (Visible) RenderSettings();
-            else { RenderDaily(); RenderWeekly(); }
+            else RenderWeekly();
         }
         else if (dirty.Contains("overview") || dirty.Contains("scanprog") || dirty.Contains("checkprog") || dirty.Contains("scan") || dirty.Contains("check"))
             SyncRoutineButtons();          // scans and checks keep the routine buttons off
@@ -101,7 +100,7 @@ public sealed partial class SettingsView : ViewBase
     {
         switch (J.Str(ev, "type"))
         {
-            case "daily": OnDaily(ev); break;
+            case "pc": OnPc(ev); break;
             case "weekly": OnWeekly(ev); break;
             case "ellis_update_progress":
                 _updPct = J.Long(ev, "total") > 0 ? (int)Math.Floor(100.0 * J.Long(ev, "done") / J.Long(ev, "total")) : null;
@@ -124,7 +123,6 @@ public sealed partial class SettingsView : ViewBase
         _sync = true;
         try
         {
-            RenderDaily();
             RenderWeekly();
             RenderIntel();
             RenderUpdate();
@@ -275,7 +273,7 @@ public sealed partial class SettingsView : ViewBase
         return r;
     }
 
-    /// <summary>A status line (.daily-status): a TextBlock built from inlines.</summary>
+    /// <summary>A status line: a TextBlock built from inlines.</summary>
     static TextBlock Status()
     {
         var t = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 14, LineHeight = 22 };
