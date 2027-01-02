@@ -11580,6 +11580,18 @@ def _read_far(r, name, data, cap, ctx, depth, kind):
     return whole
 
 
+def _script_key(data, name):
+    """What the rating of a script inside an archive depends on: its bytes, its name, and what a build makes of it. A package of templates brings
+    the same library a dozen times, in as many folders."""
+    import coderules
+    return hashlib.sha256(data).digest(), name.replace('\\', '/').rpartition('/')[2].lower(), coderules.build_kind(name)
+
+
+def _as_it_is(r):
+    """A copy of what is known of a file, without the folder it is in."""
+    return {k: v.copy() if isinstance(v, (list, dict, set)) else v for k, v in r.items() if k != 'path'}
+
+
 def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
     size = len(data) if size is None else size
     kind = kind or sniff(data, name)
@@ -11667,7 +11679,16 @@ def analyze_blob(r, name, data, ctx, depth, path=None, size=None, kind=None):
         if ext == 'hta':                                # (runs as a program; what a page in a browser builds: webcode.py)
             carried_files(r, data, name, [], ctx, depth)
     elif kind in ('script', 'urlfile'):
-        carried_files(r, data, name, analyze_script(r, data, name, ctx), ctx, depth)
+        copy = None if path or len(data) < 2000 else _script_key(data, name)
+        before, had = copy and _as_it_is(r), ctx.setdefault('same scripts', {}).get(copy)
+        if had and had[0] == before:
+            r.update(_as_it_is(had[1]))
+        else:
+            carried_files(r, data, name, analyze_script(r, data, name, ctx), ctx, depth)
+            if copy and not out_of_time(ctx):
+                new = {k: v for k, v in _as_it_is(r).items() if k not in before or before[k] != v}
+                if 'members' not in new:                # (they say in which folder they were found)
+                    ctx['same scripts'][copy] = before, new
         if ext == 'lua' and bytes(data[:3]) in (b'\x1bLu', b'\x1bLJ'):       # Lua's and LuaJIT's compiled form
             unread_code(r, name)
     elif ext == 'pyc' and kind not in ('pe', 'zip') and bytes(data[2:4]) == b'\r\n':

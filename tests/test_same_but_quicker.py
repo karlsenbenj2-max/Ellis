@@ -1,14 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
 """Shortcuts that save time in large scripts must find exactly what the plain way finds."""
+import io
 import os
 import random
 import re
 import sys
 import unittest
+import zipfile
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import carried
+import engine as E
 import locked
 import sentaway
 
@@ -63,6 +67,34 @@ class SameButQuicker(unittest.TestCase):
         for _ in range(2):
             self.assertTrue(sentaway._about(mail)[2])
             self.assertFalse(sentaway._about(other)[2])
+
+    def test_copies_of_a_script_in_one_package_are_read_once(self):
+        plain = 'function add(a, b) { return a + b }\n' * 100
+        odd = plain + 'e~~val(a~~tob("aGVsbG8="));\n'.replace('~~', '')
+        files = {'a/lib/x.js': plain, 'b/lib/x.js': plain, 'c/lib/y.js': plain, 'd/lib/x.js': odd, 'e/lib/x.js': odd, 'f/lib/x.js': plain + ' '}
+        pack = io.BytesIO()
+        with zipfile.ZipFile(pack, 'w') as z:
+            for name, text in files.items():
+                z.writestr(name, text)
+        real, seen = E.analyze_script, []
+
+        def counted(r, data, name, ctx=None):
+            seen.append(name)
+            return real(r, data, name, ctx)
+
+        def rated():
+            del seen[:]
+            r = E.new_result('C:\\x\\pack.nupkg')
+            E.analyze_blob(r, 'pack.nupkg', pack.getvalue(), E.new_ctx(), 0)
+            return E.finalize(r)
+        with mock.patch.object(E, 'analyze_script', counted):
+            quick, read = rated(), sorted(seen)
+            with mock.patch.object(E, '_script_key', return_value=None):
+                slow = rated()
+                self.assertEqual(len(seen), 6)
+        self.assertEqual(len(read), 4, read)                    # x.js, the same as y.js, and the two others
+        self.assertEqual(quick, slow)
+        self.assertEqual(sum(m['name'].endswith(('d/lib/x.js', 'e/lib/x.js')) or m['score'] >= 20 for m in quick['members']), 2)
 
 
 if __name__ == '__main__':
