@@ -51,6 +51,7 @@ static partial class HandsWindow
         try
         {
             Theme.Apply("", null);
+            Check("a file the user allowed is called so", Ellis.Controls.LogLine.Word("clean") == "allowed" && Ellis.Controls.LogLine.Word("low") == "nothing found", Ellis.Controls.LogLine.Word("clean"));
             Check("Terminal is the look of who has chosen none", Theme.Current == "terminal" && Theme.IsTerminal, Theme.Current);
             Motion.Set(true);                                  // (this window is never on the screen)
             _w.Go("overview"); Pump(300);

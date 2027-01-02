@@ -16,7 +16,7 @@ namespace Ellis.Controls;
 public sealed record LogLine(string At, string What, string Name, string Result, string Key, string Whole = "")
 {
     /// <summary>What a level means, in the few words that fit into a column.</summary>
-    public static string Word(string? level) => Fmt.Rank(level) switch { 5 => "critical risk", 4 => "high risk", 3 => "medium risk", 2 or 1 => "nothing found", _ => "" };
+    public static string Word(string? level) => level == "clean" ? "allowed" : Fmt.Rank(level) switch { 5 => "critical risk", 4 => "high risk", 3 => "medium risk", 2 or 1 => "nothing found", _ => "" };
     public static string Colour(string? level) => Fmt.Rank(level) >= 3 ? Fmt.LevelKey(level) : Word(level) == "" ? "" : "Ok";
     public bool Stands => Key is "Critical" or "High" or "Medium";
 
