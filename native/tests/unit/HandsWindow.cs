@@ -111,8 +111,20 @@ static partial class HandsWindow
 
     // ---------------------------------------------------------------- the keyboard
 
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+
+    /// <summary>Milliseconds left in this run for waiting until nobody holds Shift, Ctrl, Alt or the Windows key.</summary>
+    static int _patience = 90_000;
+
+    /// <summary>Whoever sits at the PC may be typing or playing: a Shift held down would turn a Tab round. Waits until no such key is down.</summary>
+    static void KeysUp()
+    {
+        while (_patience > 0 && new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C }.Any(k => GetAsyncKeyState(k) < 0)) { Pump(20); _patience -= 20; }
+    }
+
     static void Send(Key key, bool shift = false)
     {
+        KeysUp();
         var keys = new byte[256];
         if (shift) keys[0x10] = keys[0xA0] = 0x80;
         keys[KeyInterop.VirtualKeyFromKey(key)] = 0x80;
@@ -279,6 +291,9 @@ static partial class HandsWindow
             int lists = on.Count(x => x is DataGridCell), grids = want.Count(x => x is DataGrid);
             Check("... a list is one step: " + k, lists == grids, lists + " steps in " + grids + " lists");
             var turned = back.Take(back.Count - 1).Reverse().Select(Stop).ToList();
+            // (a round has no beginning: a page may have put the keyboard in its first field just before one of the two)
+            int start = on.Count > 0 ? turned.IndexOf(Stop(on[0])) : -1;
+            if (start > 0) turned = turned.Skip(start).Concat(turned.Take(start)).ToList();
             Check("... Shift+Tab goes the same way back: " + k, on.Take(on.Count - 1).Select(Stop).SequenceEqual(turned),
                 string.Join(" | ", on.Select(x => Say(Stop(x)))) + "\n      // " + string.Join(" | ", turned.Select(Say)));
             Check("... and what has the keyboard is in sight: " + k, unseen.Count == 0, Few(unseen));
