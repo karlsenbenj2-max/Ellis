@@ -14,7 +14,7 @@ What a program can do is no warning if it looks harmless. A graphics add-on for 
 
 ## 2027-01-02.178
 
-A valid signature no longer silences Aegis. In a signed program its points are cut and 15 taken off, so even the surest score ended as Low, without a word. If the publisher is not one of the well-known ones and the score is 99.8% or more, the program is now Medium at least, and a reason says why. Measured on 59,196 signed programs of four weeks the model did not learn from: 0 of 49,068 harmless ones reach it, 51% of 10,128 harmful ones do
+A valid signature no longer silences Aegis. In a signed program its points are cut and 15 taken off, so even the surest score ended as Low, without a word. If the publisher is not one of the well-known ones and the score is 99.8% or more, the program is now Medium at least, and a reason says why. Measured on 59,196 signed programs of four weeks the model did not learn from: 0 of 49,068 harmless ones reach it, 51% of 10,128 harmful ones do. Nearly half of those harmful ones have a signature that is probably broken, though: of the 5,438 whose signature could be valid, it is 38%
 
 ## 2027-01-02.177
 

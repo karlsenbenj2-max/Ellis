@@ -1050,7 +1050,8 @@ STRONG_POINTS, MILD_POINTS = 20, 10
 # this one model; another one has to bring its own limit ("sure"), or has none.
 SURE_POINTS, SURE = 45, {MODEL_SHA256: 0.9999}
 # From here on a valid signature of a publisher Ellis does not know no longer makes it harmless (engine.finalize). Of 49,068
-# harmless programs with a signature in the same four weeks the surest mistake was 0.9953; 51% of 10,128 harmful ones are above.
+# harmless programs with a signature in the same four weeks the surest mistake was 0.9953. Of 5,438
+# harmful ones whose signature could be valid 38% are above (51% of all 10,128 with a signature, many of them broken).
 DESPITE_SIGNATURE = {MODEL_SHA256: 0.998}
 
 
