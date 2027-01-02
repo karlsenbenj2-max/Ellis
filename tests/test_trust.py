@@ -326,7 +326,7 @@ class RewrittenInPlace(unittest.TestCase):
         p = write(os.path.join(d, 'a.bin'), b'A' * 64)
         st = os.stat(p)
         with E._fc_lock:
-            E._fcache()[p.lower()] = {'k': E._stat_key(st), 'test': 'clean'}
+            E._fcache().put(p, E.json.dumps({'k': E._stat_key(st), 'test': 'clean'}))
         self.assertIsNone(E.cache_get(p, st, 'test'))
 
     def test_missing_file_has_no_change_number(self):

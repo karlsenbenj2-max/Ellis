@@ -3,7 +3,7 @@
 """Notices when one of Ellis's own files was changed by something other than Ellis.
 
 Ellis keeps a few small files that decide what it stays quiet about: the allow list, the settings, the list of files
-the user restored, and the cache of files already found clean. Any program running as the user can write to them.
+the user restored, and what is remembered about files already found clean (each record of that with a seal of its own). Any program running as the user can write to them.
 Each time Ellis writes one of them it also writes "<file>.seal": a keyed fingerprint (HMAC-SHA256) of the content. The
 key is 32 random bytes kept in the data folder, encrypted by Windows for this user account (DPAPI). When Ellis reads
 the file back and the fingerprint does not fit, the file was changed outside Ellis, and the caller decides what to do.
@@ -31,7 +31,7 @@ import time
 ENABLED = False
 KEY_NAME = '.seal-key'
 PREFIX = 'dpapi:'
-FILES = ('settings.json', 'allowed.json', 'restored.json', 'scan-cache.json')     # sealed since sealing began
+FILES = ('settings.json', 'allowed.json', 'restored.json')     # sealed since sealing began
 LATE = ('gatekeeper.json', 'threat-lists.json')                                   # sealed only since later versions
 LATE_NAME = '.seal-lists'                       # says that these have been taken over as well, see late_state()
 SEAL_LINES = 8                                  # fingerprints kept at most; more than two only after failed swaps
@@ -171,6 +171,17 @@ def _keep_key(folder):
                 os.remove(tmp)
             except OSError:
                 pass
+
+
+def key_for_rows(folder):
+    """The key for a file whose records each carry a seal of their own (remembered.py). Without seals one that everybody knows: then
+    it only shows damage. None: another program has the key open."""
+    if not active():
+        return b'no seals'
+    try:
+        return _key_for(folder, True) or b'no seals'
+    except OSError:
+        return None
 
 
 def _mac(key, data):

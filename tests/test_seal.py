@@ -167,19 +167,6 @@ class EllisFiles(unittest.TestCase):
         self.assertEqual(seal.check(E.ALLOW_FILE), seal.OK)
         self.assertEqual(seal.take_events(), [])
 
-    def test_a_cache_edited_outside_ellis_is_not_believed(self):
-        with E._fc_lock:
-            E._fcache()['k'] = [1]
-            E._fc['dirty'] = 1
-        E.cache_save()
-        E._fc['data'] = None
-        self.assertIn('k', E._fcache())
-        with open(E.CACHE_FILE, 'w', encoding='utf-8') as f:
-            json.dump({'v': 1, 'f': {'planted': [1]}}, f)
-        E._fc['data'] = None
-        self.assertEqual(E._fcache(), {})
-        self.assertEqual(seal.take_events(), [(E.CACHE_FILE, 'cache')])
-
     def test_settings_edited_outside_ellis_are_used_and_reported_once(self):
         s = dict(P.DEFAULTS)
         P.save_settings(s)
@@ -227,7 +214,7 @@ class Upgrade(unittest.TestCase):
         self.addCleanup(seal._key.clear)
         self.files = {}
         for name, text in (('settings.json', '{"defender": true}'), ('allowed.json', '[{"sha256": "' + 'a' * 64 + '"}]'),
-                           ('restored.json', '{}'), ('scan-cache.json', '{}')):
+                           ('restored.json', '{}')):
             self.files[name] = os.path.join(self.d, name)
             with open(self.files[name], 'w', encoding='utf-8') as f:
                 f.write(text)

@@ -78,7 +78,7 @@ class Base(unittest.TestCase):
             p = mock.patch.object(obj, name, value)
             p.start()
             self.addCleanup(p.stop)
-        for box, new in ((E._allow, {'items': None, 'again': 0.0}), (E._fc, {'data': None, 'dirty': 0}),
+        for box, new in ((E._allow, {'items': None, 'again': 0.0}), (E._fc, {'data': None}),
                          (P._unread, {'settings': False})):
             p = mock.patch.dict(box, new)
             p.start()
@@ -93,7 +93,7 @@ class Base(unittest.TestCase):
         seal._key.clear()
         seal._late.clear()
         E._allow.update(items=None, again=0.0)
-        E._fc.update(data=None, dirty=0)
+        E.cache_rest(after=0)
         GK._told.clear()
 
     def untouched(self):
@@ -286,15 +286,16 @@ class LockedSeal(Base):
         self.assertIn(A1, E.INTEL_HASHES)
         self.untouched()
 
-    def test_a_scan_cache_whose_seal_is_open_elsewhere(self):
-        E._fcache()['k'] = [1]
-        E._fc['dirty'] = 1
+    def test_a_scan_memory_whose_key_is_open_elsewhere(self):
+        st, me = os.stat(__file__), [1, 2, 3, 4, 5]
+        E.cache_put('C:\\a.bin', st, 'x', 'y', key=me)
         E.cache_save()
+        E.cache_rest(after=0)
         self.restart()
-        with Held(E.CACHE_FILE + '.seal'):
-            self.assertEqual(E._fcache(), {}, 'not used while it cannot be checked')
-        self.restart()
-        self.assertIn('k', E._fcache())
+        with Held(os.path.join(self.d, seal.KEY_NAME)):
+            self.assertIsNone(E._fcache().get('C:\\a.bin'), 'not used while it cannot be checked')
+        self.assertIn('"y"', E._fcache().get('C:\\a.bin'))
+        E.cache_rest(after=0)
         self.untouched()
 
     def test_a_model_whose_seal_is_open_elsewhere_is_not_called_changed(self):

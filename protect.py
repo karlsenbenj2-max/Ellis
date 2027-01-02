@@ -486,6 +486,14 @@ class _SYSTEM_POWER_STATUS(ctypes.Structure):
                 ('SystemStatusFlag', ctypes.c_ubyte), ('BatteryLifeTime', wintypes.DWORD), ('BatteryFullLifeTime', wintypes.DWORD)]
 
 
+def on_battery():
+    s = _SYSTEM_POWER_STATUS()
+    try:
+        return bool(_k32.GetSystemPowerStatus(ctypes.byref(s))) and s.ACLineStatus == 0
+    except Exception:
+        return False
+
+
 def battery_saver_on():
     s = _SYSTEM_POWER_STATUS()
     try:
@@ -2608,6 +2616,8 @@ class Monitor(threading.Thread):
         """The check of a script file a program was started with. Nothing is said about one rated Low: scripts start all day."""
         path, data, p, who = x.path, x.data, x.p, x.who
         r = next(iter(E.scan_files([path], self.settings, total=E.SMALL_SCAN + 1)), None)
+        if r and not r.get('error'):
+            self.checked(r['name'], 'command', r['level'])
         same = bool(r) and (data is None or r['sha256'] == x.sha)       # as it was when it started
         if r and r.get('allowed'):
             if same:
@@ -2686,11 +2696,23 @@ class Monitor(threading.Thread):
         path = os.path.normpath(path).lower()
         return self.said_lately(('file', path), why, level) and plain_lines(text) in self.told_text.get(path, '')
 
+    on_check = None                         # on_check(name, what, level): told of each thing that was checked, for the window
+
+    def checked(self, name, what, level):
+        """what: download, program, command or start-up. Only the name: a command can have a password in it."""
+        if self.on_check is not None:
+            try:
+                self.on_check(name, what, level if level in E.LEVELS else 'low')
+            except Exception:                               # it is only shown
+                pass
+
     def scan_one(self, path, why):
         rs = list(E.scan_files([path], self.settings, total=1))
         if not rs:
             return None
         r = rs[0]
+        if not r.get('error'):
+            self.checked(r['name'], 'program' if why in (self.BESIDE, self.DLL_FOLDER) or why.startswith('Program') else 'download', r['level'])
         if r.get('allowed'):
             return r
         if r.get('error') and r['level'] == 'low':
@@ -2989,7 +3011,8 @@ class Monitor(threading.Thread):
         for level, title, detail, path in found:
             self.say(level, title, detail, path)
         risky, unread = 0, []
-        for r in E.scan_files(files, self.settings, total=len(files)):
+        for r in E.scan_in_order(files, self.settings):
+            self.checked(r['name'], 'download', r['level'])
             if r.get('allowed'):
                 continue
             if r['level'] not in ('medium', 'high', 'critical'):
@@ -3268,7 +3291,9 @@ class Monitor(threading.Thread):
 
     def judge_command(self, p, procs):
         """The rules for one started program and its command."""
-        for f in S.check_process(p, procs):
+        found = S.check_process(p, procs)
+        self.checked(p['name'], 'command', max((f['level'] for f in found if f['level'] in E.LEVELS), key=E.LEVELS.index, default='low'))
+        for f in found:
             why, about = f.get('why') or (), ('pid', p['pid'], p.get('born'))
             # (the code it ran, or its script, can have been found before its command was judged)
             if not (self.said_lately(about, why, f['level']) or self.told_above(p, procs, why, f['level'])):
@@ -3559,6 +3584,7 @@ class Monitor(threading.Thread):
         for x in others:                                # a script counts only when it is worse than what is known already
             if x['level'] in E.LEVELS[1:] and (lvl not in E.LEVELS or E.LEVELS.index(x['level']) > E.LEVELS.index(lvl)):
                 lvl, r, tp = x['level'], x, x['path']
+        self.checked(name, 'start-up', lvl)
         self.say(lvl if lvl != 'low' else 'info', f'Start-up entry {verb}: {where} "{name}"',
                  f'Command: {cmd}' + ('\n\n' + more if more else '') + ('\n\n' + E.report(r) if r else ''), tp, r, what=str(cmd))
         if odd:

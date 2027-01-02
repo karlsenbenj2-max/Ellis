@@ -44,6 +44,9 @@ Everything in detail:
 - **Fixed:** a program that copies itself to a folder is no longer mistaken for one that spreads over USB sticks.
 - **New:** recognises more disguised names, such as photo.heic.exe, invoice.pdf.iso and svch0st.exe.
 - **Fixed:** archives, app packages and signed programs whose download broke off no longer get warnings for what is missing.
+- **Changed:** A large scan reads up to eight files at the same time, in processes of its own at low priority, instead of one after the other. In a full-screen game or on battery it is two. The results are the same.
+- **Changed:** Ellis remembers files it found clean for about a month and has room for a million of them (100,000 before). Until now every new week and every new threat list had all of them read again. Now the fingerprint of each unchanged file is compared with the lists of today in every scan, its signature is looked at again every week, and the file itself is read again when the rules change, and after four to eight weeks in any case.
+- **Changed:** While a large scan waits for an answer of Microsoft Defender about one file, it goes on with others.
 - **Changed:** the daily check, its streak and its reminders are gone. Ellis now reminds you of one check, the weekly one, which does everything the daily one did and more. "Check my PC" on Home works as often as you like. First-time set-up has one page less.
 - **Changed:** web pages and scripts are checked a little sooner.
 - **Improved:** Very large scripts with long lines of arithmetic are checked up to twice as fast, with the same results.

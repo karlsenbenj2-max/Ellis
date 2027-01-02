@@ -6,10 +6,10 @@ Judges files by reading them. It never runs, opens with an app, or extracts anyt
 Every analyser adds (points, reason) pairs; finalize() turns them into a 0-100 score and a
 Low / Medium / High / Critical level.
 """
-import copy, os, re, io, sys, math, mmap, json, time, zlib, struct, bisect, shutil, hashlib, zipfile, bz2, lzma, tarfile
+import base64, copy, os, re, io, sys, math, mmap, json, time, zlib, struct, bisect, shutil, hashlib, zipfile, bz2, lzma, tarfile
 import collections, http.client, itertools, ipaddress, subprocess, datetime, tempfile, threading, unicodedata, urllib.request, urllib.parse
 from array import array
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 import elevate as V
 import diskimage
 import pypack
@@ -1640,70 +1640,37 @@ def hash_all(r, m, f=None, cancel=None):
 
 
 # ----------------------------------------------------------------------------- per-file cache (hashes, signatures)
-# Keyed by path + size + modified time, so any change to a file throws its entry away. Only facts about the bytes are
-# kept (hashes, Authenticode result); every risk rule still runs on every scan, so new rules and threat lists apply.
-CACHE_FILE = os.path.join(APP_DIR, 'scan-cache.json')
-CACHE_MAX = 100000                          # about 60 MB at most, and only while files are checked (cache_rest)
+# Keyed by path + size + modified time, so any change to a file throws its entry away. Kept in a database, see remembered.py.
+CACHE_FILE = os.path.join(APP_DIR, 'scan-memory.db')
 SIG_CACHE_DAYS = 7                          # signatures are re-checked weekly, so a newly revoked certificate shows up
-_fc = {'data': None, 'dirty': 0, 'gen': None}
+_fc = {'data': None}
 _fc_lock = threading.Lock()
-
-
-def _read_entries(text):
-    """{path: entry} of a saved cache, each entry as the text it was saved as. One entry after another: parsed in one go, the
-    objects of all of them leave holes between the texts that stay, and 30,000 files then took 79 MB instead of 20."""
-    start = re.match(r'\{"v":[12],"f":\{', text)
-    if not start:
-        d = json.loads(text)
-        d = d['f'] if isinstance(d, dict) and d.get('v') in (1, 2) and isinstance(d.get('f'), dict) else {}
-        return {k: json.dumps(e, separators=(',', ':')) for k, e in d.items()}
-    out, i, read = {}, start.end(), json.JSONDecoder().raw_decode
-    while text[i:i + 1] == '"':
-        key, i = read(text, i)
-        if text[i:i + 1] != ':':
-            raise ValueError('no entry')
-        end = read(text, i + 1)[1]
-        out[key], i = text[i + 1:end], end + (text[end:end + 1] == ',')
-    if text[i:].strip() != '}}':
-        raise ValueError('cut off')
-    return out
 
 
 def _fcache():
     _fc['used'] = time.monotonic()
     if _fc['data'] is None:
-        f = {}
-        state = seal.check(CACHE_FILE)
-        _fc['busy'] = state == seal.BUSY
-        try:
-            if state not in (seal.CHANGED, seal.BUSY):      # a cache changed outside Ellis is not believed: files are checked again
-                with open(CACHE_FILE, encoding='utf-8') as fh:
-                    f = _read_entries(fh.read())
-        except (OSError, ValueError):
-            pass
-        if state == seal.CHANGED:
-            seal.note(CACHE_FILE, 'cache')
-            _fc['dirty'] = 1
-        elif state == seal.UNSEALED:
-            seal.seal_now(CACHE_FILE)
-        _fc['data'] = f
+        import remembered
+        _fc['data'] = remembered.Memory(CACHE_FILE)
+        old = os.path.join(os.path.dirname(CACHE_FILE), 'scan-cache.json')      # until 2027, and never read any more
+        if old != CACHE_FILE and os.path.exists(old):
+            for p in (old, old + '.seal', old + '.tmp'):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
     return _fc['data']
 
 
-def cache_rest(after=600, save_every=3600):
-    """Lets go of what is remembered once nothing has asked for it for `after` seconds: up to 60 MB, read again in a moment
-    when a file has to be looked at. What is not saved yet is saved first, at most once in `save_every` seconds."""
+def cache_rest(after=600):
+    """Lets go of the database once nothing has asked for it for `after` seconds. What is not saved yet is saved first."""
     with _fc_lock:
-        now = time.monotonic()
-        if _fc['data'] is None or now - _fc.get('used', now) < after:
+        d = _fc['data']
+        if d is None or time.monotonic() - _fc.get('used', 0) < after:
             return False
-        if _fc['dirty'] and not _fc.get('busy') and now - _fc.get('saved', now - save_every) < save_every:
-            return False
-    cache_save()
-    with _fc_lock:
-        if _fc['dirty'] and not _fc.get('busy') or time.monotonic() - _fc['used'] < after:      # used meanwhile
-            return False
-        _fc['data'], _fc['dirty'] = None, 0
+        d.save()                                # (what could not be written is worked out again)
+        d.close()
+        _fc['data'] = None
     return True
 
 
@@ -1734,8 +1701,32 @@ def heap_rest(after=60):
     return bool(k32.HeapSetInformation(None, 3, what, ctypes.sizeof(what)))         # all heaps, HeapOptimizeResources
 
 
-def _entry(e):
-    return json.loads(e) if isinstance(e, str) else e
+_HASH_SIZES = (64, 40, 32)
+
+
+def _entry_text(e):
+    """How an entry is kept: as JSON, with the three fingerprints of a file in as few letters as they need."""
+    h = e.get('h')
+    if isinstance(h, list) and tuple(map(len, h)) == _HASH_SIZES:
+        try:
+            e = dict(e, h=base64.b64encode(bytes.fromhex(''.join(h))).decode('ascii'))
+        except ValueError:
+            pass
+    return json.dumps(e, separators=(',', ':'))
+
+
+def _entry(text):
+    if not text:
+        return None
+    try:
+        e = json.loads(text)
+        h = e.get('h')
+        if isinstance(h, str):
+            x = base64.b64decode(h).hex()
+            e['h'] = [x[:64], x[64:104], x[104:]]
+        return e
+    except (ValueError, AttributeError):
+        return None
 
 
 def _open_sharing_all(path, flags):
@@ -1878,11 +1869,12 @@ def _cache_key(st, path):
 def cache_get(path, st, part, other=None):
     """What is remembered as `part` of an unchanged file, or None. With `other` a pair: that part as well (or None)."""
     with _fc_lock:
-        e = _entry(_fcache().get(path.lower()))
-        k = e.get('k') if e else None
-        if not isinstance(k, list) or len(k) != 5 or k[:4] != _stat_key(st):
-            return None                                     # cheap parts first: no file is opened for a miss
-        v = e.get(part)
+        text = _fcache().get(path)
+    e = _entry(text)
+    k = e.get('k') if e else None
+    if not isinstance(k, list) or len(k) != 5 or k[:4] != _stat_key(st):
+        return None                                         # cheap parts first: no file is opened for a miss
+    v = e.get(part)
     if v is None:
         return None
     usn = file_usn(path)
@@ -1897,70 +1889,30 @@ def cache_put(path, st, part, value, key=None):
     """`key` is the file's _cache_key taken BEFORE the fact was worked out. Callers that read the file pass it, so a
     file that changed while it was being read is stored under the old key and never matches again."""
     k = key or _cache_key(st, path)
-    key = path.lower()
     with _fc_lock:
         f = _fcache()
-        e = _entry(f.pop(key, None))
+        e = _entry(f.get(path))
         if not e or e.get('k') != k:
             e = {'k': k}
         e[part] = value
-        f[key] = json.dumps(e, separators=(',', ':'))   # re-inserted last: the oldest entries are dropped first when trimming
-        _fc['dirty'] += 1
-
-
-def _trim(f):
-    """Keeps CACHE_MAX entries. First go those that no longer count (an earlier week, earlier rules, a file that is gone), the
-    oldest first. Then the newest go, not the oldest: a scan goes through the files in the same order each time, so of more
-    files than there is room for it would always drop just those that it is about to look up, and never reuse one."""
-    over = len(f) - CACHE_MAX
-    if over <= 0:
-        return
-    if _fc['gen']:
-        now = f'"g":"{_fc["gen"]}"'
-        for key in list(itertools.islice((k for k, e in f.items() if now not in (e if isinstance(e, str) else json.dumps(e, separators=(',', ':')))), over)):
-            del f[key]
-        for key in list(f)[CACHE_MAX:]:
-            del f[key]
-    else:
-        for key in list(f)[:over]:
-            del f[key]
-
-
-_save_lock = threading.Lock()
+        f.put(path, _entry_text(e))
 
 
 def cache_save():
-    with _save_lock:                        # the file and its seal belong together: one writer at a time
-        _cache_save()
-
-
-def _cache_save():
     with _fc_lock:
-        if not _fc['dirty'] or _fc['data'] is None or _fc.get('busy'):      # (busy: another program had the file open, so it was not read. What is in it stays)
-            return
-        _fc['saved'] = time.monotonic()
-        f = _fc['data']
-        _trim(f)
-        snap = '{"v":2,"f":{' + ','.join(
-            f"{json.dumps(k)}:{e if isinstance(e, str) else json.dumps(e, separators=(',', ':'))}" for k, e in f.items()) + '}}'
-        _fc['dirty'] = 0
-    tmp = CACHE_FILE + '.tmp'
-    try:
-        with open(tmp, 'w', encoding='utf-8') as fh:
-            fh.write(snap)
-            fh.flush()
-            os.fsync(fh.fileno())       # its seal is: after a power cut the two would not match, as if someone had changed it
-        seal.about_to_write(CACHE_FILE, snap)
-        os.replace(tmp, CACHE_FILE)
-    except OSError:
-        pass
+        if _fc['data'] is not None:
+            _fc['data'].save()
 
 
 # ----------------------------------------------------------------------------- reusing clean results of unchanged files
-# Like the "fingerprinting" big antivirus products do: a file that was clean last time, and has not changed since
-# (same path, size and modified time), is not read again while nothing that could change its result has changed:
-# the rules (RULES_REV), the threat lists, the scan settings, and at most for a week (so every file gets a full
-# re-check weekly, including its signature).
+# Like the "fingerprinting" big antivirus products do: a file that was clean last time and has not changed since (the same file
+# in the same place, and Windows counted no change to it) is not read again while nothing that could change its result has
+# changed: the rules (RULES_REV), the model, the words and sites on the threat list, the scan settings. Its fingerprint is compared
+# with the threat lists of today in every scan, and its signature is looked at again every week.
+# Every file is read afresh within two months all the same, a few with each scan and not all of them at once.
+AGAIN_DAYS = 28
+
+
 RULES_REV = '2027-01-02.175'          # bump whenever detection rules change
 
 
@@ -1987,14 +1939,70 @@ def verdict_gen(settings):
     return hashlib.sha1(repr(parts).encode()).hexdigest()[:12]
 
 
-def clean_result_cached(path, gen):
-    """(result or None, stat). The result is the earlier clean verdict when it may be reused."""
+def reuse_gen(settings):
+    """What a remembered result of scan_files depends on. Not the lists of known files: those are compared with each file again
+    (_listed_now). Until 2027 every new list, and every new week, had each file read again."""
+    words = hashlib.sha1(repr([sorted(IOCS[k]) for k in ('strings', 'domains')]).encode('utf-8', 'replace')).hexdigest()
+    try:
+        import aegis
+        model = aegis.active_sha256()
+    except Exception:
+        model = ''
+    try:
+        import yararules
+        own_rules = yararules.refresh()         # rules the user changed since are loaded now, for this scan
+        if not yararules.available():           # what was found clean without the named rules is looked at again with them
+            own_rules = f'{own_rules} without named rules'
+    except Exception:
+        own_rules = ''
+    online = bool(settings.get('online'))
+    parts = (RULES_REV, words, model, own_rules, online, bool(settings.get('defender', True)), bool(settings.get('aegis', True)),
+             # whether these services are asked, never the keys themselves; what they say about a file can be another thing next week
+             *((bool((settings.get(k) or '').strip()) for k in ('vt_key', 'mb_key')) if online else ()),
+             datetime.date.today().isocalendar()[:2] if online else '')
+    return hashlib.sha1(repr(parts).encode()).hexdigest()[:12]
+
+
+def lists_gen():
+    """Which lists of known files are in use. Only results of files with others inside them depend on it (listed_hash)."""
+    own = [sorted(IOCS[k]) for k in ('sha256', 'sha1', 'md5')]
+    return hashlib.sha1(repr((own, _intel['meta'].get('updated') or '', len(INTEL_HASHES))).encode('utf-8', 'replace')).hexdigest()[:12]
+
+
+def _too_old(path, day, most):
+    """Was this result worked out more than `most` days ago, and for each file some days more, so that not all of them are due in
+    the same scan?"""
+    try:
+        age = (datetime.date.today() - datetime.date.fromisoformat(day)).days
+    except (TypeError, ValueError):
+        return True
+    return not 0 <= age < most + (zlib.crc32(path.lower().encode('utf-8', 'replace')) % most if most >= AGAIN_DAYS else 0)
+
+
+def scan_in_order(files, settings, **more):
+    """A list of the results, in the order of the files, for checks that wait for all of them anyway. Read by several processes."""
+    import hands
+    files = list(dict.fromkeys(files))
+    got = {r['path']: r for r in scan_files(files, settings, total=len(files), hands=hands.how_many(len(files)), **more)}
+    return [got[p] for p in files if p in got]
+
+
+def _listed_now(r):
+    """Is this file, clean before, on a threat list now: by its fingerprint, its name or its folder?"""
+    q = dict(r, reasons=[])
+    ioc_checks(q, r['path'])
+    return bool(q['reasons'] or q['known_malware'])
+
+
+def clean_result_cached(path, gen, lists=None):
+    """(result or None, stat). The result is the earlier clean verdict when it may be reused. lists: lists_gen() of this scan."""
     try:
         st = os.stat(path)
     except OSError:
         return None, None
     v, hashes = cache_get(path, st, 'v', 'h') or (None, None)
-    if not isinstance(v, dict) or v.get('g') != gen or 'i' in v and not _seen_twice(v['i']) or 'w' in v and app_code_keys(path) != v['w']:
+    if not isinstance(v, dict) or v.get('g') != gen or 'i' in v and not _seen_twice(v['i']) or 'w' in v and app_code_keys(path) != v['w'] \
+            or _too_old(path, v.get('t'), 7 if 'i' in v else AGAIN_DAYS) or 'l' in v and v['l'] != (lists or lists_gen()):
         return None, st
     r = file_result(path, st.st_size)
     r['verdict'] = NOTHING_FOUND
@@ -2008,7 +2016,10 @@ def clean_result_cached(path, gen):
     r['details'] = dict(v.get('details') or {})
     r['incomplete'] = 'i' in v
     r['details']['Last check' if 'i' in v else 'Last full check'] = f'{v.get("t", "earlier")} (unchanged since, so that result was reused)'
+    if _listed_now(r):
+        return None, st
     r['_cached'] = True
+    r['_sig'] = v.get('z')
     return r, st
 
 
@@ -2019,12 +2030,12 @@ def _seen_twice(i):
 def _incomplete_again(r, st, gen):
     """[what the check of this file came to, 1 or 2: how often in a row], for a file that could not be checked completely. Some
     never can be (a few gigabytes, or packed in a way Ellis cannot undo), and took minutes in every daily check. The second time
-    it comes to exactly the same, that result is reused until the end of the week, and it still says "not fully checked". Once is
-    not enough: the PC may have been busy."""
+    it comes to exactly the same, that result is reused for a week, and it still says "not fully checked". Once is enough only when
+    the PC was not busy with other things meanwhile (look_at)."""
     now = hashlib.sha1(repr((r['score'], sorted((p, t) for p, t, _ in r['reasons']))).encode('utf-8', 'replace')).hexdigest()[:12]
     v = cache_get(r['path'], st, 'v')
     was = v.get('i') if isinstance(v, dict) and v.get('g') == gen else None
-    return [now, 2 if isinstance(was, list) and was[:1] == [now] else 1]
+    return [now, 2 if r.get('steady') or isinstance(was, list) and was[:1] == [now] else 1]
 
 
 def _is_gone(path, e):
@@ -2033,7 +2044,8 @@ def _is_gone(path, e):
     return getattr(e, 'winerror', None) in (2, 3) and os.path.exists(os.path.join(os.path.splitdrive(path)[0], os.sep))
 
 
-def remember_clean(r, st, gen, key=None, stopped=False):
+def remember_clean(r, st, gen, key=None, stopped=False, sig=None, lists=None):
+    """sig: what Windows said about its signature, when it was asked. lists: lists_gen() as it was when this scan began."""
     if st is None or r.get('allowed') or r['error'] or r.get('incomplete') and (stopped or r.get('crashed') or 'scan stopped' in r['details']) or r.get('not_asked') or r['level'] != 'low' or r['score'] >= 20 or r['known_malware'] \
             or r['bomb'] or r['kind'] in ('cloud', '?') or r.get('app_keys', 0) is None or r.get('alone'):
         return
@@ -2055,6 +2067,10 @@ def remember_clean(r, st, gen, key=None, stopped=False):
     v['g'], v['t'] = gen, datetime.date.today().isoformat()
     if r.get('incomplete'):
         v['i'] = _incomplete_again(r, st, gen)
+    if r.get('inside'):
+        v['l'] = lists or lists_gen()    # files in it were compared with the lists of known files
+    if sig:
+        v['z'] = list(sig[:2])
     if 'app_keys' in r:
         v['w'] = r['app_keys']                  # an Electron app's own code: it can change while the program does not
     cache_put(r['path'], st, 'v', v, key)
@@ -2241,9 +2257,13 @@ def ioc_checks(r, path):
                 add(r, 45, f'is inside a folder with a name that is on {whose_list("folders", f)} of folders used by malware ("{f}")', True)
 
 
+_inside = threading.local()                  # how many files inside others this thread has compared with the lists
+
+
 def listed_hash(r, data):
     """For a file read out of an archive: is its fingerprint on the user's threat list or the abuse.ch list? A listed
     sample is the same sample when it is zipped."""
+    _inside.n = getattr(_inside, 'n', 0) + 1
     if not (INTEL_HASHES or IOCS['sha256'] or IOCS['sha1'] or IOCS['md5']):
         return
     sha = hashlib.sha256(data).hexdigest()
@@ -11849,6 +11869,7 @@ def analyze_file(path, ctx=None):
     """Static analysis of one file on disk (no signature/Defender/online yet)."""
     ctx = ctx or new_ctx()
     r = file_result(path)
+    inside = getattr(_inside, 'n', 0)
     try:
         st = os.stat(path)
     except OSError as e:
@@ -11914,6 +11935,8 @@ def analyze_file(path, ctx=None):
     if not r['error']:
         stream_checks(r, path, ctx)
     ioc_checks(r, path)
+    if getattr(_inside, 'n', 0) != inside:
+        r['inside'] = True
     _let_go()                       # (the checks of the code beside a program and of hidden streams came after the first one)
     return r
 
@@ -11962,17 +11985,24 @@ def check_signatures(paths):
     if not IS_WINDOWS:
         return res                                  # no verdict at all, rather than a false "untrusted certificate"
     if WT is not None:
-        for p, st in todo:
+        def one(x):
+            p, st = x
             k0 = _cache_key(st, p)
             v = WT.verify(p)
             try:
                 if _cache_key(os.stat(p), p) != k0:
-                    continue                        # not the file that was there a moment ago: no verdict, no cache
+                    return                          # not the file that was there a moment ago: no verdict, no cache
             except OSError:
-                continue
+                return
             res[p] = v
             if v[0] != 'UnknownError':
                 cache_put(p, st, 's', [v[0], v[1], v[2], now, v[3], 2 if v[0] == 'NotTrusted' else 1], k0)
+        if len(todo) < 8:
+            for x in todo:
+                one(x)
+        else:                                       # (Windows reads each file whole for this)
+            with ThreadPoolExecutor(6) as pool:
+                list(pool.map(one, todo))
         return res
     return dict(res, **{p: v + (None,) for p, v in _ps_signatures([p for p, _ in todo]).items()})
 
@@ -12525,16 +12555,153 @@ def signature_counts(r, sig):
     return r['kind'] != 'script' or ext_of(r['path']) in ('ps1', 'psm1', 'psd1') or sig[0] == 'Valid' and sig[2] == 'Catalog'
 
 
-def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40):
-    """Yields finished results. `files` is any iterable of paths."""
+def _not_finished(r, st, ctx):
+    """The check of this file broke off. Its fingerprint was worked out before that: for the allow list, and to say
+    so when it is a known malware sample."""
+    try:
+        hs = ctx.get('hashes') or st is not None and cache_get(r['path'], st, 'h')
+        if hs and len(hs) == 3:
+            r['sha256'], r['sha1'], r['md5'] = hs
+        ioc_checks(r, r['path'])
+    except Exception:
+        pass                                # still short of memory, or the lists were what failed: the result says
+                                            # "Could not fully scan" as it is, and the scan goes on
+
+
+def look_at(p, settings, alike, cancel=None, st=None, known=None, key=None):
+    """What is in one file, whatever happens on the way. alike: see _analyze_once. known, key: its fingerprints from an earlier
+    scan, and what the file was like then (_cache_key); they count only while it still is."""
+    ctx = new_ctx()
+    ctx['cancel'] = cancel
+    ctx['aegis'], ctx['same'] = bool(settings.get('aegis', True)), alike
+    try:
+        if known and key:
+            cache_put(p, None, 'h', known, key)
+        t, c = time.perf_counter(), time.thread_time()
+        r = analyze_file(p, ctx)
+        if r['incomplete'] and time.thread_time() - c > 0.7 * (time.perf_counter() - t):
+            r['steady'] = True              # it had the processor nearly all of the time: it would come to the same again
+        return r
+    except (RecursionError, MemoryError) as e:
+        r = file_result(p)                  # nested or expanded so far the scanner ran out: never "low risk"
+        r['error'], r['crashed'] = f'scanner error: {e.__class__.__name__}', True
+        bomb(r, 'nests or expands so far that the scanner had to stop')
+    except Exception as e:
+        r = file_result(p)
+        scanner_failed(r, e)
+    _not_finished(r, st, ctx)
+    return r
+
+
+def _for_others(settings):
+    """What another process has to know to come to the same results (hands.py)."""
+    import aegis
+    return {'settings': {'aegis': bool(settings.get('aegis', True))}, 'iocs': {k: sorted(v) for k, v in IOCS.items()},
+            'model': aegis.active_sha256(), 'sealed': seal.ENABLED}
+
+
+def looks_for_another(told):
+    """Called once in a process that only reads files for a scan: the same lists, model and rules as there. What it remembers
+    stays in its own memory. A model that is not the same one ends it, and that scan does without it."""
+    import aegis
+    import yararules
+    seal.ENABLED = bool(told['sealed'])
+    import remembered
+    _fc['data'] = remembered.Brief()
+    for k, v in told['iocs'].items():
+        IOCS[k] = set(v)
+    intel_reload()
+    if aegis.active_sha256() != told['model']:
+        aegis.use_downloaded(os.path.join(APP_DIR, 'models'))
+        if aegis.active_sha256() != told['model']:
+            raise ValueError('another model')
+    yararules.refresh()
+
+
+LOOK_UP = 256                               # files whose remembered result is looked up together
+
+
+def _remembered(files, gen, lists, cancel, pool):
+    """(path, its remembered result or None, its stat) for each file. Most of the time of a repeated scan is waiting for Windows
+    to open each file for its change number, so many are asked at once. In order."""
+    def one(p):
+        try:
+            return p, *clean_result_cached(p, gen, lists)
+        except Exception:
+            return p, None, None
+    files = iter(files)
+    while not (cancel and cancel.is_set()):
+        some = list(itertools.islice(files, LOOK_UP))
+        if not some:
+            return
+        yield from pool.map(one, some, chunksize=16)
+
+
+def _look_with_hands(files, settings, gen, lists, cancel, team, stats, keys, alike, most):
+    """The results of many files, in the order in which they are ready. Read by several processes."""
+    lost = object()
+
+    def answer(p, d):
+        st, key = stats.get(p), keys.get(p)
+        r = d and d['r']
+        if d is None:                       # the process ended over this file: as when the scanner itself fails
+            r = file_result(p, st.st_size if st else 0)
+            scanner_failed(r, RuntimeError('the file made the scanner stop'))
+            _not_finished(r, st, {})
+        elif r is None:                     # it could not be read there
+            r = look_at(p, settings, alike, cancel, st)
+        else:
+            r['reasons'] = [tuple(x) for x in r['reasons']]
+            if key and r['sha256'] and r['md5']:
+                cache_put(p, st, 'h', [r['sha256'], r['sha1'], r['md5']], key)
+        return r
+    with ThreadPoolExecutor(8) as pool:
+        todo = _remembered(files, gen, lists, cancel, pool)
+        nxt = None
+        while not (cancel and cancel.is_set()):
+            while nxt is not lost and team.usable() and team.room(most()):
+                nxt = next(todo, lost)
+                if nxt is lost:
+                    break
+                p, r, st = nxt
+                if r is not None:
+                    yield p, r
+                    if cancel and cancel.is_set():
+                        return
+                    continue
+                stats[p] = st
+                keys[p] = key = _cache_key(st, p) if st is not None else None
+                if st is None:              # gone, or not to be opened: says so itself
+                    yield p, look_at(p, settings, alike, cancel)
+                    continue
+                team.give(p, st.st_size, cache_get(p, st, 'h'), key, most())
+            if not team.usable():           # none left: this process goes on alone
+                while nxt is not lost and not (cancel and cancel.is_set()):
+                    nxt = next(todo, lost)
+                    if nxt is not lost:
+                        p, r, st = nxt
+                        stats[p], keys[p] = st, _cache_key(st, p) if st is not None else None
+                        yield p, r or look_at(p, settings, alike, cancel, st)
+            if nxt is lost and not team.waiting():
+                for p, d in team.take(0):
+                    yield p, answer(p, d)
+                return
+            for p, d in team.take():
+                yield p, answer(p, d)
+
+
+def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40, hands=None, hands_now=None):
+    """Yields finished results. `files` is any iterable of paths. hands: how many processes may read at the same time (None or 1:
+    only this one, and the results come in the order of the files; with more they come as they are ready). hands_now(): how many
+    of them may work at the moment."""
     batch_items = []
     done = 0
-    gen = _fc['gen'] = verdict_gen(settings)
+    gen, lists = reuse_gen(settings), lists_gen()
     stats, keys, tool, fails, alike = {}, {}, [], [0], set()
 
     def still_to_ask(r):
         """A remembered result says what Ellis itself found. Was Defender asked as well, as this scan would? In a small
-        scan its answer counts for a day. In a large one any answer since the last weekly check will do, because every
+        scan its answer counts for a day. In a large one any answer of the last seven days will do, because every
         question starts a program; but a file it never answered for is asked about again."""
         if not ask_defender(r, settings, total) or \
                 defender_said_clean(r['path'], DEFENDER_CACHE_HOURS if (total or 99) <= SMALL_SCAN else 7 * 24):
@@ -12590,20 +12757,53 @@ def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40
         same = not x['error'] and x['sha256'] == r['sha256'] and sorted(x['reasons']) == sorted(r['reasons'])
         return now if same and not x.get('incomplete') else None
 
+    def reused(r):
+        if r['known_malware']:                  # (else the score stays: not all of its reasons were remembered)
+            finalize(r)
+        elif r['incomplete'] and 'scan stopped' in r['details']:
+            r['verdict'] = 'Could not fully scan'
+        apply_allow(r)
+
+    def finish(r, k0, sig):
+        finalize(r)
+        if settings.get('online') and r['kind'] not in ('other', 'empty', 'cloud', '?') and r['sha256'] and not stopped(r):
+            online_checks(r, settings)
+        finalize(r)
+        apply_allow(r)
+        remember_clean(r, stats.pop(r['path'], None), gen, k0, stopped=bool(cancel and cancel.is_set()), sig=sig, lists=lists)
+
     def flush(items):
-        fresh = [r for r in items if not r.get('_cached')]
-        sig_paths = [r['path'] for r in fresh if signature_wanted(r)]
+        """The results that are ready. With an asker, one that waits for Defender comes later (arrived)."""
+        ready = []
+
+        def ask(r, then, *more):
+            if asker is None:
+                defender_step(r)
+                then(r, *more)
+                ready.append(r)
+            else:
+                later.append((asker.submit(defender_step, r), r, then, more))
+        # the signature of an unchanged file is looked at again every week: a certificate can be withdrawn
+        sig_paths = [r['path'] for r in items if (r.get('_sig') if r.get('_cached') else signature_wanted(r))]
         sigs = check_signatures(sig_paths) if sig_paths else {}
         for r in items:
+            was, now = r.pop('_sig', None), sigs.get(r['path'])
             if r.pop('_cached', False):
-                if still_to_ask(r):
-                    defender_step(r)
-                    if r['known_malware']:      # (else the score stays: not all of its reasons were remembered)
-                        finalize(r)
-                    elif r['incomplete']:
-                        r['verdict'] = 'Could not fully scan'
-                apply_allow(r)
-                continue
+                r['_again'] = True              # (for those who count: it was not read this time)
+                if not (was and now and list(now[:2]) != was):
+                    if still_to_ask(r):
+                        ask(r, reused)
+                    else:
+                        reused(r)
+                        ready.append(r)
+                    continue
+                p = r['path']                   # not what it was: the whole file is looked at again
+                try:
+                    stats[p] = os.stat(p)
+                    keys[p] = _cache_key(stats[p], p)
+                except OSError:
+                    pass
+                r = look_at(p, settings, alike, cancel, stats.get(p))
             # The content was read a moment ago and the signature is checked by path afterwards. Both must be about
             # the same, unchanged file: otherwise a harmful file could be read, then replaced with a signed one before
             # the signature check, and the two answers merged. The key was taken before the file was read.
@@ -12624,60 +12824,78 @@ def scan_files(files, settings, progress=None, cancel=None, total=None, batch=40
                 spectre_check(r)
             finalize(r)
             if ask_defender(r, settings, total):
-                defender_step(r)
-            if settings.get('online') and r['kind'] not in ('other', 'empty', 'cloud', '?') and r['sha256'] and not stopped(r):
-                online_checks(r, settings)
-            finalize(r)
-            apply_allow(r)
-            remember_clean(r, stats.pop(r['path'], None), gen, k0, stopped=bool(cancel and cancel.is_set()))
-        return items
+                ask(r, finish, k0, sigs.get(r['path']))
+            else:
+                finish(r, k0, sigs.get(r['path']))
+                ready.append(r)
+        return ready
 
-    def not_finished(r, st, ctx):
-        """The check of this file broke off. Its fingerprint was worked out before that: for the allow list, and to say
-        so when it is a known malware sample."""
-        try:
-            hs = ctx.get('hashes') or st is not None and cache_get(r['path'], st, 'h')
-            if hs and len(hs) == 3:
-                r['sha256'], r['sha1'], r['md5'] = hs
-            ioc_checks(r, r['path'])
-        except Exception:
-            pass                                # still short of memory, or the lists were what failed: the result says
-                                                # "Could not fully scan" as it is, and the scan goes on
+    def arrived(all_=False):
+        """Those Defender has answered for in the meantime; at the end all_ of them, which after Stop are not waited for."""
+        rest = []
+        for x in later:
+            f, r, then, more = x
+            if not f.done():
+                if not all_:
+                    rest.append(x)
+                    continue
+                while not f.done() and not (cancel and cancel.is_set()):
+                    wait([f], 0.2)
+                if not f.done():                # (a copy: the answer may still come)
+                    r = dict(r, details=dict(r['details']), reasons=list(r['reasons']))
+                    stopped(r)
+            then(r, *more)
+            yield r
+        later[:] = rest
 
-    for p in files:
-        if cancel and cancel.is_set():
-            break
-        ctx = new_ctx()
-        ctx['cancel'] = cancel
-        ctx['aegis'], ctx['same'] = bool(settings.get('aegis', True)), alike
-        st = None
+    def one_by_one():
+        for p in files:
+            if cancel and cancel.is_set():
+                return
+            st = None
+            try:
+                r, st = clean_result_cached(p, gen, lists)
+                if r is None:
+                    stats[p] = st
+                    keys[p] = _cache_key(st, p) if st is not None else None
+            except Exception:
+                r = None                        # (what is remembered could not be used: the file is read)
+            yield p, r if r is not None else look_at(p, settings, alike, cancel, st)
+
+    def together():
+        team = _hands.Hands(hands, _for_others(settings))
         try:
-            r, st = clean_result_cached(p, gen)
-            if r is None:
-                stats[p] = st
-                keys[p] = _cache_key(st, p) if st is not None else None
-                r = analyze_file(p, ctx)
-        except (RecursionError, MemoryError) as e:
-            r = file_result(p)                  # nested or expanded so far the scanner ran out: never "low risk"
-            r['error'], r['crashed'] = f'scanner error: {e.__class__.__name__}', True
-            bomb(r, 'nests or expands so far that the scanner had to stop')
-            not_finished(r, st, ctx)
-        except Exception as e:
-            r = file_result(p)
-            scanner_failed(r, e)
-            not_finished(r, st, ctx)
-        batch_items.append(r)
-        done += 1
-        if progress:
-            progress(done, total, p)
-        if len(batch_items) >= batch:
+            yield from _look_with_hands(files, settings, gen, lists, cancel, team, stats, keys, alike, hands_now or (lambda: None))
+        finally:
+            team.end()                          # also after Stop, and when nobody wants the rest
+
+    many = bool(hands and hands > 1)
+    if many:
+        import hands as _hands
+    # Defender is asked about one file while others are still being read: one of a few hundred megabytes takes it a while.
+    asker, later = ThreadPoolExecutor(3, 'ask-defender') if many else None, []
+    saved = time.monotonic()
+    try:
+        for p, r in together() if many else one_by_one():
+            batch_items.append(r)
+            done += 1
+            if progress:
+                progress(done, total, p)
+            if len(batch_items) >= batch:
+                yield from flush(batch_items)
+                batch_items = []
+                if later:
+                    yield from arrived()
+                if time.monotonic() - saved > 60:   # (by the clock: written after every 2,000 files it took longer than checking them)
+                    cache_save()
+                    saved = time.monotonic()
+        if batch_items:
             yield from flush(batch_items)
-            batch_items = []
-            if done % 2000 < batch:
-                cache_save()
-    if batch_items:
-        yield from flush(batch_items)
-    cache_save()
+        yield from arrived(True)
+    finally:
+        if asker:
+            asker.shutdown(wait=False, cancel_futures=True)
+        cache_save()
     if _prevalence is not None:
         _prevalence.save(force=True)
 

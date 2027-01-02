@@ -106,14 +106,15 @@ class PowerCut(unittest.TestCase):
         self.addCleanup(seal._key.clear)
         self.addCleanup(seal.take_events)
         self.patch(E, 'CACHE_FILE', self.path('scan-cache.json'))
-        self.patch(E, '_fc', {'data': None, 'dirty': 0})
+        self.patch(E, '_fc', {'data': None})
         p = self.path('some.txt')
         with open(p, 'w', encoding='utf-8') as f:
             f.write('hello')
         E.cache_put(p, os.stat(p), 'sha256', 'ab' * 32)
         E.cache_save()
-        E._fc.update(data=None, dirty=0)                            # Ellis starts again
-        self.assertEqual(len(E._fcache()), 1)
+        E._fc.update(data=None)                                     # Ellis starts again
+        self.addCleanup(lambda: E.cache_rest(after=0))
+        self.assertEqual(E._fcache().count(), 1)
         self.assertEqual(seal.take_events(), [])
         self.assertEqual(self.lost, [])
 

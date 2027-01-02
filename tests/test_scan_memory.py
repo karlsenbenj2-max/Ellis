@@ -1,19 +1,23 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Riza Karlsen
 """Ellis remembers which files were clean, so that a file that has not changed is not read again (engine: "reusing clean results
-of unchanged files"). There is room for so many. With more files than that, dropping the oldest always dropped just the ones the
-next scan was about to ask for: a folder of 50,000 files was read whole every day."""
+of unchanged files"). Until 2027 there was room for 100,000 files, and every new week and every new threat list had all of them
+read again."""
+import datetime
+import hashlib
 import io
 import json
 import os
 import shutil
 import tempfile
 import threading
+import time
 import unittest
 import zipfile
 from unittest import mock
 
 import engine as E
+import remembered
 
 ST = {'online': False, 'defender': False}
 
@@ -22,10 +26,11 @@ class ScanMemory(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix='ellis-mem-')
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
-        for p in (mock.patch.object(E, 'CACHE_FILE', os.path.join(self.dir, 'scan-cache.json')),
-                  mock.patch.dict(E._fc, {'data': {}, 'dirty': 0, 'gen': None})):
+        for p in (mock.patch.object(E, 'CACHE_FILE', os.path.join(self.dir, 'scan-memory.db')),
+                  mock.patch.dict(E._fc, {'data': None})):
             p.start()
             self.addCleanup(p.stop)
+        self.addCleanup(lambda: E.cache_rest(after=0))
         probe = self.file('probe.txt', 'x')
         if not E.file_usn(probe):
             self.skipTest('this drive has no change numbers, so nothing is reused on it')
@@ -44,32 +49,66 @@ class ScanMemory(unittest.TestCase):
 
     def test_more_files_than_there_is_room_for(self):
         files = [self.file(f'note{i}.py', f'x = {i}\n') for i in range(100)]
-        with mock.patch.object(E, 'CACHE_MAX', 60):
+        with mock.patch.object(remembered, 'MOST', 60):
             self.assertEqual(self.scan(files)[0], 100)
-            for _ in range(3):
-                n = self.scan(files)[0]
-                self.assertLessEqual(n, 60, 'most of what there is room for is reused, each time')
-                self.assertLessEqual(len(E._fcache()), 60)
-
-    def test_what_no_longer_counts_goes_first(self):
-        old = [self.file(f'old{i}.txt', str(i)) for i in range(30)]
-        new = [self.file(f'new{i}.txt', str(i)) for i in range(30)]
-        with mock.patch.object(E, 'CACHE_MAX', 40):
-            self.scan(old)
-            with mock.patch.object(E, 'RULES_REV', 'later'):
-                self.scan(new)
-                self.assertEqual(len(E._fcache()), 40)
-                self.assertTrue(all(p.lower() in E._fcache() for p in new))
-                # (on a busy PC Windows itself sometimes gives a file that is this new another change number: it is read again)
-                self.assertLess(self.scan(new)[0], 15)
-
-    def test_without_a_scan_the_oldest_go(self):
-        with mock.patch.object(E, 'CACHE_MAX', 3):
-            for i in range(5):
-                p = self.file(f'a{i}.txt', 'x')
-                E.cache_put(p, os.stat(p), 'test', i)
             E.cache_save()
-        self.assertEqual([os.path.basename(p) for p in E._fcache()], ['a2.txt', 'a3.txt', 'a4.txt'])
+            for _ in range(3):
+                self.assertLessEqual(self.scan(files)[0], 60, 'most of what there is room for is reused, each time')
+                E.cache_save()
+                self.assertLessEqual(E._fcache().count(), 60)
+
+    def days_later(self, n):
+        day = datetime.date.today() + datetime.timedelta(days=n)
+        fake = mock.Mock(wraps=datetime, date=mock.Mock(wraps=datetime.date, today=lambda: day))
+        return mock.patch.object(E, 'datetime', fake)
+
+    def test_not_all_files_again_in_a_new_week(self):
+        files = [self.file(f'w{i}.py', f'x = {i}\n') for i in range(60)]
+        self.scan(files)
+        for day, least, most in ((7, 0, 0), (27, 0, 0), (42, 10, 50), (56, 60, 60)):
+            with self.subTest(day=day), self.days_later(day), mock.patch.object(E, 'remember_clean'):
+                n = self.scan(files)[0]
+                self.assertTrue(least <= n <= most, n)
+
+    def test_a_new_threat_list_counts_at_once(self):
+        """The fingerprints of files found clean before are compared with the lists of today. None of them is read for that."""
+        files = [self.file(f'l{i}.py', f'x = {i}\n') for i in range(5)]
+        rs = self.scan(files)[1]
+        with mock.patch.object(E, 'INTEL_HASHES', {rs[3]['sha256']}), mock.patch.dict(E._intel, {'meta': {'updated': 'later'}}):
+            n, now = self.scan(files)
+        self.assertEqual(n, 1)
+        self.assertEqual([r['level'] for r in now], ['low', 'low', 'low', 'critical', 'low'])
+        with mock.patch.dict(E.IOCS, {'sha1': {rs[0]['sha1']}, 'md5': {rs[1]['md5']}}):
+            self.assertEqual([r['known_malware'] for r in self.scan(files)[1]], [True, True, False, False, False])
+
+    def test_a_file_that_holds_others_is_read_again_for_a_new_list(self):
+        p = os.path.join(self.dir, 'two.zip')
+        with zipfile.ZipFile(p, 'w') as z:
+            z.writestr('a.py', 'print(1)\n')
+        self.scan([p])
+        self.assertEqual(self.scan([p])[0], 0)
+        sha = hashlib.sha256(b'print(1)\n').hexdigest()
+        with mock.patch.object(E, 'INTEL_HASHES', {sha}), mock.patch.dict(E._intel, {'meta': {'updated': 'later'}}):
+            n, (r,) = self.scan([p])
+        self.assertEqual((n, r['level']), (1, 'critical'))
+
+    def test_a_signature_that_was_withdrawn(self):
+        """Looked at every week, though the file is not read: then it counts as it does today."""
+        p = [self.file('tool.ps1', 'Get-Date\n')]
+        say = [('Valid', 'Some Maker', 'Authenticode', None)]
+        with mock.patch.object(E, 'check_signatures', lambda paths: {x: say[0] for x in paths}):
+            self.assertTrue(self.scan(p)[1][0]['signed_valid'])
+            self.assertEqual(self.scan(p)[0], 0)
+            say[0] = ('NotTrusted', 'Some Maker', 'Authenticode', None)
+            n, (r,) = self.scan(p)
+        self.assertEqual((n, r['signed_valid'], r['sig_status']), (1, False, 'NotTrusted'))
+
+    def test_other_rules_or_words_read_every_file_again(self):
+        files = [self.file(f'r{i}.py', f'x = {i}\n') for i in range(3)]
+        self.scan(files)
+        for p in (mock.patch.object(E, 'RULES_REV', 'later'), mock.patch.dict(E.IOCS, {'strings': {'something new'}})):
+            with p, mock.patch.object(E, 'remember_clean'):
+                self.assertEqual(self.scan(files)[0], 3)
 
     def test_a_reused_result_says_the_same(self):
         files = [self.file('plain.py', 'print("hello")\n'), self.file('page.html', '<p>hello</p>'), self.file('empty.txt', '')]
@@ -81,7 +120,7 @@ class ScanMemory(unittest.TestCase):
                 b['details'].pop('Last full check')
                 for k in ('path', 'name', 'size', 'kind', 'score', 'level', 'verdict', 'sha256', 'sha1', 'md5', 'signer', 'reasons'):
                     self.assertEqual(a[k], b[k], (a['name'], k))
-            E._fc['data'] = None                            # as after a restart: read from the file
+            E.cache_rest(after=0)                           # as after a restart: read from the file
         self.assertEqual(first[0]['verdict'], 'No threats found')
         self.assertEqual(len(first[0]['sha256']), 64)
 
@@ -101,12 +140,16 @@ class ScanMemory(unittest.TestCase):
 
     def test_what_can_never_be_checked_completely(self):
         """It took minutes in every daily check. The second time it comes to the same, that is reused, and still says so."""
-        p = [self.unreadable()]
-        n, first = self.scan(p)
+        p, real = [self.unreadable()], E.analyze_file
+
+        def busy_pc(*a):
+            time.sleep(0.2)
+            return real(*a)
+        with mock.patch.object(E, 'analyze_file', busy_pc):
+            n, first = self.scan(p)
         self.assertEqual((n, first[0]['incomplete'], first[0]['level']), (1, True, 'low'))
         self.assertEqual(self.scan(p)[0], 1)                    # once is not enough: the PC may have been busy
-        E._fc['data'] and E.cache_save()
-        E._fc['data'] = None                                    # (after a restart)
+        E.cache_rest(after=0)                                   # (after a restart)
         n, (again,) = self.scan(p)
         self.assertEqual(n, 0)
         self.assertTrue(again['incomplete'])
@@ -196,23 +239,16 @@ class ScanMemory(unittest.TestCase):
     def test_an_entry_says_nothing_twice(self):
         p = self.file('plain.py', 'print("hello")\n')
         r = self.scan([p])[1][0]
-        e = E._fcache()[p.lower()]
-        self.assertEqual(e.count(r['sha256']), 1)
-        self.assertLess(len(e), 330)
+        e = E._fcache().get(p)
+        self.assertEqual(E._entry(e)['h'], [r['sha256'], r['sha1'], r['md5']])
+        self.assertNotIn(r['sha256'], e)
+        self.assertLess(len(e), 270)
 
-    def test_what_1_8_11_wrote_is_still_read(self):
-        p = self.file('plain.py', 'print("hello")\n')
-        r = self.scan([p])[1][0]
-        e = json.loads(E._fcache()[p.lower()])
-        e['v'] = {'kind': 'script', 'score': 0, 'level': 'low', 'verdict': 'No threats found', 'sha256': r['sha256'], 'sha1': r['sha1'],
-                  'md5': r['md5'], 'reasons': [], 'details': {}, 'g': e['v']['g'], 't': e['v']['t']}
-        text = json.dumps({'v': 1, 'f': {p.lower(): e}})
-        E.seal.about_to_write(E.CACHE_FILE, text)
-        with open(E.CACHE_FILE, 'w', encoding='utf-8') as f:
-            f.write(text)
-        E._fc['data'] = None
-        n, again = self.scan([p])
-        self.assertEqual((n, again[0]['verdict'], again[0]['sha256']), (0, 'No threats found', r['sha256']))
+    def test_the_file_of_earlier_versions_goes(self):
+        old = self.file('scan-cache.json', '{"v":2,"f":{}}')
+        self.file('scan-cache.json.seal', 'x')
+        self.scan([self.file('plain.py', 'print("hello")\n')])
+        self.assertFalse(os.path.exists(old) or os.path.exists(old + '.seal'))
 
 
 if __name__ == '__main__':

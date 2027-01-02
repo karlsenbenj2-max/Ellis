@@ -105,6 +105,7 @@ import protect as P         # noqa: E402
 import tools as T           # noqa: E402  (the "Other" page)
 import tzday as TZ          # noqa: E402  (time zones: when the week of the weekly check begins and ends)
 import elevate as V         # noqa: E402  (full paths of Windows programs, PowerShell from memory)
+import hands                # noqa: E402  (a large scan reads several files at the same time)
 import agreement            # noqa: E402  (the "Read this before you use Ellis" screen)
 import coderules as C       # noqa: E402  (hides passwords in shown commands)
 import seal                 # noqa: E402  (notices changes made to Ellis's own files by something else)
@@ -674,6 +675,34 @@ def window_icon_path():
         return None
 
 
+LINES = 12                      # files of a running scan, or other checks, that the window hears of at once
+
+
+class Live:
+    """What the window shows of a running scan, besides how far it is: the files it just looked at, how fast it goes, and how many
+    had not changed since they were found clean."""
+
+    def __init__(self, c):
+        self.c, self.again, self.new, self.speed, self.marks, self.counted = c, 0, [], None, collections.deque([(time.monotonic(), 0)], 30), 0
+
+    def add(self, r):
+        self.again += bool(r.get('_again'))
+        self.new = (self.new + [[r['path'], r['level']]])[-LINES:]
+        self.counted += 1
+
+    def now(self, done):
+        t, (t0, _) = time.monotonic(), self.marks[-1]
+        if t - t0 >= 0.25:
+            self.marks.append((t, done))
+            old, n = self.marks[0]
+            self.speed = max(0.0, round((done - n) / (t - old), 1))
+            if self.counted:
+                self.c.note_checks([], self.counted)
+                self.counted = 0
+        new, self.new = self.new, []
+        return {'recent': new, 'reused': self.again, **({} if self.speed is None else {'rate': self.speed})}
+
+
 # ============================================================================= the backend
 class Core:
     """All state and work. Api (the js_api object) is a thin, never-raising wrapper around this."""
@@ -728,7 +757,9 @@ class Core:
         self.tools = T.Tools(self.emit, E.APP_DIR)
         self.started = datetime.datetime.now().isoformat(timespec='seconds')
         self.auto_stop = threading.Event()
-        self.yield_n = 0
+        self.breath_at = 0.0
+        self.day, self.day_hours, self.day_new, self.day_told = None, [0] * 24, [], 0.0     # what was checked today, for the window
+        self.day_lock = threading.Lock()
         self._history_pruned = time.monotonic()
         P.QUIET['enabled'] = bool(self.settings.get('quiet_mode', True))
         if not smoke:
@@ -781,6 +812,8 @@ class Core:
             if typ in ('scan_progress', 'check_progress'):
                 slot = self.prog_slots.get(typ)
                 if slot is not None:                # still undelivered: update it in place (coalesced)
+                    if slot.get('recent') and 'recent' in ev:
+                        ev['recent'] = (slot['recent'] + ev['recent'])[-LINES:]
                     slot.clear()
                     slot.update(ev)
                     return
@@ -799,6 +832,37 @@ class Core:
             if not self.q:
                 self.prog_slots.clear()
         return out
+
+    def note_checks(self, items, n=None):
+        """Something was checked just now: [(name, what, level)], or n files of a scan. Only counted, by the hour and for today,
+        and only in memory. The window hears of it at most twice a second."""
+        now = datetime.datetime.now()
+        with self.day_lock:
+            if self.day != now.date():
+                self.day, self.day_hours = now.date(), [0] * 24
+            self.day_hours[now.hour] += len(items) if n is None else n
+            self.day_new = (self.day_new + [{'at': now.strftime('%H:%M:%S'), 'name': str(a)[:200], 'what': b, 'level': c} for a, b, c in items])[-LINES:]
+            if time.monotonic() - self.day_told < 0.5:
+                if not self.day_late:
+                    self.day_late = True
+                    t = threading.Timer(0.5, self._tell_checks)
+                    t.daemon = True
+                    t.start()
+                return
+        self._tell_checks()
+
+    day_late = False
+
+    def _tell_checks(self):
+        with self.day_lock:
+            new, self.day_new, self.day_late, self.day_told = self.day_new, [], False, time.monotonic()
+        self.emit('checked', items=new, today=self.today())
+
+    def today(self):
+        with self.day_lock:
+            now = datetime.date.today()
+            hours = list(self.day_hours) if self.day == now else [0] * 24
+        return {'date': now.isoformat(), 'total': sum(hours), 'hours': hours}
 
     def notice(self, level, text):
         self.emit('notice', level=level, text=text)
@@ -868,6 +932,7 @@ class Core:
                 'update': self.update_status(),
                 'started_hidden': bool(self.tray_mode),
                 'quiet': P.quiet_now(),
+                'today': self.today(),
                 'allowed': E.allow_items(),
                 'migrated_from_guardian': bool(E.MIGRATED)}
 
@@ -1193,6 +1258,7 @@ ConvertTo-Json -Compress -InputObject $o
                 return True
             self.monitor = P.Monitor(self.settings, self.on_rt_event)
             self.monitor.gate_ask = self.gate_ask
+            self.monitor.on_check = lambda name, what, level: self.note_checks([(name, what, level)])
             self.monitor.start()
         self.emit('rt_state', on=True)
         self.update_tray()
@@ -1307,6 +1373,8 @@ ConvertTo-Json -Compress -InputObject $o
             def detections():
                 return counts.get('medium', 0) + counts.get('high', 0) + counts.get('critical', 0)
 
+            live = Live(self)
+
             def handle(r):
                 if r.get('gone') and place(r['path']) not in asked:   # deleted since it was listed: there is nothing left to check
                     prog['gone'] += 1
@@ -1317,6 +1385,7 @@ ConvertTo-Json -Compress -InputObject $o
                     self._deliver_result(r)
                     return
                 counts[r['level']] = counts.get(r['level'], 0) + 1
+                live.add(r)
                 if r.get('error') or r.get('incomplete'):
                     prog['errors'] += 1             # opened but not (fully) read: never counted as checked and clean
                 prog['not_asked'] += bool(r.get('not_asked'))
@@ -1335,7 +1404,7 @@ ConvertTo-Json -Compress -InputObject $o
 
             try:
                 if kind == 'threat':
-                    self._threat_stages(cancel, st, files, prog, handle, detections)
+                    self._threat_stages(cancel, st, files, prog, handle, detections, live)
                 else:
                     tg = targets
                     if tg is None:
@@ -1358,9 +1427,11 @@ ConvertTo-Json -Compress -InputObject $o
                         def progress(i, n, p, base=base):
                             self._scan_gate(cancel)
                             prog['scanned'] = base + i
-                            self.emit('scan_progress', done=base + i, total=n, path=p, scanned=base + i, detections=detections())
+                            self.emit('scan_progress', done=base + i, total=n, path=p, scanned=base + i, detections=detections(),
+                                      **live.now(base + i))
 
-                        for r in E.scan_files(files[base:], st, progress=progress, cancel=cancel, total=len(files)):
+                        for r in E.scan_files(files[base:], st, progress=progress, cancel=cancel, total=len(files),
+                                              hands=hands.how_many(len(files) - base), hands_now=self._hands_now):
                             handle(r)
                         for root in ([x[0] for x in tg] if targets is not None else ()):
                             # what the user asked for was not looked at: that is not a scan that found nothing
@@ -1456,7 +1527,7 @@ ConvertTo-Json -Compress -InputObject $o
             cancel.wait(0.1)
         return []
 
-    def _threat_stages(self, cancel, st, files, prog, handle, detections):
+    def _threat_stages(self, cancel, st, files, prog, handle, detections, live):
         """The staged threat scan: threat list, running programs, start-up items, then the quick-scan file set.
         Paths are scanned once even when several stages find them."""
         stages = [{'key': k, 'label': lbl, 'state': 'wait'} for k, lbl in THREAT_STAGES]
@@ -1508,10 +1579,11 @@ ConvertTo-Json -Compress -InputObject $o
                         self._scan_gate(cancel)
                         prog['scanned'] = base + d
                         self.emit('scan_progress', done=d, total=n, path=p, scanned=prog['scanned'],
-                                  detections=detections(), stage=key)
+                                  detections=detections(), stage=key, **live.now(prog['scanned']))
 
                     if not cancel.is_set():
-                        for r in E.scan_files(paths, st, progress=progress, cancel=cancel, total=len(paths)):
+                        for r in E.scan_files(paths, st, progress=progress, cancel=cancel, total=len(paths),
+                                              hands=hands.how_many(len(paths)), hands_now=self._hands_now):
                             handle(r)
             except Exception as e:
                 log_crash(f'threat scan stage {key}')
@@ -1528,12 +1600,23 @@ ConvertTo-Json -Compress -InputObject $o
     def _scan_gate(self, cancel):
         """Blocks the scan worker while paused; wakes every 200 ms to honour stop_scan(). While someone is typing or
         moving the mouse, it also takes short breaks so the scan never makes the PC feel slow."""
-        self.yield_n += 1
-        if self.yield_n % 10 == 0 and P.idle_seconds() < 2:
-            time.sleep(0.03)
+        now = time.monotonic()
+        if now - self.breath_at > 0.25:             # (by the clock: after every ten files it held up those that only need a look)
+            if P.idle_seconds() < 2:
+                time.sleep(0.03)
+            self.breath_at = time.monotonic()
         run = self.scan_run
         while not run.is_set() and not cancel.is_set():
             run.wait(0.2)
+
+    def _hands_now(self):
+        """How many files a scan may read at the same time at the moment. None: as many as this PC has room for."""
+        now = time.monotonic()
+        if now - self.hands_at > 2:
+            self.hands_at, self.hands_most = now, 2 if P.fullscreen_busy() or P.on_battery() else None
+        return self.hands_most
+
+    hands_at, hands_most = -9.0, None
 
     def pause_scan(self):
         with self.lock:

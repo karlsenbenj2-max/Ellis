@@ -296,7 +296,7 @@ class Remembered(unittest.TestCase):
 
     def test_a_large_scan_does_not_ask_every_day_about_every_downloaded_file(self):
         with self.downloaded():
-            for day, hour, asked in ((3, 9, 1), (4, 15, 1), (7, 23, 1), (8, 1, 2)):         # (the last is Monday of the next week)
+            for day, hour, asked in ((3, 9, 1), (4, 15, 1), (8, 1, 1), (10, 10, 2)):       # (its answer counts for seven days)
                 with self.subTest(day=day), self.on(day, hour):
                     self.scan(5000)
                     self.assertEqual(len(self.asked), asked)

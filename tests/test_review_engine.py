@@ -547,20 +547,6 @@ class Results(Folder):
             with mock.patch.object(E, 'APP_DIR', self.d):
                 self.assertEqual(set(E.load_iocs()), set(E.DEFAULT_IOCS) - {'_note'})
 
-    def test_saving_the_cache_from_two_threads(self):
-        busy, most = [], []
-
-        def slow():
-            busy.append(1)
-            most.append(len(busy))
-            time.sleep(0.05)
-            busy.pop()
-        with mock.patch.object(E, '_cache_save', slow):
-            ts = [threading.Thread(target=E.cache_save) for _ in range(4)]
-            [t.start() for t in ts]
-            [t.join() for t in ts]
-        self.assertEqual(max(most), 1)
-
     def test_path_of_a_result_when_a_name_has_an_exclamation_mark(self):
         p = self.file('Games!/a.txt')
         z = self.file('Games!/b.zip')

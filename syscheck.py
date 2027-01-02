@@ -1574,7 +1574,7 @@ def audit_processes(progress=None):
     for p in procs.values():
         if p['path'] and E.user_writable(p['path']) and p['path'].lower() not in seen:
             seen[p['path'].lower()] = p
-    results = list(E.scan_files([p['path'] for p in seen.values()], {'defender': False}, total=len(seen)))
+    results = E.scan_in_order([p['path'] for p in seen.values()], {'defender': False})
     for r in results:
         p = seen[r['path'].lower()]
         if r['level'] != 'low':
@@ -1663,7 +1663,7 @@ def audit_network():
                 check.setdefault(p['path'], []).append(f'{c["remote"]}:{c["rport"]}')
         if c['state'] == 'LISTEN' and c['local'] in ('0.0.0.0', '::') and p.get('path') and E.user_writable(p['path']):
             check.setdefault(p['path'], []).append(f'LISTENING on port {c["lport"]} (reachable from the network)')
-    for r in E.scan_files(list(check), {'defender': False}, total=len(check)):
+    for r in E.scan_in_order(check, {'defender': False}):
         conns = check[r['path']]
         lvl = r['level']
         if not r['signed_valid'] and lvl == 'low':
@@ -1940,7 +1940,7 @@ def audit_persistence(progress=None):
         gone = w[0] == 'Driver' or not os.path.lexists(os.path.dirname(p))
         out.append(finding('Start-up & persistence', 'low' if gone else 'medium', f'{w[0]} "{w[1]}" points to a file that no longer exists',
                            f'Command: {w[2]}', '', 'Leftover from removed software or cleaned malware - safe to remove.'))
-    for r in E.scan_files(files, {'defender': False}, total=len(files)):
+    for r in E.scan_in_order(files, {'defender': False}):
         for where, name, cmd in targets.get(r['path'], []):
             lvl = r['level']
             if lvl == 'low' and not r['signed_valid'] and E.user_writable(r['path']):
